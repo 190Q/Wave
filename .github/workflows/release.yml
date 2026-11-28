@@ -163,13 +163,16 @@ jobs:
         run: |
           npx tauri build --no-bundle --config src-tauri/tauri.phone.conf.json
           sh scripts/flatpak-build.sh
+          git rev-parse HEAD > src-tauri/target/flatpak/source-revision.txt
 
       - name: Save the phone Flatpak
         if: matrix.platform == 'ubuntu-22.04-arm'
         uses: actions/upload-artifact@v4
         with:
           name: phone-flatpak-${{ github.run_id }}-${{ github.run_attempt }}
-          path: src-tauri/target/flatpak/*.flatpak
+          path: |
+            src-tauri/target/flatpak/*.flatpak
+            src-tauri/target/flatpak/source-revision.txt
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -237,11 +240,25 @@ jobs:
       - name: Restore musl cache ownership
         if: always()
         run: |
-          for path in "$RUNNER_TEMP/musl-cargo" src-tauri/target/aarch64-unknown-linux-musl; do
+          for path in "$RUNNER_TEMP/musl-cargo" src-tauri/target/aarch64-unknown-linux-musl src-tauri/target/musl; do
             if [ -e "$path" ]; then
               sudo chown -R "$(id -u):$(id -g)" "$path"
             fi
           done
+
+      - name: Record the musl source revision
+        run: git rev-parse HEAD > src-tauri/target/musl/source-revision.txt
+
+      - name: Save the musl package
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-musl-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            src-tauri/target/musl/*.tar.gz
+            src-tauri/target/musl/source-revision.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
       - name: Use current phone test tooling
         uses: actions/checkout@v6

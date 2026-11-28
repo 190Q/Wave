@@ -6,9 +6,20 @@ on:
       tag:
         description: "Existing release tag to repair (e.g. v0.3.0)"
         required: true
+      source_ref:
+        description: "Optional source commit for a phone-only hotfix (defaults to the tag)"
+        required: false
+      source_run:
+        description: "Optional run ID containing a saved musl package"
+        required: false
+      source_attempt:
+        description: "Attempt number of the saved package"
+        required: false
+        default: "1"
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: release-${{ inputs.tag }}
@@ -41,7 +52,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.source_ref || inputs.tag }}
 
       - uses: actions/checkout@v6
         with:
@@ -64,13 +75,14 @@ jobs:
           test "$RELEASE_TAG" = "v$(tr -d '\r\n' < VERSION)"
           if ! grep -Fq 'report_frontend_startup' src-tauri/src/lib.rs || \
              ! grep -Fq '"url": "index.html?device=linuxPhone"' src-tauri/tauri.phone.conf.json; then
-            printf 'This tag lacks the phone UI fixes required by the graphical release test; release a tag containing them instead.\n' >&2
+            printf 'This source lacks the phone UI fixes required by the graphical release test.\n' >&2
             exit 1
           fi
           node scripts/release.mjs status
           gh release view "$RELEASE_TAG" > /dev/null
 
       - uses: actions/cache@v5
+        if: inputs.source_run == ''
         with:
           path: |
             ${{ runner.temp }}/musl-cargo/registry
@@ -80,6 +92,7 @@ jobs:
           restore-keys: musl-alpine322-arm64-thin16-
 
       - name: Build the musl package
+        if: inputs.source_run == ''
         run: |
           mkdir -p "$RUNNER_TEMP/musl-cargo"
           docker run --rm \
@@ -92,18 +105,47 @@ jobs:
             sh scripts/musl-build.sh
 
       - name: Restore musl cache ownership
-        if: always()
+        if: always() && inputs.source_run == ''
         run: |
-          for path in "$RUNNER_TEMP/musl-cargo" src-tauri/target/aarch64-unknown-linux-musl; do
+          for path in "$RUNNER_TEMP/musl-cargo" src-tauri/target/aarch64-unknown-linux-musl src-tauri/target/musl; do
             if [ -e "$path" ]; then
               sudo chown -R "$(id -u):$(id -g)" "$path"
             fi
           done
 
+      - name: Record the musl source revision
+        if: inputs.source_run == ''
+        run: git rev-parse HEAD > src-tauri/target/musl/source-revision.txt
+
+      - name: Save the musl package
+        if: inputs.source_run == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-musl-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            src-tauri/target/musl/*.tar.gz
+            src-tauri/target/musl/source-revision.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - name: Restore a saved musl package
+        if: inputs.source_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: phone-musl-${{ inputs.source_run }}-${{ inputs.source_attempt }}
+          path: src-tauri/target/musl
+          run-id: ${{ inputs.source_run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Verify the musl installer in a clean Alpine runtime
         run: |
+          test "$(cat src-tauri/target/musl/source-revision.txt)" = "$(git rev-parse HEAD)" || {
+            printf 'The saved musl package does not match the selected source revision.\n' >&2
+            exit 1
+          }
           docker run --rm --shm-size 512m \
-            --env WAVE_TEST_WEBKIT_SANDBOX=0 --env WAVE_TEST_MPRIS_QUIT=0 --env WAVE_TEST_MPRIS_PLAYBACK=0 \
+            --env WAVE_TEST_WEBKIT_SANDBOX=0 \
             --volume "$PWD:/wave:ro" --workdir /wave \
             alpine:3.22 sh scripts/musl-runtime-test.sh
 

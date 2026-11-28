@@ -47,11 +47,13 @@ test("the ARM release builds, tests and publishes the phone Flatpak", () => {
   assert.match(workflow, /name: Build the phone Flatpak[\s\S]*name: Save the phone Flatpak[\s\S]*name: Verify the phone Flatpak/);
 });
 
-test("Flatpak recovery builds only the phone package and keeps it if verification fails", () => {
+test("Flatpak recovery builds or restores only the phone package", () => {
   assert.match(flatpakRecovery, /runs-on: ubuntu-22\.04-arm/);
-  assert.match(flatpakRecovery, /ref: \$\{\{ inputs\.tag \}\}[\s\S]*ref: \$\{\{ github\.sha \}\}/);
+  assert.match(flatpakRecovery, /ref: \$\{\{ inputs\.source_ref \|\| inputs\.tag \}\}[\s\S]*ref: \$\{\{ github\.sha \}\}/);
   assert.match(flatpakRecovery, /Wave_\$\{version\}_arm64\.deb/);
   assert.match(flatpakRecovery, /name: Build the phone Flatpak[\s\S]*name: Save the phone Flatpak[\s\S]*name: Verify the phone Flatpak[\s\S]*release\.mjs finalize/);
+  assert.match(flatpakRecovery, /name: Restore a saved phone Flatpak[\s\S]*actions\/download-artifact@v4[\s\S]*run-id: \$\{\{ inputs\.source_run \}\}/);
+  assert.match(flatpakRecovery, /source-revision\.txt\)" = "\$\(git rev-parse HEAD\)"/);
   assert.doesNotMatch(flatpakRecovery, /tauri-action|release\.mjs slim/);
 });
 
@@ -88,16 +90,17 @@ test("phone tests run only manually on ARM Alpine", () => {
   assert.match(phoneTests, /phone-lab-audio\.test\.sh/);
 });
 
-test("phone recovery uses tagged application source and current build tooling", () => {
+test("phone recovery uses the selected application source and current build tooling", () => {
   assert.match(recovery, /test-scripts:[\s\S]*npm run test:build-scripts[\s\S]*xvfb-run -a sh tests\/window-class-x11\.test\.sh[\s\S]*musl:[\s\S]*needs: test-scripts/);
-  assert.match(recovery, /ref: \$\{\{ inputs\.tag \}\}/);
+  assert.match(recovery, /ref: \$\{\{ inputs\.source_ref \|\| inputs\.tag \}\}/);
   assert.match(recovery, /ref: \$\{\{ github\.sha \}\}/);
   assert.match(recovery, /\.release-tools\/scripts\/musl-build\.sh/);
-  assert.match(recovery, /This tag lacks the phone UI fixes/);
-  assert.match(recovery, /--env WAVE_TEST_MPRIS_QUIT=0/);
-  assert.match(recovery, /--env WAVE_TEST_MPRIS_PLAYBACK=0/);
+  assert.match(recovery, /This source lacks the phone UI fixes/);
+  assert.doesNotMatch(recovery, /--env WAVE_TEST_MPRIS_(?:QUIT|PLAYBACK)=0/);
   assert.match(recovery, /\.release-tools\/scripts\/test-mpris\.py/);
   assert.match(recovery, /\.release-tools\/scripts\/check-window-class\.sh/);
+  assert.match(recovery, /name: Restore a saved musl package[\s\S]*actions\/download-artifact@v4[\s\S]*run-id: \$\{\{ inputs\.source_run \}\}/);
+  assert.match(recovery, /source-revision\.txt\)" = "\$\(git rev-parse HEAD\)"/);
   assert.match(recovery, /node scripts\/release\.mjs upload-musl "\$RELEASE_TAG"/);
   assert.match(recovery, /node scripts\/release\.mjs organize "\$RELEASE_TAG"/);
   assert.match(musl, /CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-feature=-crt-static"/);
@@ -141,8 +144,9 @@ test("phone releases verify installation in a clean Alpine environment", () => {
 
 test("phone builds restore ownership of cached files after the container exits", () => {
   for (const source of [workflow, recovery]) {
-    assert.match(source, /name: Build the musl package[\s\S]*name: Restore musl cache ownership\n        if: always\(\)/);
+    assert.match(source, /name: Build the musl package[\s\S]*name: Restore musl cache ownership\n        if: always\(\)(?: && inputs\.source_run == '')?/);
     assert.match(source, /for path in "\$RUNNER_TEMP\/musl-cargo" src-tauri\/target\/aarch64-unknown-linux-musl/);
     assert.match(source, /sudo chown -R "\$\(id -u\):\$\(id -g\)" "\$path"/);
+    assert.match(source, /name: Save the musl package[\s\S]*actions\/upload-artifact@v4[\s\S]*name: Verify the musl installer/);
   }
 });

@@ -6,9 +6,20 @@ on:
       tag:
         description: "Existing release tag to repair (e.g. v0.5.0)"
         required: true
+      source_ref:
+        description: "Optional source commit for a phone-only hotfix (defaults to the tag)"
+        required: false
+      source_run:
+        description: "Optional run ID containing a saved phone Flatpak"
+        required: false
+      source_attempt:
+        description: "Attempt number of the saved package"
+        required: false
+        default: "1"
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: release-${{ inputs.tag }}
@@ -26,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.source_ref || inputs.tag }}
 
       - name: Use current Flatpak test tooling
         uses: actions/checkout@v6
@@ -39,13 +50,20 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Check the release and reuse its download tools
+      - name: Check the release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version=$(tr -d '\r\n' < VERSION)
           test "$RELEASE_TAG" = "v$version"
           gh release view "$RELEASE_TAG" > /dev/null
+
+      - name: Reuse the release download tools
+        if: inputs.source_run == ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(tr -d '\r\n' < VERSION)
           gh release download "$RELEASE_TAG" --pattern "Wave_${version}_arm64.deb" --dir "$RUNNER_TEMP"
           dpkg-deb -x "$RUNNER_TEMP/Wave_${version}_arm64.deb" "$RUNNER_TEMP/wave-deb"
           mkdir -p src-tauri/tools
@@ -53,42 +71,68 @@ jobs:
             install -m755 "$RUNNER_TEMP/wave-deb/usr/lib/Wave/tools/$tool" "src-tauri/tools/$tool"
           done
 
-      - name: Install Linux and Flatpak dependencies
+      - name: Install Linux build dependencies
+        if: inputs.source_run == ''
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential \
             curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
             libgstreamer1.0-dev libunwind-dev \
-            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav \
-            flatpak fuse3 xvfb xdotool x11-utils dbus-x11 pulseaudio pulseaudio-utils
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+
+      - name: Install the Flatpak runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak fuse3 xvfb xdotool x11-utils dbus-x11 pulseaudio pulseaudio-utils
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user --noninteractive -y flathub org.gnome.Platform//51
 
       - uses: dtolnay/rust-toolchain@stable
+        if: inputs.source_run == ''
 
       - uses: swatinem/rust-cache@v2
+        if: inputs.source_run == ''
         with:
           workspaces: src-tauri
           cache-on-failure: true
 
-      - run: npm ci
+      - if: inputs.source_run == ''
+        run: npm ci
 
       - name: Build the phone Flatpak
+        if: inputs.source_run == ''
         run: |
           npx tauri build --no-bundle --config src-tauri/tauri.phone.conf.json
           sh scripts/flatpak-build.sh
+          git rev-parse HEAD > src-tauri/target/flatpak/source-revision.txt
 
       - name: Save the phone Flatpak
+        if: inputs.source_run == ''
         uses: actions/upload-artifact@v4
         with:
           name: phone-flatpak-${{ github.run_id }}-${{ github.run_attempt }}
-          path: src-tauri/target/flatpak/*.flatpak
+          path: |
+            src-tauri/target/flatpak/*.flatpak
+            src-tauri/target/flatpak/source-revision.txt
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
 
+      - name: Restore a saved phone Flatpak
+        if: inputs.source_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: phone-flatpak-${{ inputs.source_run }}-${{ inputs.source_attempt }}
+          path: src-tauri/target/flatpak
+          run-id: ${{ inputs.source_run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Verify the phone Flatpak
         run: |
+          test "$(cat src-tauri/target/flatpak/source-revision.txt)" = "$(git rev-parse HEAD)" || {
+            printf 'The saved Flatpak does not match the selected source revision.\n' >&2
+            exit 1
+          }
           version=$(tr -d '\r\n' < VERSION)
           flatpak install --user --noninteractive -y "src-tauri/target/flatpak/Wave_${version}_aarch64_phone.flatpak"
           xvfb-run -a -s "-screen 0 360x720x24" dbus-run-session -- sh .release-tools/scripts/flatpak-runtime-test.sh
@@ -99,7 +143,7 @@ jobs:
         run: |
           version=$(tr -d '\r\n' < VERSION)
           asset="Wave_${version}_aarch64_phone.flatpak"
-          gh release upload "$RELEASE_TAG" "src-tauri/target/flatpak/$asset"
+          gh release upload "$RELEASE_TAG" "src-tauri/target/flatpak/$asset" --clobber
           mkdir -p "$RUNNER_TEMP/flatpak-download"
           gh release download "$RELEASE_TAG" --pattern "$asset" --dir "$RUNNER_TEMP/flatpak-download"
           cmp "src-tauri/target/flatpak/$asset" "$RUNNER_TEMP/flatpak-download/$asset"

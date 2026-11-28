@@ -687,6 +687,7 @@ pub(crate) mod runtime {
 
     const ACTIVE_WAIT: Duration = Duration::from_millis(500);
     const IDLE_WAIT: Duration = Duration::from_secs(2);
+    const PRESENCE_INTERVAL: Duration = Duration::from_secs(1);
     const CHECKPOINT: Duration = Duration::from_secs(15);
     const PREROLL_WAIT: Duration = Duration::from_secs(5);
     const MIN_LISTEN_MS: u64 = 1_000;
@@ -1483,6 +1484,7 @@ pub(crate) mod runtime {
     }
 
     fn worker(app: AppHandle, inner: Arc<Mutex<Inner>>, stopping: Arc<AtomicBool>) {
+        let mut last_presence = Instant::now();
         while !stopping.load(Ordering::Acquire) {
             let (bus, wait, checkpoint, checkpoint_history) = {
                 let mut inner = inner.lock().unwrap_or_else(|error| error.into_inner());
@@ -1615,6 +1617,16 @@ pub(crate) mod runtime {
                 let status = player.status();
                 if status.active {
                     persist_session(&app, &status.report);
+                }
+            }
+
+            if last_presence.elapsed() >= PRESENCE_INTERVAL {
+                last_presence = Instant::now();
+                let status = player.status();
+                if status.active && status.report.playing {
+                    if let Some(presence) = app.try_state::<Presence>() {
+                        player.refresh_presence(&presence);
+                    }
                 }
             }
         }

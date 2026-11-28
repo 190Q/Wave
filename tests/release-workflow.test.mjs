@@ -125,6 +125,7 @@ test("phone releases verify installation in a clean Alpine environment", () => {
   assert.match(workflow, /name: Use current phone test tooling[\s\S]*\.release-tools\/scripts\/musl-runtime-test\.sh[\s\S]*\.release-tools\/scripts\/check-window-class\.sh[\s\S]*Verify the musl installer/);
   assert.match(runtime, /WEBKIT_FORCE_SANDBOX=1/);
   assert.match(runtime, /WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1/);
+  assert.match(runtime, /export WAVE_TEST_KEEP_ARTIFACTS=1;.*xvfb-run .*musl-gui-test\.sh/);
   assert.match(runtime, /sh install\.sh --uninstall/);
   assert.equal(phoneConfig.app.windows[0].url, "index.html?device=linuxPhone");
   assert.match(gui, /frontend ready \(linuxPhone\)/);

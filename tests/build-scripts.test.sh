@@ -93,3 +93,25 @@ if grep -Fq 'ldd ' "$BUILD_TEST_LOG"; then
   printf 'The musl build continued after the tests failed\n' >&2
   exit 1
 fi
+
+mkdir "$work/cleanup-bin" "$work/gui-work"
+sed -n '1,/^trap cleanup EXIT$/p' "$root/scripts/musl-gui-test.sh" > "$work/gui-cleanup.sh"
+printf 'exit "${GUI_TEST_STATUS:-0}"\n' >> "$work/gui-cleanup.sh"
+cat > "$work/cleanup-bin/mktemp" <<'MOCK'
+#!/bin/sh
+printf '%s\n' "$GUI_TEST_WORK"
+MOCK
+cat > "$work/cleanup-bin/rm" <<'MOCK'
+#!/bin/sh
+printf 'rm called\n' >> "$BUILD_TEST_LOG"
+exit 1
+MOCK
+chmod +x "$work/cleanup-bin/"*
+: > "$BUILD_TEST_LOG"
+WAVE_TEST_KEEP_ARTIFACTS=1 GUI_TEST_WORK="$work/gui-work" \
+  PATH="$work/cleanup-bin:$PATH" sh "$work/gui-cleanup.sh"
+[ ! -s "$BUILD_TEST_LOG" ]
+status=0
+WAVE_TEST_KEEP_ARTIFACTS=1 GUI_TEST_STATUS=23 GUI_TEST_WORK="$work/gui-work" \
+  PATH="$work/cleanup-bin:$PATH" sh "$work/gui-cleanup.sh" || status=$?
+[ "$status" -eq 23 ]

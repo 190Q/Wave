@@ -204,6 +204,19 @@ test("newer recovery survives abrupt termination with the queue, seek, and lates
   assert.equal(restarted.getState().filter, "albums");
 });
 
+test("phone checkpoints run only while playback is active", async () => {
+  values.clear();
+  const app = await boot(session(25, 1, 1000));
+  const hasCheckpoint = () => [...intervals.values()].some((entry) => entry.delay === 2000);
+  assert.equal(hasCheckpoint(), false);
+  app.player.play();
+  assert.equal(hasCheckpoint(), true);
+  app.player.pause();
+  assert.equal(hasCheckpoint(), false);
+  app.player.play();
+  assert.equal(hasCheckpoint(), true);
+});
+
 test("newer backend state wins and disabling resume still takes precedence", async () => {
   const old = readSessionRecovery(storage);
   const disk = session(old.savedAt + 100, 0, 10000);

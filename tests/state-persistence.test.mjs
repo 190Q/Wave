@@ -210,7 +210,7 @@ test("idle autosave leaves already-settled state and window geometry alone", asy
   const startSessions = sessions.length;
   const startWrites = writes.length;
   const startGeometrySaves = geometrySaves;
-  runInterval(15_000);
+  assert.equal([...intervals.values()].some((interval) => interval.delay === 15_000), false);
   await tick();
   assert.equal(sessions.length, startSessions);
   assert.equal(writes.length, startWrites);

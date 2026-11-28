@@ -668,6 +668,7 @@ pub(crate) mod runtime {
     use std::collections::HashMap;
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
     use std::sync::{Arc, Mutex, MutexGuard};
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
@@ -685,8 +686,6 @@ pub(crate) mod runtime {
     use crate::presence::Presence;
     use crate::state::{PersistedState, Playback, Session, Store};
 
-    const ACTIVE_WAIT: Duration = Duration::from_millis(500);
-    const IDLE_WAIT: Duration = Duration::from_secs(2);
     const PRESENCE_INTERVAL: Duration = Duration::from_secs(1);
     const CHECKPOINT: Duration = Duration::from_secs(15);
     const PREROLL_WAIT: Duration = Duration::from_secs(5);
@@ -712,6 +711,7 @@ pub(crate) mod runtime {
         inhibitor: Arc<Mutex<SuspendInhibitorState>>,
         inhibitor_generation: Arc<AtomicU64>,
         stopping: Arc<AtomicBool>,
+        wake: Sender<WorkerMessage>,
         worker: Arc<Mutex<Option<JoinHandle<()>>>>,
     }
 
@@ -1046,7 +1046,9 @@ pub(crate) mod runtime {
             let worker_inner = inner.clone();
             let worker_stopping = stopping.clone();
             let handle = app.clone();
-            let worker = thread::spawn(move || worker(handle, worker_inner, worker_stopping));
+            let (wake, events) = mpsc::channel();
+            let worker =
+                thread::spawn(move || worker(handle, worker_inner, worker_stopping, events));
             Self {
                 app: app.clone(),
                 inner,
@@ -1054,6 +1056,7 @@ pub(crate) mod runtime {
                 inhibitor: Arc::new(Mutex::new(SuspendInhibitorState::Inactive)),
                 inhibitor_generation: Arc::new(AtomicU64::new(0)),
                 stopping,
+                wake,
                 worker: Arc::new(Mutex::new(Some(worker))),
             }
         }
@@ -1234,6 +1237,7 @@ pub(crate) mod runtime {
 
         pub fn shutdown(&self) {
             self.stopping.store(true, Ordering::Release);
+            let _ = self.wake.send(WorkerMessage::Changed);
             if let Some(worker) = self
                 .worker
                 .lock()
@@ -1272,7 +1276,7 @@ pub(crate) mod runtime {
                 }
                 let Inner { queue, engine, .. } = &mut *inner;
                 if engine.is_none() {
-                    *engine = Some(Engine::new()?);
+                    *engine = Some(Engine::new(self.wake.clone())?);
                 }
                 let engine = engine.as_mut().expect("just created");
                 if matches!(
@@ -1344,6 +1348,7 @@ pub(crate) mod runtime {
                 presence.show(song);
             }
             let _ = app.emit(STATE_EVENT, &status);
+            let _ = self.wake.send(WorkerMessage::Changed);
         }
 
         fn deactivate_locked(&self, app: &AppHandle, reason: String) {
@@ -1437,6 +1442,7 @@ pub(crate) mod runtime {
                 inhibitor: self.inhibitor.clone(),
                 inhibitor_generation: self.inhibitor_generation.clone(),
                 stopping: self.stopping.clone(),
+                wake: self.wake.clone(),
                 worker: self.worker.clone(),
             }
         }
@@ -1483,20 +1489,22 @@ pub(crate) mod runtime {
             })
     }
 
-    fn worker(app: AppHandle, inner: Arc<Mutex<Inner>>, stopping: Arc<AtomicBool>) {
+    fn worker(
+        app: AppHandle,
+        inner: Arc<Mutex<Inner>>,
+        stopping: Arc<AtomicBool>,
+        events: Receiver<WorkerMessage>,
+    ) {
         let mut last_presence = Instant::now();
         while !stopping.load(Ordering::Acquire) {
-            let (bus, wait, checkpoint, checkpoint_history) = {
+            let (playing, checkpoint, checkpoint_history) = {
                 let mut inner = inner.lock().unwrap_or_else(|error| error.into_inner());
                 let Inner {
                     queue,
-                    engine,
                     checkpoint: last_checkpoint,
                     listening,
+                    ..
                 } = &mut *inner;
-                if let Some(engine) = engine.as_ref() {
-                    engine.sample(queue);
-                }
                 let analytics_enabled = app.state::<Store>().analytics_enabled();
                 if !analytics_enabled {
                     listening.active = None;
@@ -1511,28 +1519,23 @@ pub(crate) mod runtime {
                 }
                 let checkpoint_history = checkpoint.then(|| listening.checkpoint()).flatten();
                 (
-                    queue
-                        .active
-                        .then(|| engine.as_ref().and_then(Engine::bus))
-                        .flatten(),
-                    if queue.report.playing {
-                        ACTIVE_WAIT
-                    } else {
-                        IDLE_WAIT
-                    },
+                    queue.active && queue.report.playing,
                     checkpoint,
                     checkpoint_history,
                 )
             };
             persist_history(&app, checkpoint_history);
 
-            let action = match bus {
-                Some((generation, bus)) => {
-                    Engine::poll(&bus, wait).map(|action| (generation, action))
+            let event = if playing {
+                match events.recv_timeout(PRESENCE_INTERVAL) {
+                    Ok(event) => Some(event),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => break,
                 }
-                None => {
-                    thread::sleep(IDLE_WAIT);
-                    None
+            } else {
+                match events.recv() {
+                    Ok(event) => Some(event),
+                    Err(_) => break,
                 }
             };
             if stopping.load(Ordering::Acquire) {
@@ -1540,14 +1543,15 @@ pub(crate) mod runtime {
             }
 
             let player = app.state::<NativePlayback>();
-            if let Some((generation, action)) = action {
+            if let Some(WorkerMessage::Bus(bus, action)) = event {
                 let _operation = player.operation();
                 let (effect, publish, history) = {
                     let mut inner = inner.lock().unwrap_or_else(|error| error.into_inner());
                     if inner
                         .engine
                         .as_ref()
-                        .map_or(true, |engine| engine.generation != generation)
+                        .and_then(|engine| engine.current.as_ref())
+                        .is_none_or(|current| current.bus != bus)
                     {
                         (None, false, None)
                     } else {
@@ -1622,8 +1626,11 @@ pub(crate) mod runtime {
 
             if last_presence.elapsed() >= PRESENCE_INTERVAL {
                 last_presence = Instant::now();
-                let status = player.status();
-                if status.active && status.report.playing {
+                let playing = {
+                    let inner = player.guard();
+                    inner.queue.active && inner.queue.report.playing
+                };
+                if playing {
                     if let Some(presence) = app.try_state::<Presence>() {
                         player.refresh_presence(&presence);
                     }
@@ -1947,6 +1954,11 @@ pub(crate) mod runtime {
         wanted.min(1.0 / (MAX_GAIN * peak))
     }
 
+    enum WorkerMessage {
+        Changed,
+        Bus(gst::Bus, BusAction),
+    }
+
     enum BusAction {
         Ended,
         Failed(String),
@@ -1959,19 +1971,19 @@ pub(crate) mod runtime {
 
     struct Engine {
         current: Option<Slot>,
-        generation: u64,
+        wake: Sender<WorkerMessage>,
         fade_epoch: u64,
     }
 
     impl Engine {
-        fn new() -> Result<Self, String> {
+        fn new(wake: Sender<WorkerMessage>) -> Result<Self, String> {
             gst::init().map_err(|error| format!("GStreamer could not start: {error}"))?;
             if gst::ElementFactory::find("playbin").is_none() {
                 return Err("the GStreamer playbin plug-in is unavailable".to_string());
             }
             Ok(Self {
                 current: None,
-                generation: 0,
+                wake,
                 fade_epoch: 0,
             })
         }
@@ -1990,8 +2002,8 @@ pub(crate) mod runtime {
             previous_level: f64,
         ) -> Result<Option<Fade>, String> {
             let next = Slot::new(track, position_ms, playing, 0.0)?;
+            watch_bus(&next.bus, self.wake.clone());
             let old = self.current.replace(next);
-            self.generation = self.generation.wrapping_add(1);
             let Some(old) = old else {
                 return Ok((playing && target > 0.0).then(|| {
                     Fade::single(
@@ -2109,25 +2121,13 @@ pub(crate) mod runtime {
             Ok(None)
         }
 
-        fn bus(&self) -> Option<(u64, gst::Bus)> {
-            self.current
-                .as_ref()
-                .map(|current| (self.generation, current.bus.clone()))
-        }
-
+        #[cfg(test)]
         fn poll(bus: &gst::Bus, timeout: Duration) -> Option<BusAction> {
             let message = bus.timed_pop_filtered(
                 gst::ClockTime::from_mseconds(timeout.as_millis() as u64),
                 &[gst::MessageType::Eos, gst::MessageType::Error],
             )?;
-            match message.view() {
-                gst::MessageView::Eos(..) => Some(BusAction::Ended),
-                gst::MessageView::Error(error) => Some(BusAction::Failed(format!(
-                    "GStreamer playback failed: {}",
-                    error.error()
-                ))),
-                _ => None,
-            }
+            bus_action(&message)
         }
 
         fn sample(&self, queue: &mut Queue) {
@@ -2153,6 +2153,39 @@ pub(crate) mod runtime {
                 let _ = current.element.set_state(gst::State::Null);
             }
         }
+    }
+
+    fn bus_action(message: &gst::Message) -> Option<BusAction> {
+        match message.view() {
+            gst::MessageView::Eos(..) => Some(BusAction::Ended),
+            gst::MessageView::Error(error) => Some(BusAction::Failed(format!(
+                "GStreamer playback failed: {}",
+                error.error()
+            ))),
+            _ => None,
+        }
+    }
+
+    fn watch_bus(bus: &gst::Bus, wake: Sender<WorkerMessage>) {
+        let gate = Arc::new(Mutex::new(()));
+        let guard = gate.lock().unwrap_or_else(|error| error.into_inner());
+        let callback_gate = gate.clone();
+        let callback_wake = wake.clone();
+        bus.set_sync_handler(move |bus, message| {
+            let _guard = callback_gate
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if let Some(action) = bus_action(message) {
+                let _ = callback_wake.send(WorkerMessage::Bus(bus.clone(), action));
+            }
+            gst::BusSyncReply::Drop
+        });
+        while let Some(message) = bus.pop() {
+            if let Some(action) = bus_action(&message) {
+                let _ = wake.send(WorkerMessage::Bus(bus.clone(), action));
+            }
+        }
+        drop(guard);
     }
 
     impl Slot {
@@ -2351,6 +2384,55 @@ pub(crate) mod runtime {
         use super::*;
 
         #[test]
+        fn gstreamer_bus_wakes_for_queued_and_new_messages() {
+            gst::init().unwrap();
+            let bus = gst::Bus::new();
+            bus.post(gst::message::Eos::new()).unwrap();
+            let (wake, events) = mpsc::channel();
+            watch_bus(&bus, wake);
+
+            match events.recv_timeout(Duration::from_secs(1)).unwrap() {
+                WorkerMessage::Bus(source, BusAction::Ended) => assert_eq!(source, bus),
+                _ => panic!("queued end-of-stream was not forwarded"),
+            }
+
+            bus.post(gst::message::Error::new(
+                gst::CoreError::Failed,
+                "test error",
+            ))
+            .unwrap();
+            match events.recv_timeout(Duration::from_secs(1)).unwrap() {
+                WorkerMessage::Bus(source, BusAction::Failed(error)) => {
+                    assert_eq!(source, bus);
+                    assert!(error.contains("test error"));
+                }
+                _ => panic!("new GStreamer error was not forwarded"),
+            }
+            assert!(bus.pop().is_none());
+        }
+
+        #[test]
+        #[ignore = "requires GStreamer audio test plugins"]
+        fn gstreamer_bus_wakes_when_playback_ends() {
+            gst::init().unwrap();
+            let pipeline = gst::parse::launch("audiotestsrc num-buffers=4 ! fakesink").unwrap();
+            let bus = pipeline.bus().unwrap();
+            let (wake, events) = mpsc::channel();
+            watch_bus(&bus, wake);
+            pipeline.set_state(gst::State::Paused).unwrap();
+            let _ = pipeline.state(gst::ClockTime::from_seconds(2));
+            assert!(matches!(events.try_recv(), Err(mpsc::TryRecvError::Empty)));
+
+            pipeline.set_state(gst::State::Playing).unwrap();
+            let event = events.recv_timeout(Duration::from_secs(5));
+            pipeline.set_state(gst::State::Null).unwrap();
+            match event.unwrap() {
+                WorkerMessage::Bus(source, BusAction::Ended) => assert_eq!(source, bus),
+                _ => panic!("GStreamer playback did not report end-of-stream"),
+            }
+        }
+
+        #[test]
         fn native_session_playback_preserves_frontend_browsing_state() {
             let mut session = Session {
                 recents: vec!["playlist".into()],
@@ -2409,7 +2491,8 @@ pub(crate) mod runtime {
             element.set_property("audio-sink", sink);
             let slot = Slot::prepare(element, &track, 1_000, true, 1.0).unwrap();
             let bus = slot.bus.clone();
-            let mut engine = Engine::new().unwrap();
+            let (wake, _) = mpsc::channel();
+            let mut engine = Engine::new(wake).unwrap();
             engine.current = Some(slot);
             engine.supersede_fade();
             let mut fade = engine.pause().unwrap().unwrap();
@@ -2490,7 +2573,7 @@ pub(crate) mod runtime {
             queue.active = true;
             let inner = Arc::new(Mutex::new(Inner {
                 queue,
-                engine: Some(Engine::new().unwrap()),
+                engine: Some(Engine::new(mpsc::channel().0).unwrap()),
                 checkpoint: Instant::now(),
                 listening: Listening::default(),
             }));

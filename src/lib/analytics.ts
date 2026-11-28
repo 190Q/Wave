@@ -222,8 +222,17 @@ function handleChange(snapshot: PlayerSnapshot): void {
     lastId = snapshot.currentId;
   }
 
-  if (snapshot.playing && snapshot.currentId && !draft && context?.enabled()) {
-    open(snapshot);
+  if (snapshot.playing && snapshot.currentId && context?.enabled()) {
+    if (!draft) {
+      open(snapshot);
+    } else if (checkpointTimer === null) {
+      startCheckpoint();
+    }
+  } else if (!snapshot.playing && checkpointTimer !== null) {
+    stopCheckpoint();
+    if (draft && draft.msPlayed >= MIN_LISTEN_MS) {
+      void trackWrite(checkpoint());
+    }
   }
 }
 

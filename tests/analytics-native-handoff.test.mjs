@@ -90,4 +90,12 @@ test("native playback exclusively owns listening history until fallback resumes"
   assert.equal(records.length, 2);
   assert.equal(records[1].reason, "ended");
   assert.equal(records[1].msPlayed, 2000);
+
+  snapshot.currentId = "two";
+  change();
+  progress(100);
+  snapshot.playing = false;
+  change();
+  await analytics.flushAnalytics();
+  assert.equal(records.length, 2);
 });

@@ -3623,6 +3623,7 @@ let volumeUnsaved = false;
 /** The volume is written once, after a burst of changes has settled. */
 function scheduleVolumeSave(): void {
   volumeUnsaved = true;
+  syncPersistenceTimers();
   markSettingsPatch({ volume: player.snapshot().volume });
   if (volumeTimer !== null) {
     window.clearTimeout(volumeTimer);
@@ -3650,6 +3651,8 @@ async function saveVolume(): Promise<boolean> {
   } catch {
     // Volume is cosmetic; a failed write is not worth interrupting playback.
     return false;
+  } finally {
+    syncPersistenceTimers();
   }
 }
 
@@ -3924,6 +3927,7 @@ let autosaveTimer: number | null = null;
 let checkpointTimer: number | null = null;
 let autosaving = false;
 let persistenceWired = false;
+let persistenceFlushing = false;
 let lastSessionContent: string | null = null;
 let lastSessionSavedAt = 0;
 
@@ -3942,17 +3946,37 @@ function wirePersistence(): void {
   player.onBeforeQueueChange(rememberCurrentCollection);
   player.onChange(schedulePersist);
   player.onSeek(schedulePersist);
-  autosaveTimer = window.setInterval(() => void autosave(), AUTOSAVE_MS);
   if (isAndroidPlatform || device() !== "desktop") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) void persistSession(true);
+    });
+    window.addEventListener("pagehide", () => void persistSession(true));
+  }
+  syncPersistenceTimers();
+}
+
+function syncPersistenceTimers(): void {
+  if (!persistenceWired || persistenceFlushing) {
+    return;
+  }
+  const playing = player.snapshot().playing;
+  const autosaveNeeded = playing || volumeUnsaved || failedSession !== null;
+  if (autosaveNeeded && autosaveTimer === null) {
+    autosaveTimer = window.setInterval(() => void autosave(), AUTOSAVE_MS);
+  } else if (!autosaveNeeded && autosaveTimer !== null) {
+    window.clearInterval(autosaveTimer);
+    autosaveTimer = null;
+  }
+  const checkpointNeeded = playing && (isAndroidPlatform || device() !== "desktop");
+  if (checkpointNeeded && checkpointTimer === null) {
     checkpointTimer = window.setInterval(() => {
       if (state.ready && player.snapshot().playing && !checkpointSession().stored) {
         void persistSession(true);
       }
     }, PHONE_CHECKPOINT_MS);
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) void persistSession(true);
-    });
-    window.addEventListener("pagehide", () => void persistSession(true));
+  } else if (!checkpointNeeded && checkpointTimer !== null) {
+    window.clearInterval(checkpointTimer);
+    checkpointTimer = null;
   }
 }
 
@@ -3963,6 +3987,7 @@ function schedulePersist(): void {
   }
   sessionRevision += 1;
   failedSession = null;
+  syncPersistenceTimers();
   if (pendingPlayback && player.snapshot().queueRevision !== pendingQueueRevision) {
     pendingPlayback = undefined;
     pendingQueueRevision = null;
@@ -4003,6 +4028,7 @@ async function autosave(): Promise<void> {
     // Best effort; the next tick tries again.
   } finally {
     autosaving = false;
+    syncPersistenceTimers();
   }
 }
 
@@ -4116,9 +4142,19 @@ async function persistSession(current = false): Promise<void> {
   });
   sessionWrites = operation;
   await operation;
+  syncPersistenceTimers();
 }
 
 export async function flushSession(): Promise<void> {
+  persistenceFlushing = true;
+  try {
+    await flushSessionWrites();
+  } finally {
+    persistenceFlushing = false;
+  }
+}
+
+async function flushSessionWrites(): Promise<void> {
   if (persistTimer !== null) {
     window.clearTimeout(persistTimer);
     persistTimer = null;

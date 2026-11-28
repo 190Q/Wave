@@ -63,7 +63,7 @@ test("listens follow real media progress through background gaps and boundaries"
     addEventListener() {},
     cancelAnimationFrame() {},
     setInterval(callback) { this.checkpoint = callback; return 1; },
-    clearInterval() {},
+    clearInterval() { this.checkpoint = null; },
     setTimeout() { return 1; },
     clearTimeout() {},
   };
@@ -111,9 +111,14 @@ test("listens follow real media progress through background gaps and boundaries"
     clock += 2000;
     engine.element.currentTime = 2;
     player.pause();
+    assert.equal(window.checkpoint, null);
+    assert.equal(records.at(-1).reason, "open");
+    assert.equal(records.at(-1).msPlayed, 2000);
+    const pausedListenId = records.at(-1).listenId;
     clock += 20000;
     player.sampleListening();
     player.play();
+    assert.equal(typeof window.checkpoint, "function");
     clock += 3000;
     engine.element.currentTime = 5;
     engine.element.ended = true;
@@ -125,6 +130,7 @@ test("listens follow real media progress through background gaps and boundaries"
     assert.equal(skipped.msPlayed, 73000);
     assert.equal(ended.msPlayed, 5000);
     assert.equal(ended.completed, true);
+    assert.equal(ended.listenId, pausedListenId);
   } finally {
     globalThis.performance = realPerformance;
   }

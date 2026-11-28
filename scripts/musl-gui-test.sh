@@ -68,7 +68,16 @@ sleep 1
 yt-dlp --ignore-config -o "$work/download.%(ext)s" http://127.0.0.1:45387/smoke.mp3
 test -s "$work/download.mp3"
 "$wave" import "$work/music" --no-playlist
-"$wave" list --json > "$work/songs.json"
+for attempt in $(seq 1 20); do
+  "$wave" list --json > "$work/songs.json"
+done
+if "$wave" search wave-no-such-song > "$work/missing.log" 2>&1; then
+  printf 'A missing song unexpectedly succeeded\n' >&2
+  exit 1
+else
+  code=$?
+  [ "$code" -eq 1 ] || { cat "$work/missing.log" >&2; printf 'A missing song exited with %s\n' "$code" >&2; exit 1; }
+fi
 python3 - "$work/songs.json" <<'PY'
 import json
 import sys

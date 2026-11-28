@@ -72,6 +72,21 @@ struct Show {
     json: bool,
 }
 
+pub fn exit(code: i32) -> ! {
+    #[cfg(all(target_os = "linux", target_env = "musl"))]
+    {
+        use std::io::Write;
+
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stderr().flush();
+        // Avoid musl library teardown racing Tao's detached X11 thread.
+        unsafe { libc::_exit(code) }
+    }
+
+    #[cfg(not(all(target_os = "linux", target_env = "musl")))]
+    std::process::exit(code)
+}
+
 /// Runs a command line, returning the code the process should exit with.
 pub fn run(context: tauri::Context, args: &[String]) -> i32 {
     // Before anything is printed: on Windows a release build is a windowed

@@ -71,7 +71,7 @@ test("phone tests run only manually on ARM Alpine", () => {
   for (const source of [phoneTests, workflow, recovery]) {
     assert.match(source, /^  workflow_dispatch:/m);
     assert.doesNotMatch(source, /^  (?:push|pull_request):/m);
-    assert.match(source, /actions\/cache@v5/);
+    assert.match(source, /actions\/cache(?:\/restore)?@v5/);
   }
   for (const script of ["build-scripts", "flatpak", "linux-phone", "release-android", "release-assets", "release-workflow"]) {
     assert.ok(packageScripts["test:build-scripts"].includes(`tests/${script}.test.mjs`));
@@ -140,6 +140,7 @@ test("phone releases verify installation in a clean Alpine environment", () => {
   assert.match(gui, /org\.mpris\.MediaPlayer2\.Quit/);
   assert.match(gui, /yt-dlp --ignore-config/);
   assert.match(gui, /"\$wave" import "\$work\/music"/);
+  assert.match(gui, /for attempt in \$\(seq 1 20\); do\n  "\$wave" list --json/);
 });
 
 test("phone builds restore ownership of cached files after the container exits", () => {
@@ -148,5 +149,6 @@ test("phone builds restore ownership of cached files after the container exits",
     assert.match(source, /for path in "\$RUNNER_TEMP\/musl-cargo" src-tauri\/target\/aarch64-unknown-linux-musl/);
     assert.match(source, /sudo chown -R "\$\(id -u\):\$\(id -g\)" "\$path"/);
     assert.match(source, /name: Save the musl package[\s\S]*actions\/upload-artifact@v4[\s\S]*name: Verify the musl installer/);
+    assert.match(source, /actions\/cache\/restore@v5[\s\S]*name: Save the musl package[\s\S]*name: Save the musl build cache[\s\S]*actions\/cache\/save@v5[\s\S]*name: Verify the musl installer/);
   }
 });

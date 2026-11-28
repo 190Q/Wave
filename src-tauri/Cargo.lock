@@ -6358,6 +6358,7 @@ dependencies = [
  "futures",
  "gstreamer",
  "image",
+ "libc",
  "lofty",
  "notify",
  "percent-encoding",

@@ -216,14 +216,21 @@ jobs:
         with:
           node-version: 22
 
-      - uses: actions/cache@v5
+      - name: Identify musl source
+        id: musl-source
+        run: printf 'revision=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v5
+        id: musl-cache
         with:
           path: |
             ${{ runner.temp }}/musl-cargo/registry
             ${{ runner.temp }}/musl-cargo/git
             src-tauri/target/aarch64-unknown-linux-musl
-          key: musl-alpine322-arm64-thin16-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: musl-alpine322-arm64-thin16-
+          key: musl-alpine322-arm64-thin16-${{ hashFiles('src-tauri/Cargo.lock') }}-${{ steps.musl-source.outputs.revision }}
+          restore-keys: |
+            musl-alpine322-arm64-thin16-${{ hashFiles('src-tauri/Cargo.lock') }}-
+            musl-alpine322-arm64-thin16-
 
       - name: Build the musl package
         run: |
@@ -259,6 +266,17 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+      - name: Save the musl build cache
+        if: steps.musl-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: |
+            ${{ runner.temp }}/musl-cargo/registry
+            ${{ runner.temp }}/musl-cargo/git
+            src-tauri/target/aarch64-unknown-linux-musl
+          key: ${{ steps.musl-cache.outputs.cache-primary-key }}
 
       - name: Use current phone test tooling
         uses: actions/checkout@v6

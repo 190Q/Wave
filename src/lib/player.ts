@@ -30,7 +30,8 @@ export interface PlayerSource {
   gain: number;
 }
 
-type ChangeListener = (snapshot: PlayerSnapshot) => void;
+type PlayerChange = "state" | "volume";
+type ChangeListener = (snapshot: PlayerSnapshot, change: PlayerChange) => void;
 type ProgressListener = (positionMs: number, durationMs: number) => void;
 type ListeningListener = (elapsedMs: number) => void;
 type SeekListener = () => void;
@@ -503,12 +504,13 @@ export class Player {
   }
 
   setVolume(volume: number): void {
+    const wasMuted = this.muted;
     this.volume = Math.min(Math.max(volume, MIN_VOLUME), MAX_VOLUME);
     if (this.volume > 0) {
       this.muted = false;
     }
     this.retarget();
-    this.emitChange();
+    this.emitChange(this.muted === wasMuted ? "volume" : "state");
   }
 
   /** Re-reads the current song's gain, for a reading that arrived mid-song. */
@@ -826,10 +828,10 @@ export class Player {
     this.resetListeningClock();
   }
 
-  private emitChange(): void {
+  private emitChange(change: PlayerChange = "state"): void {
     const snapshot = this.snapshot();
     for (const listener of this.changeListeners) {
-      listener(snapshot);
+      listener(snapshot, change);
     }
   }
 

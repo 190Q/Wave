@@ -138,6 +138,41 @@ test("popup backdrops ignore releases from inside", async (t) => {
   }
 });
 
+test("volume changes leave the theme and equaliser alone", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    await invoke(page, "eq", "openEq");
+    const counts = await page.evaluate(async () => {
+      const { player } = await import("/src/lib/state.ts");
+      const html = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
+      const stroke = CanvasRenderingContext2D.prototype.stroke;
+      let themes = 0;
+      let strokes = 0;
+      Object.defineProperty(Element.prototype, "innerHTML", {
+        ...html,
+        set(value) {
+          if (this.id === "theme-list") themes += 1;
+          html.set.call(this, value);
+        },
+      });
+      CanvasRenderingContext2D.prototype.stroke = function (...args) {
+        if (this.canvas.id === "eq-canvas") strokes += 1;
+        return stroke.apply(this, args);
+      };
+      player.setVolume(40);
+      player.setVolume(50);
+      const volume = { themes, strokes };
+      player.setRepeat(player.snapshot().repeat === "off" ? "all" : "off");
+      return { volume, state: { themes, strokes } };
+    });
+    assert.deepEqual(counts.volume, { themes: 0, strokes: 0 });
+    assert.ok(counts.state.themes > 0);
+    assert.ok(counts.state.strokes > 0);
+  } finally {
+    await context.close();
+  }
+});
+
 test("equaliser pickers survive unrelated updates and close when rebuilt", async () => {
   const { context, page } = await openApp(viewports[0]);
   try {

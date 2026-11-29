@@ -316,7 +316,9 @@ export function mountTheme(): void {
     }
   });
   // The Adaptive swatch has to follow the track, not just the settings.
-  player.onChange(render);
+  player.onChange((_snapshot, change) => {
+    if (change !== "volume") render();
+  });
   render();
 }
 

@@ -36,7 +36,7 @@ class Element {
     let top = 0;
     this.children = [...html.matchAll(/<div (?:class="window-gap" style="height:(\d+)px"|data-row="(\d+)")><\/div>/g)]
       .map((match) => {
-        const height = match[1] === undefined ? 40 : Number(match[1]);
+        const height = match[1] === undefined ? (this.scroller?.rowHeight ?? 40) : Number(match[1]);
         const child = new Element(this.scroller);
         child.offsetTop = top;
         child.offsetHeight = height;
@@ -82,6 +82,22 @@ test("a valid scroll position still draws the rows in the viewport", () => {
   list.refresh();
 
   assert.deepEqual(rows(host), [20, 21, 22, 23, 24]);
+});
+
+test("scrolling uses the row height after it changes", () => {
+  const scroller = new Element();
+  const host = new Element(scroller);
+  const list = new WindowedList({ scroller, host, rowHeight: 40, spacerTag: "div", overscan: 0 });
+  list.set(100, row);
+  scroller.rowHeight = 80;
+  host.children[1].offsetHeight = 80;
+  host.children[2].offsetTop = 80;
+
+  list.scrollToIndex(10);
+
+  assert.equal(scroller.scrollTop, 680);
+  assert.equal(list.pitch, 80);
+  assert.ok(rows(host).includes(10));
 });
 
 test("refreshing a cleared window leaves non-windowed content intact", () => {

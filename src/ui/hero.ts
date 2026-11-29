@@ -821,7 +821,9 @@ export function mountHero(visibility?: SheetVisibility): void {
   };
 
   subscribe(render);
-  player.onChange(render);
+  player.onChange((_snapshot, change) => {
+    if (change !== "volume") render();
+  });
   player.onProgress((positionMs) => highlight(positionMs));
   if (visibility && !visibility.visible("lyrics")) {
     panel.classList.add("is-catching-up");

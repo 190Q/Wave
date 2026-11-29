@@ -368,14 +368,21 @@ test("Linux phone dragging wraps a looping queue without turning the swipe into 
   assert.deepEqual(context.plays, ["first-29"]);
 });
 
-test("Android and desktop drag frames retain their existing full render", () => {
+test("Android and desktop drag frames reuse positioning until artwork enters view", () => {
   for (const kind of ["android", "desktop"]) {
-    const { carousel, frames } = setup(kind);
+    const { carousel, live, frames } = setup(kind, false, undefined, new Set(["first-6"]));
     const pruneRuns = context.pruneRuns;
-    carousel.dispatch("pointerdown", { clientX: 200 });
-    carousel.dispatch("pointermove", { clientX: 100 });
+    const sixth = live.children.find((card) => card.dataset.slot === "6");
+    assert.equal(sixth.dataset.artwork, "");
+    carousel.dispatch("pointerdown", { clientX: 300 });
+    carousel.dispatch("pointermove", { clientX: 170 });
+    runFrame(frames);
+    assert.equal(context.pruneRuns, pruneRuns);
+    assert.equal(sixth.dataset.artwork, "");
+    carousel.dispatch("pointermove", { clientX: 140 });
     runFrame(frames);
     assert.ok(context.pruneRuns > pruneRuns);
+    assert.equal(sixth.dataset.artwork, "url-first-6");
   }
 });
 

@@ -190,7 +190,9 @@ export function mountDockTitle(): void {
   }
   subscribe(fit);
   subscribeMotion(fit);
-  player.onChange(fit);
+  player.onChange((_snapshot, change) => {
+    if (change !== "volume") fit();
+  });
   void document.fonts?.ready.then(fit);
   fit();
 }

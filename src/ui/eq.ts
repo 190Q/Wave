@@ -1328,7 +1328,8 @@ export function mountEq(): void {
   });
 
   subscribe(paint);
-  player.onChange(() => {
+  player.onChange((_snapshot, change) => {
+    if (change === "volume") return;
     paint();
     if (!spectrumMoving()) stopDrawing();
     startDrawing();

@@ -243,7 +243,14 @@ test("collection highlight only appears for search results and follows keyboard 
   search.dispatch("input", search);
   assert.match(host.innerHTML, /class="entry is-active" data-collection="playlist"[^>]*aria-current="true"/);
 
+  let html = host.innerHTML;
+  let draws = 0;
+  Object.defineProperty(host, "innerHTML", {
+    get: () => html,
+    set: (value) => { html = value; draws += 1; },
+  });
   search.dispatch("keydown", search, { key: "ArrowDown" });
+  assert.equal(draws, 1);
   assert.match(host.innerHTML, /class="entry is-active" data-collection="second"[^>]*aria-current="true"/);
 
   search.value = "";

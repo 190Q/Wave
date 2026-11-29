@@ -3944,7 +3944,9 @@ function wirePersistence(): void {
   }
   persistenceWired = true;
   player.onBeforeQueueChange(rememberCurrentCollection);
-  player.onChange(schedulePersist);
+  player.onChange((_snapshot, change) => {
+    if (change !== "volume") schedulePersist();
+  });
   player.onSeek(schedulePersist);
   if (isAndroidPlatform || device() !== "desktop") {
     document.addEventListener("visibilitychange", () => {

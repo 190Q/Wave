@@ -272,7 +272,7 @@ export function mountLibrary(): void {
   const activeIndex = (): number =>
     shownCollections.findIndex((collection) => collection.id === activeId);
 
-  const activateEntry = (index: number, scroll: boolean): void => {
+  const activateEntry = (index: number): void => {
     if (shownCollections.length === 0) {
       activeId = null;
       return;
@@ -280,11 +280,7 @@ export function mountLibrary(): void {
 
     const at = Math.max(0, Math.min(index, shownCollections.length - 1));
     activeId = shownCollections[at].id;
-    entryWindow.refresh();
-
-    if (scroll) {
-      entryWindow.scrollToIndex(at + entryOffset);
-    }
+    entryWindow.scrollToIndex(at + entryOffset);
   };
 
   /** Moves the highlight by `step`, wrapping around the ends of the list. */
@@ -296,7 +292,7 @@ export function mountLibrary(): void {
 
     const at = activeIndex();
     const from = at < 0 ? (step > 0 ? -1 : 0) : at;
-    activateEntry((from + step + shownCollections.length) % shownCollections.length, true);
+    activateEntry((from + step + shownCollections.length) % shownCollections.length);
   };
 
   const restoreEntry = (): void => {

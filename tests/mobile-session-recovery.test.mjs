@@ -18,11 +18,13 @@ class Events {
 
 const values = new Map();
 let storageFails = false;
+let storageWrites = 0;
 const storage = {
   getItem: (key) => values.get(key) ?? null,
   setItem(key, value) {
     if (storageFails) throw new Error("storage unavailable");
     values.set(key, value);
+    storageWrites += 1;
   },
   removeItem: (key) => values.delete(key),
 };
@@ -215,6 +217,22 @@ test("phone checkpoints run only while playback is active", async () => {
   assert.equal(hasCheckpoint(), false);
   app.player.play();
   assert.equal(hasCheckpoint(), true);
+});
+
+test("volume changes avoid recovery writes unless they unmute playback", async () => {
+  values.clear();
+  const app = await boot(session(26, 1, 1000));
+  const before = storageWrites;
+  app.setVolume(0);
+  assert.equal(storageWrites, before);
+  assert.equal(app.player.snapshot().muted, true);
+
+  app.setVolume(10);
+  assert.equal(storageWrites, before + 1);
+  assert.equal(readSessionRecovery(storage).playback.muted, false);
+  app.setVolume(20);
+  assert.equal(storageWrites, before + 1);
+  assert.equal(app.player.snapshot().volume, 20);
 });
 
 test("newer backend state wins and disabling resume still takes precedence", async () => {

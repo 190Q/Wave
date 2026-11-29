@@ -638,33 +638,31 @@ export function mountQueue(visibility?: SheetVisibility): void {
     }
     dragRem = (dragX - dragStartX) / remPx;
 
-    if (device() === "linuxPhone") {
-      const snapshot = player.snapshot();
-      const total = snapshot.order.length;
-      const looping = snapshot.repeat !== "off";
-      const rawCenter = centerSlot - dragRem / spacingRem;
-      const virtualCenter = looping ? rawCenter : resist(rawCenter, total, false);
-      let newlyVisible = false;
-      for (const slot of cards.keys()) {
-        if (Math.abs(slot - artworkCenter) > VISIBLE_RANGE &&
-            Math.abs(slot - virtualCenter) <= VISIBLE_RANGE) {
-          newlyVisible = true;
-          break;
-        }
+    const snapshot = player.snapshot();
+    const total = snapshot.order.length;
+    const looping = snapshot.repeat !== "off";
+    const rawCenter = centerSlot - dragRem / spacingRem;
+    const virtualCenter = looping ? rawCenter : resist(rawCenter, total, false);
+    let newlyVisible = false;
+    for (const slot of cards.keys()) {
+      if (Math.abs(slot - artworkCenter) > VISIBLE_RANGE &&
+          Math.abs(slot - virtualCenter) <= VISIBLE_RANGE) {
+        newlyVisible = true;
+        break;
       }
-      if (
-        (!visibility || visibility.visible("stack")) &&
-        snapshot.queueRevision === cachedRevision &&
-        snapshot.cursor === lastCursor &&
-        snapshot.travel === lastTravel &&
-        looping === renderedLooping &&
-        washFrame === null &&
-        !newlyVisible &&
-        Math.abs(Math.round(virtualCenter) - windowCenter) <= REBUILD_MARGIN
-      ) {
-        place(total, virtualCenter, false);
-        return;
-      }
+    }
+    if (
+      (!visibility || visibility.visible("stack")) &&
+      snapshot.queueRevision === cachedRevision &&
+      snapshot.cursor === lastCursor &&
+      snapshot.travel === lastTravel &&
+      looping === renderedLooping &&
+      washFrame === null &&
+      !newlyVisible &&
+      Math.abs(Math.round(virtualCenter) - windowCenter) <= REBUILD_MARGIN
+    ) {
+      place(total, virtualCenter, false);
+      return;
     }
 
     render();
@@ -1006,7 +1004,9 @@ export function mountQueue(visibility?: SheetVisibility): void {
   }
   fitCarousel();
 
-  player.onChange(render);
+  player.onChange((_snapshot, change) => {
+    if (change !== "volume") render();
+  });
   subscribe(render);
   const settleAnimations = (): void => {
     for (const [card, pending] of pendingCovers) {

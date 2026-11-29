@@ -95,6 +95,7 @@ export class WindowedList {
       return;
     }
 
+    this.measure();
     const rowTop = this.offset() + index * this.rowHeight;
     const rowBottom = rowTop + this.rowHeight;
     const viewTop = this.scroller.scrollTop;

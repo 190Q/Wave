@@ -130,6 +130,28 @@ test("playback progress follows media events, pauses visual updates in the backg
   assert.equal(frames.size, 0);
 });
 
+test("volume updates retain audio changes and identify unmuting as a state change", () => {
+  const engine = new AudioEngine();
+  const player = new Player(engine, () => ({ path: "song", durationMs: 120000, gain: 1 }));
+  const changes = [];
+  player.onChange((snapshot, change) => changes.push({ volume: snapshot.volume, muted: snapshot.muted, change }));
+  player.setQueue("queue", "Queue", ["song"]);
+  player.play();
+  player.finishTransitions();
+  changes.length = 0;
+
+  player.setVolume(40.5);
+  assert.deepEqual(changes.at(-1), { volume: 41, muted: false, change: "volume" });
+  assert.equal(engine.element.volume, 0.405 * 0.7);
+
+  player.toggleMute();
+  player.finishTransitions();
+  assert.equal(engine.element.volume, 0);
+  player.setVolume(50);
+  assert.deepEqual(changes.at(-1), { volume: 50, muted: false, change: "state" });
+  assert.equal(engine.element.volume, 0.5 * 0.7);
+});
+
 test("phone focus and screen signals win over stale initial state and input cannot undo a screen lock", async () => {
   mountActivity();
   await new Promise((resolve) => setImmediate(resolve));

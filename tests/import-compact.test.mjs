@@ -24,6 +24,7 @@ const mocks = {
     export const planLink = async (url) => { context().actions.push(["planLink", url]); return context().plan ?? { duplicates: 0 }; };
     export const refreshDeezerStatus = () => {};
     export const refreshSpotifyStatus = () => {}, refreshYoutubeStatus = () => {};
+    export const refreshTidalStatus = () => { context().actions.push("tidal-check"); };
     export const jobRunning = (progress) => !!progress && progress.phase !== "done" && progress.phase !== "failed";
     export const serviceOf = () => context().service ?? "youtube";
     export const setNotice = () => {}, subscribe = (handler) => { context().subscribers.push(handler); };
@@ -251,6 +252,32 @@ test("Spotify setup identifies which links need credentials", () => {
   assert.match(status.innerHTML, /Spotify links require your own developer app/);
   assert.match(status.innerHTML, /Client ID and Client Secret/);
   assert.doesNotMatch(status.innerHTML, /before anything can be downloaded/);
+});
+
+test("pasting a Tidal link repaints its setup and rechecks Tidal", () => {
+  const { context, elements } = setup("desktop", 800);
+  const status = { innerHTML: "" };
+  globalThis.HTMLInputElement = class extends Element {};
+  const field = new HTMLInputElement();
+  field.id = "import-link-url";
+  field.value = "";
+  context.service = "spotify";
+  context.state.spotify = null;
+  context.state.tidal = null;
+  elements["import-body"].querySelector = (selector) =>
+    selector === "#import-link-state" ? status : selector === "#import-link-url" ? field : null;
+  mountImportDialog();
+  elements["import-open"].dispatch("click");
+  assert.match(status.innerHTML, /Spotify has not been checked/);
+
+  field.value = "https://tidal.com/browse/playlist/example";
+  context.service = "tidal";
+  elements["import-body"].dispatch("input", { target: field });
+  assert.match(status.innerHTML, /Tidal has not been checked/);
+  clickImport(elements, "setup");
+  assert.match(status.innerHTML, /TIDAL_CLIENT_ID and TIDAL_CLIENT_SECRET/);
+  clickImport(elements, "recheck");
+  assert.deepEqual(context.actions, ["tidal-check", "tidal-check"]);
 });
 
 test("local imports keep the panel open and display progress, completion, and loudness", () => {

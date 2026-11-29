@@ -28,6 +28,7 @@ pub const NOT_ON_ANDROID: &str =
 pub enum Service {
     Spotify,
     Deezer,
+    Tidal,
     Youtube,
 }
 
@@ -37,6 +38,7 @@ impl Service {
         match self {
             Service::Spotify => "spotify",
             Service::Deezer => "deezer",
+            Service::Tidal => "tidal",
             Service::Youtube => "youtube",
         }
     }
@@ -46,6 +48,9 @@ impl Service {
         let value = link.trim().to_lowercase();
         if value.contains("deezer.") || value.starts_with("deezer:") {
             return Service::Deezer;
+        }
+        if value.contains("tidal.") || value.starts_with("tidal:") {
+            return Service::Tidal;
         }
         if value.contains("youtube.") || value.contains("youtu.be") {
             return Service::Youtube;
@@ -58,8 +63,9 @@ impl Service {
         match name.trim().to_lowercase().as_str() {
             "spotify" => Ok(Service::Spotify),
             "deezer" => Ok(Service::Deezer),
+            "tidal" => Ok(Service::Tidal),
             "youtube" => Ok(Service::Youtube),
-            other => Err(format!("{other} is not a service; use spotify, deezer or youtube")),
+            other => Err(format!("{other} is not a service; use spotify, deezer, tidal or youtube")),
         }
     }
 }
@@ -124,6 +130,7 @@ pub fn resolve_link(
     match service {
         Service::Spotify => crate::spotify_import::resolve(app, url, report),
         Service::Deezer => crate::deezer_import::resolve(url, report, enrich),
+        Service::Tidal => crate::tidal::resolve(app, url, report),
         Service::Youtube => crate::youtube::resolve(app, url, enrich, report),
     }
 }

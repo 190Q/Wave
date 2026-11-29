@@ -104,3 +104,23 @@ Spotify provides the track information; Wave searches YouTube for matching
 audio. The import dialog reports missing download tools and can open the
 download log. To use your own copies instead of bundled tools, set
 `YTDLP_PATH`, `FFMPEG_PATH` or `DENO_PATH` in the same `.env` file.
+
+## Tidal setup
+
+Tidal link imports are available on desktop and need a Tidal developer app.
+Create an app in the [Tidal developer dashboard](https://developer.tidal.com/dashboard),
+then open **Import**, paste a Tidal link and choose **Set up → Open the config
+folder**. Add the app's credentials to the `.env` file:
+
+```dotenv
+TIDAL_CLIENT_ID=your_client_id
+TIDAL_CLIENT_SECRET=your_client_secret
+TIDAL_COUNTRY_CODE=US
+```
+
+Set the country code to your two-letter catalogue country; it defaults to `US`
+when omitted. The app must have access to Tidal's catalogue and playlist API.
+Track, album and public playlist links are supported where the API makes them
+available to the developer app. Videos and other non-track playlist items are
+skipped. Tidal supplies metadata only: Wave searches YouTube for matching
+audio, which may differ from the original.

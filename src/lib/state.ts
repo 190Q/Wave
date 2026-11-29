@@ -37,6 +37,7 @@ import type {
   Session,
   Settings,
   SpotifyStatus,
+  TidalStatus,
   Track,
   TrackMetadata,
   UpdateInfo,
@@ -172,6 +173,8 @@ export interface AppState {
   /** What it shows about Deezer, which needs the tools and nothing else. */
   deezer: DeezerStatus | null;
   deezerChecking: boolean;
+  tidal: TidalStatus | null;
+  tidalChecking: boolean;
   /** What it shows about a pasted link, which needs the same tools. */
   youtube: YoutubeStatus | null;
   youtubeChecking: boolean;
@@ -349,6 +352,8 @@ const state: AppState = {
   spotifyChecking: false,
   deezer: null,
   deezerChecking: false,
+  tidal: null,
+  tidalChecking: false,
   youtube: null,
   youtubeChecking: false,
   importing: null,
@@ -1864,6 +1869,7 @@ export async function init(): Promise<string | null> {
   }
   if (!isAndroidPlatform) {
     void refreshDeezerStatus();
+    void refreshTidalStatus();
     void refreshYoutubeStatus();
   }
   void refreshRecommendStatus();
@@ -2370,6 +2376,27 @@ export async function refreshDeezerStatus(): Promise<void> {
   emit();
 }
 
+export async function refreshTidalStatus(): Promise<void> {
+  state.tidalChecking = true;
+  emit();
+  try {
+    state.tidal = await ipc.tidalStatus();
+  } catch (error) {
+    state.tidal = {
+      envPath: "",
+      configured: false,
+      ytDlp: false,
+      ytDlpSource: "",
+      ffmpeg: false,
+      deno: false,
+      denoSource: "",
+      message: describe(error),
+    };
+  }
+  state.tidalChecking = false;
+  emit();
+}
+
 /** Re-reads the config and reports what a pasted link needs. */
 export async function refreshYoutubeStatus(): Promise<void> {
   state.youtubeChecking = true;
@@ -2393,12 +2420,15 @@ export async function refreshYoutubeStatus(): Promise<void> {
   emit();
 }
 
-export type LinkService = "spotify" | "deezer" | "youtube";
+export type LinkService = "spotify" | "deezer" | "tidal" | "youtube";
 
 export function serviceOf(link: string): LinkService {
   const value = link.trim().toLowerCase();
   if (value.includes("deezer.") || value.startsWith("deezer:")) {
     return "deezer";
+  }
+  if (value.includes("tidal.") || value.startsWith("tidal:")) {
+    return "tidal";
   }
   if (value.includes("youtube.") || value.includes("youtu.be")) {
     return "youtube";
@@ -2658,7 +2688,7 @@ export async function openSpotifyConfig(): Promise<void> {
   try {
     await ipc.openSpotifyConfig();
   } catch (error) {
-    setNotice(`Could not open the Spotify configuration folder: ${describe(error)}`);
+    setNotice(`Could not open the configuration folder: ${describe(error)}`);
   }
 }
 
@@ -2728,7 +2758,9 @@ export async function planLink(url: string): Promise<ImportPlan | null> {
         ? await ipc.spotifyPlan(link)
         : service === "deezer"
           ? await ipc.deezerPlan(link)
-          : await ipc.youtubePlan(link);
+          : service === "tidal"
+            ? await ipc.tidalPlan(link)
+            : await ipc.youtubePlan(link);
     state.importing = null;
     emit();
     return plan;
@@ -2741,7 +2773,7 @@ export async function planLink(url: string): Promise<ImportPlan | null> {
   }
 }
 
-/** Downloads a playlist, album or track from a Spotify, Deezer or YouTube link. */
+/** Downloads a playlist, album or track from a supported link. */
 export async function importLink(url: string, downloadDuplicates: boolean): Promise<void> {
   const link = url.trim();
   if (!link || jobRunning(state.importing)) {
@@ -2768,7 +2800,9 @@ export async function importLink(url: string, downloadDuplicates: boolean): Prom
         ? await ipc.importSpotify(link, downloadDuplicates)
         : service === "deezer"
           ? await ipc.importDeezer(link, downloadDuplicates)
-          : await ipc.importYoutube(link, downloadDuplicates);
+          : service === "tidal"
+            ? await ipc.importTidal(link, downloadDuplicates)
+            : await ipc.importYoutube(link, downloadDuplicates);
     applyPersisted(outcome.state);
     await rescan();
     const message = importSummary(outcome);
@@ -3418,6 +3452,7 @@ function watchSources(): void {
       if (!isAndroidPlatform) {
         void refreshSpotifyStatus();
         void refreshDeezerStatus();
+        void refreshTidalStatus();
         void refreshYoutubeStatus();
       }
     }, CONFIG_SETTLE_MS);

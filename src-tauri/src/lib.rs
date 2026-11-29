@@ -52,6 +52,7 @@ mod source;
 mod spotify;
 mod spotify_import;
 mod state;
+mod tidal;
 mod tools;
 mod transfer;
 mod update;
@@ -517,6 +518,9 @@ pub fn run() {
             deezer_import::deezer_import,
             deezer_import::deezer_plan,
             deezer_import::deezer_status,
+            tidal::tidal_import,
+            tidal::tidal_plan,
+            tidal::tidal_status,
             youtube::youtube_import,
             youtube::youtube_plan,
             youtube::youtube_status,

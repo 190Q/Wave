@@ -42,13 +42,15 @@ impl TrackMeta {
     }
 }
 
-/// The credentials and tool overrides read from the config `.env`. The file is
-/// shared: the credentials belong to Spotify, the tool paths serve every import,
-/// and the Discord application is what the presence reports to.
+/// Credentials and tool overrides shared by Spotify, Tidal and other imports.
+/// The Discord application is what the presence reports to.
 #[derive(Debug, Clone, Default)]
 pub struct Env {
     pub client_id: String,
     pub client_secret: String,
+    pub tidal_client_id: String,
+    pub tidal_client_secret: String,
+    pub tidal_country_code: String,
     pub yt_dlp: Option<String>,
     pub ffmpeg: Option<String>,
     pub deno: Option<String>,
@@ -63,6 +65,10 @@ pub struct Env {
 impl Env {
     pub fn complete(&self) -> bool {
         !self.client_id.trim().is_empty() && !self.client_secret.trim().is_empty()
+    }
+
+    pub fn tidal_complete(&self) -> bool {
+        !self.tidal_client_id.trim().is_empty() && !self.tidal_client_secret.trim().is_empty()
     }
 }
 
@@ -90,7 +96,7 @@ fn env_template() -> String {
     };
     format!(
         "\
-# Spotify credentials for the Import dialog and download tool overrides.
+# Spotify and Tidal credentials for the Import dialog and download tool overrides.
 #
 # 1. Create an app at https://developer.spotify.com/dashboard
 # 2. In that app, add this to Redirect URIs, exactly as written:
@@ -100,12 +106,19 @@ fn env_template() -> String {
 #    Spotify refuses the sign-in if it does not match character for character.
 # 3. Paste the app's Client ID and Client Secret below.
 #
+# Tidal links need a developer app from https://developer.tidal.com/dashboard.
+# Paste its Client ID and Client Secret below. TIDAL_COUNTRY_CODE selects the
+# catalogue's country and defaults to US if it is left out.
+#
 # Deezer and YouTube need no credentials at all: a Deezer link is read from the
 # public catalogue, and videos from YouTube links are downloaded directly. yt-dlp,
 # ffmpeg and Deno all ship with Wave, so the three paths below are only for
 # pointing at a copy of your own.
 SPOTIFY_CLIENT_ID=
 SPOTIFY_CLIENT_SECRET=
+TIDAL_CLIENT_ID=
+TIDAL_CLIENT_SECRET=
+# TIDAL_COUNTRY_CODE=US
 # YTDLP_PATH=
 # FFMPEG_PATH=
 # DENO_PATH=
@@ -214,6 +227,9 @@ fn parse_env(raw: &str) -> Env {
         match key.trim() {
             "SPOTIFY_CLIENT_ID" => env.client_id = value,
             "SPOTIFY_CLIENT_SECRET" => env.client_secret = value,
+            "TIDAL_CLIENT_ID" => env.tidal_client_id = value,
+            "TIDAL_CLIENT_SECRET" => env.tidal_client_secret = value,
+            "TIDAL_COUNTRY_CODE" => env.tidal_country_code = value,
             "YTDLP_PATH" => env.yt_dlp = Some(value),
             "FFMPEG_PATH" => env.ffmpeg = Some(value),
             "DENO_PATH" => env.deno = Some(value),
@@ -323,6 +339,9 @@ mod tests {
 # a comment
 SPOTIFY_CLIENT_ID=abc
 SPOTIFY_CLIENT_SECRET='shh'
+TIDAL_CLIENT_ID=tidal-id
+TIDAL_CLIENT_SECRET=tidal-secret
+TIDAL_COUNTRY_CODE=gb
 YTDLP_PATH=\"C:\\tools\\yt-dlp.exe\"
 DENO_PATH=/usr/bin/deno
 YTDLP_COOKIES_FROM_BROWSER=firefox
@@ -340,6 +359,8 @@ not a pair
         assert_eq!(env.browser.as_deref(), Some("firefox"));
         assert!(env.cookies.is_none());
         assert!(env.complete());
+        assert!(env.tidal_complete());
+        assert_eq!(env.tidal_country_code, "gb");
     }
 
     #[test]

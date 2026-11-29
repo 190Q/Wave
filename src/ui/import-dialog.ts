@@ -22,6 +22,7 @@ import {
   planLink,
   refreshDeezerStatus,
   refreshSpotifyStatus,
+  refreshTidalStatus,
   refreshYoutubeStatus,
   serviceOf,
   setNotice,
@@ -59,6 +60,34 @@ export function openImport(anchor?: HTMLElement): void {
   openPanel?.(anchor);
 }
 
+function tidalStateHtml(state: AppState, setupOpen: boolean): string {
+  const progress = state.importing;
+  if (jobRunning(progress)) {
+    return progress ? progressHtml(progress) : "";
+  }
+  const status = state.tidal;
+  const ready = status?.configured && status.ytDlp && status.ffmpeg && status.deno;
+  const message = status?.message ?? (state.tidalChecking ? "Checking the Tidal setup..." : "Tidal has not been checked yet.");
+  const dot = status == null ? "" : ready ? " is-ok" : " is-warn";
+  return `
+    <div class="import-status">
+      <span class="import-dot${dot}" aria-hidden="true"></span>
+      <span class="import-status-text">${escapeHtml(message)}</span>
+      <button class="pill" type="button" data-import="setup" aria-expanded="${setupOpen}">Set up</button>
+    </div>
+    ${setupOpen ? `
+      <div class="import-setup">
+        <p class="import-hint">Tidal links require your own developer app. Create one at developer.tidal.com and add TIDAL_CLIENT_ID and TIDAL_CLIENT_SECRET to the config .env. Optionally set TIDAL_COUNTRY_CODE to your two-letter country code; the default is US.</p>
+        ${status?.envPath ? `<p class="import-path">${escapeHtml(status.envPath)}</p>` : ""}
+        <div class="import-actions">
+          <button class="pill" type="button" data-import="config">Open the config folder</button>
+          <button class="pill" type="button" data-import="recheck">Check again</button>
+        </div>
+        <p class="import-hint">${escapeHtml(downloadHint(status))}</p>
+      </div>` : ""}
+    ${progress ? progressHtml(progress) : ""}`;
+}
+
 export function mountImportDialog(): void {
   const dialog = element<HTMLDialogElement>("import-dialog");
   const fallback = element("import-open");
@@ -87,7 +116,7 @@ export function mountImportDialog(): void {
   /** The collection each fetch section points at, by picker key. */
   const picked = new Map<string, string>();
 
-  /** Whether the Spotify setup steps are showing. */
+  /** Whether the link's setup steps are showing. */
   let setupOpen = false;
   let linkOnly = false;
 
@@ -119,6 +148,8 @@ export function mountImportDialog(): void {
           ? state.importing ? progressHtml(state.importing) : ""
           : service === "spotify"
           ? spotifyStateHtml(state, setupOpen)
+          : service === "tidal"
+          ? tidalStateHtml(state, setupOpen)
           : toolsStateHtml(state, service);
     }
 
@@ -429,7 +460,11 @@ export function mountImportDialog(): void {
       case "setup":
         setupOpen = !setupOpen;
         if (setupOpen && !getState().importing) {
-          void refreshSpotifyStatus();
+          if (serviceOf(linkValue()) === "tidal") {
+            void refreshTidalStatus();
+          } else {
+            void refreshSpotifyStatus();
+          }
         }
         paintLink();
         return;
@@ -445,6 +480,8 @@ export function mountImportDialog(): void {
           void refreshSpotifyStatus();
         } else if (service === "deezer") {
           void refreshDeezerStatus();
+        } else if (service === "tidal") {
+          void refreshTidalStatus();
         } else {
           void refreshYoutubeStatus();
         }
@@ -512,6 +549,10 @@ export function mountImportDialog(): void {
 
   body.addEventListener("input", (event) => {
     const input = event.target;
+    if (input instanceof HTMLInputElement && input.id === "import-link-url") {
+      paintLink();
+      return;
+    }
     if (!(input instanceof HTMLInputElement) || !input.dataset.combo) {
       return;
     }
@@ -644,9 +685,9 @@ function linkSection(): string {
   const android = device() === "android";
   const hint = android
     ? "Paste a YouTube video, playlist or mix link to download its audio to your library. Mixes import up to 50 videos and may differ from YouTube."
-    : "Paste a Spotify, Deezer or YouTube link: a track, playlist, YouTube mix, or Deezer album. YouTube mixes import up to 50 videos and may differ from YouTube. YouTube videos are downloaded directly. Spotify links require the credentials below.";
+    : "Paste a Spotify, Deezer, Tidal or YouTube link: a track, playlist, YouTube mix, or Deezer or Tidal album. YouTube mixes import up to 50 videos and may differ from YouTube. YouTube videos are downloaded directly. Spotify links require the credentials below. Tidal also requires developer credentials.";
   const placeholder = android ? "https://www.youtube.com/..." : "https://open.spotify.com/... or https://www.youtube.com/...";
-  const label = android ? "YouTube link" : "Spotify, Deezer or YouTube link";
+  const label = android ? "YouTube link" : "Spotify, Deezer, Tidal or YouTube link";
   return section(
     "Import from a link",
     `<p class="import-hint">${hint}</p>
@@ -885,6 +926,8 @@ function sourceLabel(source: string): string {
       return "Spotify";
     case "deezer":
       return "Deezer";
+    case "tidal":
+      return "Tidal";
     case "youtube":
       return "YouTube";
     case "wavelist":

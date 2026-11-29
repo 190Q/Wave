@@ -466,6 +466,7 @@ fn report_tools(app: &AppHandle, json: bool) -> Result<(), String> {
             "deno": found.deno,
             "denoSource": found.deno_source,
             "spotify": env.complete(),
+            "tidal": env.tidal_complete(),
             "config": path_of(crate::source::env_path(app)),
             "problem": found.problem(),
         });
@@ -485,6 +486,14 @@ fn report_tools(app: &AppHandle, json: bool) -> Result<(), String> {
             "set up".to_string()
         } else {
             "add SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET to the config".to_string()
+        }
+    );
+    println!(
+        "tidal    {}",
+        if env.tidal_complete() {
+            "configured".to_string()
+        } else {
+            "add TIDAL_CLIENT_ID and TIDAL_CLIENT_SECRET to the config".to_string()
         }
     );
     println!("config   {}", path_of(crate::source::env_path(app)));
@@ -618,7 +627,7 @@ fn help(name: Option<&str>) -> String {
             "\
 {exe} import <link|folder> [options]
 
-Downloads a Spotify, Deezer or YouTube link into the library, imports a folder
+Downloads a Spotify, Deezer, Tidal or YouTube link into the library, imports a folder
 of music from this machine, or imports a .wavelist file. A link's songs are
 searched for and tagged exactly as they are from the import dialog, using the
 yt-dlp, ffmpeg and Deno that ship with Wave.
@@ -631,10 +640,10 @@ skipped unless --duplicates is given.
     --duplicates       download songs the library already has as well
     --playlist <name>  the name of the playlist a folder import creates
     --no-playlist      import a folder or .wavelist without creating a playlist
-    --from <service>   read the link as spotify, deezer or youtube
+    --from <service>   read the link as spotify, deezer, tidal or youtube
 
-A link is read as Deezer if it names Deezer, as YouTube if it names YouTube, and
-as Spotify otherwise.
+A link is read as Deezer, Tidal or YouTube if it names that service, and as
+Spotify otherwise.
 "
         ),
         "list" => format!(

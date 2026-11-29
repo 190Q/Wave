@@ -32,7 +32,7 @@ pub fn run(app: &AppHandle, options: &Import) -> Result<(), String> {
 
 /// Whether the word is a link rather than a path.
 fn looks_like_a_link(value: &str) -> bool {
-    value.contains("://") || value.starts_with("spotify:") || value.starts_with("deezer:")
+    value.contains("://") || value.starts_with("spotify:") || value.starts_with("deezer:") || value.starts_with("tidal:")
 }
 
 /// A folder on this machine, copied into the library.
@@ -81,7 +81,7 @@ fn file(app: &AppHandle, path: &Path, options: &Import) -> Result<(), String> {
     report_import(&outcome?)
 }
 
-/// A link from Spotify, Deezer or YouTube.
+/// A link from a supported music service.
 fn link(app: &AppHandle, url: &str, options: &Import) -> Result<(), String> {
     if options.playlist.is_some() || options.no_playlist {
         return Err(

@@ -33,6 +33,7 @@ import type {
   SpotifyStatus,
   SwellBucket,
   SwellSummary,
+  TidalStatus,
   TopSong,
   Track,
   TrackMetadata,
@@ -364,6 +365,18 @@ export function deezerPlan(url: string): Promise<ImportPlan> {
 /** Downloads a Deezer playlist, album or track into the library. */
 export function importDeezer(url: string, downloadDuplicates: boolean): Promise<ImportOutcome> {
   return invoke("deezer_import", { url, downloadDuplicates });
+}
+
+export function tidalStatus(): Promise<TidalStatus> {
+  return invoke("tidal_status");
+}
+
+export function tidalPlan(url: string): Promise<ImportPlan> {
+  return invoke("tidal_plan", { url });
+}
+
+export function importTidal(url: string, downloadDuplicates: boolean): Promise<ImportOutcome> {
+  return invoke("tidal_import", { url, downloadDuplicates });
 }
 
 /**

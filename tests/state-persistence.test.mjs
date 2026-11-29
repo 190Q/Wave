@@ -194,6 +194,11 @@ globalThis.__testIpc = new Proxy({
 });
 
 const app = await vite.ssrLoadModule("/src/lib/state.ts");
+test("Tidal links are recognised as their own import service", () => {
+  assert.equal(app.serviceOf("https://tidal.com/browse/track/123"), "tidal");
+  assert.equal(app.serviceOf("tidal:playlist:abc"), "tidal");
+  assert.equal(app.serviceOf("https://open.spotify.com/track/123"), "spotify");
+});
 backend = {
   settings: { ...clone(app.getState().settings), autoUpdate: false },
   likes: [], playlists: [], windowSlots: [], recentImports: [], artworkColours: {},

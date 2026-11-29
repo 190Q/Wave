@@ -616,7 +616,7 @@ export interface PersistedState {
 /** One entry in the import history. */
 export interface ImportRecord {
   /** Where it came from. */
-  source: "spotify" | "deezer" | "youtube" | "folder" | "wavelist" | "files" | "phone";
+  source: "spotify" | "deezer" | "tidal" | "youtube" | "folder" | "wavelist" | "files" | "phone";
   /** The playlist or folder it brought in. */
   name: string;
   /** A short summary, such as `12 songs`. */
@@ -657,6 +657,10 @@ export interface DeezerStatus {
   denoSource: string;
   /** What to tell the user, in one line. */
   message: string;
+}
+
+export interface TidalStatus extends DeezerStatus {
+  configured: boolean;
 }
 
 /** What the backend reports about the tools a pasted link needs. */

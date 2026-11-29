@@ -404,7 +404,10 @@ pub fn run() {
             {
                 let player = app.state::<linux_playback::NativePlayback>().inner().clone();
                 let handle = app.handle().clone();
-                std::thread::spawn(move || player.restore_session(&handle));
+                std::thread::Builder::new()
+                    .name("wave-restore".into())
+                    .spawn(move || player.restore_session(&handle))
+                    .expect("could not start session restoration");
             }
 
             #[cfg(windows)]

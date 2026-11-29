@@ -270,7 +270,8 @@ struct ThreadMetrics {
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[derive(Clone)]
 struct ThreadCounters {
-    ticks: u64,
+    user_ticks: u64,
+    system_ticks: u64,
     voluntary: Option<u64>,
     involuntary: Option<u64>,
 }
@@ -288,7 +289,7 @@ impl ThreadMetrics {
             .last_sample
             .map(|at| now.duration_since(at).as_secs_f64());
         self.last_sample = Some(now);
-        let ticks_per_second = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        let ticks_per_second = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as i64;
         if ticks_per_second <= 0 {
             return json!({ "available": false, "reason": "clock_ticks_unavailable" });
         }
@@ -311,10 +312,11 @@ impl ThreadMetrics {
                     continue;
                 };
                 let base = entry.path();
-                let Ok(stat) = std::fs::read_to_string(base.join("stat")) else {
+                let Ok(stat) = std::fs::read(base.join("stat")) else {
                     continue;
                 };
-                let Some((name, start, ticks)) = parse_thread_stat(&stat) else {
+                let stat = String::from_utf8_lossy(&stat);
+                let Some(thread) = parse_thread_stat(&stat) else {
                     continue;
                 };
                 let status = std::fs::read_to_string(base.join("status")).ok();
@@ -326,27 +328,60 @@ impl ThreadMetrics {
                     })
                 };
                 let current = ThreadCounters {
-                    ticks,
+                    user_ticks: thread.user_ticks,
+                    system_ticks: thread.system_ticks,
                     voluntary: count("voluntary_ctxt_switches:"),
                     involuntary: count("nonvoluntary_ctxt_switches:"),
                 };
-                let key = (pid, tid, start);
+                let key = (pid, tid, thread.start);
                 let old = self.previous.get(&key);
-                let cpu = old.zip(elapsed).and_then(|(old, seconds)| {
-                    (seconds > 0.0 && ticks >= old.ticks).then_some(
-                        (ticks - old.ticks) as f64 * 100.0 / (ticks_per_second as f64 * seconds),
+                let user_cpu = old.zip(elapsed).and_then(|(old, seconds)| {
+                    tick_percent(
+                        current.user_ticks,
+                        old.user_ticks,
+                        ticks_per_second,
+                        seconds,
                     )
                 });
+                let system_cpu = old.zip(elapsed).and_then(|(old, seconds)| {
+                    tick_percent(
+                        current.system_ticks,
+                        old.system_ticks,
+                        ticks_per_second,
+                        seconds,
+                    )
+                });
+                let cpu = user_cpu.zip(system_cpu).map(|(user, system)| user + system);
                 let difference = |current: Option<u64>, previous: Option<u64>| {
                     current.zip(previous).and_then(|(a, b)| a.checked_sub(b))
                 };
-                records.push(json!({
-                    "pid": pid, "tid": tid, "start_ticks": start,
-                    "name": safe_thread_name(name),
+                let record = json!({
+                    "pid": pid, "tid": tid, "start_ticks": thread.start,
+                    "name": if pid == tid { "main" } else { safe_thread_name(thread.name) },
+                    "state": thread.state,
                     "cpu_one_core_percent": cpu,
+                    "user_cpu_one_core_percent": user_cpu,
+                    "system_cpu_one_core_percent": system_cpu,
                     "voluntary_switches": old.and_then(|old| difference(current.voluntary, old.voluntary)),
                     "involuntary_switches": old.and_then(|old| difference(current.involuntary, old.involuntary)),
-                }));
+                });
+                #[cfg(target_os = "linux")]
+                let record = {
+                    let mut record = record;
+                    record["raw_name"] = json!(thread.name);
+                    record["wait_channel"] = json!(
+                        std::fs::read_to_string(base.join("wchan"))
+                            .ok()
+                            .map(|value| value.trim().to_owned())
+                            .filter(|value| !value.is_empty() && value != "0")
+                    );
+                    record["syscall"] = std::fs::read_to_string(base.join("syscall"))
+                        .ok()
+                        .and_then(|value| parse_syscall(&value))
+                        .unwrap_or(Value::Null);
+                    record
+                };
+                records.push(record);
                 next.insert(key, current);
             }
         }
@@ -355,6 +390,7 @@ impl ThreadMetrics {
             "available": denied.is_empty(),
             "unavailable_pids": denied,
             "interval_ms": elapsed.map(|value| (value * 1000.0) as u64),
+            "ticks_per_second": ticks_per_second,
             "truncated": truncated,
             "items": records,
         })
@@ -362,22 +398,57 @@ impl ThreadMetrics {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", test))]
-fn parse_thread_stat(stat: &str) -> Option<(&str, u64, u64)> {
+struct ThreadStat<'a> {
+    name: &'a str,
+    state: &'a str,
+    start: u64,
+    user_ticks: u64,
+    system_ticks: u64,
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", test))]
+fn parse_thread_stat(stat: &str) -> Option<ThreadStat<'_>> {
     let open = stat.find('(')?;
     let close = stat.rfind(')')?;
     let name = stat.get(open + 1..close)?;
     let fields: Vec<&str> = stat.get(close + 1..)?.split_whitespace().collect();
-    let user = fields.get(11)?.parse::<u64>().ok()?;
-    let system = fields.get(12)?.parse::<u64>().ok()?;
-    let start = fields.get(19)?.parse::<u64>().ok()?;
-    Some((name, start, user.checked_add(system)?))
+    Some(ThreadStat {
+        name,
+        state: fields.first()?,
+        start: fields.get(19)?.parse().ok()?,
+        user_ticks: fields.get(11)?.parse().ok()?,
+        system_ticks: fields.get(12)?.parse().ok()?,
+    })
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", test))]
+fn tick_percent(current: u64, previous: u64, ticks_per_second: i64, elapsed: f64) -> Option<f64> {
+    if ticks_per_second <= 0 || !elapsed.is_finite() || elapsed <= 0.0 {
+        return None;
+    }
+    Some(current.checked_sub(previous)? as f64 * 100.0 / (ticks_per_second as f64 * elapsed))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_syscall(value: &str) -> Option<Value> {
+    let number = value.split_whitespace().next()?;
+    if number == "running" {
+        Some(json!("running"))
+    } else {
+        number.parse::<i64>().ok().map(|number| json!(number))
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", test))]
 fn safe_thread_name(name: &str) -> &'static str {
     match name {
-        "wave" => "main",
         "wave-diag" => "diagnostics",
+        "wave-playback" => "native_playback",
+        "wave-screen" => "screen_watcher",
+        "wave-stream" => "audio_stream",
+        "wave-media" => "media_controls",
+        "wave-mpris" => "mpris_service",
+        "wave-restore" => "session_restore",
         "gmain" => "glib_main",
         "gdbus" => "glib_dbus",
         "tokio-runtime-w" => "tokio_runtime",
@@ -414,9 +485,73 @@ mod tests {
     #[test]
     fn thread_stat_handles_parentheses_in_names() {
         let stat = "42 (secret) (name) S 0 0 0 0 0 0 0 0 0 0 12 7 0 0 0 0 0 0 99";
-        let (name, start, ticks) = parse_thread_stat(stat).unwrap();
-        assert_eq!((start, ticks), (99, 19));
-        assert_eq!(safe_thread_name(name), "other");
+        let thread = parse_thread_stat(stat).unwrap();
+        assert_eq!(thread.name, "secret) (name");
+        assert_eq!(thread.state, "S");
+        assert_eq!(
+            (thread.start, thread.user_ticks, thread.system_ticks),
+            (99, 12, 7)
+        );
+        assert_eq!(safe_thread_name(thread.name), "other");
+        assert_eq!(safe_thread_name("wave"), "other");
         assert_eq!(safe_thread_name("llvmpipe-3"), "software_renderer");
+    }
+
+    #[test]
+    fn thread_cpu_and_syscall_details_are_bounded_to_the_sample() {
+        assert_eq!(tick_percent(130, 100, 100, 30.0), Some(1.0));
+        assert_eq!(tick_percent(1, 2, 100, 30.0), None);
+        assert_eq!(tick_percent(1, 0, 100, 0.0), None);
+        assert_eq!(parse_syscall("63 0x123 0x456"), Some(json!(63)));
+        assert_eq!(parse_syscall("running"), Some(json!("running")));
+        assert_eq!(parse_syscall("unavailable"), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_thread_samples_include_real_names_and_cpu_components() {
+        let (tid_tx, tid_rx) = std::sync::mpsc::channel();
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+        let worker = std::thread::Builder::new()
+            .name("diag-worker".into())
+            .spawn(move || {
+                tid_tx
+                    .send(unsafe { libc::syscall(libc::SYS_gettid) as u32 })
+                    .unwrap();
+                let _ = stop_rx.recv();
+            })
+            .unwrap();
+        let tid = tid_rx.recv().unwrap();
+        let pid = std::process::id();
+        let processes = [(Pid::from_u32(pid), "wave")];
+        let mut metrics = ThreadMetrics::default();
+        let now = Instant::now();
+        let first = metrics.sample(&processes, now);
+        let item = first["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["tid"] == tid)
+            .unwrap();
+        assert_eq!(item["raw_name"], "diag-worker");
+        assert!(item["cpu_one_core_percent"].is_null());
+        assert!(item["user_cpu_one_core_percent"].is_null());
+        assert!(item["system_cpu_one_core_percent"].is_null());
+
+        let second = metrics.sample(&processes, now + THREAD_INTERVAL);
+        let item = second["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["tid"] == tid)
+            .unwrap();
+        assert_eq!(item["pid"], pid);
+        assert!(item["cpu_one_core_percent"].is_number());
+        assert!(item["user_cpu_one_core_percent"].is_number());
+        assert!(item["system_cpu_one_core_percent"].is_number());
+        assert!(item.get("syscall").is_some());
+        assert!(item.get("wait_channel").is_some());
+        stop_tx.send(()).unwrap();
+        worker.join().unwrap();
     }
 }

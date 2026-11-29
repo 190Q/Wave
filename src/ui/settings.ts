@@ -1017,7 +1017,7 @@ function developerHtml(settings: Settings, supportsLocalApi: boolean, view: Diag
     ) : ""}
     <div class="settings-row is-stacked">
       <span class="settings-label">CPU diagnostic</span>
-      <p class="settings-hint">Records performance counters and app state on this device only. Song names, paths and URLs are not recorded.${limits}</p>
+      <p class="settings-hint">Records performance counters and app state on this device only.${limits}</p>
       <p class="settings-hint" role="status">${label}${size}</p>
       ${status && !canRecord ? '<p class="settings-hint">Frontend diagnostic events are unavailable.</p>' : ""}
       ${available && !active ? '<p class="settings-hint">Delete the retained recording before starting another.</p>' : ""}

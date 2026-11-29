@@ -226,6 +226,8 @@ impl Diagnostics {
                     "Frontend counts cover scheduling while recording, not pre-existing callbacks or native workers.",
                     "Unattributable, shared or inaccessible processes and threads may be absent.",
                     "The screen watcher reports a screensaver signal, not necessarily physical display power.",
+                    "Linux thread names may contain personal information; review recordings before sharing.",
+                    "Thread state, wait channel and syscall are instantaneous snapshots, not CPU profiles.",
                     "Recorder thread CPU cost excludes frontend instrumentation and work performed by other threads."
                 ],
             });
@@ -271,6 +273,17 @@ impl Diagnostics {
             let _ = worker.join();
         }
         self.status()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn record_event(&self, value: impl FnOnce() -> Value) {
+        let mut recording = self
+            .recording
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if recording.active {
+            let _ = recording.write(&value(), false);
+        }
     }
 }
 

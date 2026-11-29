@@ -355,7 +355,10 @@ fn start_system(app: &AppHandle) -> Option<(Sender<SystemMessage>, JoinHandle<()
     }
 
     let handle = app.clone();
-    let thread = thread::spawn(move || run_system(handle, controls, receiver));
+    let thread = thread::Builder::new()
+        .name("wave-media".into())
+        .spawn(move || run_system(handle, controls, receiver))
+        .expect("could not start the media controls worker");
     Some((sender, thread))
 }
 

@@ -79,14 +79,17 @@ impl AudioStream {
         let base = format!("http://127.0.0.1:{port}/{token}");
         let handle = app.clone();
         let listener = server.clone();
-        let thread = thread::spawn(move || {
-            for request in listener.incoming_requests() {
-                let app = handle.clone();
-                let root = root.clone();
-                let token = token.clone();
-                thread::spawn(move || serve(request, &app, &root, &token, port));
-            }
-        });
+        let thread = thread::Builder::new()
+            .name("wave-stream".into())
+            .spawn(move || {
+                for request in listener.incoming_requests() {
+                    let app = handle.clone();
+                    let root = root.clone();
+                    let token = token.clone();
+                    thread::spawn(move || serve(request, &app, &root, &token, port));
+                }
+            })
+            .map_err(|error| format!("could not start the audio stream worker: {error}"))?;
 
         Ok(Self {
             base,

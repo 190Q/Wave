@@ -95,10 +95,13 @@ impl MediaControls {
 
         self.thread = Some(ServiceThreadHandle {
             event_channel,
-            thread: thread::spawn(move || {
-                pollster::block_on(run_service(dbus_name, friendly_name, event_handler, rx))
-                    .unwrap();
-            }),
+            thread: thread::Builder::new()
+                .name("wave-mpris".into())
+                .spawn(move || {
+                    pollster::block_on(run_service(dbus_name, friendly_name, event_handler, rx))
+                        .unwrap();
+                })
+                .expect("could not start the MPRIS service"),
         });
         Ok(())
     }

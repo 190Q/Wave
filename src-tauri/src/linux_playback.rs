@@ -1047,8 +1047,10 @@ pub(crate) mod runtime {
             let worker_stopping = stopping.clone();
             let handle = app.clone();
             let (wake, events) = mpsc::channel();
-            let worker =
-                thread::spawn(move || worker(handle, worker_inner, worker_stopping, events));
+            let worker = thread::Builder::new()
+                .name("wave-playback".into())
+                .spawn(move || worker(handle, worker_inner, worker_stopping, events))
+                .expect("could not start the native playback worker");
             Self {
                 app: app.clone(),
                 inner,
@@ -1372,6 +1374,14 @@ pub(crate) mod runtime {
             };
             if persist {
                 persist_session(app, &status.report);
+            }
+            if let Some(diagnostics) = app.try_state::<crate::diagnostics::Diagnostics>() {
+                diagnostics.record_event(|| serde_json::json!({
+                    "type": "linux_playback_state",
+                    "at_ms": crate::diagnostics_metrics::timestamp_ms(),
+                    "active": status.active,
+                    "playing": status.report.playing,
+                }));
             }
             self.update_suspend_inhibitor(status.active && status.report.playing);
             if let Some(presence) = app.try_state::<Presence>() {

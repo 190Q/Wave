@@ -115,17 +115,24 @@ can suspend or stop the app while the screen is off; diagnostics do not keep
 the device awake, so the recording may contain gaps or end without a final
 record.
 
-Reports contain timestamps, process and thread IDs, CPU time, selected
-non-identifying thread names, app state and aggregate scheduling counts. They
-do not include song titles, paths, URLs, credentials, raw command lines or
-general environment variables, and are never uploaded automatically. Review
-the file before sharing it. Missing or inaccessible data is reported rather
-than assumed to be zero; shared or unidentifiable WebView helpers may be absent.
+Reports contain timestamps, process and thread IDs, CPU time, app state and
+aggregate scheduling counts. On Linux they also contain raw thread names, which
+may include personal information, and the thread's state, kernel wait channel
+and current system call number where available. System call arguments are not
+recorded. Thread names can be truncated or inherited by child threads. The
+recorder does not deliberately collect song titles, paths, URLs, credentials,
+raw command lines or general environment variables, but those details could
+appear in a thread name. Reports are never uploaded automatically; review the
+file before sharing it. Missing or inaccessible data is reported rather than
+assumed to be zero; shared or unidentifiable WebView helpers may be absent.
 The first CPU sample has no percentage because it has no earlier baseline.
 CPU percentages are expressed both per logical core and relative to the
 observed logical CPU count. Context switches are not equivalent to wake-ups.
-Frontend scheduling counts do not include callbacks already scheduled before
-the recording, callback executions, native work or direct plugin calls.
+Thread CPU is also split into user and kernel time. Thread states, wait
+channels and system calls are instantaneous snapshots rather than function-level
+CPU profiles. Frontend scheduling counts do not include callbacks already
+scheduled before the recording, callback executions, native work or direct
+plugin calls.
 
 Samples are taken about every 15 seconds, with thread samples about every 30
 seconds and helper discovery about every minute. A playback process started
@@ -134,8 +141,12 @@ measures the sampling worker's CPU during each sample, not the full cost of
 frontend instrumentation or work in other threads. CPU timers can have coarse
 resolution. Compare equivalent activity intervals with diagnostics off and on
 when estimating the total impact. Linux screen status comes from the screensaver
-service and may not match physical display power. A long wall-clock gap relative
-to monotonic time can indicate suspend or a clock adjustment.
+service and may not match physical display power. Linux playback and
+screensaver changes are also recorded as timestamped events, but cannot
+establish when the physical screen was switched on or off. For comparisons,
+record each screen and playback condition separately for at least a minute.
+A long wall-clock gap relative to monotonic time can indicate suspend or a
+clock adjustment.
 
 For a desktop startup capture, launch Wave with `WAVE_DIAGNOSTICS=1` in that
 process's environment. For example, on Linux:

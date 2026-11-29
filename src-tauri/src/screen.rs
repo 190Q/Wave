@@ -51,14 +51,17 @@ pub fn screen_blanked(state: State<'_, ScreenBlanked>) -> bool {
 pub fn start(app: &AppHandle) {
     app.manage(ScreenBlanked::default());
     let app = app.clone();
-    std::thread::spawn(move || {
-        let result = watch(&app);
-        let state = app.state::<ScreenBlanked>();
-        state
-            .watcher
-            .store(if result.is_err() { 2 } else { 3 }, Ordering::Release);
-        update(&app, None);
-    });
+    std::thread::Builder::new()
+        .name("wave-screen".into())
+        .spawn(move || {
+            let result = watch(&app);
+            let state = app.state::<ScreenBlanked>();
+            state
+                .watcher
+                .store(if result.is_err() { 2 } else { 3 }, Ordering::Release);
+            update(&app, None);
+        })
+        .expect("could not start the screen watcher");
 }
 
 #[cfg(target_os = "linux")]
@@ -88,7 +91,15 @@ fn watch(app: &AppHandle) -> zbus::Result<()> {
 #[cfg(target_os = "linux")]
 fn update(app: &AppHandle, active: Option<bool>) {
     let state = app.state::<ScreenBlanked>();
-    if state.update(active) {
+    let changed = state.update(active);
+    if let Some(diagnostics) = app.try_state::<crate::diagnostics::Diagnostics>() {
+        diagnostics.record_event(|| serde_json::json!({
+            "type": "screen_state",
+            "at_ms": crate::diagnostics_metrics::timestamp_ms(),
+            "blanked": active,
+        }));
+    }
+    if changed {
         let _ = app.emit("screen-blanked", active.unwrap_or(false));
     }
 }

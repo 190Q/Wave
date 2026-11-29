@@ -151,22 +151,57 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/release.mjs upload-slim "$RELEASE_TAG"
 
+  flatpak:
+    name: build (linux phone Flatpak)
+    needs: prepare
+    runs-on: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential \
+            curl wget file libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev \
+            libgstreamer1.0-dev libunwind-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: build
+          save-if: false
+
+      - run: npm ci
+
+      - name: Fetch the phone Flatpak tools
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm run tools
+
       - name: Set up the phone Flatpak runtime
-        if: matrix.platform == 'ubuntu-22.04-arm'
         run: |
           sudo apt-get install -y flatpak fuse3 xvfb xdotool x11-utils dbus-x11 pulseaudio pulseaudio-utils
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user --noninteractive -y flathub org.gnome.Platform//51
 
       - name: Build the phone Flatpak
-        if: matrix.platform == 'ubuntu-22.04-arm'
         run: |
           npx tauri build --no-bundle --config src-tauri/tauri.phone.conf.json
           sh scripts/flatpak-build.sh
           git rev-parse HEAD > src-tauri/target/flatpak/source-revision.txt
 
       - name: Save the phone Flatpak
-        if: matrix.platform == 'ubuntu-22.04-arm'
         uses: actions/upload-artifact@v4
         with:
           name: phone-flatpak-${{ github.run_id }}-${{ github.run_attempt }}
@@ -178,21 +213,18 @@ jobs:
           retention-days: 7
 
       - name: Use current Flatpak test tooling
-        if: matrix.platform == 'ubuntu-22.04-arm'
         uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
           path: .release-tools
 
       - name: Verify the phone Flatpak
-        if: matrix.platform == 'ubuntu-22.04-arm'
         run: |
           version=$(tr -d '\r\n' < VERSION)
           flatpak install --user --noninteractive -y "src-tauri/target/flatpak/Wave_${version}_aarch64_phone.flatpak"
           xvfb-run -a -s "-screen 0 360x720x24" dbus-run-session -- sh .release-tools/scripts/flatpak-runtime-test.sh
 
       - name: Attach and verify the phone Flatpak
-        if: matrix.platform == 'ubuntu-22.04-arm'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -207,6 +239,8 @@ jobs:
     name: build (linux phone musl)
     needs: prepare
     runs-on: ubuntu-22.04-arm
+    outputs:
+      artifact-name: phone-musl-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -241,6 +275,7 @@ jobs:
             --workdir /wave \
             --env CARGO_PROFILE_RELEASE_LTO \
             --env CARGO_PROFILE_RELEASE_CODEGEN_UNITS \
+            --env WAVE_MUSL_BUILD_ONLY=1 \
             alpine:3.22 \
             sh scripts/musl-build.sh
 
@@ -294,20 +329,42 @@ jobs:
             --env WAVE_TEST_WEBKIT_SANDBOX=0 --volume "$PWD:/wave:ro" --workdir /wave \
             alpine:3.22 sh scripts/musl-runtime-test.sh
 
-      - name: Attach the musl package
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/release.mjs upload-musl "$RELEASE_TAG"
+  musl-tests:
+    name: test (linux phone musl)
+    needs: prepare
+    runs-on: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag }}
 
-      - name: Verify the uploaded phone package
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Identify musl source
+        id: musl-source
+        run: printf 'revision=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            ${{ runner.temp }}/musl-cargo/registry
+            ${{ runner.temp }}/musl-cargo/git
+            src-tauri/target/aarch64-unknown-linux-musl
+          key: musl-alpine322-arm64-thin16-${{ hashFiles('src-tauri/Cargo.lock') }}-${{ steps.musl-source.outputs.revision }}
+          restore-keys: |
+            musl-alpine322-arm64-thin16-${{ hashFiles('src-tauri/Cargo.lock') }}-
+            musl-alpine322-arm64-thin16-
+
+      - name: Test the musl backend
         run: |
-          version=$(tr -d '\r\n' < VERSION)
-          asset="Wave_${version}_aarch64_musl.tar.gz"
-          mkdir -p "$RUNNER_TEMP/phone-download"
-          gh release download "$RELEASE_TAG" --pattern "$asset" --dir "$RUNNER_TEMP/phone-download"
-          cmp "src-tauri/target/musl/$asset" "$RUNNER_TEMP/phone-download/$asset"
+          mkdir -p "$RUNNER_TEMP/musl-cargo"
+          docker run --rm \
+            --volume "$PWD:/wave" \
+            --volume "$RUNNER_TEMP/musl-cargo:/root/.cargo" \
+            --workdir /wave \
+            --env CARGO_PROFILE_RELEASE_LTO \
+            --env CARGO_PROFILE_RELEASE_CODEGEN_UNITS \
+            --env WAVE_MUSL_TEST_ONLY=1 \
+            alpine:3.22 \
+            sh scripts/musl-build.sh
 
   android:
     name: build (android)
@@ -373,7 +430,7 @@ jobs:
 
   publish:
     name: publish complete release
-    needs: [prepare, build, musl, android]
+    needs: [prepare, build, flatpak, musl, musl-tests, android]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v6
@@ -383,6 +440,24 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+
+      - name: Restore the verified musl package
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.musl.outputs.artifact-name }}
+          path: src-tauri/target/musl
+
+      - name: Attach and verify the musl package
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          test "$(cat src-tauri/target/musl/source-revision.txt)" = "$(git rev-parse HEAD)"
+          node scripts/release.mjs upload-musl "$RELEASE_TAG"
+          version=$(tr -d '\r\n' < VERSION)
+          asset="Wave_${version}_aarch64_musl.tar.gz"
+          mkdir -p "$RUNNER_TEMP/phone-download"
+          gh release download "$RELEASE_TAG" --pattern "$asset" --dir "$RUNNER_TEMP/phone-download"
+          cmp "src-tauri/target/musl/$asset" "$RUNNER_TEMP/phone-download/$asset"
 
       - name: Verify assets and publish
         env:

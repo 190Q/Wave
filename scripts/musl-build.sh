@@ -22,7 +22,16 @@ export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-feature=-crt-static"
 
 npm ci
-node scripts/release.mjs musl
-TAURI_CONFIG="$(cat src-tauri/tauri.phone.conf.json)" \
-  cargo test --manifest-path src-tauri/Cargo.toml --release --target aarch64-unknown-linux-musl --lib
-ldd "${CARGO_TARGET_DIR:-src-tauri/target}/aarch64-unknown-linux-musl/release/wave"
+if [ "${WAVE_MUSL_TEST_ONLY:-0}" != 1 ]; then
+  node scripts/release.mjs musl
+fi
+if [ "${WAVE_MUSL_BUILD_ONLY:-0}" != 1 ]; then
+  if [ "${WAVE_MUSL_TEST_ONLY:-0}" = 1 ]; then
+    npm run build
+  fi
+  TAURI_CONFIG="$(cat src-tauri/tauri.phone.conf.json)" \
+    cargo test --manifest-path src-tauri/Cargo.toml --release --target aarch64-unknown-linux-musl --lib
+fi
+if [ "${WAVE_MUSL_TEST_ONLY:-0}" != 1 ]; then
+  ldd "${CARGO_TARGET_DIR:-src-tauri/target}/aarch64-unknown-linux-musl/release/wave"
+fi

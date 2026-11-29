@@ -85,12 +85,35 @@ grep -Fxq 'config {"app":"phone"}' "$BUILD_TEST_LOG"
 grep -Fxq 'ldd src-tauri/target/aarch64-unknown-linux-musl/release/wave' "$BUILD_TEST_LOG"
 
 : > "$BUILD_TEST_LOG"
+WAVE_MUSL_BUILD_ONLY=1 sh scripts/musl-build.sh
+grep -Fxq 'node scripts/release.mjs musl' "$BUILD_TEST_LOG"
+grep -Fxq 'ldd src-tauri/target/aarch64-unknown-linux-musl/release/wave' "$BUILD_TEST_LOG"
+if grep -Eq '^(cargo |npm run build)' "$BUILD_TEST_LOG"; then
+  printf 'The build-only mode ran tests or a separate frontend build\n' >&2
+  exit 1
+fi
+
+: > "$BUILD_TEST_LOG"
+WAVE_MUSL_TEST_ONLY=1 sh scripts/musl-build.sh
+grep -Fxq 'npm run build' "$BUILD_TEST_LOG"
+grep -Fxq 'cargo test --manifest-path src-tauri/Cargo.toml --release --target aarch64-unknown-linux-musl --lib' "$BUILD_TEST_LOG"
+grep -Fxq 'config {"app":"phone"}' "$BUILD_TEST_LOG"
+if grep -Eq '^(node |ldd )' "$BUILD_TEST_LOG"; then
+  printf 'The test-only mode built or checked a musl package\n' >&2
+  exit 1
+fi
+
+: > "$BUILD_TEST_LOG"
 if BUILD_TEST_CARGO_STATUS=17 sh scripts/musl-build.sh; then
   printf 'A failed musl test unexpectedly succeeded\n' >&2
   exit 1
 fi
 if grep -Fq 'ldd ' "$BUILD_TEST_LOG"; then
   printf 'The musl build continued after the tests failed\n' >&2
+  exit 1
+fi
+if WAVE_MUSL_TEST_ONLY=1 BUILD_TEST_CARGO_STATUS=17 sh scripts/musl-build.sh; then
+  printf 'The test-only mode accepted a failed musl test\n' >&2
   exit 1
 fi
 

@@ -18,12 +18,27 @@ test("release builds run after signing checks and publish only after every platf
   assert.match(workflow, /name: Use current build test tooling[\s\S]*ref: \$\{\{ github\.sha \}\}[\s\S]*path: \.release-tools/);
   assert.match(workflow, /name: Test build and release scripts[\s\S]*npm run test:build-scripts[\s\S]*xvfb-run -a sh tests\/window-class-x11\.test\.sh[\s\S]*Check Android signing/);
   assert.match(workflow, /Check Android signing[\s\S]*Create the draft release/);
-  for (const job of ["build", "musl", "android"]) {
+  for (const job of ["build", "flatpak", "musl", "musl-tests", "android"]) {
     assert.match(workflow, new RegExp(`^  ${job}:\\n(?:    [^\\n]*\\n)*?    needs: prepare$`, "m"));
   }
-  assert.match(workflow, /needs: \[prepare, build, musl, android\]/);
+  assert.match(workflow, /needs: \[prepare, build, flatpak, musl, musl-tests, android\]/);
   assert.match(workflow, /node scripts\/release\.mjs finalize "\$RELEASE_TAG"/);
   assert.match(workflow, /node scripts\/release\.mjs slim --reuse-build/);
+});
+
+test("musl builds and tests run independently using the same cache", () => {
+  const build = workflow.split("\n  musl:\n")[1].split("\n  musl-tests:\n")[0];
+  const tests = workflow.split("\n  musl-tests:\n")[1].split("\n  android:\n")[0];
+  const publish = workflow.split("\n  publish:\n")[1];
+  const cacheKey = /key: (musl-alpine322-arm64-thin16-[^\n]+)/;
+  assert.equal(build.match(cacheKey)[1], tests.match(cacheKey)[1]);
+  assert.match(build, /--env WAVE_MUSL_BUILD_ONLY=1/);
+  assert.match(build, /artifact-name: phone-musl-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.doesNotMatch(build, /release\.mjs upload-musl/);
+  assert.match(tests, /runs-on: ubuntu-22\.04-arm/);
+  assert.match(tests, /--env WAVE_MUSL_TEST_ONLY=1/);
+  assert.doesNotMatch(tests, /actions\/cache\/save@v5/);
+  assert.match(publish, /actions\/download-artifact@v4[\s\S]*name: \$\{\{ needs\.musl\.outputs\.artifact-name \}\}[\s\S]*source-revision\.txt\)" = "\$\(git rev-parse HEAD\)"[\s\S]*release\.mjs upload-musl/);
 });
 
 test("Ubuntu release builds request the GStreamer unwind dependency explicitly", () => {
@@ -33,7 +48,10 @@ test("Ubuntu release builds request the GStreamer unwind dependency explicitly",
 });
 
 test("the ARM release builds, tests and publishes the phone Flatpak", () => {
-  assert.match(workflow, /name: Set up the phone Flatpak runtime\n        if: matrix\.platform == 'ubuntu-22\.04-arm'/);
+  const flatpak = workflow.split("\n  flatpak:\n")[1].split("\n  musl:\n")[0];
+  assert.match(flatpak, /runs-on: ubuntu-22\.04-arm/);
+  assert.match(flatpak, /shared-key: build\n          save-if: false/);
+  assert.match(flatpak, /GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}\n        run: npm run tools/);
   assert.match(workflow, /apt-get install -y flatpak .*x11-utils/);
   assert.match(workflow, /flatpak install --user --noninteractive -y flathub org\.gnome\.Platform\/\/51/);
   assert.match(workflow, /npx tauri build --no-bundle --config src-tauri\/tauri\.phone\.conf\.json/);
@@ -58,6 +76,7 @@ test("Flatpak recovery builds or restores only the phone package", () => {
 });
 
 test("Linux RPMs use fast compression and retain the full and slim package contents", () => {
+  assert.deepEqual(linuxConfig.bundle.targets, ["deb", "rpm", "appimage"]);
   assert.deepEqual(linuxConfig.bundle.linux.rpm.compression, { type: "zstd", level: 3 });
   for (const tool of ["yt-dlp", "ffmpeg", "ffprobe", "deno"]) {
     assert.equal(linuxConfig.bundle.resources[`tools/${tool}`], `tools/${tool}`);
@@ -106,7 +125,7 @@ test("phone recovery uses the selected application source and current build tool
   assert.match(musl, /CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-feature=-crt-static"/);
   assert.match(musl, /TAURI_CONFIG="\$\(cat src-tauri\/tauri\.phone\.conf\.json\)"/);
   assert.match(musl, /cargo test .*--target aarch64-unknown-linux-musl --lib/);
-  assert.match(musl, /\nldd /);
+  assert.match(musl, /\n  ldd /);
 });
 
 test("phone releases verify installation in a clean Alpine environment", () => {

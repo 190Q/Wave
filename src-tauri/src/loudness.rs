@@ -314,6 +314,12 @@ pub(crate) fn analyse(app: &AppHandle, track_ids: &[String]) -> LoudnessOutcome 
 fn analyse_with(app: &AppHandle, track_ids: &[String], background: bool) -> LoudnessOutcome {
     #[cfg(not(any(target_os = "android", target_os = "linux")))]
     let _ = background;
+    #[cfg(target_os = "linux")]
+    let diagnostics = app.try_state::<crate::diagnostics::Diagnostics>();
+    #[cfg(target_os = "linux")]
+    let analysis = diagnostics
+        .as_ref()
+        .map(|diagnostics| diagnostics.loudness_start(background));
     let Ok(root) = library::library_root(app) else {
         return LoudnessOutcome::default();
     };
@@ -333,6 +339,10 @@ fn analyse_with(app: &AppHandle, track_ids: &[String], background: bool) -> Loud
     let todo = pending(&wanted);
     let total = todo.len();
     let skipped = wanted.len() - total;
+    #[cfg(target_os = "linux")]
+    if let Some(analysis) = &analysis {
+        analysis.set_total(total);
+    }
     let mut measured = 0usize;
     let mut failures = Vec::new();
 
@@ -363,10 +373,18 @@ fn analyse_with(app: &AppHandle, track_ids: &[String], background: bool) -> Loud
                     .set_loudness(&row.id, reading.lufs, reading.peak, reading.bytes)
                     .is_err()
                 {
+                    #[cfg(target_os = "linux")]
+                    if let Some(analysis) = &analysis {
+                        analysis.finished(false);
+                    }
                     failures.push(format!("{} could not be saved", row.title));
                     continue;
                 }
                 measured += 1;
+                #[cfg(target_os = "linux")]
+                if let Some(analysis) = &analysis {
+                    analysis.finished(true);
+                }
                 let _ = app.emit(
                     PROGRESS_EVENT,
                     LoudnessUpdate {
@@ -380,7 +398,13 @@ fn analyse_with(app: &AppHandle, track_ids: &[String], background: bool) -> Loud
                     },
                 );
             }
-            Err(error) => failures.push(error),
+            Err(error) => {
+                #[cfg(target_os = "linux")]
+                if let Some(analysis) = &analysis {
+                    analysis.finished(false);
+                }
+                failures.push(error);
+            }
         }
     }
 

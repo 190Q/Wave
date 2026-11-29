@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "linux", test))]
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -114,10 +116,122 @@ struct Lifecycle {
     worker: Option<JoinHandle<()>>,
 }
 
+#[cfg(any(target_os = "linux", test))]
+#[derive(Clone, Serialize)]
+struct LoudnessJob {
+    tid: u32,
+    background: bool,
+    started_at_ms: u64,
+    total: Option<usize>,
+    completed: usize,
+    failed: usize,
+}
+
+#[cfg(any(target_os = "linux", test))]
+#[derive(Default)]
+struct LoudnessActivity {
+    jobs: Mutex<HashMap<u32, LoudnessJob>>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl LoudnessActivity {
+    fn start(&self, tid: u32, background: bool) -> LoudnessGuard<'_> {
+        let job = LoudnessJob {
+            tid,
+            background,
+            started_at_ms: timestamp_ms(),
+            total: None,
+            completed: 0,
+            failed: 0,
+        };
+        self.jobs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(tid, job);
+        LoudnessGuard {
+            activity: self,
+            tid,
+            diagnostics: None,
+        }
+    }
+
+    fn snapshot(&self) -> Vec<LoudnessJob> {
+        let mut jobs: Vec<_> = self
+            .jobs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .values()
+            .cloned()
+            .collect();
+        jobs.sort_by_key(|job| job.tid);
+        jobs
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) struct LoudnessGuard<'a> {
+    activity: &'a LoudnessActivity,
+    tid: u32,
+    diagnostics: Option<&'a Diagnostics>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl LoudnessGuard<'_> {
+    pub(crate) fn set_total(&self, total: usize) {
+        if let Some(job) = self
+            .activity
+            .jobs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get_mut(&self.tid)
+        {
+            job.total = Some(total);
+        }
+    }
+
+    pub(crate) fn finished(&self, success: bool) {
+        if let Some(job) = self
+            .activity
+            .jobs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get_mut(&self.tid)
+        {
+            job.completed += 1;
+            if !success {
+                job.failed += 1;
+            }
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl Drop for LoudnessGuard<'_> {
+    fn drop(&mut self) {
+        let job = self
+            .activity
+            .jobs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&self.tid);
+        if let (Some(diagnostics), Some(job)) = (self.diagnostics, job) {
+            diagnostics.record_event(|| {
+                json!({
+                    "type": "linux_loudness_finished",
+                    "at_ms": timestamp_ms(),
+                    "job": job,
+                })
+            });
+        }
+    }
+}
+
 pub(crate) struct Diagnostics {
     path: Option<PathBuf>,
     recording: Arc<Mutex<Recording>>,
     lifecycle: Mutex<Lifecycle>,
+    #[cfg(any(target_os = "linux", test))]
+    loudness: LoudnessActivity,
 }
 
 impl Diagnostics {
@@ -130,6 +244,8 @@ impl Diagnostics {
                 .map(|path| path.join("cpu-diagnostics.jsonl")),
             recording: Arc::new(Mutex::new(Recording::default())),
             lifecycle: Mutex::new(Lifecycle::default()),
+            #[cfg(any(target_os = "linux", test))]
+            loudness: LoudnessActivity::default(),
         }
     }
 
@@ -275,7 +391,7 @@ impl Diagnostics {
         self.status()
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn record_event(&self, value: impl FnOnce() -> Value) {
         let mut recording = self
             .recording
@@ -284,6 +400,27 @@ impl Diagnostics {
         if recording.active {
             let _ = recording.write(&value(), false);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn loudness_start(&self, background: bool) -> LoudnessGuard<'_> {
+        let tid = unsafe { libc::syscall(libc::SYS_gettid) as u32 };
+        self.loudness_start_for_tid(tid, background)
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    fn loudness_start_for_tid(&self, tid: u32, background: bool) -> LoudnessGuard<'_> {
+        let mut guard = self.loudness.start(tid, background);
+        guard.diagnostics = Some(self);
+        self.record_event(|| {
+            json!({
+                "type": "linux_loudness_started",
+                "at_ms": timestamp_ms(),
+                "tid": tid,
+                "background": background,
+            })
+        });
+        guard
     }
 }
 
@@ -303,6 +440,10 @@ fn run(app: AppHandle, recording: Arc<Mutex<Recording>>, stop: mpsc::Receiver<()
             sample["linux_playback"] = app
                 .try_state::<crate::linux_playback::NativePlayback>()
                 .map(|player| player.diagnostics())
+                .unwrap_or(Value::Null);
+            sample["linux_loudness"] = app
+                .try_state::<Diagnostics>()
+                .map(|diagnostics| json!(diagnostics.loudness.snapshot()))
                 .unwrap_or(Value::Null);
         }
         sample["recorder_cpu_us"] = json!(
@@ -486,6 +627,66 @@ pub(crate) fn diagnostic_frontend(report: FrontendReport, diagnostics: State<'_,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loudness_activity_tracks_workers_until_they_finish() {
+        let activity = LoudnessActivity::default();
+        let first = activity.start(42, true);
+        let second = activity.start(21, false);
+        first.set_total(3);
+        first.finished(true);
+        first.finished(false);
+        let jobs = activity.snapshot();
+        assert_eq!(
+            jobs.iter().map(|job| job.tid).collect::<Vec<_>>(),
+            vec![21, 42]
+        );
+        assert!(!jobs[0].background);
+        assert!(jobs[1].background);
+        assert_eq!(
+            (jobs[1].total, jobs[1].completed, jobs[1].failed),
+            (Some(3), 2, 1)
+        );
+        drop(first);
+        assert_eq!(activity.snapshot().len(), 1);
+        drop(second);
+        assert!(activity.snapshot().is_empty());
+    }
+
+    #[test]
+    fn loudness_events_record_progress_without_song_details() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recording");
+        let file = File::create(&path).unwrap();
+        let diagnostics = Diagnostics {
+            path: None,
+            recording: Arc::new(Mutex::new(Recording {
+                active: true,
+                file: Some(file),
+                ..Recording::default()
+            })),
+            lifecycle: Mutex::new(Lifecycle::default()),
+            loudness: LoudnessActivity::default(),
+        };
+        let job = diagnostics.loudness_start_for_tid(42, true);
+        job.set_total(2);
+        job.finished(true);
+        drop(job);
+        drop(diagnostics);
+
+        let content = fs::read_to_string(path).unwrap();
+        let records: Vec<Value> = content
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["type"], "linux_loudness_started");
+        assert_eq!(records[0]["tid"], 42);
+        assert_eq!(records[1]["type"], "linux_loudness_finished");
+        assert_eq!(records[1]["job"]["completed"], 1);
+        assert_eq!(records[1]["job"]["total"], 2);
+        assert!(!content.contains("song"));
+    }
 
     #[test]
     fn bounded_records_are_json_lines_and_do_not_overwrite() {

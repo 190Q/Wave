@@ -148,6 +148,12 @@ record each screen and playback condition separately for at least a minute.
 A long wall-clock gap relative to monotonic time can indicate suspend or a
 clock adjustment.
 
+On Linux, `linux_loudness` identifies active loudness analysis threads and
+their progress without recording song details. Start and finish events are
+also recorded during a capture. A job already running when recording starts
+appears in the samples. The frontend `analysing` flag may remain false until
+the first song is successfully measured.
+
 For a desktop startup capture, launch Wave with `WAVE_DIAGNOSTICS=1` in that
 process's environment. For example, on Linux:
 

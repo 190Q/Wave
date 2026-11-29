@@ -87,6 +87,8 @@ test("the equalizer uses the requested playback latency without starting for dis
   eq.apply(settings());
   const context = FakeContext.instances.at(-1);
   assert.deepEqual(context.options, { latencyHint: "playback" });
+  assert.equal(context.analysers[0].fftSize, 2048);
+  assert.equal(context.analysers[0].smoothingTimeConstant, 0.8);
   eq.apply(settings(false));
   assert.equal(context.state, "closed");
   eq.apply(settings());

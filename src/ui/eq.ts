@@ -1,4 +1,5 @@
 import { parseEqProfile } from "../lib/autoeq";
+import { subscribeActivity, uiActive } from "../lib/activity";
 import { hexToHsv, hsvToHex } from "../lib/colour";
 import { MAX_EQ_FREQ, MAX_EQ_GAIN, MIN_EQ_FREQ, MIN_EQ_GAIN } from "../lib/eq";
 import { escapeHtml } from "../lib/format";
@@ -39,7 +40,6 @@ import { claimPopup, releasePopup } from "./popups";
 
 /** Matches the panel's open and close transition in the stylesheet. */
 const EQ_MODAL_MS = 300;
-const SPECTRUM_INTERVAL_MS = 100;
 
 /** The decibels the canvas shows above and below the flat line. */
 const MIN_DB = -18;
@@ -133,6 +133,10 @@ export function mountEq(): void {
   let closeTimer: number | null = null;
   let frame: number | null = null;
   let spectrum: Uint8Array<ArrayBuffer> | null = null;
+  let curveFrequencies: Float32Array<ArrayBuffer> | null = null;
+  let curvePositions = new Float32Array(0);
+  let curveWidth = 0;
+  let graphVisible = typeof IntersectionObserver === "undefined";
 
   /** What the strips and the side panel were last built from, so they are not rebuilt for nothing. */
   let bandsShape = "";
@@ -488,6 +492,9 @@ export function mountEq(): void {
 
   /** Draws the grid, the spectrum and the curve the filters are actually set to. */
   const draw = (): void => {
+    if (!uiActive() || modal.hidden || modal.classList.contains("is-closed")) {
+      return;
+    }
     const ctx = context;
     const size = sizeCanvas();
     if (!ctx || !size) {
@@ -521,7 +528,7 @@ export function mountEq(): void {
     ctx.stroke();
 
     const analyser = eqChain.analyserNode;
-    if (analyser && eqChain.live && !reduceMotionActive()) {
+    if (analyser && eqChain.live && graphVisible && !reduceMotionActive()) {
       const bins = analyser.frequencyBinCount;
       if (!spectrum || spectrum.length !== bins) {
         spectrum = new Uint8Array(bins);
@@ -550,6 +557,14 @@ export function mountEq(): void {
 
     const curve = eqChain.curve();
     const freqs = eqChain.frequencies;
+    if (curveFrequencies !== freqs || curveWidth !== width) {
+      curveFrequencies = freqs;
+      curveWidth = width;
+      curvePositions = new Float32Array(freqs.length);
+      for (let index = 0; index < freqs.length; index += 1) {
+        curvePositions[index] = xFor(freqs[index], width);
+      }
+    }
     const bands = getState().settings.eqBands.map((band, index) => ({ band, index }));
     const rank = (id: string): number => (id === selected ? 2 : id === hovered ? 1 : 0);
     bands.sort((left, right) => rank(left.band.id) - rank(right.band.id));
@@ -560,7 +575,7 @@ export function mountEq(): void {
     ctx.beginPath();
     if (curve.length > 1 && freqs.length === curve.length) {
       for (let index = 0; index < curve.length; index += 1) {
-        const x = xFor(freqs[index], width);
+        const x = curvePositions[index];
         const y = yFor(curve[index], height);
         if (index === 0) {
           ctx.moveTo(x, y);
@@ -584,7 +599,7 @@ export function mountEq(): void {
       ctx.globalAlpha = band.id === hovered || band.id === selected ? 0.95 : 0.55;
       ctx.beginPath();
       for (let point = 0; point < response.length; point += 1) {
-        const x = xFor(freqs[point], width);
+        const x = curvePositions[point];
         const y = yFor(response[point], height);
         if (point === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
@@ -626,43 +641,48 @@ export function mountEq(): void {
   };
 
   const spectrumMoving = (): boolean => eqChain.live && player.snapshot().playing && !reduceMotionActive();
+  const graphAvailable = (): boolean =>
+    !modal.hidden && !modal.classList.contains("is-closed") && uiActive() && graphVisible && canvasSized();
 
   const tick = (): void => {
     frame = null;
-    if (modal.hidden || !canvasSized()) {
+    if (!graphAvailable() || !spectrumMoving()) {
       return;
     }
     draw();
-    if (spectrumMoving()) {
-      frame = window.setTimeout(tick, SPECTRUM_INTERVAL_MS);
-    }
+    frame = window.requestAnimationFrame(tick);
   };
 
   const startDrawing = (): void => {
-    if (modal.hidden) return;
+    if (!graphAvailable()) return;
     if (!spectrumMoving()) {
       draw();
       return;
     }
     if (frame === null) {
-      frame = window.setTimeout(tick, SPECTRUM_INTERVAL_MS);
+      frame = window.requestAnimationFrame(tick);
     }
   };
 
   const stopDrawing = (): void => {
     if (frame !== null) {
-      window.clearTimeout(frame);
+      window.cancelAnimationFrame(frame);
       frame = null;
     }
   };
 
-  // The graph is off the screen on a phone, and comes back if the window is
-  // resized onto a layout that shows it.
+  if (typeof IntersectionObserver !== "undefined") {
+    new IntersectionObserver(([entry]) => {
+      graphVisible = entry.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0;
+      if (graphAvailable()) startDrawing();
+      else stopDrawing();
+    }).observe(canvas);
+  }
+
   if (typeof ResizeObserver !== "undefined") {
     new ResizeObserver(() => {
-      if (!modal.hidden) {
-        startDrawing();
-      }
+      if (graphAvailable()) startDrawing();
+      else stopDrawing();
     }).observe(canvas);
   }
 
@@ -1338,6 +1358,15 @@ export function mountEq(): void {
     if (!spectrumMoving()) stopDrawing();
     startDrawing();
   });
+  const activityChanged = (): void => {
+    if (!uiActive()) stopDrawing();
+    else {
+      paint();
+      startDrawing();
+    }
+  };
+  subscribeActivity(activityChanged);
+  document.addEventListener("visibilitychange", activityChanged);
 }
 
 function shellHtml(): string {

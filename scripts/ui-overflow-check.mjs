@@ -232,6 +232,151 @@ test("equaliser pickers survive unrelated updates and close when rebuilt", async
   }
 });
 
+test("equaliser spectrum updates quickly with the original sharp shape only while visible", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.evaluate(async () => {
+      const { eqChain, player } = await import("/src/lib/state.ts");
+      const ui = await import("/src/ui/eq.ts");
+      const snapshot = player.snapshot.bind(player);
+      window.eqSpectrum = { reads: 0, level: 40, playing: true, capture: null, path: null };
+      player.snapshot = () => ({ ...snapshot(), playing: window.eqSpectrum.playing });
+      Object.defineProperty(eqChain, "live", { configurable: true, value: true });
+      Object.defineProperty(eqChain, "analyserNode", {
+        configurable: true,
+        value: {
+          frequencyBinCount: 1024,
+          context: { sampleRate: 48000 },
+          getByteFrequencyData(data) {
+            window.eqSpectrum.reads += 1;
+            window.eqSpectrum.capture = { level: window.eqSpectrum.level, points: [], lines: 0, curves: 0 };
+            for (let index = 0; index < data.length; index += 1) {
+              data[index] = index % 2 ? window.eqSpectrum.level : 0;
+            }
+          },
+        },
+      });
+      const lineTo = CanvasRenderingContext2D.prototype.lineTo;
+      CanvasRenderingContext2D.prototype.lineTo = function (x, y) {
+        const capture = this.canvas.id === "eq-canvas" && window.eqSpectrum.capture;
+        if (capture) {
+          capture.lines += 1;
+          if (capture.points.length < 3) capture.points.push(255 * (1 - y / this.canvas.clientHeight));
+        }
+        return lineTo.call(this, x, y);
+      };
+      const quadraticCurveTo = CanvasRenderingContext2D.prototype.quadraticCurveTo;
+      CanvasRenderingContext2D.prototype.quadraticCurveTo = function (...args) {
+        if (this.canvas.id === "eq-canvas" && window.eqSpectrum.capture) window.eqSpectrum.capture.curves += 1;
+        return quadraticCurveTo.apply(this, args);
+      };
+      const fill = CanvasRenderingContext2D.prototype.fill;
+      CanvasRenderingContext2D.prototype.fill = function (...args) {
+        const capture = this.canvas.id === "eq-canvas" && window.eqSpectrum.capture;
+        if (capture) {
+          capture.colour = this.fillStyle;
+          capture.alpha = this.globalAlpha;
+          window.eqSpectrum.path = capture;
+          window.eqSpectrum.capture = null;
+        }
+        return fill.apply(this, args);
+      };
+      ui.openEq();
+    });
+    await page.waitForFunction(() => window.eqSpectrum.reads >= 3);
+    const initial = await page.evaluate(() => window.eqSpectrum.reads);
+    await page.waitForTimeout(300);
+    assert.ok(await page.evaluate((count) => window.eqSpectrum.reads - count >= 8, initial));
+
+    await page.evaluate(() => { window.eqSpectrum.level = 220; });
+    await page.waitForFunction(() => window.eqSpectrum.path?.level === 220);
+    const drawing = await page.evaluate(() => {
+      const colour = document.createElement("canvas").getContext("2d");
+      colour.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--accent-soft");
+      return { ...window.eqSpectrum.path, expectedColour: colour.fillStyle };
+    });
+    assert.deepEqual(drawing.points.map(Math.round), [220, 0, 220]);
+    assert.ok(drawing.lines > 800);
+    assert.equal(drawing.curves, 0);
+    assert.equal(drawing.colour, drawing.expectedColour);
+    assert.equal(drawing.alpha, 1);
+
+    const expectStopped = async () => {
+      await page.waitForTimeout(100);
+      const reads = await page.evaluate(() => window.eqSpectrum.reads);
+      await page.waitForTimeout(200);
+      assert.equal(await page.evaluate(() => window.eqSpectrum.reads), reads);
+    };
+    const expectResumed = async () => {
+      const reads = await page.evaluate(() => window.eqSpectrum.reads);
+      await page.waitForFunction((previous) => window.eqSpectrum.reads > previous + 2, reads);
+    };
+
+    await page.evaluate(async () => (await import("/src/lib/activity.ts")).setBackground(true));
+    await expectStopped();
+    await page.evaluate(async () => (await import("/src/lib/activity.ts")).setBackground(false));
+    await expectResumed();
+
+    await page.evaluate(async () => (await import("/src/lib/activity.ts")).setScreenBlanked(true));
+    await expectStopped();
+    await page.evaluate(async () => (await import("/src/lib/activity.ts")).setScreenBlanked(false));
+    await expectResumed();
+
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expectStopped();
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expectResumed();
+
+    await page.evaluate(() => { document.querySelector(".eq-graph").style.display = "none"; });
+    await expectStopped();
+    await page.evaluate(() => { document.querySelector(".eq-graph").style.display = ""; });
+    await expectResumed();
+
+    await page.setViewportSize({ width: 720, height: 360 });
+    await page.evaluate(() => {
+      const body = document.querySelector("#eq-body");
+      body.scrollTop = body.scrollHeight;
+    });
+    await expectStopped();
+    await page.evaluate(() => { document.querySelector("#eq-body").scrollTop = 0; });
+    await expectResumed();
+
+    await page.evaluate(async () => {
+      const { player } = await import("/src/lib/state.ts");
+      window.eqSpectrum.playing = false;
+      player.setRepeat(player.snapshot().repeat === "off" ? "all" : "off");
+    });
+    const pausedReads = await page.evaluate(() => window.eqSpectrum.reads);
+    await page.waitForTimeout(300);
+    assert.ok(await page.evaluate((previous) => window.eqSpectrum.reads - previous <= 2, pausedReads));
+    await page.evaluate(async () => {
+      const { player } = await import("/src/lib/state.ts");
+      window.eqSpectrum.playing = true;
+      player.setRepeat(player.snapshot().repeat === "off" ? "all" : "off");
+    });
+    await expectResumed();
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expectStopped();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await expectResumed();
+
+    await page.locator("#eq-close").click();
+    await expectStopped();
+    await invoke(page, "eq", "openEq");
+    await expectResumed();
+  } finally {
+    await context.close();
+  }
+});
+
 test("equaliser graph starts sharp and highlights individual bands", async () => {
   const { context, page } = await openApp({ ...viewports[0], deviceScaleFactor: 1.25 });
   try {

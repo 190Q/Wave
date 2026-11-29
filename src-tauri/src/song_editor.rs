@@ -327,6 +327,42 @@ mod tests {
     }
 
     #[test]
+    fn cuts_at_the_start_preserve_the_remaining_samples() {
+        let Some(ffmpeg) = tools::find_tool("ffmpeg") else { return };
+        let (root, catalog, row) = song();
+        let original = root.join(&row.rel_path);
+        let mut bytes = fs::read(&original).unwrap();
+        for (index, sample) in bytes[44..].chunks_exact_mut(2).enumerate() {
+            sample.copy_from_slice(&((index % 20000) as i16 - 10000).to_le_bytes());
+        }
+        fs::write(&original, &bytes).unwrap();
+        let source = root.join("source.flac");
+        let encoded = Command::new(&ffmpeg)
+            .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i"])
+            .arg(&original)
+            .args(["-c:a", "flac", "-frame_size", "3201"])
+            .arg(&source)
+            .output().unwrap();
+        assert!(encoded.status.success(), "{}", String::from_utf8_lossy(&encoded.stderr));
+
+        for start_ms in [0, 1] {
+            let cuts = [Cut { start_ms, end_ms: 400 }];
+            let staged = stage_cuts(&root, &source, &cuts, &ffmpeg).unwrap();
+            let decoded = Command::new(&ffmpeg)
+                .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
+                .arg(staged)
+                .args(["-map", "0:a:0", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"])
+                .output().unwrap();
+            assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
+            let mut expected = bytes[44..44 + start_ms as usize * 8 * 2].to_vec();
+            expected.extend_from_slice(&bytes[44 + 3200 * 2..]);
+            assert_eq!(decoded.stdout, expected);
+        }
+        drop(catalog);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn failed_staged_cut_does_not_leave_a_temporary_file() {
         let (root, catalog, row) = song();
         let original = root.join(&row.rel_path);
@@ -465,9 +501,10 @@ fn render_cuts(source: &Path, target: &Path, ffmpeg: &Path, kept: &[(u64, Option
     }
     filters.push(format!("{inputs}concat=n={}:v=0:a=1[out]", kept.len()));
     let mut command = Command::new(ffmpeg);
+    // A trimmed first frame can be too small to use as a FLAC block size.
     command.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(source)
-        .args(["-filter_complex", &filters.join(";"), "-map", "[out]", "-c:a", "flac"])
+        .args(["-filter_complex", &filters.join(";"), "-map", "[out]", "-c:a", "flac", "-frame_size", "4096"])
         .arg(target);
     tools::hide_console(&mut command);
     let output = command.output().map_err(|e| format!("Could not start FFmpeg: {e}"))?;

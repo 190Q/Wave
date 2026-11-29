@@ -649,6 +649,58 @@ impl Catalog {
             .map_err(|e| format!("could not save a loudness reading: {e}"))
     }
 
+    pub fn set_loudness_estimate(&self, row: &TrackRow, lufs: f32, stamp: &str) -> Result<bool, String> {
+        let mut connection = self.guard();
+        let transaction = connection.transaction()
+            .map_err(|e| format!("could not start a catalog write: {e}"))?;
+        let changed = transaction
+            .execute(
+                "UPDATE tracks SET lufs = ?2, peak = NULL, loudness_bytes = ?3 \
+                 WHERE id = ?1 AND bytes = ?3 AND modified_ms = ?4 AND rel_path = ?5 \
+                 AND missing = 0 AND (loudness_bytes IS NULL OR loudness_bytes != bytes OR peak IS NULL)",
+                params![row.id, f64::from(lufs), row.bytes as i64, row.modified_ms, row.rel_path],
+            )
+            .map_err(|e| format!("could not save a loudness estimate: {e}"))? > 0;
+        if changed {
+            transaction.execute(
+                "INSERT INTO meta (key, value) VALUES ('loudness-estimate:' || ?1, ?2) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![row.id, stamp],
+            ).map_err(|e| format!("could not record the loudness estimate: {e}"))?;
+            transaction.execute(
+                "DELETE FROM meta WHERE key = 'loudness-attempt:' || ?1", params![row.id],
+            ).map_err(|e| format!("could not clear the loudness attempt: {e}"))?;
+        }
+        transaction.commit().map_err(|e| format!("could not finish a catalog write: {e}"))?;
+        Ok(changed)
+    }
+
+    pub fn mark_loudness_attempt(&self, row: &TrackRow, stamp: &str) -> Result<(), String> {
+        let mut connection = self.guard();
+        let transaction = connection.transaction()
+            .map_err(|e| format!("could not start a catalog write: {e}"))?;
+        let changed = transaction
+            .execute(
+                "INSERT INTO meta (key, value) \
+                 SELECT 'loudness-attempt:' || id, ?5 FROM tracks \
+                 WHERE id = ?1 AND bytes = ?2 AND modified_ms = ?3 AND rel_path = ?4 AND missing = 0 \
+                 AND (loudness_bytes IS NULL OR loudness_bytes != bytes OR peak IS NULL) \
+                 AND (lufs IS NULL OR peak IS NOT NULL OR loudness_bytes IS NULL OR loudness_bytes != bytes \
+                      OR NOT EXISTS (SELECT 1 FROM meta WHERE key = 'loudness-estimate:' || tracks.id AND value = ?5)) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![row.id, row.bytes as i64, row.modified_ms, row.rel_path, stamp],
+            )
+            .map_err(|e| format!("could not record the loudness attempt: {e}"))? > 0;
+        if changed {
+            transaction.execute(
+                "UPDATE tracks SET lufs = NULL, loudness_bytes = NULL \
+                 WHERE id = ?1 AND peak IS NULL",
+                params![row.id],
+            ).map_err(|e| format!("could not clear the old loudness estimate: {e}"))?;
+        }
+        transaction.commit().map_err(|e| format!("could not finish a catalog write: {e}"))
+    }
+
     pub fn delete_tracks(&self, ids: &[String]) -> Result<(), String> {
         if ids.is_empty() {
             return Ok(());
@@ -661,7 +713,7 @@ impl Catalog {
 
         for id in ids {
             transaction
-                .execute("DELETE FROM meta WHERE key IN ('youtube:' || ?1, 'edited-audio:' || ?1)", params![id])
+                .execute("DELETE FROM meta WHERE key IN ('youtube:' || ?1, 'edited-audio:' || ?1, 'loudness-attempt:' || ?1, 'loudness-estimate:' || ?1)", params![id])
                 .map_err(|e| format!("could not remove the song details: {e}"))?;
             transaction
                 .execute("DELETE FROM playlist_tracks WHERE track_id = ?1", params![id])
@@ -1688,6 +1740,26 @@ mod tests {
         assert_eq!(read.lufs, Some(-9.5));
         assert_eq!(read.peak, Some(0.98));
         assert_eq!(read.loudness_bytes, Some(1024));
+    }
+
+    #[test]
+    fn an_estimate_is_cached_without_replacing_a_full_reading() {
+        let catalog = Catalog::in_memory().unwrap();
+        let row = song("one", "One", "h");
+        catalog.upsert_track(&row).unwrap();
+        assert!(catalog.set_loudness_estimate(&row, -12.0, "stamp").unwrap());
+        let estimated = catalog.track("one").unwrap().unwrap();
+        assert_eq!((estimated.lufs, estimated.peak, estimated.loudness_bytes),
+            (Some(-12.0), None, Some(row.bytes)));
+
+        catalog.set_loudness(&row.id, -11.0, 0.8, row.bytes).unwrap();
+        assert!(!catalog.set_loudness_estimate(&row, -12.0, "stamp").unwrap());
+        let exact = catalog.track("one").unwrap().unwrap();
+        assert_eq!((exact.lufs, exact.peak), (Some(-11.0), Some(0.8)));
+
+        let mut stale = row.clone();
+        stale.modified_ms += 1;
+        assert!(!catalog.set_loudness_estimate(&stale, -15.0, "stamp").unwrap());
     }
 
     #[test]

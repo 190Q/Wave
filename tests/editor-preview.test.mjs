@@ -94,6 +94,12 @@ after(() => vite.close());
 const app = await vite.ssrLoadModule("/src/lib/state.ts");
 const { gainFor } = await vite.ssrLoadModule("/src/lib/loudness.ts");
 
+test("unknown peaks allow attenuation but not a boost", () => {
+  assert.equal(gainFor({ lufs: -8, peak: null }), 10 ** (-6 / 20));
+  assert.equal(gainFor({ lufs: -20, peak: null }), 1);
+  assert.equal(gainFor({ lufs: -20, peak: 0.5 }), 10 ** (6 / 20));
+});
+
 test("preview follows playback volume, mute, selected track gain and the shared equaliser", () => {
   const state = app.getState();
   const current = {

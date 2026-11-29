@@ -9,12 +9,13 @@ use std::time::{Duration, Instant};
 use ebur128::{EbuR128, Mode};
 use serde::Serialize;
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
+use symphonia::core::codecs::{CODEC_TYPE_NULL, Decoder, DecoderOptions};
 use symphonia::core::errors::Error as DecodeError;
-use symphonia::core::formats::FormatOptions;
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
+use symphonia::core::units::Time;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::catalog::{Catalog, TrackRow};
@@ -28,6 +29,9 @@ const FINISHED_EVENT: &str = "loudness-finished";
 const ANALYSIS_SLICE: Duration = Duration::from_millis(10);
 #[cfg(any(target_os = "android", target_os = "linux"))]
 const PLAYBACK_YIELD: Duration = Duration::from_millis(40);
+const LONG_FORM_MS: u64 = 30 * 60 * 1_000;
+const SAMPLE_COUNT: u64 = 12;
+const SAMPLE_SECONDS: u64 = 5;
 
 #[cfg(any(target_os = "android", test))]
 #[derive(Default)]
@@ -150,7 +154,7 @@ pub(crate) fn schedule(app: &AppHandle, guard: crate::library_work::Guard) {
 pub struct LoudnessUpdate {
     pub id: String,
     pub lufs: f32,
-    pub peak: f32,
+    pub peak: Option<f32>,
     /// Songs handled so far, including this one.
     pub done: usize,
     /// How many songs needed a reading when the pass started.
@@ -175,11 +179,18 @@ pub struct Measurement {
     pub bytes: u64,
 }
 
+struct Audio {
+    bytes: u64,
+    format: Box<dyn FormatReader>,
+    decoder: Box<dyn Decoder>,
+    track_id: u32,
+}
+
 pub fn measure(path: &Path) -> Result<Measurement, String> {
     measure_with(path, || {})
 }
 
-fn measure_with(path: &Path, mut checkpoint: impl FnMut()) -> Result<Measurement, String> {
+fn open_audio(path: &Path) -> Result<Audio, String> {
     let bytes = fs::metadata(path)
         .map_err(|e| format!("could not read {}: {e}", path.display()))?
         .len();
@@ -203,7 +214,7 @@ fn measure_with(path: &Path, mut checkpoint: impl FnMut()) -> Result<Measurement
         )
         .map_err(|e| format!("could not read {}: {e}", path.display()))?;
 
-    let mut format = probed.format;
+    let format = probed.format;
     let track = format
         .tracks()
         .iter()
@@ -212,10 +223,24 @@ fn measure_with(path: &Path, mut checkpoint: impl FnMut()) -> Result<Measurement
     let track_id = track.id;
     let params = track.codec_params.clone();
 
-    let mut decoder = symphonia::default::get_codecs()
+    let decoder = symphonia::default::get_codecs()
         .make(&params, &DecoderOptions::default())
         .map_err(|e| format!("could not decode {}: {e}", path.display()))?;
 
+    Ok(Audio { bytes, format, decoder, track_id })
+}
+
+fn measure_with(path: &Path, mut checkpoint: impl FnMut()) -> Result<Measurement, String> {
+    measure_with_limit(path, None, &mut checkpoint)?
+        .ok_or_else(|| format!("could not finish measuring {}", path.display()))
+}
+
+fn measure_with_limit(
+    path: &Path,
+    max_seconds: Option<u64>,
+    mut checkpoint: impl FnMut(),
+) -> Result<Option<Measurement>, String> {
+    let Audio { bytes, mut format, mut decoder, track_id } = open_audio(path)?;
     let mut meter: Option<EbuR128> = None;
     let mut buffer: Option<SampleBuffer<f32>> = None;
     let mut frames = 0u64;
@@ -271,6 +296,9 @@ fn measure_with(path: &Path, mut checkpoint: impl FnMut()) -> Result<Measurement
             break;
         }
         frames += (interleaved.len() / spec.channels.count()) as u64;
+        if max_seconds.is_some_and(|seconds| frames > u64::from(spec.rate) * seconds) {
+            return Ok(None);
+        }
     }
 
     let Some(meter) = meter else {
@@ -292,18 +320,164 @@ fn measure_with(path: &Path, mut checkpoint: impl FnMut()) -> Result<Measurement
         .filter_map(|channel| meter.true_peak(channel).ok())
         .fold(0.0f64, f64::max);
 
-    Ok(Measurement {
+    Ok(Some(Measurement {
         lufs: lufs as f32,
         peak: peak as f32,
         bytes,
-    })
+    }))
+}
+
+fn estimate_with(
+    path: &Path,
+    duration_ms: u64,
+    mut checkpoint: impl FnMut(),
+) -> Result<(f32, u64), String> {
+    match estimate_sections(path, duration_ms, true, &mut checkpoint) {
+        Ok(reading) => Ok(reading),
+        Err(SampleError::Seek) => estimate_sections(path, duration_ms, false, &mut checkpoint)
+            .map_err(|error| error.message(path)),
+        Err(error) => Err(error.message(path)),
+    }
+}
+
+enum SampleError {
+    Seek,
+    Other(String),
+}
+
+impl SampleError {
+    fn message(self, path: &Path) -> String {
+        match self {
+            Self::Seek => format!("could not seek {}", path.display()),
+            Self::Other(message) => message,
+        }
+    }
+}
+
+fn estimate_sections(
+    path: &Path,
+    duration_ms: u64,
+    distributed: bool,
+    checkpoint: &mut impl FnMut(),
+) -> Result<(f32, u64), SampleError> {
+    let Audio { bytes, mut format, mut decoder, track_id } = open_audio(path).map_err(SampleError::Other)?;
+    // MP4 seeking also seeks auxiliary tracks, which may end before the audio.
+    let distributed = distributed && duration_ms > 0 && format.tracks().len() == 1;
+    let count = if distributed { SAMPLE_COUNT } else { 1 };
+    let seconds = if distributed { SAMPLE_SECONDS } else { SAMPLE_COUNT * SAMPLE_SECONDS };
+    let mut meters = Vec::with_capacity(count as usize);
+    let mut buffer: Option<SampleBuffer<f32>> = None;
+
+    for segment in 0..count {
+        if distributed {
+            let position_ms = (u128::from(duration_ms.saturating_sub(SAMPLE_SECONDS * 1_000))
+                * u128::from(segment * 2 + 1)
+                / u128::from(SAMPLE_COUNT * 2)) as u64;
+            let time = Time::new(position_ms / 1_000, (position_ms % 1_000) as f64 / 1_000.0);
+            format
+                .seek(SeekMode::Coarse, SeekTo::Time { time, track_id: Some(track_id) })
+                .map_err(|_| SampleError::Seek)?;
+            decoder.reset();
+        }
+
+        let mut meter: Option<EbuR128> = None;
+        let mut seeded = 0u64;
+        let mut measured = 0u64;
+        let mut packets = 0u32;
+
+        loop {
+            packets += 1;
+            if packets > 20_000 {
+                return Err(SampleError::Other(format!("could not finish a sample from {}", path.display())));
+            }
+            checkpoint();
+            let packet = match format.next_packet() {
+                Ok(packet) => packet,
+                Err(DecodeError::IoError(error))
+                    if duration_ms == 0 && !distributed && measured > 0
+                        && error.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(error) => return Err(SampleError::Other(
+                    format!("could not read a sample from {}: {error}", path.display())
+                )),
+            };
+            if packet.track_id() != track_id {
+                continue;
+            }
+            let decoded = decoder.decode(&packet)
+                .map_err(|e| SampleError::Other(format!("could not decode a sample from {}: {e}", path.display())))?;
+            let spec = *decoded.spec();
+            let channels = spec.channels.count();
+            if meter.is_none() {
+                meter = Some(EbuR128::new(channels as u32, spec.rate, Mode::I)
+                    .map_err(|e| SampleError::Other(format!("could not measure {}: {e}", path.display())))?);
+            }
+            let meter = meter.as_mut().expect("meter was created");
+            if meter.rate() != spec.rate || meter.channels() != channels as u32 {
+                return Err(SampleError::Other(format!("the audio format changed while measuring {}", path.display())));
+            }
+            if buffer.as_ref().is_none_or(|samples| samples.capacity() < decoded.capacity() * channels) {
+                buffer = Some(SampleBuffer::<f32>::new(decoded.capacity() as u64, spec));
+            }
+            let samples = buffer.as_mut().expect("buffer was created");
+            samples.copy_interleaved_ref(decoded);
+            let interleaved = samples.samples();
+            let available = (interleaved.len() / channels) as u64;
+            let warmup = (u64::from(spec.rate) / 10).saturating_sub(seeded).min(available);
+            let take = (u64::from(spec.rate) * seconds)
+                .saturating_sub(measured)
+                .min(available - warmup);
+            let split = warmup as usize * channels;
+            let end = split + take as usize * channels;
+            meter.seed_frames_f32(&interleaved[..split])
+                .and_then(|()| meter.add_frames_f32(&interleaved[split..end]))
+                .map_err(|e| SampleError::Other(format!("could not measure {}: {e}", path.display())))?;
+            seeded += warmup;
+            measured += take;
+            if measured == u64::from(spec.rate) * seconds {
+                break;
+            }
+        }
+        meters.push(meter.expect("a sample was measured"));
+    }
+
+    let lufs = EbuR128::loudness_global_multiple(meters.iter())
+        .map_err(|e| SampleError::Other(format!("could not measure {}: {e}", path.display())))?;
+    if !lufs.is_finite() {
+        return Err(SampleError::Other(format!("{} is silent in the sampled sections", path.display())));
+    }
+    Ok((lufs as f32, bytes))
+}
+
+fn sampled(row: &TrackRow) -> bool {
+    row.duration_ms == 0 || row.duration_ms > LONG_FORM_MS
+}
+
+fn attempt_key(row: &TrackRow) -> String {
+    format!("loudness-attempt:{}", row.id)
+}
+
+fn estimate_key(row: &TrackRow) -> String {
+    format!("loudness-estimate:{}", row.id)
+}
+
+fn attempt_stamp(row: &TrackRow) -> String {
+    format!("1:{}:{}:{}", row.bytes, row.modified_ms, row.rel_path)
+}
+
+fn should_attempt_automatically(catalog: &Catalog, row: &TrackRow) -> bool {
+    catalog.meta(&attempt_key(row)).as_deref() != Some(attempt_stamp(row).as_str())
 }
 
 /// Songs whose file is not the one the library measured last time.
-fn pending<'a>(rows: &[&'a TrackRow]) -> Vec<&'a TrackRow> {
+fn pending<'a>(catalog: &Catalog, rows: &[&'a TrackRow], exact: bool) -> Vec<&'a TrackRow> {
     rows.iter()
         .copied()
-        .filter(|row| row.loudness_bytes != Some(row.bytes))
+        .filter(|row| {
+            row.loudness_bytes != Some(row.bytes) || (exact && row.peak.is_none())
+                || (row.peak.is_none() && row.lufs.is_some()
+                    && catalog.meta(&estimate_key(row))
+                        .is_some_and(|stamp| stamp != attempt_stamp(row)))
+        })
         .collect()
 }
 
@@ -336,7 +510,9 @@ fn analyse_with(app: &AppHandle, track_ids: &[String], background: bool) -> Loud
         rows.iter().filter(|row| asked.contains(row.id.as_str())).collect()
     };
 
-    let todo = pending(&wanted);
+    let todo: Vec<_> = pending(&catalog, &wanted, !background).into_iter()
+        .filter(|row| !background || should_attempt_automatically(&catalog, row))
+        .collect();
     let total = todo.len();
     let skipped = wanted.len() - total;
     #[cfg(target_os = "linux")]
@@ -352,8 +528,11 @@ fn analyse_with(app: &AppHandle, track_ids: &[String], background: bool) -> Loud
     let mut throttle = AnalysisThrottle::new(Instant::now());
 
     for (position, row) in todo.iter().enumerate() {
+        let path = root.join(&row.rel_path);
+        let sampled = background && sampled(row);
+        let mut attempted = false;
         #[cfg(any(target_os = "android", target_os = "linux"))]
-        let reading = measure_with(&root.join(&row.rel_path), || {
+        let mut checkpoint = || {
             if background && throttle.should_yield(Instant::now(), || {
                 #[cfg(target_os = "android")]
                 { activity.is_playing() }
@@ -363,16 +542,47 @@ fn analyse_with(app: &AppHandle, track_ids: &[String], background: bool) -> Loud
                 std::thread::sleep(PLAYBACK_YIELD);
                 throttle.reset(Instant::now());
             }
-        });
+        };
         #[cfg(not(any(target_os = "android", target_os = "linux")))]
-        let reading = measure(&root.join(&row.rel_path));
+        let mut checkpoint = || {};
+
+        let mut sample = |duration_ms, checkpoint: &mut _| {
+            let stamp = crate::identity::stamp_of(&path);
+            match stamp {
+                Ok(stamp) if stamp.bytes == row.bytes && stamp.modified_ms == row.modified_ms => {
+                    attempted = true;
+                    estimate_with(&path, duration_ms, checkpoint).and_then(|(lufs, bytes)| {
+                        if crate::identity::stamp_of(&path).ok() != Some(stamp) {
+                            return Err(format!("{} changed while it was being measured", path.display()));
+                        }
+                        Ok((lufs, None, bytes))
+                    })
+                }
+                _ => Err(format!("{} changed since the last scan", path.display())),
+            }
+        };
+        let reading = if sampled {
+            sample(row.duration_ms, &mut checkpoint)
+        } else if background {
+            let limit = (row.duration_ms.saturating_add(999) / 1_000)
+                .saturating_mul(2).clamp(120, LONG_FORM_MS / 1_000);
+            match measure_with_limit(&path, Some(limit), &mut checkpoint) {
+                Ok(Some(reading)) => Ok((reading.lufs, Some(reading.peak), reading.bytes)),
+                Ok(None) => sample(0, &mut checkpoint),
+                Err(error) => Err(error),
+            }
+        } else {
+            measure_with(&path, &mut checkpoint)
+                .map(|reading| (reading.lufs, Some(reading.peak), reading.bytes))
+        };
 
         match reading {
-            Ok(reading) => {
-                if catalog
-                    .set_loudness(&row.id, reading.lufs, reading.peak, reading.bytes)
-                    .is_err()
-                {
+            Ok((lufs, peak, bytes)) => {
+                let saved = match peak {
+                    Some(peak) => catalog.set_loudness(&row.id, lufs, peak, bytes).map(|()| true),
+                    None => catalog.set_loudness_estimate(row, lufs, &attempt_stamp(row)),
+                };
+                if !matches!(saved, Ok(true)) {
                     #[cfg(target_os = "linux")]
                     if let Some(analysis) = &analysis {
                         analysis.finished(false);
@@ -389,8 +599,8 @@ fn analyse_with(app: &AppHandle, track_ids: &[String], background: bool) -> Loud
                     PROGRESS_EVENT,
                     LoudnessUpdate {
                         id: row.id.clone(),
-                        lufs: reading.lufs,
-                        peak: reading.peak,
+                        lufs,
+                        peak,
                         done: position + 1,
                         total,
                         skipped,
@@ -399,6 +609,14 @@ fn analyse_with(app: &AppHandle, track_ids: &[String], background: bool) -> Loud
                 );
             }
             Err(error) => {
+                if attempted
+                    && crate::identity::stamp_of(&path).is_ok_and(|stamp|
+                        stamp.bytes == row.bytes && stamp.modified_ms == row.modified_ms)
+                {
+                    if let Err(save_error) = catalog.mark_loudness_attempt(row, &attempt_stamp(row)) {
+                        eprintln!("{save_error}");
+                    }
+                }
                 #[cfg(target_os = "linux")]
                 if let Some(analysis) = &analysis {
                     analysis.finished(false);
@@ -521,6 +739,7 @@ mod tests {
             id: id.to_string(),
             bytes,
             loudness_bytes: measured,
+            peak: measured.map(|_| 0.8),
             ..TrackRow::default()
         }
     }
@@ -574,6 +793,145 @@ mod tests {
     }
 
     #[test]
+    fn estimates_a_recording_from_separate_bounded_sections() {
+        let dir = scratch("long-sections");
+        let song = dir.join("song.wav");
+        write_sine(&song, 0.5, 120.0);
+        let mut wav = fs::read(&song).unwrap();
+        for sample in wav[44..44 + 60 * 44_100 * 4].chunks_exact_mut(2) {
+            let value = i16::from_le_bytes([sample[0], sample[1]]) / 2;
+            sample.copy_from_slice(&value.to_le_bytes());
+        }
+        fs::write(&song, wav).unwrap();
+
+        let mut full_packets = 0;
+        let full = measure_with(&song, || full_packets += 1).unwrap();
+        let mut sample_packets = 0;
+        let (estimated, bytes) = estimate_with(&song, 120_000, || sample_packets += 1).unwrap();
+        assert!((estimated - full.lufs).abs() < 0.5, "{estimated} versus {}", full.lufs);
+        assert!(sample_packets * 100 < full_packets * 65, "{sample_packets} versus {full_packets}");
+        assert_eq!(bytes, full.bytes);
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn estimates_a_seekable_aac_audiobook() {
+        let Some(ffmpeg) = crate::tools::find_tool("ffmpeg") else { return };
+        let dir = scratch("aac-sections");
+        let song = dir.join("book.m4b");
+        let status = std::process::Command::new(&ffmpeg)
+            .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i",
+                "sine=frequency=1000:sample_rate=22050:duration=120", "-c:a", "aac", "-f", "ipod"])
+            .arg(&song)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let full = measure(&song).unwrap();
+        let (estimated, bytes) = estimate_with(&song, 120_000, || {}).unwrap();
+        assert!((estimated - full.lufs).abs() < 0.5, "{estimated} versus {}", full.lufs);
+        assert_eq!(bytes, full.bytes);
+        let (fallback, _) = estimate_with(&song, 480_000, || {}).unwrap();
+        assert!((fallback - full.lufs).abs() < 0.5);
+
+        let subtitle = dir.join("short.srt");
+        fs::write(&subtitle, "1\n00:00:00,000 --> 00:00:02,000\nChapter\n").unwrap();
+        let chapters = dir.join("chapters.m4b");
+        let status = std::process::Command::new(&ffmpeg)
+            .args(["-nostdin", "-loglevel", "error", "-i"])
+            .arg(&song)
+            .arg("-i").arg(&subtitle)
+            .args(["-map", "0:a:0", "-map", "1:s:0", "-c:a", "copy", "-c:s", "mov_text", "-f", "ipod"])
+            .arg(&chapters)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let Audio { mut format, track_id, .. } = open_audio(&chapters).unwrap();
+        assert_eq!(format.tracks().len(), 2);
+        assert!(format.seek(SeekMode::Coarse, SeekTo::Time {
+            time: Time::new(10, 0.0), track_id: Some(track_id),
+        }).is_err());
+        let mut packets = 0;
+        let (estimated, bytes) = estimate_with(&chapters, 120_000, || packets += 1).unwrap();
+        assert!((estimated - full.lufs).abs() < 0.5, "{estimated} versus {}", full.lufs);
+        assert_eq!(bytes, fs::metadata(&chapters).unwrap().len());
+        assert!(packets < 5_000, "decoded {packets} packets");
+    }
+
+    #[test]
+    fn inconclusive_attempts_are_suppressed_until_the_file_changes() {
+        let catalog = Catalog::in_memory().unwrap();
+        let mut song = row("book", 100, None);
+        song.duration_ms = LONG_FORM_MS + 1;
+        song.rel_path = "book.m4b".into();
+        song.modified_ms = 123;
+        catalog.upsert_track(&song).unwrap();
+        assert!(should_attempt_automatically(&catalog, &song));
+        catalog.mark_loudness_attempt(&song, &attempt_stamp(&song)).unwrap();
+        assert!(!should_attempt_automatically(&catalog, &song));
+        let stored = catalog.track(&song.id).unwrap().unwrap();
+        assert_eq!((stored.lufs, stored.peak, stored.loudness_bytes), (None, None, None));
+        assert_eq!(pending(&catalog, &[&song], true).len(), 1);
+
+        song.modified_ms += 1;
+        assert!(should_attempt_automatically(&catalog, &song));
+        catalog.mark_loudness_attempt(&song, &attempt_stamp(&song)).unwrap();
+        assert_ne!(catalog.meta(&attempt_key(&song)).as_deref(), Some(attempt_stamp(&song).as_str()));
+        catalog.delete_tracks(&[song.id.clone()]).unwrap();
+        assert!(catalog.meta(&attempt_key(&song)).is_none());
+    }
+
+    #[test]
+    fn an_estimate_is_retried_after_a_same_size_replacement() {
+        let catalog = Catalog::in_memory().unwrap();
+        let mut song = row("book", 100, None);
+        song.duration_ms = LONG_FORM_MS + 1;
+        song.modified_ms = 123;
+        catalog.upsert_track(&song).unwrap();
+        assert!(catalog.set_loudness_estimate(&song, -15.0, &attempt_stamp(&song)).unwrap());
+        let stored = catalog.track(&song.id).unwrap().unwrap();
+        assert!(pending(&catalog, &[&stored], false).is_empty());
+
+        song.modified_ms += 1;
+        catalog.upsert_track(&song).unwrap();
+        let changed = catalog.track(&song.id).unwrap().unwrap();
+        assert_eq!(pending(&catalog, &[&changed], false).len(), 1);
+        catalog.mark_loudness_attempt(&changed, &attempt_stamp(&changed)).unwrap();
+        assert!(!should_attempt_automatically(&catalog, &changed));
+        assert_eq!(catalog.track(&song.id).unwrap().unwrap().lufs, None);
+
+        assert!(catalog.set_loudness_estimate(&changed, -12.0, &attempt_stamp(&changed)).unwrap());
+        catalog.mark_loudness_attempt(&changed, &attempt_stamp(&changed)).unwrap();
+        assert_eq!(catalog.track(&song.id).unwrap().unwrap().lufs, Some(-12.0));
+        assert!(should_attempt_automatically(&catalog, &changed));
+    }
+
+    #[test]
+    fn unknown_length_uses_a_bounded_opening_sample() {
+        let dir = scratch("unknown-length");
+        let song = dir.join("song.wav");
+        write_sine(&song, 0.5, 2.0);
+        let full = measure(&song).unwrap();
+        assert!(measure_with_limit(&song, Some(1), || {}).unwrap().is_none());
+        let (estimated, _) = estimate_with(&song, 0, || {}).unwrap();
+        assert!((estimated - full.lufs).abs() < 0.5);
+        let silent = dir.join("silent.wav");
+        write_sine(&silent, 0.0, 2.0);
+        assert!(estimate_with(&silent, 0, || {}).is_err());
+    }
+
+    #[test]
+    fn silent_samples_do_not_claim_the_whole_recording_is_silent() {
+        let dir = scratch("silent-sections");
+        let song = dir.join("song.wav");
+        write_sine(&song, 0.5, 120.0);
+        let mut wav = fs::read(&song).unwrap();
+        wav[44 + 2 * 44_100 * 4..].fill(0);
+        fs::write(&song, wav).unwrap();
+        assert!(measure(&song).is_ok());
+        assert!(estimate_with(&song, 120_000, || {}).is_err());
+    }
+
+    #[test]
     fn silence_is_not_a_reading() {
         let dir = scratch("silence");
         let silent = dir.join("silent.wav");
@@ -593,16 +951,23 @@ mod tests {
 
     #[test]
     fn only_songs_whose_file_has_changed_are_measured_again() {
+        let catalog = Catalog::in_memory().unwrap();
         let unmeasured = row("one", 100, None);
         let measured = row("two", 100, Some(100));
         let replaced = row("three", 200, Some(100));
+        let mut estimated = row("four", 100, Some(100));
+        estimated.peak = None;
 
-        let rows = vec![&unmeasured, &measured, &replaced];
-        let todo = pending(&rows);
+        let rows = vec![&unmeasured, &measured, &replaced, &estimated];
+        let todo = pending(&catalog, &rows, false);
 
         assert_eq!(
             todo.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
             vec!["one", "three"]
+        );
+        assert_eq!(
+            pending(&catalog, &rows, true).iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            vec!["one", "three", "four"]
         );
     }
 }

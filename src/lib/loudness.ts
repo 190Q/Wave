@@ -14,7 +14,7 @@ const MIN_PEAK = 0.001;
  * can overshoot full scale, and the measured peak is what says by how much; for
  * everything else the element's own cap is the ceiling, which is why a very
  * dynamic track ends up a little under the target rather than being lifted all
- * the way to it.
+ * the way to it. An unknown peak cannot safely be boosted.
  */
 export function gainFor(track: Track): number {
   const { lufs, peak } = track;
@@ -23,6 +23,6 @@ export function gainFor(track: Track): number {
   }
 
   const wanted = 10 ** ((NORMALIZE_TARGET_LUFS - lufs) / 20);
-  const ceiling = 1 / (MAX_GAIN * Math.max(peak ?? 1, MIN_PEAK));
+  const ceiling = peak === null ? 1 : 1 / (MAX_GAIN * Math.max(peak, MIN_PEAK));
   return Math.min(wanted, ceiling);
 }

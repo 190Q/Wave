@@ -20,9 +20,9 @@ export interface Track {
   lyricsPath: string | null;
   hasEmbeddedArt: boolean;
   relativePath: string;
-  /** Integrated loudness in LUFS, `null` until the song has been measured. */
+  /** Loudness in LUFS, possibly estimated, or `null` until measured. */
   lufs: number | null;
-  /** True peak, linear: `1` is full scale. */
+  /** True peak, linear, or `null` when unknown. */
   peak: number | null;
   /** When the library first filed the song, epoch milliseconds. */
   addedAt: number;
@@ -800,7 +800,7 @@ export interface ImportOutcome {
 export interface LoudnessUpdate {
   id: string;
   lufs: number;
-  peak: number;
+  peak: number | null;
   /** Songs handled so far, including this one. */
   done: number;
   /** How many songs needed a reading when the pass started. */

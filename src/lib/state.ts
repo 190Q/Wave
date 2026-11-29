@@ -1891,7 +1891,7 @@ async function readLibraryInfo(): Promise<void> {
 }
 
 let scanSequence = 0;
-let loudnessDuringScan: Map<string, { lufs: number; peak: number }> | null = null;
+let loudnessDuringScan: Map<string, { lufs: number; peak: number | null }> | null = null;
 let landedDuringScan: Map<string, Track> | null = null;
 
 export async function rescan(forceFull = false, deferQueueRepair = false): Promise<void> {

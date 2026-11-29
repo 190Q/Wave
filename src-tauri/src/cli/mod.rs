@@ -726,6 +726,13 @@ Songs the playlist is waiting on are left out.
                 "genres" => "a genre",
                 _ => "loudness, so playback can level the songs",
             };
+            let existing = if name == "level" {
+                "A full reading already in the library is left as it is. An estimate is\n\
+measured in full, and an unsuccessful automatic estimate can be retried here."
+            } else {
+                "Nothing is overwritten: a song that already has what the pass looks for is left\n\
+exactly as it is, so a pass can be stopped and run again."
+            };
             format!(
                 "\
 {exe} {name} [<text>]
@@ -734,8 +741,7 @@ Looks for {what} for every song that is missing it. With no text the whole
 library is worked through; with text, only the songs that answer to it, matched
 the way `{exe} search` matches.
 
-Nothing is overwritten: a song that already has what the pass looks for is left
-exactly as it is, so a pass can be stopped and run again.
+{existing}
 "
             )
         }

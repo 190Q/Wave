@@ -663,8 +663,8 @@ function playbackHtml(settings: Settings, android: boolean): string {
     ) : ""}
     ${toggleRow(
       "normalizeVolume",
-      "Normalize volume",
-      "Measure each song once and play it at a level gain, so a quiet track is not lost next to a loud one.",
+      "Normalise volume",
+      "Level songs to a similar loudness. Long or unknown-length recordings may use an estimate and are not boosted without a measured peak.",
       settings.normalizeVolume,
     )}
     <div class="settings-row">

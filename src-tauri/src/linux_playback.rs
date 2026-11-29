@@ -11,6 +11,17 @@ pub const STATE_EVENT: &str = "linux-native-playback-state";
 const MAX_GAIN: f64 = 0.7;
 const END_SLACK_MS: f64 = 200.0;
 
+fn loudness_gain(row: &crate::catalog::TrackRow) -> f64 {
+    let Some(lufs) = row.lufs.filter(|value| value.is_finite()) else {
+        return 1.0;
+    };
+    let wanted = 10_f64.powf((-14.0 - f64::from(lufs)) / 20.0);
+    let ceiling = row.peak
+        .map(|peak| 1.0 / (MAX_GAIN * f64::from(peak).max(0.001)))
+        .unwrap_or(1.0);
+    wanted.min(ceiling)
+}
+
 /// A queue entry playable without the WebView.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -679,7 +690,7 @@ pub(crate) mod runtime {
     use tauri::{AppHandle, Emitter, Manager, State};
     use zbus::blocking::{Connection, Proxy};
 
-    use super::{Effect, MAX_GAIN, NativeTrack, Queue, STATE_EVENT, Status, Sync};
+    use super::{Effect, MAX_GAIN, NativeTrack, Queue, STATE_EVENT, Status, Sync, loudness_gain};
     use crate::analytics::{Analytics, PlayRecord, TrackSnapshot};
     use crate::api::player::{Command, Report};
     use crate::catalog::{Catalog, TrackRow};
@@ -1985,15 +1996,6 @@ pub(crate) mod runtime {
         }
     }
 
-    fn loudness_gain(row: &TrackRow) -> f64 {
-        let Some(lufs) = row.lufs else {
-            return 1.0;
-        };
-        let wanted = 10_f64.powf((-14.0 - f64::from(lufs)) / 20.0);
-        let peak = row.peak.map(f64::from).unwrap_or(1.0).max(0.001);
-        wanted.min(1.0 / (MAX_GAIN * peak))
-    }
-
     enum WorkerMessage {
         Changed,
         Bus(gst::Bus, BusAction),
@@ -2641,6 +2643,17 @@ pub use runtime::NativePlayback;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_peak_only_allows_attenuation() {
+        let mut row = crate::catalog::TrackRow { lufs: Some(-24.0), ..Default::default() };
+        assert_eq!(loudness_gain(&row), 1.0);
+        row.lufs = Some(-8.0);
+        assert!((loudness_gain(&row) - 10_f64.powf(-6.0 / 20.0)).abs() < 0.0001);
+        row.lufs = Some(-24.0);
+        row.peak = Some(0.5);
+        assert!(loudness_gain(&row) > 1.0);
+    }
 
     fn track(id: &str) -> NativeTrack {
         NativeTrack {

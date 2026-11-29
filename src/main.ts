@@ -2,6 +2,7 @@ import "./assets/icons/icons.css";
 import { mountActivity } from "./lib/activity-platform";
 import { mountApi } from "./lib/api";
 import { device, initDevice, isAndroidPlatform, isTouch } from "./lib/device";
+import { mountDiagnostics } from "./lib/diagnostics";
 import { reportFrontendStartup, showMainWindow } from "./lib/ipc";
 import { mountMotion } from "./lib/motion";
 import { mountPresence } from "./lib/presence";
@@ -44,6 +45,7 @@ const NOTICE_TIMEOUT_MS = 6000;
 
 function mount(): void {
   initDevice();
+  void mountDiagnostics();
   mountActivity();
   if (device() === "desktop") {
     document.documentElement.classList.remove("is-starting");

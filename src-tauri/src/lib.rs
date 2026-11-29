@@ -15,6 +15,8 @@ mod cli;
 mod cover_fetch;
 mod deezer;
 mod deezer_import;
+mod diagnostics;
+mod diagnostics_metrics;
 #[cfg(desktop)]
 mod dev_library;
 mod download;
@@ -41,7 +43,7 @@ mod playlists;
 mod presence;
 mod progress;
 mod recommend;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 mod screen;
 mod search;
 #[cfg(desktop)]
@@ -339,6 +341,13 @@ pub fn run() {
 
     let app = builder
         .setup(|app| {
+            app.manage(diagnostics::Diagnostics::new(app.handle()));
+            #[cfg(desktop)]
+            if std::env::var_os("WAVE_DIAGNOSTICS").is_some_and(|value| value == "1") {
+                if let Err(error) = app.state::<diagnostics::Diagnostics>().start(app.handle()) {
+                    eprintln!("diagnostics could not start: {error}");
+                }
+            }
             prepare(app.handle()).map_err(std::io::Error::other)?;
 
             #[cfg(target_os = "linux")]
@@ -416,6 +425,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             show_main_window,
             report_frontend_startup,
+            diagnostics::diagnostic_status,
+            diagnostics::diagnostic_start,
+            diagnostics::diagnostic_stop,
+            diagnostics::diagnostic_delete,
+            diagnostics::diagnostic_export,
+            diagnostics::diagnostic_frontend,
             #[cfg(target_os = "linux")]
             screen::screen_blanked,
             state::get_state,
@@ -524,6 +539,9 @@ pub fn run() {
         // The media controls have to be let go of while the app is still here,
         // or the song stays in the system's own controls after it has closed.
         if let tauri::RunEvent::Exit = event {
+            if let Some(diagnostics) = handle.try_state::<diagnostics::Diagnostics>() {
+                diagnostics.stop();
+            }
             #[cfg(any(target_os = "android", target_os = "linux"))]
             if let Some(stream) = handle.try_state::<audio_stream::AudioStream>() {
                 stream.shutdown();

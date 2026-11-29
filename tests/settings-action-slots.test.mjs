@@ -11,6 +11,14 @@ const mocks = {
     export const setAndroidPlatform = (value) => { isAndroidPlatform = value; };
     export const titlebarVisible = (value) => value ?? true;
   `,
+  "../lib/diagnostics": `
+    const context = () => globalThis.__settingsTest;
+    export const diagnosticView = () => context().diagnostics;
+    export const subscribeDiagnostics = (listener) => { context().notifyDiagnostics = listener; };
+    export const refreshDiagnosticStatus = async () => {};
+    export const changeDiagnostics = async (action) => context().diagnosticActions.push(action);
+    export const exportDiagnostics = async () => { context().diagnosticActions.push("export"); return true; };
+  `,
   "./confirm": "export const confirmDialog = async () => globalThis.__settingsTest.confirm;",
   "../lib/format": `
     export const escapeHtml = (value) => String(value);
@@ -204,6 +212,11 @@ function setup(device = "desktop", androidPlatform = false) {
     importPath: null,
     exportPath: null,
     confirm: false,
+    diagnosticActions: [],
+    diagnostics: {
+      status: { active: false, available: false, bytes: 0, limitBytes: 4194304, maxDurationSeconds: 2700 },
+      automaticStop: false, busy: false, canRecord: true,
+    },
     checkResult: null,
     state: {
       settings: {
@@ -252,6 +265,39 @@ test("listening-record transfers honor cancellation and confirm replacement", as
   await tick();
   assert.deepEqual(context.transfer.slice(2), ["prepare", ["import", "backup.waveanalytics"], "refresh"]);
   assert.equal(context.notice, "Listening record imported.");
+});
+
+test("diagnostic controls reflect active, retained and automatically stopped recordings", async () => {
+  for (const device of ["desktop", "android", "linuxPhone"]) {
+    const { body, context } = setup(device, device === "android");
+    mountSettings();
+    openSettings();
+    assert.match(body.innerHTML, /CPU diagnostic/);
+    assert.match(body.innerHTML, /Recording is inactive/);
+    assert.match(body.innerHTML, /data-command="diagnostic-start">Start/);
+    assert.match(body.innerHTML, /data-command="diagnostic-export" disabled/);
+    context.diagnostics.status = { ...context.diagnostics.status, active: true, available: true };
+    context.notifyDiagnostics();
+    assert.match(body.innerHTML, /Recording is active/);
+    assert.match(body.innerHTML, /data-command="diagnostic-stop">Stop/);
+    assert.match(body.innerHTML, /data-command="diagnostic-delete" disabled/);
+    context.diagnostics.status = { ...context.diagnostics.status, active: false, bytes: 2048 };
+    context.diagnostics.automaticStop = true;
+    context.notifyDiagnostics();
+    assert.match(body.innerHTML, /Recording stopped automatically and is retained/);
+    assert.match(body.innerHTML, /data-command="diagnostic-start" disabled/);
+    assert.match(body.innerHTML, /data-command="diagnostic-export">Export/);
+    const button = new Element();
+    button.dataset.command = "diagnostic-delete";
+    body.dispatch("click", { target: button });
+    await Promise.resolve();
+    assert.deepEqual(context.diagnosticActions, []);
+    context.confirm = true;
+    body.dispatch("click", { target: button });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(context.diagnosticActions, ["delete"]);
+  }
 });
 
 test("Discord presence appears on desktop and Linux phones, not Android", () => {

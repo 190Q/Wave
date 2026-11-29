@@ -1,6 +1,7 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
+import type { DiagnosticReport, DiagnosticStatus } from "./diagnostics";
 import type {
   ApiCommand,
   AnalyticsEvent,
@@ -39,6 +40,20 @@ import type {
   UpdateInfo,
   YoutubeStatus,
 } from "../types";
+
+let invoke = tauriInvoke;
+
+export function countDiagnosticIpc(count: () => void): () => void {
+  const original = invoke;
+  const counted: typeof invoke = (command, args, options) => {
+    if (!command.startsWith("diagnostic_")) count();
+    return original(command, args, options);
+  };
+  invoke = counted;
+  return () => {
+    if (invoke === counted) invoke = original;
+  };
+}
 
 
 export function loadState(): Promise<PersistedState> {
@@ -128,6 +143,38 @@ export function showMainWindow(): Promise<void> {
 
 export function reportFrontendStartup(ready: boolean, detail: string): Promise<void> {
   return invoke("report_frontend_startup", { ready, detail });
+}
+
+export function diagnosticStatus(): Promise<DiagnosticStatus> {
+  return invoke("diagnostic_status");
+}
+
+export function diagnosticStart(): Promise<DiagnosticStatus> {
+  return invoke("diagnostic_start");
+}
+
+export function diagnosticStop(): Promise<DiagnosticStatus> {
+  return invoke("diagnostic_stop");
+}
+
+export function diagnosticDelete(): Promise<DiagnosticStatus> {
+  return invoke("diagnostic_delete");
+}
+
+export function diagnosticExport(path: string): Promise<void> {
+  return invoke("diagnostic_export", { path });
+}
+
+export function diagnosticFrontend(report: DiagnosticReport): Promise<void> {
+  return invoke("diagnostic_frontend", { report });
+}
+
+export async function pickDiagnosticExport(): Promise<string | null> {
+  return save({
+    title: "Export CPU diagnostic",
+    defaultPath: "wave-cpu-diagnostic.jsonl",
+    filters: [{ name: "Diagnostic recording", extensions: ["jsonl"] }],
+  });
 }
 
 export function createPlaylist(name: string): Promise<PersistedState> {

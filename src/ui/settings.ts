@@ -1,5 +1,13 @@
 import { forgetCaptured, prepareAnalyticsTransfer } from "../lib/analytics";
 import { device, isAndroidPlatform, titlebarVisible } from "../lib/device";
+import {
+  changeDiagnostics,
+  diagnosticView,
+  exportDiagnostics,
+  refreshDiagnosticStatus,
+  subscribeDiagnostics,
+  type DiagnosticView,
+} from "../lib/diagnostics";
 import { escapeHtml, formatTotalDuration, plural } from "../lib/format";
 import {
   analyticsStats,
@@ -151,6 +159,7 @@ export function mountSettings(): void {
     dialog.classList.remove("is-closed");
     placeThumb(false);
     void loadAnalytics();
+    void refreshDiagnosticStatus();
   };
 
   const closeDialog = (): void => {
@@ -235,7 +244,7 @@ export function mountSettings(): void {
       analyticsHtml(draft, listeningStats, listeningSwell),
       searchHtml(draft),
       android ? "" : shortcutsHtml(draft, state.windowSlots, openSlot),
-      android || isAndroidPlatform ? "" : developerHtml(draft),
+      developerHtml(draft, !android && !isAndroidPlatform, diagnosticView()),
       updatesHtml(state, draft),
     ].join("");
     body.scrollTop = scrollTop;
@@ -467,6 +476,33 @@ export function mountSettings(): void {
           setNotice("Could not clear the listening record.");
         }
         return;
+      case "diagnostic-start":
+      case "diagnostic-stop":
+      case "diagnostic-delete": {
+        const action = command === "diagnostic-start" ? "start"
+          : command === "diagnostic-stop" ? "stop" : "delete";
+        if (action === "delete" && !(await confirmDialog({
+          title: "Delete CPU diagnostic",
+          message: "Delete the retained recording? Export it first if you want to keep it.",
+          confirmLabel: "Delete",
+          danger: true,
+        }))) return;
+        try {
+          await changeDiagnostics(action);
+          if (action === "delete") setNotice("CPU diagnostic deleted.");
+        } catch {
+          setNotice(`Could not ${action} the CPU diagnostic.`);
+          void refreshDiagnosticStatus();
+        }
+        return;
+      }
+      case "diagnostic-export":
+        try {
+          if (await exportDiagnostics()) setNotice("CPU diagnostic exported.");
+        } catch {
+          setNotice("Could not export the CPU diagnostic.");
+        }
+        return;
       default:
         return;
     }
@@ -540,6 +576,10 @@ export function mountSettings(): void {
       draft = { ...getState().settings };
     }
     refresh();
+  });
+
+  subscribeDiagnostics(() => {
+    if (dialog.open && !dialog.classList.contains("is-closed")) refresh();
   });
 
   const dismissPicker = (): void => {
@@ -951,15 +991,44 @@ function updatesHtml(state: AppState, settings: Settings): string {
   );
 }
 
-function developerHtml(settings: Settings): string {
+function developerHtml(settings: Settings, supportsLocalApi: boolean, view: DiagnosticView): string {
+  const { status, automaticStop, busy, canRecord } = view;
+  const active = status?.active === true;
+  const available = status?.available === true;
+  const label = !status ? "Unavailable in this build."
+    : active ? "Recording is active."
+    : automaticStop ? "Recording stopped automatically and is retained."
+    : available ? "Recording is inactive and retained."
+    : "Recording is inactive.";
+  const size = status && available ? ` ${formatSize(status.bytes)} retained.` : "";
+  const limits = status
+    ? ` Stops automatically after ${Math.round(status.maxDurationSeconds / 60)} minutes or ${formatSize(status.limitBytes)}, whichever comes first.`
+    : "";
+  const disabled = busy || !status;
+  const startDisabled = disabled || !canRecord || active || available;
+  const retainedDisabled = disabled || active || !available;
   return section(
     "Developer",
-    toggleRow(
+    `${supportsLocalApi ? toggleRow(
       "localApiEnabled",
       "Local API",
       "Allow programs on this device to control Wave through a local HTTP API. It listens on 127.0.0.1:45679 by default and has no authentication.",
       settings.localApiEnabled ?? false,
-    ),
+    ) : ""}
+    <div class="settings-row is-stacked">
+      <span class="settings-label">CPU diagnostic</span>
+      <p class="settings-hint">Records performance counters and app state on this device only. Song names, paths and URLs are not recorded.${limits}</p>
+      <p class="settings-hint" role="status">${label}${size}</p>
+      ${status && !canRecord ? '<p class="settings-hint">Frontend diagnostic events are unavailable.</p>' : ""}
+      ${available && !active ? '<p class="settings-hint">Delete the retained recording before starting another.</p>' : ""}
+      <div class="settings-actions">
+        ${active
+          ? `<button class="pill" type="button" data-command="diagnostic-stop"${disabled ? " disabled" : ""}>Stop</button>`
+          : `<button class="pill" type="button" data-command="diagnostic-start"${startDisabled ? " disabled" : ""}>Start</button>`}
+        <button class="pill" type="button" data-command="diagnostic-export"${retainedDisabled ? " disabled" : ""}>Export</button>
+        <button class="pill" type="button" data-command="diagnostic-delete"${retainedDisabled ? " disabled" : ""}>Delete</button>
+      </div>
+    </div>`,
   );
 }
 

@@ -1065,6 +1065,36 @@ pub(crate) mod runtime {
             self.guard().queue.active
         }
 
+        pub(crate) fn diagnostics(&self) -> serde_json::Value {
+            let inner = match self.inner.try_lock() {
+                Ok(inner) => inner,
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    return serde_json::json!({ "available": false, "reason": "busy" });
+                }
+                Err(std::sync::TryLockError::Poisoned(_)) => {
+                    return serde_json::json!({ "available": false, "reason": "unavailable" });
+                }
+            };
+            let pipeline = inner
+                .engine
+                .as_ref()
+                .and_then(|engine| engine.current.as_ref())
+                .map(|slot| {
+                    let (result, current, pending) = slot.element.state(gst::ClockTime::ZERO);
+                    serde_json::json!({
+                        "state": format!("{current:?}"),
+                        "pending": format!("{pending:?}"),
+                        "query_ok": result.is_ok(),
+                    })
+                });
+            serde_json::json!({
+                "available": true,
+                "active": inner.queue.active,
+                "playing": inner.queue.report.playing,
+                "pipeline": pipeline,
+            })
+        }
+
         pub fn refresh_presence(&self, presence: &Presence) {
             let _operation = self.operation();
             let song = {

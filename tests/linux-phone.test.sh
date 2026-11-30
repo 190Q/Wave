@@ -92,6 +92,7 @@ grep -Fxq "Wave 1.2.3 installed to $HOME/.local/bin/wave" "$work/default.log"
 grep -Fq "Exec=\"$HOME/.local/bin/wave\"" "$HOME/.local/share/applications/wave-bin.desktop"
 grep -Fxq 'Icon=wave-bin' "$HOME/.local/share/applications/wave-bin.desktop"
 grep -Fxq 'StartupWMClass=Wave-bin' "$HOME/.local/share/applications/wave-bin.desktop"
+grep -Fxq 'X-Purism-FormFactor=Workstation;Mobile;' "$HOME/.local/share/applications/wave-bin.desktop"
 [ ! -e "$HOME/.local/share/applications/wave.desktop" ]
 cmp "$work/archive/wave.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/wave-bin.svg"
 cmp "$work/archive/wave-128.png" "$HOME/.local/share/icons/hicolor/128x128/apps/wave-bin.png"
@@ -247,6 +248,7 @@ WAVE_LOCAL_PACKAGE_DIR="$work/legacy-archive" MOCK_DEPS_INSTALLED=1 \
 [ ! -e "$prefix/bin/wave-bin" ] && [ ! -e "$prefix/bin/wave-webkit.py" ]
 [ ! -e "$HOME/.local/share/applications/wave-bin.desktop" ]
 grep -Fxq 'StartupWMClass=Wave' "$HOME/.local/share/applications/wave.desktop"
+grep -Fxq 'X-Purism-FormFactor=Workstation;Mobile;' "$HOME/.local/share/applications/wave.desktop"
 "$prefix/bin/wave" old-local-release
 grep -qx old-local-release "$HOME/launched"
 printf 'legacy extracted phone archives install with the current installer\n'
@@ -316,6 +318,7 @@ appimage_prefix="$work/appimage"
 MOCK_LIBC=glibc MOCK_UID=0 sh "$root/install.sh" --version 1.2.3 --dir "$appimage_prefix" 2> "$work/root.err"
 [ -x "$appimage_prefix/bin/wave" ]
 [ ! -e "$appimage_prefix/bin/wave-bin" ]
+! grep -Fq 'X-Purism-FormFactor=' "$HOME/.local/share/applications/wave.desktop"
 grep -Fq "warning: Running as root: the desktop entry and default install use $HOME." "$work/root.err"
 sh "$root/install.sh" --dir "$appimage_prefix" --uninstall
 [ ! -e "$appimage_prefix/bin/wave" ]

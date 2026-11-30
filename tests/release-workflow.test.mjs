@@ -26,6 +26,13 @@ test("release builds run after signing checks and publish only after every platf
   assert.match(workflow, /node scripts\/release\.mjs slim --reuse-build/);
 });
 
+test("phone Flatpaks verify desktop integration after installation and reinstallation", () => {
+  for (const source of [workflow, flatpakRecovery]) {
+    assert.match(source, /apt-get install -y flatpak appstream appstream-compose/);
+    assert.match(source, /flatpak install --user --noninteractive -y "\$bundle"[\s\S]*flatpak-desktop-test\.sh[\s\S]*flatpak uninstall --user --noninteractive -y com\.wave\.app[\s\S]*flatpak install --user --noninteractive -y "\$bundle"[\s\S]*flatpak-desktop-test\.sh/);
+  }
+});
+
 test("musl builds and tests run independently using the same cache", () => {
   const build = workflow.split("\n  musl:\n")[1].split("\n  musl-tests:\n")[0];
   const tests = workflow.split("\n  musl-tests:\n")[1].split("\n  android:\n")[0];
@@ -57,7 +64,7 @@ test("the ARM release builds, tests and publishes the phone Flatpak", () => {
   assert.match(workflow, /npx tauri build --no-bundle --config src-tauri\/tauri\.phone\.conf\.json/);
   assert.match(workflow, /sh scripts\/flatpak-build\.sh/);
   assert.match(workflow, /name: Use current Flatpak test tooling[\s\S]*ref: \$\{\{ github\.sha \}\}[\s\S]*path: \.release-tools/);
-  assert.match(workflow, /flatpak install --user --noninteractive -y "src-tauri\/target\/flatpak\/Wave_\$\{version\}_aarch64_phone\.flatpak"/);
+  assert.match(workflow, /bundle="src-tauri\/target\/flatpak\/Wave_\$\{version\}_aarch64_phone\.flatpak"/);
   assert.match(workflow, /xvfb-run .*dbus-run-session -- sh \.release-tools\/scripts\/flatpak-runtime-test\.sh/);
   assert.match(workflow, /asset="Wave_\$\{version\}_aarch64_phone\.flatpak"/);
   assert.match(workflow, /node scripts\/release\.mjs upload "\$RELEASE_TAG" "src-tauri\/target\/flatpak\/\$asset"/);

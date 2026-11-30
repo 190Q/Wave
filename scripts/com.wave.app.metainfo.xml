@@ -14,4 +14,12 @@
   <url type="homepage">https://github.com/190Q/Wave</url>
   <url type="bugtracker">https://github.com/190Q/Wave/issues</url>
   <launchable type="desktop-id">com.wave.app.desktop</launchable>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>touch</control>
+  </supports>
 </component>

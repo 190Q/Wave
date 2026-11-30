@@ -16,6 +16,20 @@ for tool in yt-dlp ffmpeg ffprobe deno; do
   printf '%s executable\n' "$tool" > "$root/src-tauri/tools/$tool"
 done
 
+cat > "$work/bin/appstreamcli" <<'MOCK'
+#!/bin/sh
+set -eu
+[ "$#" -eq 7 ]
+[ "$1" = compose ]
+[ "$2" = --prefix=/ ]
+[ "$3" = --origin=com.wave.app ]
+[ "$4" = "--data-dir=$7/share/app-info/xmls" ]
+[ "$5" = "--icons-dir=$7/share/app-info/icons/flatpak" ]
+[ "$6" = --components=com.wave.app ]
+mkdir -p "$7/share/app-info/xmls" "$7/share/app-info/icons/flatpak/128x128"
+printf 'catalogue\n' > "$7/share/app-info/xmls/com.wave.app.xml.gz"
+cp "$7/share/icons/hicolor/128x128/apps/com.wave.app.png" "$7/share/app-info/icons/flatpak/128x128/com.wave.app.png"
+MOCK
 cat > "$work/bin/flatpak" <<'MOCK'
 #!/bin/sh
 set -eu
@@ -54,6 +68,8 @@ assert metadata.get("type") == "desktop-application"
 assert metadata.findtext("id") == "com.wave.app"
 assert metadata.findtext("name") == "Wave"
 assert metadata.findtext("developer/name") == "190Q"
+assert metadata.findtext("requires/display_length") == "360"
+assert "touch" in [control.text for control in metadata.findall("supports/control")]
 launchable = metadata.find("launchable")
 assert launchable is not None and launchable.get("type") == "desktop-id"
 assert launchable.text == "com.wave.app.desktop"
@@ -62,7 +78,10 @@ assert "Name=Wave\n" in desktop
 assert "Exec=com.wave.app\n" in desktop
 assert "Icon=com.wave.app\n" in desktop
 assert "StartupWMClass=Com.wave.app\n" in desktop
+assert "X-Purism-FormFactor=Workstation;Mobile;\n" in desktop
 PY
+    test -s "$app/files/share/app-info/xmls/com.wave.app.xml.gz"
+    test -s "$app/files/share/app-info/icons/flatpak/128x128/com.wave.app.png"
     cmp src-tauri/icons/app-icon.svg "$app/files/share/icons/hicolor/scalable/apps/com.wave.app.svg"
     cmp src-tauri/icons/128x128.png "$app/files/share/icons/hicolor/128x128/apps/com.wave.app.png"
     cmp src-tauri/icons/128x128@2x.png "$app/files/share/icons/hicolor/256x256/apps/com.wave.app.png"
@@ -82,12 +101,16 @@ PY
     [ "$6" = --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo ]
     printf 'bundle\n' > "$2"
     ;;
+  list)
+    [ "$*" = '--user --app --columns=application,name' ]
+    printf 'com.wave.app\t%s\n' "${FLATPAK_TEST_NAME:-Wave}"
+    ;;
   *)
     exit 1
     ;;
 esac
 MOCK
-chmod +x "$work/bin/flatpak"
+chmod +x "$work/bin/flatpak" "$work/bin/appstreamcli"
 export FLATPAK_TEST_LOG="$work/log"
 export CARGO_TARGET_DIR="$work/target"
 export PATH="$work/bin:$PATH"
@@ -100,6 +123,24 @@ for option in --command=com.wave.app --sdk=org.gnome.Sdk --share=ipc --share=net
   --talk-name=org.freedesktop.Flatpak --talk-name=org.freedesktop.Notifications --env=GTK_USE_PORTAL=1; do
   grep -Fx -- "$option" "$work/log/finish" >/dev/null
 done
+
+exports="$work/data/flatpak/exports/share"
+mkdir -p "$exports/applications" "$exports/icons/hicolor/scalable/apps" "$exports/icons/hicolor/128x128/apps"
+sed 's/^Exec=com.wave.app$/Exec=flatpak run --command=com.wave.app com.wave.app/' \
+  "$root/scripts/flatpak.desktop" > "$exports/applications/com.wave.app.desktop"
+cp "$root/src-tauri/icons/app-icon.svg" "$exports/icons/hicolor/scalable/apps/com.wave.app.svg"
+cp "$root/src-tauri/icons/128x128.png" "$exports/icons/hicolor/128x128/apps/com.wave.app.png"
+XDG_DATA_HOME="$work/data" sh "$source_root/scripts/flatpak-desktop-test.sh"
+if XDG_DATA_HOME="$work/data" FLATPAK_TEST_NAME=app sh "$source_root/scripts/flatpak-desktop-test.sh"; then
+  printf 'A Flatpak with the wrong display name unexpectedly passed\n' >&2
+  exit 1
+fi
+sed '/^X-Purism-FormFactor=/d' "$exports/applications/com.wave.app.desktop" > "$work/desktop"
+mv "$work/desktop" "$exports/applications/com.wave.app.desktop"
+if XDG_DATA_HOME="$work/data" sh "$source_root/scripts/flatpak-desktop-test.sh"; then
+  printf 'A Flatpak without phone compatibility unexpectedly passed\n' >&2
+  exit 1
+fi
 
 rm "$root/src-tauri/tools/deno"
 if sh "$root/scripts/flatpak-build.sh" > "$work/missing.log" 2>&1; then

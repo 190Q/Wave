@@ -23,6 +23,11 @@ install -Dm644 src-tauri/icons/128x128.png "$stage/app/files/share/icons/hicolor
 install -Dm644 src-tauri/icons/128x128@2x.png "$stage/app/files/share/icons/hicolor/256x256/apps/com.wave.app.png"
 install -Dm644 LICENSE "$stage/app/files/share/licenses/com.wave.app/LICENSE"
 
+appstreamcli compose --prefix=/ --origin=com.wave.app \
+  --data-dir="$stage/app/files/share/app-info/xmls" \
+  --icons-dir="$stage/app/files/share/app-info/icons/flatpak" \
+  --components=com.wave.app "$stage/app/files"
+
 flatpak build-finish "$stage/app" \
   --command=com.wave.app --sdk=org.gnome.Sdk \
   --share=ipc --share=network \

@@ -163,6 +163,9 @@ Exec="$exec_path"
 Terminal=false
 Categories=Audio;Music;Player;AudioVideo;
 DESKTOP
+  if [ "$MUSL" -eq 1 ]; then
+    printf 'X-Purism-FormFactor=Workstation;Mobile;\n' >> "$DATA_HOME/applications/$desktop_id.desktop"
+  fi
   if [ -n "$icon" ]; then
     printf 'Icon=%s\nStartupWMClass=%s\n' "$icon" "$window_class" >> "$DATA_HOME/applications/$desktop_id.desktop"
   fi

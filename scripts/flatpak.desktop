@@ -7,3 +7,4 @@ Icon=com.wave.app
 StartupWMClass=Com.wave.app
 Terminal=false
 Categories=Audio;Music;Player;AudioVideo;
+X-Purism-FormFactor=Workstation;Mobile;

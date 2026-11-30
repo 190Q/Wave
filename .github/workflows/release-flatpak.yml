@@ -83,7 +83,7 @@ jobs:
       - name: Install the Flatpak runtime
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak fuse3 xvfb xdotool x11-utils dbus-x11 pulseaudio pulseaudio-utils
+          sudo apt-get install -y flatpak appstream appstream-compose fuse3 xvfb xdotool x11-utils dbus-x11 pulseaudio pulseaudio-utils
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user --noninteractive -y flathub org.gnome.Platform//51
 
@@ -134,7 +134,12 @@ jobs:
             exit 1
           }
           version=$(tr -d '\r\n' < VERSION)
-          flatpak install --user --noninteractive -y "src-tauri/target/flatpak/Wave_${version}_aarch64_phone.flatpak"
+          bundle="src-tauri/target/flatpak/Wave_${version}_aarch64_phone.flatpak"
+          flatpak install --user --noninteractive -y "$bundle"
+          sh .release-tools/scripts/flatpak-desktop-test.sh
+          flatpak uninstall --user --noninteractive -y com.wave.app
+          flatpak install --user --noninteractive -y "$bundle"
+          sh .release-tools/scripts/flatpak-desktop-test.sh
           xvfb-run -a -s "-screen 0 360x720x24" dbus-run-session -- sh .release-tools/scripts/flatpak-runtime-test.sh
 
       - name: Attach and publish the completed release

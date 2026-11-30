@@ -21,6 +21,11 @@ network access unless the runtime is already installed. The phone also needs a
 working graphical session, audio service and desktop portals. The app can
 access files in your home directory for music imports.
 
+If Wave does not appear in the app drawer, check the desktop's “Show all
+apps” view and restart the session after installing Flatpak. User and
+system installations also need their respective Flatpak export directories in
+the desktop session's `XDG_DATA_DIRS`.
+
 Headset buttons and media keys reach Wave through the phone's media-control
 service. Make sure **System media controls** is enabled in Wave. To check
 Wave's MPRIS connection, play a song and run `playerctl --player=wave

@@ -4,6 +4,7 @@ import close from "./close.svg?raw";
 import closeWindow from "./close-window.svg?raw";
 import covers from "./covers.svg?raw";
 import eq from "./eq.svg?raw";
+import eye from "./eye.svg?raw";
 import folder from "./folder.svg?raw";
 import grip from "./grip.svg?raw";
 import importIcon from "./import.svg?raw";
@@ -33,6 +34,7 @@ export const icons = {
   "close-window": closeWindow,
   covers,
   eq,
+  eye,
   folder,
   grip,
   import: importIcon,

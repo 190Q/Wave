@@ -93,33 +93,37 @@ rules rather than the band editor; support depends on the device's webview.
 
 ## Spotify setup
 
-Spotify link imports are available on desktop and need your own developer app.
+Spotify link imports need your own developer app.
 
 1. Create an app in the [Spotify developer dashboard](https://developer.spotify.com/dashboard).
 2. Add `http://127.0.0.1:45678` as a redirect URI in the app's settings.
-3. In Wave, open **Import**, paste a Spotify link and choose **Set up → Open
-   the config folder**. Enter the app's Client ID and Client Secret in the
-   `.env` file:
+3. In Wave, open **Import → Set up Spotify**, enter the app's Client ID and
+   Client Secret and choose **Save credentials**. Wave stores them as plain
+   text in its local config `.env`. On desktop, you can instead choose **Open
+   the config folder** and enter them manually:
 
    ```dotenv
    SPOTIFY_CLIENT_ID=your_client_id
    SPOTIFY_CLIENT_SECRET=your_client_secret
    ```
 
-4. Import the link and sign in when prompted. Spotify's API allows your own
-   and collaborative playlists but does not provide its editorial playlists.
+4. Import the link and sign in when prompted. On Android, return to Wave after
+   signing in. Spotify's API allows your own and collaborative playlists but
+   does not provide its editorial playlists.
 
 Spotify provides the track information; Wave searches YouTube for matching
-audio. The import dialog reports missing download tools and can open the
-download log. To use your own copies instead of bundled tools, set
+audio. On desktop, the import dialog reports missing download tools and can
+open the download log. To use your own copies instead of bundled tools, set
 `YTDLP_PATH`, `FFMPEG_PATH` or `DENO_PATH` in the same `.env` file.
 
 ## Tidal setup
 
-Tidal link imports are available on desktop and need a Tidal developer app.
+Tidal link imports need a Tidal developer app.
 Create an app in the [Tidal developer dashboard](https://developer.tidal.com/dashboard),
-then open **Import**, paste a Tidal link and choose **Set up → Open the config
-folder**. Add the app's credentials to the `.env` file:
+then open **Import → Set up Tidal**. Enter the app's Client ID and Client Secret,
+optionally enter a country code and choose **Save credentials**. Wave stores
+them as plain text in its local config `.env`. On desktop, you can instead choose
+**Open the config folder** and add them manually:
 
 ```dotenv
 TIDAL_CLIENT_ID=your_client_id

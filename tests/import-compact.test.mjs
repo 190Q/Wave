@@ -23,8 +23,15 @@ const mocks = {
     export const openImportLog = () => { context().actions.push("log"); }, openSpotifyConfig = () => {};
     export const planLink = async (url) => { context().actions.push(["planLink", url]); return context().plan ?? { duplicates: 0 }; };
     export const refreshDeezerStatus = () => {};
-    export const refreshSpotifyStatus = () => {}, refreshYoutubeStatus = () => {};
+    export const refreshSpotifyStatus = () => { context().actions.push("spotify-check"); }, refreshYoutubeStatus = () => {};
     export const refreshTidalStatus = () => { context().actions.push("tidal-check"); };
+    export const loadImportCredentials = (service) => context().loadCredentials
+      ? context().loadCredentials(service)
+      : Promise.resolve(context().credentials?.[service] ?? { clientId: "", clientSecret: "", countryCode: "" });
+    export const saveImportCredentials = async (...args) => {
+      context().actions.push(["save-credentials", ...args]);
+      if (context().saveError) throw new Error(context().saveError);
+    };
     export const jobRunning = (progress) => !!progress && progress.phase !== "done" && progress.phase !== "failed";
     export const serviceOf = () => context().service ?? "youtube";
     export const setNotice = () => {}, subscribe = (handler) => { context().subscribers.push(handler); };
@@ -142,6 +149,89 @@ const { mountImportDialog } = await vite.ssrLoadModule("/src/ui/import-dialog.ts
 const { mountConfirm } = await vite.ssrLoadModule("/src/ui/confirm.ts");
 const { claimPopup } = await vite.ssrLoadModule("/src/ui/popups.ts");
 
+test("credential forms survive status updates, save and report errors", async () => {
+  for (const service of ["spotify", "tidal"]) {
+    const { context, elements } = setup("android", 800);
+    context.credentials = { [service]: { clientId: "client-id", clientSecret: "client-secret", countryCode: "GB" } };
+    const guide = { innerHTML: "" };
+    const id = { value: "", disabled: false };
+    const secret = { value: "", disabled: false };
+    const country = { value: "", disabled: false };
+    const result = { textContent: "" };
+    const button = { disabled: false };
+    elements["import-body"].querySelector = (selector) => ({
+      "#import-setup": guide,
+      "#import-client-id": id,
+      "#import-client-secret": secret,
+      "#import-country-code": service === "tidal" ? country : null,
+      "[data-setup-result]": result,
+      '[data-import="save-setup"]': button,
+    })[selector] ?? null;
+    mountImportDialog();
+    elements["import-open"].dispatch("click");
+    clickImport(elements, `setup-${service}`);
+    assert.equal(id.disabled, true);
+    await Promise.resolve();
+    assert.equal(id.disabled, false);
+    assert.equal(id.value, "client-id");
+    assert.equal(secret.value, "client-secret");
+    if (service === "tidal") assert.equal(country.value, "GB");
+    assert.match(guide.innerHTML, /type="password"/);
+    assert.match(guide.innerHTML, /class="import-secret-toggle"/);
+    assert.match(guide.innerHTML, /class="eye-slash"/);
+    assert.doesNotMatch(guide.innerHTML, /data-import="config"/);
+    const original = guide.innerHTML;
+    context.subscribers.forEach((handler) => handler());
+    assert.equal(guide.innerHTML, original);
+    assert.equal(secret.value, "client-secret");
+
+    context.saveError = "Unable to save";
+    clickImport(elements, "save-setup");
+    await Promise.resolve();
+    assert.match(result.textContent, /Unable to save/);
+    assert.equal(secret.value, "client-secret");
+
+    context.saveError = null;
+    clickImport(elements, "save-setup");
+    await Promise.resolve();
+    assert.equal(id.value, "client-id");
+    assert.equal(secret.value, "client-secret");
+    assert.match(result.textContent, /Credentials saved/);
+    assert.deepEqual(context.actions.at(-1), [
+      "save-credentials", service, "client-id", "client-secret", service === "tidal" ? "GB" : null,
+    ]);
+  }
+});
+
+test("late credential loads cannot fill a different service's form", async () => {
+  const { context, elements } = setup("desktop", 800);
+  const requests = {};
+  context.loadCredentials = (service) => new Promise((resolve) => { requests[service] = resolve; });
+  const guide = { innerHTML: "" };
+  const id = { value: "", disabled: false };
+  const secret = { value: "", disabled: false };
+  const result = { textContent: "" };
+  const button = { disabled: false };
+  elements["import-body"].querySelector = (selector) => ({
+    "#import-setup": guide,
+    "#import-client-id": id,
+    "#import-client-secret": secret,
+    "[data-setup-result]": result,
+    '[data-import="save-setup"]': button,
+  })[selector] ?? null;
+  mountImportDialog();
+  elements["import-open"].dispatch("click");
+  clickImport(elements, "setup-spotify");
+  clickImport(elements, "setup-tidal");
+  requests.spotify({ clientId: "spotify-id", clientSecret: "spotify-secret", countryCode: "" });
+  await Promise.resolve();
+  assert.equal(id.value, "");
+  requests.tidal({ clientId: "tidal-id", clientSecret: "tidal-secret", countryCode: "" });
+  await Promise.resolve();
+  assert.equal(id.value, "tidal-id");
+  assert.equal(secret.value, "tidal-secret");
+});
+
 test("Wave playlist import offers a playlist or songs only", async () => {
   const { context, elements } = setup("desktop", 350);
   mountImportDialog();
@@ -156,14 +246,14 @@ test("Wave playlist import offers a playlist or songs only", async () => {
   assert.equal(await answer, false);
 });
 
-test("desktop compact import shows and runs only the local import actions", () => {
+test("desktop compact import shows local actions and a link panel", () => {
   for (const action of ["folder", "files", "wavelist"]) {
     const { context, elements, dialog } = setup("desktop", 350);
     mountImportDialog();
     elements["import-open"].dispatch("click");
     assert.equal(dialog.open, false);
     assert.equal(elements["import-toggle"].classList.contains("is-open"), true);
-    assert.deepEqual(actions(elements["import-drop-list"].innerHTML), ["folder", "files", "wavelist"]);
+    assert.deepEqual(actions(elements["import-drop-list"].innerHTML), ["folder", "files", "wavelist", "link-panel"]);
     elements["import-drop-list"].dispatch("click", {
       target: { closest: () => ({ dataset: { import: action } }) },
     });
@@ -238,23 +328,31 @@ test("Linux phone import dialog follows folder progress", () => {
   assert.equal(status.textContent, "Importing 2 of 50: Book 2.m4b (50%)");
 });
 
-test("Spotify setup identifies which links need credentials", () => {
+test("Spotify and Tidal setup are available without a link", () => {
   const { context, elements } = setup("desktop", 800);
   const status = { innerHTML: "" };
+  const guide = { innerHTML: "" };
   context.service = "spotify";
   context.state.spotify = null;
   elements["import-body"].querySelector = (selector) =>
-    selector === "#import-link-state" ? status : null;
+    selector === "#import-link-state" ? status : selector === "#import-setup" ? guide : null;
   mountImportDialog();
   elements["import-open"].dispatch("click");
-  clickImport(elements, "setup");
+  assert.match(elements["import-body"].innerHTML, /data-import="setup-spotify"/);
+  assert.match(elements["import-body"].innerHTML, /data-import="setup-tidal"/);
+  clickImport(elements, "setup-spotify");
 
-  assert.match(status.innerHTML, /Spotify links require your own developer app/);
-  assert.match(status.innerHTML, /Client ID and Client Secret/);
-  assert.doesNotMatch(status.innerHTML, /before anything can be downloaded/);
+  assert.match(guide.innerHTML, /Spotify links require your own developer app/);
+  assert.match(guide.innerHTML, /Client ID and Client Secret/);
+  assert.match(guide.innerHTML, /SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET/);
+  clickImport(elements, "setup-tidal");
+  assert.match(guide.innerHTML, /Tidal links require your own developer app/);
+  assert.match(guide.innerHTML, /TIDAL_CLIENT_ID and TIDAL_CLIENT_SECRET/);
+  assert.match(guide.innerHTML, /id="import-country-code"/);
+  assert.deepEqual(context.actions, ["spotify-check", "tidal-check"]);
 });
 
-test("pasting a Tidal link repaints its setup and rechecks Tidal", () => {
+test("pasting a Tidal link repaints its status independently of setup", () => {
   const { context, elements } = setup("desktop", 800);
   const status = { innerHTML: "" };
   globalThis.HTMLInputElement = class extends Element {};
@@ -269,15 +367,42 @@ test("pasting a Tidal link repaints its setup and rechecks Tidal", () => {
   mountImportDialog();
   elements["import-open"].dispatch("click");
   assert.match(status.innerHTML, /Spotify has not been checked/);
+  assert.match(status.innerHTML, /Tidal has not been checked/);
 
   field.value = "https://tidal.com/browse/playlist/example";
   context.service = "tidal";
   elements["import-body"].dispatch("input", { target: field });
   assert.match(status.innerHTML, /Tidal has not been checked/);
-  clickImport(elements, "setup");
-  assert.match(status.innerHTML, /TIDAL_CLIENT_ID and TIDAL_CLIENT_SECRET/);
+  assert.doesNotMatch(status.innerHTML, /Spotify has not been checked/);
   clickImport(elements, "recheck");
-  assert.deepEqual(context.actions, ["tidal-check", "tidal-check"]);
+  assert.deepEqual(context.actions, ["tidal-check"]);
+});
+
+test("an empty link shows both service statuses and keeps import progress separate", () => {
+  const { context, elements } = setup("android", 800);
+  const status = { innerHTML: "" };
+  context.state.spotify = { configured: true, accepted: true, message: "Spotify is set up." };
+  context.state.tidal = { configured: true, message: "Tidal credentials are configured." };
+  elements["import-body"].querySelector = (selector) => selector === "#import-link-state" ? status : null;
+  mountImportDialog();
+  elements["import-open"].dispatch("click");
+  assert.match(status.innerHTML, /Spotify is set up/);
+  assert.match(status.innerHTML, /Tidal credentials are configured/);
+  assert.equal((status.innerHTML.match(/import-dot is-ok/g) ?? []).length, 2);
+
+  context.state.tidal = { configured: false, message: "Credentials are missing." };
+  context.state.importing = {
+    phase: "failed", done: 0, total: 0, label: "", message: "Import failed.", failures: [], reused: 0, startedAt: Date.now(),
+  };
+  context.subscribers.forEach((handler) => handler());
+  assert.match(status.innerHTML, /Spotify is set up/);
+  assert.match(status.innerHTML, /Tidal: Credentials are missing/);
+  assert.equal((status.innerHTML.match(/Import failed/g) ?? []).length, 1);
+
+  context.state.importing.phase = "resolving";
+  context.subscribers.forEach((handler) => handler());
+  assert.doesNotMatch(status.innerHTML, /Spotify is set up|Tidal: Credentials are missing/);
+  assert.equal((status.innerHTML.match(/Import failed/g) ?? []).length, 1);
 });
 
 test("local imports keep the panel open and display progress, completion, and loudness", () => {
@@ -395,19 +520,20 @@ test("a different popup dismisses both the confirmation and the import panel", a
   assert.equal(dialog.classList.contains("is-closed"), true);
 });
 
-test("Android full import offers YouTube without Spotify or desktop tools", () => {
+test("Android full import offers Spotify and Tidal without desktop tools", () => {
   const { elements, dialog } = setup("android", 800);
   mountImportDialog();
   elements["import-open"].dispatch("click");
 
   assert.equal(dialog.open, true);
   const html = elements["import-body"].innerHTML;
-  assert.match(html, /aria-label="YouTube link"/);
-  assert.match(html, /playlist or mix link/);
+  assert.match(html, /aria-label="Spotify, Tidal or YouTube link"/);
+  assert.match(html, /data-import="setup-spotify"/);
+  assert.match(html, /data-import="setup-tidal"/);
   assert.doesNotMatch(html, /playlists import up to 500 videos/i);
-  assert.match(html, /Mixes import up to 50 videos/);
+  assert.match(html, /mixes import up to 50 videos/);
   assert.doesNotMatch(html, /without signing in/);
-  assert.doesNotMatch(html, /Spotify|Deezer|yt-dlp|data-import="config"/);
+  assert.doesNotMatch(html, /Deezer|yt-dlp|data-import="config"/);
   assert.doesNotMatch(html, /data-import="log"/);
 });
 
@@ -420,7 +546,7 @@ test("Android compact import opens the link field and keeps it open when the key
   });
 
   assert.equal(dialog.open, true);
-  assert.match(elements["import-body"].innerHTML, /aria-label="YouTube link"/);
+  assert.match(elements["import-body"].innerHTML, /aria-label="Spotify, Tidal or YouTube link"/);
   window.innerHeight = 250;
   window.dispatch("resize");
   assert.equal(dialog.classList.contains("is-closed"), false);

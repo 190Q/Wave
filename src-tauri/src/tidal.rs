@@ -7,10 +7,10 @@ use serde_json::Value;
 use tauri::AppHandle;
 
 use crate::import::ImportOutcome;
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 use crate::import_source::Service;
 use crate::import_source::{self, ImportPlan, Kind, Link};
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 use crate::progress::Output;
 use crate::progress::Reporter;
 use crate::source::{Env, TrackMeta, client_builder, env_path, read_env, retry_after, wait_phrase};
@@ -601,6 +601,8 @@ pub async fn tidal_status(app: AppHandle) -> Result<TidalStatus, String> {
         let found = tools::status(&env, bundled.as_deref());
         let message = if !env.tidal_complete() {
             "Add TIDAL_CLIENT_ID and TIDAL_CLIENT_SECRET to the config .env.".to_string()
+        } else if cfg!(target_os = "android") {
+            "Tidal credentials are configured.".to_string()
         } else {
             found
                 .problem()
@@ -625,12 +627,12 @@ pub async fn tidal_status(app: AppHandle) -> Result<TidalStatus, String> {
 
 #[tauri::command]
 pub async fn tidal_plan(app: AppHandle, url: String) -> Result<ImportPlan, String> {
-    #[cfg(not(desktop))]
+    #[cfg(all(not(desktop), not(target_os = "android")))]
     {
         let _ = (app, url);
         return Err(import_source::NOT_ON_ANDROID.to_string());
     }
-    #[cfg(desktop)]
+    #[cfg(any(desktop, target_os = "android"))]
     {
         tauri::async_runtime::spawn_blocking(move || {
             import_source::plan_link(&app, Service::Tidal, &url, Output::Events)
@@ -646,10 +648,18 @@ pub async fn tidal_import(
     url: String,
     download_duplicates: bool,
 ) -> Result<ImportOutcome, String> {
-    #[cfg(not(desktop))]
+    #[cfg(all(not(desktop), not(target_os = "android")))]
     {
         let _ = (app, url, download_duplicates);
         return Err(import_source::NOT_ON_ANDROID.to_string());
+    }
+    #[cfg(target_os = "android")]
+    {
+        return tauri::async_runtime::spawn_blocking(move || {
+            crate::youtube_phone::run_source(&app, Service::Tidal, &url, download_duplicates)
+        })
+        .await
+        .map_err(|error| format!("The import stopped unexpectedly: {error}"))?;
     }
     #[cfg(desktop)]
     {

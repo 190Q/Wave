@@ -210,6 +210,20 @@ export interface AppState {
   updateError: string | null;
 }
 
+export function loadImportCredentials(service: "spotify" | "tidal") {
+  return ipc.loadImportCredentials(service);
+}
+
+export async function saveImportCredentials(
+  service: "spotify" | "tidal",
+  clientId: string,
+  clientSecret: string,
+  countryCode: string | null,
+): Promise<void> {
+  await ipc.saveImportCredentials(service, clientId, clientSecret, countryCode);
+  void (service === "spotify" ? refreshSpotifyStatus() : refreshTidalStatus());
+}
+
 export async function refreshAnalytics(): Promise<void> {
   await rememberTracks(state.tracks);
   state.analyticsRevision += 1;
@@ -1895,9 +1909,10 @@ export async function init(): Promise<string | null> {
     state.notice = startupError;
     state.ready = true;
   }
+  void refreshSpotifyStatus();
+  void refreshTidalStatus();
   if (!isAndroidPlatform) {
     void refreshDeezerStatus();
-    void refreshTidalStatus();
     void refreshYoutubeStatus();
   }
   void refreshRecommendStatus();
@@ -2364,14 +2379,20 @@ export async function exportCollection(collectionId: string): Promise<void> {
   }
 }
 
+let spotifyStatusRequest = 0;
+
 /** Re-reads the config and asks Spotify whether the credentials work. */
 export async function refreshSpotifyStatus(): Promise<void> {
+  const request = ++spotifyStatusRequest;
   state.spotifyChecking = true;
   emit();
 
   try {
-    state.spotify = await ipc.spotifyStatus();
+    const status = await ipc.spotifyStatus();
+    if (request !== spotifyStatusRequest) return;
+    state.spotify = status;
   } catch (error) {
+    if (request !== spotifyStatusRequest) return;
     state.spotify = {
       envPath: "",
       redirectUri: "",
@@ -2413,12 +2434,18 @@ export async function refreshDeezerStatus(): Promise<void> {
   emit();
 }
 
+let tidalStatusRequest = 0;
+
 export async function refreshTidalStatus(): Promise<void> {
+  const request = ++tidalStatusRequest;
   state.tidalChecking = true;
   emit();
   try {
-    state.tidal = await ipc.tidalStatus();
+    const status = await ipc.tidalStatus();
+    if (request !== tidalStatusRequest) return;
+    state.tidal = status;
   } catch (error) {
+    if (request !== tidalStatusRequest) return;
     state.tidal = {
       envPath: "",
       configured: false,
@@ -2789,7 +2816,7 @@ export async function planLink(url: string): Promise<ImportPlan | null> {
   emit();
 
   try {
-    const service = isAndroidPlatform || device() === "android" ? "youtube" : serviceOf(link);
+    const service = serviceOf(link);
     const plan =
       service === "spotify"
         ? await ipc.spotifyPlan(link)
@@ -2831,7 +2858,7 @@ export async function importLink(url: string, downloadDuplicates: boolean): Prom
   emit();
 
   try {
-    const service = isAndroidPlatform || device() === "android" ? "youtube" : serviceOf(link);
+    const service = serviceOf(link);
     const outcome =
       service === "spotify"
         ? await ipc.importSpotify(link, downloadDuplicates)
@@ -3503,10 +3530,10 @@ function watchSources(): void {
     }
     configTimer = window.setTimeout(() => {
       configTimer = null;
+      void refreshSpotifyStatus();
+      void refreshTidalStatus();
       if (!isAndroidPlatform) {
-        void refreshSpotifyStatus();
         void refreshDeezerStatus();
-        void refreshTidalStatus();
         void refreshYoutubeStatus();
       }
     }, CONFIG_SETTLE_MS);

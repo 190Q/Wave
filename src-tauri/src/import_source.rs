@@ -111,6 +111,8 @@ pub fn plan_link(
     url: &str,
     output: Output,
 ) -> Result<ImportPlan, String> {
+    #[cfg(target_os = "android")]
+    let _guard = crate::library_work::Guard::start(app, "Checking link");
     download_log::begin(app, service.name());
     plan(app, output, |report| {
         resolve_link(app, service, url, false, report)
@@ -163,12 +165,15 @@ pub fn run(
 #[cfg(target_os = "android")]
 pub(crate) fn run_phone(
     app: &AppHandle,
+    source: &str,
     download_duplicates: bool,
     resolve: impl FnOnce(&mut Reporter) -> Result<Link, String>,
     fetch: impl FnOnce(&[download::Job<'_>], &mut dyn FnMut(download::Fetched)),
 ) -> Result<ImportOutcome, String> {
+    let guard = crate::library_work::Guard::start(app, "Downloading from a link");
     let mut report = Reporter::new(app, PROGRESS_EVENT, Output::Events);
-    let outcome = run_inner(app, "youtube", &mut report, download_duplicates, None, resolve, fetch);
+    let outcome = run_inner(app, source, &mut report, download_duplicates, None, resolve, fetch);
+    crate::loudness::schedule(app, guard);
     match &outcome {
         Ok(_) => report.phase("done", "Finished."),
         Err(error) => report.phase("failed", error),

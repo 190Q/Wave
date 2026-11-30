@@ -37,6 +37,7 @@
   .dock-fill,
   .dock-edge,
   .icon-swap > svg,
+  .import-secret-toggle .eye-slash,
   #settings-open .btn-icon,
   .theme-dialog {
     transition: none;
@@ -83,6 +84,7 @@
 :root.is-reduced-motion .dock-fill,
 :root.is-reduced-motion .dock-edge,
 :root.is-reduced-motion .icon-swap > svg,
+:root.is-reduced-motion .import-secret-toggle .eye-slash,
 :root.is-reduced-motion #settings-open .btn-icon,
 :root.is-reduced-motion .theme-dialog {
   transition: none;

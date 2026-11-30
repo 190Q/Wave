@@ -552,6 +552,153 @@ async function scrollTo(page, selector) {
   await page.waitForTimeout(150);
 }
 
+test("import shows both service statuses before a link is entered", async (t) => {
+  for (const viewport of [viewports[0], viewports[3]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        await page.waitForFunction(async () => {
+          const { getState } = await import("/src/lib/state.ts");
+          const state = getState();
+          return state.spotify !== null && state.tidal !== null && !state.spotifyChecking && !state.tidalChecking;
+        });
+        await page.evaluate(async () => {
+          const state = await import("/src/lib/state.ts");
+          await state.saveImportCredentials("spotify", "spotify-id", "spotify-secret", null);
+          await state.saveImportCredentials("tidal", "tidal-id", "tidal-secret", null);
+        });
+        await page.waitForFunction(async () => {
+          const { getState } = await import("/src/lib/state.ts");
+          const state = getState();
+          return state.spotify?.configured && state.tidal?.configured && !state.spotifyChecking && !state.tidalChecking;
+        });
+        const panel = await openPanel(page, "#import-open", "#import-dialog", "#import-toggle");
+        if (panel !== "#import-dialog") await page.locator('[data-import="link-panel"]').click();
+        const status = page.locator("#import-link-state");
+        assert.match(await status.innerText(), /Spotify: Credentials are set/);
+        assert.match(await status.innerText(), /Tidal: Credentials are set/);
+        await check(page, "#import-dialog");
+
+        const link = page.locator("#import-link-url");
+        await link.fill("https://tidal.com/browse/track/example");
+        assert.match(await status.innerText(), /Tidal: Credentials are set/);
+        assert.doesNotMatch(await status.innerText(), /Spotify/);
+        await link.fill("");
+        assert.match(await status.innerText(), /Spotify: Credentials are set/);
+        assert.match(await status.innerText(), /Tidal: Credentials are set/);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("service setup remains editable during status updates on desktop and phones", async (t) => {
+  for (const viewport of [viewports[0], viewports[1], viewports[3], viewports[5]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        const panel = await openPanel(page, "#import-open", "#import-dialog", "#import-toggle");
+        if (panel !== "#import-dialog") {
+          await page.locator('[data-import="link-panel"]').click();
+        }
+        for (const service of ["spotify", "tidal"]) {
+          await page.locator(`[data-import="setup-${service}"]`).click();
+          const id = page.locator("#import-client-id");
+          const secret = page.locator("#import-client-secret");
+          await id.fill("example-id");
+          await secret.fill("example-secret");
+          if (service === "tidal") await page.locator("#import-country-code").fill("GB");
+          await secret.focus();
+          await page.evaluate(async () => (await import("/src/lib/state.ts")).setNotice("Test update"));
+          assert.equal(await secret.inputValue(), "example-secret");
+          assert.equal(await secret.evaluate((element) => document.activeElement === element), true);
+          await check(page, "#import-dialog");
+          await page.locator('[data-import="save-setup"]').click();
+          await page.waitForFunction(() => document.querySelector("[data-setup-result]")?.textContent.includes("Credentials saved"));
+          assert.equal(await id.inputValue(), "example-id");
+          assert.equal(await secret.inputValue(), "example-secret");
+          await page.locator(`[data-import="setup-${service}"]`).click();
+          await page.locator(`[data-import="setup-${service}"]`).click();
+          await page.waitForFunction(() => document.querySelector("#import-client-id")?.value === "example-id");
+          assert.equal(await secret.inputValue(), "example-secret");
+          assert.equal(await secret.getAttribute("type"), "password");
+          if (service === "tidal") assert.equal(await page.locator("#import-country-code").inputValue(), "GB");
+          const toggle = page.locator('[data-import="toggle-secret"]');
+          const position = await toggle.evaluate((element) => {
+            const button = element.getBoundingClientRect();
+            const input = document.querySelector("#import-client-secret").getBoundingClientRect();
+            return button.left >= input.left && button.right <= input.right
+              && button.top >= input.top && button.bottom <= input.bottom;
+          });
+          assert.equal(position, true);
+          assert.equal(await toggle.getAttribute("aria-label"), "Show client secret");
+          assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+          assert.equal(await toggle.locator("svg").count(), 1);
+          const slash = toggle.locator(".eye-slash");
+          assert.equal(await slash.evaluate((line) => parseFloat(getComputedStyle(line).strokeDashoffset)), 1.1);
+          await toggle.click();
+          assert.equal(await secret.getAttribute("type"), "text");
+          assert.equal(await toggle.getAttribute("aria-pressed"), "true");
+          assert.equal(await slash.evaluate((line) => parseFloat(getComputedStyle(line).strokeDashoffset)), 0);
+          await toggle.press("Enter");
+          assert.equal(await secret.getAttribute("type"), "password");
+          assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+        }
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("client secret eye line animates unless motion is reduced", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.waitForFunction(() => !document.documentElement.classList.contains("is-reduced-motion"));
+    await page.locator("#import-open").click();
+    await page.locator('[data-import="setup-spotify"]').click();
+    const toggle = page.locator('[data-import="toggle-secret"]');
+    const slash = toggle.locator(".eye-slash");
+    await slash.evaluate((line) => {
+      line.addEventListener("transitionrun", (event) => {
+        if (event.propertyName === "stroke-dashoffset") {
+          line.setAttribute("data-transitions", String(Number(line.getAttribute("data-transitions")) + 1));
+        }
+      });
+    });
+    await toggle.click();
+    await page.waitForFunction(() => document.querySelector('[data-import="toggle-secret"] .eye-slash')
+      ?.getAttribute("data-transitions") === "1");
+    await page.waitForFunction(() => parseFloat(getComputedStyle(
+      document.querySelector('[data-import="toggle-secret"] .eye-slash'),
+    ).strokeDashoffset) === 0);
+    assert.equal(await toggle.locator("svg").evaluate((icon) => getComputedStyle(icon).transform), "none");
+    await toggle.click();
+    await page.waitForFunction(() => document.querySelector('[data-import="toggle-secret"] .eye-slash')
+      ?.getAttribute("data-transitions") === "2");
+    await page.waitForFunction(() => parseFloat(getComputedStyle(
+      document.querySelector('[data-import="toggle-secret"] .eye-slash'),
+    ).strokeDashoffset) === 1.1);
+
+    await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({ reduceMotion: "on" }));
+    await page.waitForFunction(() => document.documentElement.classList.contains("is-reduced-motion"));
+    assert.equal(await slash.evaluate((line) => getComputedStyle(line).transitionDuration), "0s");
+    await toggle.click();
+    assert.equal(await slash.evaluate((line) => parseFloat(getComputedStyle(line).strokeDashoffset)), 0);
+
+    await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({ reduceMotion: "system" }));
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.waitForFunction(() => document.documentElement.classList.contains("is-reduced-motion"));
+    assert.equal(await slash.evaluate((line) => getComputedStyle(line).transitionDuration), "0s");
+    await toggle.click();
+    assert.equal(await slash.evaluate((line) => parseFloat(getComputedStyle(line).strokeDashoffset)), 1.1);
+  } finally {
+    await context.close();
+  }
+});
+
 const cases = [
   {
     name: "main view",

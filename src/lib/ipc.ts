@@ -325,6 +325,21 @@ export function spotifyStatus(): Promise<SpotifyStatus> {
   return invoke("spotify_status");
 }
 
+export function loadImportCredentials(
+  service: "spotify" | "tidal",
+): Promise<{ clientId: string; clientSecret: string; countryCode: string }> {
+  return invoke("load_import_credentials", { service });
+}
+
+export function saveImportCredentials(
+  service: "spotify" | "tidal",
+  clientId: string,
+  clientSecret: string,
+  countryCode: string | null,
+): Promise<void> {
+  return invoke("save_import_credentials", { service, clientId, clientSecret, countryCode });
+}
+
 /** Opens the folder holding the config `.env`, writing the template first. */
 export function openSpotifyConfig(): Promise<void> {
   return invoke("open_spotify_config");

@@ -1,4 +1,5 @@
-import type { IconName } from "../assets/icons/index";
+import { iconMarkup, type IconName } from "../assets/icons/index";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { device } from "../lib/device";
 import { escapeHtml, formatTotalDuration } from "../lib/format";
 import { scoreItems, type FieldsOf } from "../lib/search";
@@ -17,6 +18,7 @@ import {
   importWaveList,
   importLink,
   jobRunning,
+  loadImportCredentials,
   openImportLog,
   openSpotifyConfig,
   planLink,
@@ -24,6 +26,7 @@ import {
   refreshSpotifyStatus,
   refreshTidalStatus,
   refreshYoutubeStatus,
+  saveImportCredentials,
   serviceOf,
   setNotice,
   subscribe,
@@ -34,7 +37,6 @@ import type {
   ImportPlan,
   ImportProgress,
   SearchAlgorithm,
-  SpotifyStatus,
 } from "../types";
 import { choiceDialog, confirmDialog } from "./confirm";
 import { createPanel } from "./drop";
@@ -60,32 +62,25 @@ export function openImport(anchor?: HTMLElement): void {
   openPanel?.(anchor);
 }
 
-function tidalStateHtml(state: AppState, setupOpen: boolean): string {
+function tidalStateHtml(state: AppState): string {
   const progress = state.importing;
-  if (jobRunning(progress)) {
-    return progress ? progressHtml(progress) : "";
-  }
+  return `${jobRunning(progress) ? "" : tidalStatusHtml(state)}${progress ? progressHtml(progress) : ""}`;
+}
+
+function tidalStatusHtml(state: AppState): string {
   const status = state.tidal;
-  const ready = status?.configured && status.ytDlp && status.ffmpeg && status.deno;
+  const ready = status?.configured && (device() === "android" || (status.ytDlp && status.ffmpeg && status.deno));
   const message = status?.message ?? (state.tidalChecking ? "Checking the Tidal setup..." : "Tidal has not been checked yet.");
   const dot = status == null ? "" : ready ? " is-ok" : " is-warn";
   return `
     <div class="import-status">
       <span class="import-dot${dot}" aria-hidden="true"></span>
-      <span class="import-status-text">${escapeHtml(message)}</span>
-      <button class="pill" type="button" data-import="setup" aria-expanded="${setupOpen}">Set up</button>
-    </div>
-    ${setupOpen ? `
-      <div class="import-setup">
-        <p class="import-hint">Tidal links require your own developer app. Create one at developer.tidal.com and add TIDAL_CLIENT_ID and TIDAL_CLIENT_SECRET to the config .env. Optionally set TIDAL_COUNTRY_CODE to your two-letter country code; the default is US.</p>
-        ${status?.envPath ? `<p class="import-path">${escapeHtml(status.envPath)}</p>` : ""}
-        <div class="import-actions">
-          <button class="pill" type="button" data-import="config">Open the config folder</button>
-          <button class="pill" type="button" data-import="recheck">Check again</button>
-        </div>
-        <p class="import-hint">${escapeHtml(downloadHint(status))}</p>
-      </div>` : ""}
-    ${progress ? progressHtml(progress) : ""}`;
+      <span class="import-status-text">${escapeHtml(serviceMessage("Tidal", message))}</span>
+    </div>`;
+}
+
+function serviceMessage(name: "Spotify" | "Tidal", message: string): string {
+  return message.toLowerCase().includes(name.toLowerCase()) ? message : `${name}: ${message}`;
 }
 
 export function mountImportDialog(): void {
@@ -116,8 +111,8 @@ export function mountImportDialog(): void {
   /** The collection each fetch section points at, by picker key. */
   const picked = new Map<string, string>();
 
-  /** Whether the link's setup steps are showing. */
-  let setupOpen = false;
+  let setupService: "spotify" | "tidal" | null = null;
+  let setupRevision = 0;
   let linkOnly = false;
 
   const setOrigin = (): void => {
@@ -126,6 +121,86 @@ export function mountImportDialog(): void {
     const x = rect.left + rect.width / 2 - dialogRect.left;
     const y = rect.top + rect.height / 2 - dialogRect.top;
     dialog.style.transformOrigin = `${x}px ${y}px`;
+  };
+
+  const renderSetup = (): void => {
+    const setup = body.querySelector<HTMLElement>("#import-setup");
+    if (setup) {
+      setup.innerHTML = setupService ? setupHtml(setupService) : "";
+      fillIcons(setup);
+    }
+    for (const service of ["spotify", "tidal"] as const) {
+      body.querySelector<HTMLElement>(`[data-import="setup-${service}"]`)
+        ?.setAttribute("aria-expanded", String(setupService === service));
+    }
+    paintLink();
+  };
+
+  const loadSetup = async (service: "spotify" | "tidal", revision: number): Promise<void> => {
+    const id = body.querySelector<HTMLInputElement>("#import-client-id");
+    const secret = body.querySelector<HTMLInputElement>("#import-client-secret");
+    const country = body.querySelector<HTMLInputElement>("#import-country-code");
+    const message = body.querySelector<HTMLElement>("[data-setup-result]");
+    const button = body.querySelector<HTMLButtonElement>('[data-import="save-setup"]');
+    if (!id || !secret || !message || !button) return;
+    id.disabled = true;
+    secret.disabled = true;
+    if (country) country.disabled = true;
+    button.disabled = true;
+    message.textContent = "Loading saved credentials...";
+    try {
+      const saved = await loadImportCredentials(service);
+      if (setupRevision !== revision) return;
+      id.value = saved.clientId;
+      secret.value = saved.clientSecret;
+      if (country) country.value = saved.countryCode;
+      message.textContent = "";
+    } catch (error) {
+      if (setupRevision === revision) {
+        message.textContent = `Could not load credentials: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    } finally {
+      id.disabled = false;
+      secret.disabled = false;
+      if (country) country.disabled = false;
+      button.disabled = false;
+    }
+  };
+
+  const saveSetup = async (): Promise<void> => {
+    const service = setupService;
+    const revision = setupRevision;
+    const setup = body.querySelector<HTMLElement>("#import-setup");
+    const id = body.querySelector<HTMLInputElement>("#import-client-id");
+    const secret = body.querySelector<HTMLInputElement>("#import-client-secret");
+    const country = body.querySelector<HTMLInputElement>("#import-country-code");
+    const message = body.querySelector<HTMLElement>("[data-setup-result]");
+    const button = body.querySelector<HTMLButtonElement>('[data-import="save-setup"]');
+    if (!service || !setup || !id || !secret || !message || !button) return;
+    if (!id.value.trim() || !secret.value.trim()) {
+      message.textContent = "Enter both the Client ID and Client Secret.";
+      return;
+    }
+    button.disabled = true;
+    id.disabled = true;
+    secret.disabled = true;
+    if (country) country.disabled = true;
+    message.textContent = "Saving...";
+    try {
+      await saveImportCredentials(service, id.value, secret.value, country?.value.trim() || null);
+      if (setupRevision === revision) {
+        message.textContent = "Credentials saved. Checking the setup...";
+      }
+    } catch (error) {
+      if (setupRevision === revision) {
+        message.textContent = `Could not save credentials: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    } finally {
+      button.disabled = false;
+      id.disabled = false;
+      secret.disabled = false;
+      if (country) country.disabled = false;
+    }
   };
 
   const render = (): void => {
@@ -142,15 +217,28 @@ export function mountImportDialog(): void {
 
     const status = body.querySelector<HTMLElement>("#import-link-state");
     if (status) {
-      const service = serviceOf(linkValue());
+      const link = linkValue();
+      const service = serviceOf(link);
       status.innerHTML =
-        device() === "android"
-          ? state.importing ? progressHtml(state.importing) : ""
+        !link.trim() && !jobRunning(state.importing)
+          ? `${statusHtml(state)}${tidalStatusHtml(state)}${state.importing ? progressHtml(state.importing) : ""}`
           : service === "spotify"
-          ? spotifyStateHtml(state, setupOpen)
+          ? spotifyStateHtml(state)
           : service === "tidal"
-          ? tidalStateHtml(state, setupOpen)
+          ? tidalStateHtml(state)
+          : device() === "android"
+          ? state.importing ? progressHtml(state.importing) : ""
           : toolsStateHtml(state, service);
+    }
+
+    if (setupService) {
+      const details = setupService === "spotify" ? state.spotify : state.tidal;
+      const message = body.querySelector<HTMLElement>("[data-setup-status]");
+      const path = body.querySelector<HTMLElement>("[data-setup-path]");
+      const redirect = body.querySelector<HTMLElement>("[data-setup-redirect]");
+      if (message) message.textContent = details?.message ?? "Checking the setup...";
+      if (path) path.textContent = details?.envPath ?? "";
+      if (redirect) redirect.textContent = state.spotify?.redirectUri || "http://127.0.0.1:45678";
     }
 
     const history = body.querySelector<HTMLElement>("#import-history");
@@ -320,6 +408,7 @@ export function mountImportDialog(): void {
     }
     anchor = from ?? fallback;
     linkOnly = onlyLink;
+    setupService = null;
     claimPopup(close);
     closeCombo(true);
     render();
@@ -338,6 +427,10 @@ export function mountImportDialog(): void {
       return;
     }
     closeCombo(true);
+    setupRevision += 1;
+    setupService = null;
+    const setup = body.querySelector<HTMLElement>("#import-setup");
+    if (setup) setup.innerHTML = "";
     setOrigin();
     dialog.classList.add("is-closed");
     closeTimer = window.setTimeout(() => {
@@ -457,16 +550,41 @@ export function mountImportDialog(): void {
         }
         return;
       }
-      case "setup":
-        setupOpen = !setupOpen;
-        if (setupOpen && !getState().importing) {
-          if (serviceOf(linkValue()) === "tidal") {
-            void refreshTidalStatus();
-          } else {
-            void refreshSpotifyStatus();
-          }
+      case "setup-spotify":
+      case "setup-tidal": {
+        const service = action === "setup-spotify" ? "spotify" : "tidal";
+        setupRevision += 1;
+        setupService = setupService === service ? null : service;
+        renderSetup();
+        if (setupService) void loadSetup(setupService, setupRevision);
+        if (setupService === "spotify") void refreshSpotifyStatus();
+        if (setupService === "tidal") void refreshTidalStatus();
+        return;
+      }
+      case "save-setup":
+        void saveSetup();
+        return;
+      case "toggle-secret": {
+        const secret = body.querySelector<HTMLInputElement>("#import-client-secret");
+        const button = body.querySelector<HTMLButtonElement>('[data-import="toggle-secret"]');
+        if (secret && button) {
+          const visible = secret.type === "password";
+          secret.type = visible ? "text" : "password";
+          button.title = visible ? "Hide client secret" : "Show client secret";
+          button.setAttribute("aria-pressed", String(visible));
         }
-        paintLink();
+        return;
+      }
+      case "dashboard":
+        if (setupService) {
+          void openUrl(`https://developer.${setupService}.com/dashboard`).catch(() => {
+            setNotice("The developer dashboard could not be opened.");
+          });
+        }
+        return;
+      case "recheck-setup":
+        if (setupService === "spotify") void refreshSpotifyStatus();
+        if (setupService === "tidal") void refreshTidalStatus();
         return;
       case "config":
         void openSpotifyConfig();
@@ -684,10 +802,10 @@ function localSection(): string {
 function linkSection(): string {
   const android = device() === "android";
   const hint = android
-    ? "Paste a YouTube video, playlist or mix link to download its audio to your library. Mixes import up to 50 videos and may differ from YouTube."
+    ? "Paste a Spotify, Tidal or YouTube link. Spotify and Tidal provide track information; Wave searches YouTube for matching audio. YouTube mixes import up to 50 videos and may differ from YouTube."
     : "Paste a Spotify, Deezer, Tidal or YouTube link: a track, playlist, YouTube mix, or Deezer or Tidal album. YouTube mixes import up to 50 videos and may differ from YouTube. YouTube videos are downloaded directly. Spotify links require the credentials below. Tidal also requires developer credentials.";
-  const placeholder = android ? "https://www.youtube.com/..." : "https://open.spotify.com/... or https://www.youtube.com/...";
-  const label = android ? "YouTube link" : "Spotify, Deezer, Tidal or YouTube link";
+  const placeholder = "https://open.spotify.com/... or https://www.youtube.com/...";
+  const label = android ? "Spotify, Tidal or YouTube link" : "Spotify, Deezer, Tidal or YouTube link";
   return section(
     "Import from a link",
     `<p class="import-hint">${hint}</p>
@@ -710,26 +828,29 @@ function linkSection(): string {
         <span class="btn-icon" data-icon="import"></span>
       </button>
     </div>
-    <div id="import-link-state"></div>`,
+    <div id="import-link-state"></div>
+    <div class="import-actions import-setup-actions">
+      <button class="pill" type="button" data-import="setup-spotify" aria-expanded="false">Set up Spotify</button>
+      <button class="pill" type="button" data-import="setup-tidal" aria-expanded="false">Set up Tidal</button>
+    </div>
+    <div id="import-setup"></div>`,
   );
 }
 
 /** The status line, the setup steps, and whatever the import is doing. */
-function spotifyStateHtml(state: AppState, setupOpen: boolean): string {
+function spotifyStateHtml(state: AppState): string {
   const progress = state.importing;
   const running = jobRunning(progress);
 
-  return `${running ? "" : statusHtml(state, setupOpen)}${progress ? progressHtml(progress) : ""}`;
+  return `${running ? "" : statusHtml(state)}${progress ? progressHtml(progress) : ""}`;
 }
 
-function statusHtml(state: AppState, setupOpen: boolean): string {
+function statusHtml(state: AppState): string {
   const status = state.spotify;
   const ready =
     status?.configured === true &&
     status.accepted &&
-    status.ytDlp &&
-    status.ffmpeg &&
-    status.deno;
+    (device() === "android" || (status.ytDlp && status.ffmpeg && status.deno));
 
   const message = status
     ? status.message
@@ -741,32 +862,48 @@ function statusHtml(state: AppState, setupOpen: boolean): string {
   return `
     <div class="import-status">
       <span class="import-dot${dot}" aria-hidden="true"></span>
-      <span class="import-status-text">${escapeHtml(message)}</span>
-      <button class="pill" type="button" data-import="setup" aria-expanded="${setupOpen}">Set up</button>
-    </div>
-    ${setupOpen ? setupHtml(status) : ""}`;
+      <span class="import-status-text">${escapeHtml(serviceMessage("Spotify", message))}</span>
+    </div>`;
 }
 
-function setupHtml(status: SpotifyStatus | null): string {
-  const redirect = status?.redirectUri ?? "";
-  const path = status?.envPath ?? "";
-
+function setupHtml(service: "spotify" | "tidal"): string {
+  const spotify = service === "spotify";
+  const android = device() === "android";
+  const name = spotify ? "Spotify" : "Tidal";
+  const prefix = spotify ? "SPOTIFY" : "TIDAL";
   return `
     <div class="import-setup">
-      <p class="import-hint">Spotify links require your own developer app.</p>
+      <p class="import-hint">${name} links require your own developer app.</p>
       <ol class="import-steps">
-        <li>Create an app at <code class="import-uri">developer.spotify.com/dashboard</code>.</li>
-        <li>Add this to that app's Redirect URIs, exactly as written:
-          <code class="import-uri">${escapeHtml(redirect)}</code>
-        </li>
-        <li>Paste the app's Client ID and Client Secret into the <code class="import-uri">.env</code> below.</li>
+        <li>Create an app at <code class="import-uri">developer.${service}.com/dashboard</code>.</li>
+        ${spotify ? `<li>Add this to that app's Redirect URIs, exactly as written:
+          <code class="import-uri" data-setup-redirect>http://127.0.0.1:45678</code>
+        </li>` : `<li>Make sure the app has access to Tidal's catalogue and playlist API.</li>`}
+        <li>Enter the app's Client ID and Client Secret below.</li>
       </ol>
-      ${path ? `<p class="import-path" title="${escapeHtml(path)}">${escapeHtml(path)}</p>` : ""}
-      <div class="import-actions">
-        <button class="pill" type="button" data-import="config">Open the config folder</button>
-        <button class="pill" type="button" data-import="recheck">Check again</button>
+      <div class="import-credentials">
+        <label>Client ID<input class="import-input" id="import-client-id" type="text" autocomplete="off" spellcheck="false" /></label>
+        <div class="import-credential">
+          <label for="import-client-secret">Client Secret</label>
+          <div class="import-secret-field">
+            <input class="import-input" id="import-client-secret" type="password" autocomplete="new-password" spellcheck="false" />
+            <button class="import-secret-toggle" type="button" data-import="toggle-secret" aria-label="Show client secret" aria-controls="import-client-secret" aria-pressed="false" title="Show client secret">${iconMarkup("eye")}</button>
+          </div>
+        </div>
+        ${spotify ? "" : `<label>Country code (optional)<input class="import-input" id="import-country-code" type="text" maxlength="2" placeholder="Keep current, or US by default" autocomplete="off" spellcheck="false" /></label>`}
       </div>
-      <p class="import-hint">${escapeHtml(downloadHint(status))}</p>
+      <div class="import-actions">
+        <button class="pill" type="button" data-import="dashboard">Open developer dashboard</button>
+        <button class="pill" type="button" data-import="save-setup">Save credentials</button>
+        <button class="pill" type="button" data-import="recheck-setup">Check again</button>
+      </div>
+      <p class="import-hint" data-setup-result aria-live="polite"></p>
+      <p class="import-hint" data-setup-status aria-live="polite"></p>
+      <p class="import-hint">Credentials are saved in the local config .env as plain text.</p>
+      ${spotify && android ? `<p class="import-hint">When importing, sign in through your browser, then return to Wave.</p>` : ""}
+      ${android ? "" : `<p class="import-hint">Alternatively, add ${prefix}_CLIENT_ID and ${prefix}_CLIENT_SECRET to the config .env${spotify ? "" : "; TIDAL_COUNTRY_CODE is optional"}.</p>
+      <p class="import-path" data-setup-path></p>
+      <div class="import-actions"><button class="pill" type="button" data-import="config">Open the config folder</button></div>`}
     </div>`;
 }
 
@@ -998,7 +1135,7 @@ function dropRowsHtml(state: AppState): string {
           dropRow("files", "import", "Import files"),
           dropRow("phone-folder", "folder", "Import folder"),
           dropRow("wavelist", "import", "Import Wave playlist"),
-          dropRow("link-panel", "import", "Import a YouTube link"),
+          dropRow("link-panel", "import", "Import from a link"),
           dropRow("phone", "library", "Scan my phone's music"),
           dropRow("fix", "covers", "Fix tags and covers"),
         ]
@@ -1006,6 +1143,7 @@ function dropRowsHtml(state: AppState): string {
           dropRow("folder", "folder", "Import folder"),
           dropRow("files", "import", "Import files"),
           dropRow("wavelist", "import", "Import Wave playlist"),
+          dropRow("link-panel", "import", "Import from a link"),
         ];
 
   return [

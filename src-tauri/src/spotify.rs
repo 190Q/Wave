@@ -129,7 +129,7 @@ pub fn status<R: Runtime>(app: &AppHandle<R>) -> SpotifyStatus {
         }
     }
 
-    if problem.is_none() {
+    if problem.is_none() && !cfg!(target_os = "android") {
         problem = found.problem();
     }
 
@@ -244,6 +244,15 @@ pub fn access_token<R: Runtime>(app: &AppHandle<R>, env: &Env) -> Result<String,
 
 fn token_path<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     config_dir(app).ok().map(|dir| dir.join(TOKEN_FILE))
+}
+
+pub(crate) fn forget_tokens<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let path = token_path(app).ok_or("Could not find the Spotify token file.")?;
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("Could not clear the previous Spotify sign-in: {error}")),
+    }
 }
 
 fn read_tokens<R: Runtime>(app: &AppHandle<R>) -> Option<Tokens> {

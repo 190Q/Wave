@@ -511,6 +511,8 @@ pub fn run() {
             artwork::artwork_bytes,
             artwork::cover_bytes,
             lyrics::load_lyrics,
+            source::load_import_credentials,
+            source::save_import_credentials,
             spotify::spotify_status,
             spotify::open_spotify_config,
             spotify_import::spotify_import,

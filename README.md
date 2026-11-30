@@ -28,9 +28,9 @@ and colours that follow the artwork.
   a backup in the library.
 - **Sound:** Adjust the equaliser, save or import AutoEq and Equalizer APO
   profiles, and use volume normalisation to make tracks more consistent.
-- **Link imports:** Download YouTube videos, playlists and mixes on desktop and
-  Android. Desktop also supports Spotify, Deezer and Tidal links by searching
-  YouTube for matching audio.
+- **Link imports:** Download YouTube videos, playlists and mixes, or import
+  Spotify and Tidal links by searching YouTube for matching audio. Desktop also
+  supports Deezer links.
 - **Wave Swell:** See listening time and top songs, artists, albums and genres.
   Listening history is stored locally and can be disabled or cleared.
 - **Appearance:** Choose an accent colour or follow the current artwork,
@@ -104,9 +104,9 @@ generated playlist.
 
 ### Importing from a link
 
-Open **Import** and paste a link. YouTube videos, playlists and mixes are
-supported on desktop and Android; Spotify, Deezer and Tidal links are supported on
-desktop. YouTube mixes import up to 50 videos and may differ from personalised
+Open **Import** and paste a link. YouTube videos, playlists and mixes, Spotify
+and Tidal links are supported on desktop and Android; Deezer links are supported
+on desktop. YouTube mixes import up to 50 videos and may differ from personalised
 mixes on YouTube.
 
 Spotify, Deezer and Tidal provide track information, not audio: Wave searches YouTube

@@ -37,6 +37,7 @@ const LYRICS_KEY = "wave:sim:lyrics";
 let tracks = buildTracks();
 let persisted = buildFixture(tracks);
 let updateAvailable = false;
+const simulatedCredentials = new Map<string, { clientId: string; clientSecret: string; countryCode: string }>();
 let nowPlayingSong: NowPlaying | null = null;
 let playlistCount = persisted.playlists.length;
 let nextListener = 1;
@@ -353,6 +354,16 @@ const handlers: Record<string, Handler> = {
   import_phone_folder: () => null,
   scan_phone_music: () => importOutcome(["The simulator does not import from disk."]),
   spotify_status: () => spotifyStatus(),
+  load_import_credentials: ({ service }) => simulatedCredentials.get(text(service))
+    ?? { clientId: "", clientSecret: "", countryCode: "" },
+  save_import_credentials: ({ service, clientId, clientSecret, countryCode }) => {
+    const key = text(service);
+    simulatedCredentials.set(key, {
+      clientId: text(clientId),
+      clientSecret: text(clientSecret),
+      countryCode: text(countryCode) || simulatedCredentials.get(key)?.countryCode || "",
+    });
+  },
   open_spotify_config: () => undefined,
   open_import_log: () => undefined,
   import_log_path: () => `${ROOT}\\import.log`,
@@ -361,7 +372,13 @@ const handlers: Record<string, Handler> = {
   deezer_status: () => toolStatus(),
   deezer_plan: () => plan(),
   deezer_import: () => importOutcome(["The simulator does not download."]),
-  tidal_status: () => ({ ...toolStatus(), configured: false }),
+  tidal_status: () => ({
+    ...toolStatus(),
+    configured: simulatedCredentials.has("tidal"),
+    message: simulatedCredentials.has("tidal")
+      ? "Credentials are set for this simulator session, but are not saved or checked."
+      : "The simulator has no Tidal credentials.",
+  }),
   tidal_plan: () => plan(),
   tidal_import: () => importOutcome(["The simulator does not download."]),
   youtube_plan: () => plan(),
@@ -580,15 +597,17 @@ function fetchGenres(trackIds: string[]): GenresOutcome {
 function spotifyStatus() {
   return {
     envPath: `${ROOT}\\..\\config\\.env`,
-    redirectUri: "http://127.0.0.1:1420/callback",
-    configured: false,
+    redirectUri: "http://127.0.0.1:45678",
+    configured: simulatedCredentials.has("spotify"),
     accepted: false,
     ytDlp: false,
     ytDlpSource: "",
     ffmpeg: false,
     deno: false,
     denoSource: "",
-    message: "The simulator has no Spotify credentials.",
+    message: simulatedCredentials.has("spotify")
+      ? "Credentials are set for this simulator session, but are not saved or checked."
+      : "The simulator has no Spotify credentials.",
   };
 }
 

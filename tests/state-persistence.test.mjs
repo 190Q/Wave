@@ -181,9 +181,11 @@ globalThis.__testIpc = new Proxy({
   downloadPlaylist: async (id, entries) => { playlistDownloads.push([id, entries]); return { ...outcome(), errors: [] }; },
   youtubePlan: async (url) => { linkCalls.push(["youtubePlan", url]); return { name: "video", total: 1, duplicates: 0, examples: [] }; },
   spotifyPlan: async (url) => { linkCalls.push(["spotifyPlan", url]); return null; },
+  tidalPlan: async (url) => { linkCalls.push(["tidalPlan", url]); return null; },
   deezerPlan: async (url) => { linkCalls.push(["deezerPlan", url]); return null; },
   importYoutube: async (url, duplicates) => { linkCalls.push(["importYoutube", url, duplicates]); return outcome(); },
   importSpotify: async (url) => { linkCalls.push(["importSpotify", url]); return outcome(); },
+  importTidal: async (url) => { linkCalls.push(["importTidal", url]); return outcome(); },
   importDeezer: async (url) => { linkCalls.push(["importDeezer", url]); return outcome(); },
   deleteTracks: async () => { throw new Error(deleteError); },
   analyticsPlayCounts: async () => ({}),
@@ -277,12 +279,40 @@ test("an installer that restarts Wave keeps its progress visible", async () => {
   app.getState().updateProgress = null;
 });
 
-test("Android sends both link preview and import only to YouTube", async () => {
+test("Android routes link previews and imports to the matching service", async () => {
   linkCalls.length = 0;
-  const url = "https://open.spotify.com/track/example";
-  await app.planLink(url);
-  await app.importLink(url, false);
-  assert.deepEqual(linkCalls, [["youtubePlan", url], ["importYoutube", url, false]]);
+  for (const [url, plan, run] of [
+    ["https://open.spotify.com/track/example", "spotifyPlan", "importSpotify"],
+    ["https://tidal.com/track/example", "tidalPlan", "importTidal"],
+    ["https://youtube.com/watch?v=abcdefghijk", "youtubePlan", "importYoutube"],
+  ]) {
+    await app.planLink(url);
+    await app.importLink(url, false);
+    assert.equal(linkCalls.at(-2)[0], plan);
+    assert.equal(linkCalls.at(-2)[1], url);
+    assert.equal(linkCalls.at(-1)[0], run);
+    assert.equal(linkCalls.at(-1)[1], url);
+  }
+});
+
+test("older credential checks cannot overwrite newer setup status", async () => {
+  for (const [method, refresh, key] of [
+    ["spotifyStatus", "refreshSpotifyStatus", "spotify"],
+    ["tidalStatus", "refreshTidalStatus", "tidal"],
+  ]) {
+    const old = deferred();
+    const current = deferred();
+    let calls = 0;
+    globalThis.__testIpc[method] = () => (calls++ === 0 ? old.promise : current.promise);
+    const first = app[refresh]();
+    const second = app[refresh]();
+    current.resolve({ message: "new credentials" });
+    await second;
+    old.resolve({ message: "old credentials" });
+    await first;
+    assert.equal(app.getState()[key].message, "new credentials");
+    delete globalThis.__testIpc[method];
+  }
 });
 
 function completeWrite(index) {

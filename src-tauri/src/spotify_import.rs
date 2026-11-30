@@ -1,10 +1,10 @@
 use tauri::AppHandle;
 
 use crate::import::ImportOutcome;
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 use crate::import_source::Service;
 use crate::import_source::{self, ImportPlan, Kind, Link};
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 use crate::progress::Output;
 use crate::progress::Reporter;
 use crate::source::read_env;
@@ -51,10 +51,19 @@ pub async fn spotify_import(
     url: String,
     download_duplicates: bool,
 ) -> Result<ImportOutcome, String> {
-    #[cfg(not(desktop))]
+    #[cfg(all(not(desktop), not(target_os = "android")))]
     {
         let _ = (app, url, download_duplicates);
         return Err(import_source::NOT_ON_ANDROID.to_string());
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        return tauri::async_runtime::spawn_blocking(move || {
+            crate::youtube_phone::run_source(&app, Service::Spotify, &url, download_duplicates)
+        })
+        .await
+        .map_err(|e| format!("the import stopped unexpectedly: {e}"))?;
     }
 
     #[cfg(desktop)]
@@ -78,13 +87,13 @@ pub async fn spotify_import(
 /// the dialog can ask before downloading them again.
 #[tauri::command]
 pub async fn spotify_plan(app: AppHandle, url: String) -> Result<ImportPlan, String> {
-    #[cfg(not(desktop))]
+    #[cfg(all(not(desktop), not(target_os = "android")))]
     {
         let _ = (app, url);
         return Err(import_source::NOT_ON_ANDROID.to_string());
     }
 
-    #[cfg(desktop)]
+    #[cfg(any(desktop, target_os = "android"))]
     {
         let handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {

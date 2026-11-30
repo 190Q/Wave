@@ -215,7 +215,7 @@ pub(crate) fn run(app: &AppHandle, url: &str, duplicates: bool) -> Result<Import
         &url,
         Instant::now(),
     );
-    import_source::run_phone(app, duplicates, |report| {
+    import_source::run_phone(app, "youtube", duplicates, |report| {
         if let Some(link) = checked {
             report.phase("resolving", "Using the checked YouTube link.");
             Ok(link)
@@ -225,6 +225,24 @@ pub(crate) fn run(app: &AppHandle, url: &str, duplicates: bool) -> Result<Import
     }, |jobs, keep| {
         for job in jobs {
             keep(Fetched { key: job.key, file: fetch(&yt, job) });
+            let _ = fs::remove_dir_all(&job.dir);
+        }
+    })
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn run_source(
+    app: &AppHandle,
+    service: import_source::Service,
+    url: &str,
+    duplicates: bool,
+) -> Result<ImportOutcome, String> {
+    let yt = extractor()?;
+    import_source::run_phone(app, service.name(), duplicates, |report| {
+        import_source::resolve_link(app, service, url, true, report)
+    }, |jobs, keep| {
+        for job in jobs {
+            keep(Fetched { key: job.key, file: fetch_matching(&yt, job) });
             let _ = fs::remove_dir_all(&job.dir);
         }
     })
@@ -383,6 +401,7 @@ pub(crate) fn fetch_matching(yt: &PhoneYoutube, job: &Job<'_>) -> Result<downloa
     }
     let matches = tauri::async_runtime::block_on(search_matches(yt, job.meta))?;
     let cover = job.cover.as_deref().and_then(|path| fs::read(path).ok())
+        .or_else(|| download::fetch_cover(job.meta.cover_url.as_deref()))
         .or_else(|| crate::cover_fetch::look_up(
             &job.meta.artists.join(", "), &job.meta.title, &job.meta.album,
         ));

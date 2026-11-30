@@ -48,6 +48,12 @@ struct Reference {
     id: String,
 }
 
+#[derive(Debug, Default)]
+struct Skipped {
+    non_track: usize,
+    unavailable: usize,
+}
+
 fn reference(input: &str) -> Result<Reference, String> {
     let input = input.trim();
     let parts: Vec<String> = if let Some(uri) = input.strip_prefix("tidal:") {
@@ -171,6 +177,14 @@ fn limited(retry: Option<u64>) -> String {
     format!("Tidal is limiting requests. Try again {wait}.")
 }
 
+fn retry_wait(attempt: u32, retry: Option<u64>) -> Option<u64> {
+    if attempt >= 3 {
+        return None;
+    }
+    let seconds = retry.unwrap_or(1 << attempt).max(1);
+    (seconds <= 30).then_some(seconds)
+}
+
 struct Catalogue {
     token: String,
     country: String,
@@ -197,24 +211,35 @@ impl Catalogue {
         {
             return Err("Tidal returned an invalid pagination link.".to_string());
         }
-        let response = client()?
-            .get(url.clone())
-            .bearer_auth(&self.token)
-            .header(reqwest::header::ACCEPT, "application/vnd.api+json")
-            .send()
-            .map_err(|error| format!("Could not reach Tidal: {error}"))?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(match status.as_u16() {
-                401 | 403 => "Tidal did not grant access to this content. Check the developer app's access and make sure the playlist is public.".to_string(),
-                404 => "Tidal could not find this content in the selected country, or it is not public.".to_string(),
-                429 => limited(retry_after(&response)),
-                code => format!("Tidal could not read this link ({code})."),
-            });
+        let mut attempt = 0;
+        loop {
+            let response = client()?
+                .get(url.clone())
+                .bearer_auth(&self.token)
+                .header(reqwest::header::ACCEPT, "application/vnd.api+json")
+                .send()
+                .map_err(|error| format!("Could not reach Tidal: {error}"))?;
+            let status = response.status();
+            if status.as_u16() == 429 {
+                let retry = retry_after(&response);
+                if let Some(seconds) = retry_wait(attempt, retry) {
+                    std::thread::sleep(std::time::Duration::from_secs(seconds));
+                    attempt += 1;
+                    continue;
+                }
+                return Err(limited(retry));
+            }
+            if !status.is_success() {
+                return Err(match status.as_u16() {
+                    401 | 403 => "Tidal did not grant access to this content. Check the developer app's access and make sure the playlist is public.".to_string(),
+                    404 => "Tidal could not find this content in the selected country, or it is not public.".to_string(),
+                    code => format!("Tidal could not read this link ({code})."),
+                });
+            }
+            return response
+                .json()
+                .map_err(|_| "Tidal returned an unreadable response.".to_string());
         }
-        response
-            .json()
-            .map_err(|_| "Tidal returned an unreadable response.".to_string())
     }
 }
 
@@ -226,6 +251,11 @@ fn next_url(current: &Url, page: &Value) -> Result<Option<Url>, String> {
             let mut url = current
                 .join(value)
                 .map_err(|_| "Tidal returned an invalid pagination link.".to_string())?;
+            if url.origin() == current.origin()
+                && current.path().strip_prefix("/v2") == Some(url.path())
+            {
+                url.set_path(current.path());
+            }
             if url.origin() == current.origin() && url.path() == current.path() {
                 for key in ["countryCode", "filter[id]", "include"] {
                     if !url.query_pairs().any(|(name, _)| name == key) {
@@ -390,7 +420,7 @@ fn resolve_with(
     reference: &Reference,
     api: &Catalogue,
     mut get: impl FnMut(&Url) -> Result<Value, String>,
-) -> Result<(Link, usize), String> {
+) -> Result<(Link, Skipped), String> {
     let group = match reference.kind {
         RefKind::Track => "tracks",
         RefKind::Album => "albums",
@@ -413,7 +443,7 @@ fn resolve_with(
                 name: import_source::track_label(&meta),
                 tracks: vec![meta],
             },
-            0,
+            Skipped::default(),
         ));
     }
 
@@ -433,14 +463,14 @@ fn resolve_with(
     let page_url = api.url(&format!("{group}/{}/relationships/items", reference.id))?;
     let listing = pages(page_url, &mut get)?;
     let mut entries = Vec::new();
-    let mut skipped = 0;
+    let mut skipped = Skipped::default();
     for page in listing {
         let items = page["data"]
             .as_array()
             .ok_or("Tidal returned an unreadable collection.")?;
         for item in items {
             if item["type"].as_str() != Some("tracks") {
-                skipped += 1;
+                skipped.non_track += 1;
                 continue;
             }
             let id = item["id"]
@@ -478,10 +508,10 @@ fn resolve_with(
     let album_resources = resources(&info);
     let mut ordered = Vec::new();
     for (id, position) in entries {
-        let mut meta = tracks
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| format!("Tidal did not return track {id} in the selected country."))?;
+        let Some(mut meta) = tracks.get(&id).cloned() else {
+            skipped.unavailable += 1;
+            continue;
+        };
         if reference.kind == RefKind::Album {
             let album = &info["data"];
             meta.album = name.clone();
@@ -508,7 +538,10 @@ fn resolve_with(
         ordered.push(meta);
     }
     if ordered.is_empty() {
-        return Err("That Tidal link has no tracks available to import.".to_string());
+        return Err(
+            "That Tidal link has no tracks available to import in the selected country."
+                .to_string(),
+        );
     }
     Ok((
         Link {
@@ -531,9 +564,16 @@ pub(crate) fn resolve(app: &AppHandle, input: &str, report: &mut Reporter) -> Re
     };
     report.phase("resolving", "Reading the link from Tidal.");
     let (link, skipped) = resolve_with(&reference, &api, |url| api.get(url))?;
-    if skipped > 0 {
+    if skipped.non_track > 0 {
         report.fail(format!(
-            "{skipped} non-track items in the Tidal collection could not be imported."
+            "{} non-track items in the Tidal collection could not be imported.",
+            skipped.non_track
+        ));
+    }
+    if skipped.unavailable > 0 {
+        report.fail(format!(
+            "{} tracks in the Tidal collection were unavailable in the selected country.",
+            skipped.unavailable
         ));
     }
     Ok(link)
@@ -722,7 +762,8 @@ mod tests {
             link.tracks[0].cover_url.as_deref(),
             Some("https://example.com/large.jpg")
         );
-        assert_eq!(skipped, 0);
+        assert_eq!(skipped.non_track, 0);
+        assert_eq!(skipped.unavailable, 0);
     }
 
     #[test]
@@ -746,7 +787,7 @@ mod tests {
                     }
                     return Ok(json!({
                         "data": [{ "type": "tracks", "id": "1" }],
-                        "links": { "next": "?page%5Bcursor%5D=next" }
+                        "links": { "next": "/playlists/example/relationships/items?countryCode=GB&page%5Bcursor%5D=next" }
                     }));
                 }
                 Ok(track_page(&["2", "1"]))
@@ -762,8 +803,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["Song 1", "Song 2", "Song 1"]
         );
-        assert_eq!(skipped, 1);
+        assert_eq!(skipped.non_track, 1);
+        assert_eq!(skipped.unavailable, 0);
         let second_page = Url::parse(&requests[2]).unwrap();
+        assert_eq!(
+            second_page.path(),
+            "/v2/playlists/example/relationships/items"
+        );
         assert!(
             second_page
                 .query_pairs()
@@ -815,6 +861,38 @@ mod tests {
     }
 
     #[test]
+    fn skips_unavailable_tracks_without_losing_the_rest() {
+        let (link, skipped) = resolve_with(
+            &reference("tidal:playlist:example").unwrap(),
+            &catalogue(),
+            |url| {
+                if url.path().ends_with("/playlists/example") {
+                    Ok(json!({ "data": { "attributes": { "name": "Playlist" } } }))
+                } else if url.path().ends_with("/items") {
+                    Ok(json!({ "data": [
+                        { "type": "tracks", "id": "1" },
+                        { "type": "tracks", "id": "2" },
+                        { "type": "tracks", "id": "1" },
+                        { "type": "videos", "id": "3" }
+                    ] }))
+                } else {
+                    Ok(track_page(&["1"]))
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            link.tracks
+                .iter()
+                .map(|track| track.title.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Song 1", "Song 1"]
+        );
+        assert_eq!(skipped.non_track, 1);
+        assert_eq!(skipped.unavailable, 1);
+    }
+
+    #[test]
     fn applies_album_track_positions_and_rejects_missing_results() {
         let get = |url: &Url| {
             if url.path().ends_with("/albums/4") {
@@ -849,7 +927,7 @@ mod tests {
                 get(url)
             }
         });
-        assert!(result.unwrap_err().contains("did not return track 1"));
+        assert!(result.unwrap_err().contains("no tracks available"));
     }
 
     #[test]
@@ -867,7 +945,7 @@ mod tests {
         for key in ["countryCode", "filter[id]", "include"] {
             assert!(next.query_pairs().any(|(name, _)| name == key));
         }
-        let result = pages(url, |url| {
+        let result = pages(url.clone(), |url| {
             Ok(json!({ "links": { "next": url.to_string() } }))
         });
         assert!(result.unwrap_err().contains("repeated pagination"));
@@ -878,5 +956,26 @@ mod tests {
                 .unwrap_err()
                 .contains("invalid pagination link")
         );
+        let malicious_next = next_url(
+            &url,
+            &json!({ "links": { "next": "https://other.example/tracks?page%5Bcursor%5D=next" } }),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            catalogue()
+                .get(&malicious_next)
+                .unwrap_err()
+                .contains("invalid pagination link")
+        );
+    }
+
+    #[test]
+    fn retries_short_rate_limits_without_waiting_indefinitely() {
+        assert_eq!(retry_wait(0, None), Some(1));
+        assert_eq!(retry_wait(1, None), Some(2));
+        assert_eq!(retry_wait(2, Some(5)), Some(5));
+        assert_eq!(retry_wait(3, None), None);
+        assert_eq!(retry_wait(0, Some(60)), None);
     }
 }

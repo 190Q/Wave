@@ -1023,6 +1023,9 @@ function syncLinuxNativePlayback(): void {
     return;
   }
   const snapshot = player.snapshot();
+  if (!snapshot.currentId && !linuxNativeAudio.active && !linuxNativeAudio.pending) {
+    return;
+  }
   const report = reportForNative(snapshot);
   nativeTracksFor(snapshot.order, snapshot.queueRevision);
   const queueKey = linuxQueueKey(snapshot);

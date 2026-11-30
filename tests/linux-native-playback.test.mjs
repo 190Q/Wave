@@ -71,12 +71,13 @@ const tracks = ["one", "two", "three"].map((id) => ({
   albumArtist: "Album Artist", genre: "Podcast", year: 2024, codec: "flac", relativePath: `${id}.flac`,
   artworkPath: null, lufs: null, peak: null,
 }));
+let scannedTracks = [];
 
 globalThis.__linuxNativeIpc = new Proxy({
   loadState: async () => clone(backend),
   audioStreamBase: async () => "http://127.0.0.1:1234",
-  scanLibrary: async () => ({ changed: clone(tracks), removed: [], root: "", skipped: 0, errors: [] }),
-  libraryInfo: async () => ({ tracks: tracks.length }),
+  scanLibrary: async () => ({ changed: clone(scannedTracks), removed: [], root: "", skipped: 0, errors: [] }),
+  libraryInfo: async () => ({ tracks: scannedTracks.length }),
   analyticsPlayCounts: async () => ({}),
   linuxNativePlaybackState: async () => clone(nativeStatus),
   linuxNativePlaybackSync: async (sync) => {
@@ -89,7 +90,9 @@ globalThis.__linuxNativeIpc = new Proxy({
       const active = !sync.equaliserEnabled && sync.report.currentId !== null;
       nativeStatus = {
         active,
-        reason: active ? null : "WebKit fallback requested",
+        reason: active ? null : sync.equaliserEnabled
+          ? "the equaliser is active, so Wave is using the WebKit playback path"
+          : "the native queue has no playable current track",
         report: clone(sync.report),
         revision: nativeStatus.revision + 1,
       };
@@ -160,12 +163,30 @@ backend = {
   likes: [], playlists: [], windowSlots: [], recentImports: [], artworkColours: {},
 };
 
-test("Linux native playback owns compatible queues without full queue syncs for seeks", async () => {
+test("a fresh Linux library does not attempt native playback without a song", async () => {
   await app.init();
   await tick();
   await tick();
 
-  assert.equal(syncs.length, 1);
+  assert.equal(app.player.snapshot().currentId, null);
+  assert.equal(app.usesNativePlayback(), false);
+  assert.equal(app.getState().notice, null);
+  assert.equal(syncs.length, 0);
+
+  app.player.setVolume(60);
+  await tick();
+  assert.equal(syncs.length, 0);
+  assert.equal(app.getState().notice, null);
+  app.player.setVolume(70);
+});
+
+test("Linux native playback owns compatible queues without full queue syncs for seeks", async () => {
+  scannedTracks = tracks;
+  await app.rescan();
+  await tick();
+  await tick();
+
+  assert.equal(syncs.length, 1, JSON.stringify(syncs));
   assert.equal(syncs[0].replace, false);
   assert.equal(syncs[0].tracks.length, tracks.length);
   const { colour, ...firstNativeTrack } = syncs[0].tracks[0];
@@ -417,4 +438,28 @@ test("changing cuts sends native playback the mapped edited position", async () 
   assert.deepEqual(update.tracks.find((track) => track.id === "one").audioCuts, saved.audioCuts);
   assert.equal(update.report.positionMs, 11000, JSON.stringify(syncs.slice(-3)));
   assert.equal(update.report.durationMs, 119000);
+});
+
+test("clearing the queue during native activation still stops the pending hand-off", async () => {
+  app.setEqEnabled(true);
+  await tick();
+  await tick();
+  assert.equal(app.usesNativePlayback(), false);
+
+  holdNativeSync = true;
+  releaseHeldSync = null;
+  app.setEqEnabled(false);
+  await tick();
+  assert.ok(releaseHeldSync);
+  app.player.setQueue(null, "", []);
+  releaseHeldSync();
+  await tick();
+  await tick();
+  await tick();
+  await tick();
+
+  assert.equal(syncs.at(-1).report.currentId, null);
+  assert.deepEqual(syncs.at(-1).report.order, []);
+  assert.equal(app.player.snapshot().currentId, null);
+  assert.equal(app.usesNativePlayback(), false);
 });

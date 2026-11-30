@@ -93,6 +93,62 @@ async function overflow(page, selector) {
   });
 }
 
+test("library transitions do not introduce horizontal scrolling", async (t) => {
+  for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+        await page.locator("#library-open").click();
+        await page.locator("#sheet").evaluate(
+          (element) => Promise.all(element.getAnimations().map((animation) => animation.finished)),
+        );
+
+        for (const [trigger, panel] of [
+          ['[data-collection="all"]', "#library-pane"],
+          ["#sheet-back", "#library-rows"],
+          ['[data-filter="playlists"]', "#library-rows"],
+        ]) {
+          const frames = await page.evaluate(({ trigger, panel }) => {
+            document.querySelector(trigger).click();
+            const animation = document.querySelector(panel).getAnimations()[0];
+            if (!animation) return null;
+            animation.pause();
+            const duration = animation.effect.getTiming().duration;
+            const list = document.querySelector("#library");
+            const samples = [0, duration / 2, duration - 1].map((time) => {
+              animation.currentTime = time;
+              const style = getComputedStyle(list);
+              return {
+                horizontalScroll: ["auto", "scroll"].includes(style.overflowX)
+                  && list.scrollWidth > list.clientWidth,
+                verticalOverflow: style.overflowY,
+              };
+            });
+            animation.finish();
+            return samples;
+          }, { trigger, panel });
+          assert.ok(frames, `No animation for ${trigger}`);
+          for (const frame of frames) {
+            assert.equal(frame.horizontalScroll, false, `Horizontal scrolling during ${trigger}`);
+            assert.equal(frame.verticalOverflow, "auto");
+          }
+        }
+
+        await page.locator('[data-filter="all"]').click();
+        await page.locator('[data-collection="all"]').click();
+        const scrollTop = await page.locator("#library").evaluate((list) => {
+          list.scrollTop = 200;
+          return list.scrollTop;
+        });
+        assert.ok(scrollTop > 0, "The collection can still scroll vertically");
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("popup backdrops ignore releases from inside", async (t) => {
   const { context, page } = await openApp(viewports[0]);
   const popups = [

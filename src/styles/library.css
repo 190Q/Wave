@@ -85,7 +85,10 @@
 /* The rows and the pane share the scroll area; one of them is always hidden. */
 .library-rows,
 .library-pane {
-  display: contents;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 0.15rem;
 }
 
 .sheet-foot {

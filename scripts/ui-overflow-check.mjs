@@ -138,6 +138,83 @@ test("popup backdrops ignore releases from inside", async (t) => {
   }
 });
 
+test("library rows remain clickable after saving a song", async (t) => {
+  for (const editor of ["metadata", "audio and lyrics"]) {
+    await t.test(editor, async () => {
+      const { context, page } = await openApp(viewports[0]);
+      try {
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+        await page.evaluate(() => {
+          const internals = window.__TAURI_INTERNALS__;
+          const invoke = internals.invoke;
+          internals.invoke = async (command, ...args) => {
+            if (command === "editor_waveform") return Array(100).fill(0.5);
+            if (command === "load_editor_cuts") return { record: null, lyricsMatch: true };
+            if (command === "save_song_edit") {
+              window.__savedSong = args[0];
+              const { getState } = await import("/src/lib/state.ts");
+              return structuredClone(getState().tracksById.get(args[0].trackId));
+            }
+            const result = await invoke(command, ...args);
+            return command === "edit_track" ? { track: result, previousPath: null, cleanupId: null } : result;
+          };
+        });
+        const finishAnimation = (selector) => page.locator(selector).evaluate(
+          (element) => Promise.all(element.getAnimations().map((animation) => animation.finished)),
+        );
+        await page.locator("#library-open").click();
+        await finishAnimation("#sheet");
+        await page.locator('[data-collection="all"]').click();
+        await finishAnimation("#library-pane");
+        await page.locator("#library").evaluate((list) => { list.scrollTop = list.scrollHeight; });
+        await page.waitForFunction(() => Number(
+          document.querySelector("#library [data-track-index]")?.getAttribute("data-track-index"),
+        ) > 100);
+        const selected = await page.locator("#library").evaluate((list) => {
+          const listRect = list.getBoundingClientRect();
+          const row = [...list.querySelectorAll("[data-track-index]")].find((item) => {
+            const rect = item.getBoundingClientRect();
+            return rect.top >= listRect.top + 50 && rect.bottom < listRect.bottom - 50;
+          });
+          return { index: row?.getAttribute("data-track-index"), id: row?.getAttribute("data-track"), top: list.scrollTop };
+        });
+        assert.ok(selected.index);
+        await page.locator(`[data-track-index="${selected.index}"] .track-title`).click({ button: "right" });
+        await page.getByRole("menuitem", {
+          name: editor === "metadata" ? "Edit song" : "Edit audio & lyrics",
+        }).click();
+        if (editor === "metadata") {
+          await page.locator('#track-editor-form [name="title"]').fill("Edited song");
+          await page.locator("#track-editor-save").click();
+          await page.locator("#track-editor-dialog").waitFor({ state: "hidden" });
+          assert.equal(await page.evaluate(async (id) =>
+            (await import("/src/lib/state.ts")).getState().tracksById.get(id).title, selected.id), "Edited song");
+        } else {
+          await page.locator("#song-editor-add-line").click();
+          await page.locator("#song-editor-lines [data-lyric-text]").last().fill("Edited lyrics");
+          await page.locator("#song-editor-save").click();
+          await page.locator("#song-editor-modal").waitFor({ state: "hidden" });
+          assert.match(await page.evaluate(() => window.__savedSong.lyrics), /Edited lyrics/);
+        }
+
+        assert.equal(await page.locator("#library").evaluate((list) => list.scrollTop), selected.top);
+        const song = page.locator(`[data-track-index="${Number(selected.index) + 1}"]`);
+        await song.locator(".track-title").click();
+        assert.equal(await song.evaluate((row) => row.classList.contains("is-selected")), true);
+        await page.locator("#sheet-back").click();
+        await finishAnimation("#library-rows");
+        await page.locator('[data-collection="all"]').click();
+        await finishAnimation("#library-pane");
+        const reopenedSong = page.locator('#library-pane [data-track-index="0"]');
+        await reopenedSong.locator(".track-title").click();
+        assert.equal(await reopenedSong.evaluate((row) => row.classList.contains("is-selected")), true);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("volume changes leave the theme and equaliser alone", async () => {
   const { context, page } = await openApp(viewports[0]);
   try {
@@ -488,8 +565,11 @@ test("song editor playback continues while seeking and dragging lyrics", async (
     await page.evaluate(() => {
       window.__WAVE_SIM__.setLyricsAvailable(true);
       const invoke = window.__TAURI_INTERNALS__.invoke;
-      window.__TAURI_INTERNALS__.invoke = (command, ...args) => command === "editor_waveform"
-        ? Promise.resolve(Array(1000).fill(0.5)) : invoke(command, ...args);
+      window.__TAURI_INTERNALS__.invoke = (command, ...args) => {
+        if (command === "editor_waveform") return Promise.resolve(Array(1000).fill(0.5));
+        if (command === "load_editor_cuts") return Promise.resolve({ record: null, lyricsMatch: true });
+        return invoke(command, ...args);
+      };
       const play = HTMLMediaElement.prototype.play;
       HTMLMediaElement.prototype.play = function () {
         window.__editorPreview = this;

@@ -727,7 +727,7 @@ export function mountLibrary(): void {
     if (
       sheet.contains(target) ||
       target.closest(
-        ".menu, .results, .theme-dialog, .settings-dialog, .import-dialog, .confirm-dialog, .track-editor-dialog, .seek-dialog, .add-to",
+        ".menu, .results, .theme-dialog, .settings-dialog, .import-dialog, .confirm-dialog, .track-editor-dialog, .song-editor-modal, .seek-dialog, .add-to",
       )
     ) {
       return;
@@ -762,6 +762,9 @@ export function mountLibrary(): void {
       return;
     }
 
+    const scrollTop = collection && listPane.dataset.detail?.startsWith(`${collection.id}\u0000`)
+      ? list.scrollTop
+      : 0;
     delete listPane.dataset.swell;
     listPane.dataset.detail = signature;
     listPane.innerHTML = collection ? renderDetail(state, collection, renaming === collection.id) : "";
@@ -794,6 +797,10 @@ export function mountLibrary(): void {
       }
     }
 
+    if (scrollTop > 0) {
+      list.scrollTop = scrollTop;
+      detailWindow?.refresh();
+    }
     fillIcons(listPane);
     hydrateCovers(listPane);
     syncProgress(listPane, state, collection);
@@ -936,7 +943,7 @@ export function mountLibrary(): void {
     }
 
     if (swipe !== 0) {
-      swipePanel(list, swipe);
+      swipePanel(openCollectionId ? listPane : listRows, swipe);
     }
   };
 

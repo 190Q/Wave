@@ -44,7 +44,7 @@ import { dialogFits } from "./fit";
 import { highlightHtml } from "./highlight";
 import { fillIcons } from "./icons";
 import { placePicker, windowFrame } from "./picker";
-import { claimPopup, isOtherPopupShowing, listenForBackdropPress, releasePopup } from "./popups";
+import { claimPopup, listenForBackdropPress, releasePopup, withPopupOpen } from "./popups";
 
 const DIALOG_MS = 220;
 
@@ -458,23 +458,8 @@ export function mountImportDialog(): void {
   openPanel = panel.toggle;
   closeButton.addEventListener("click", close);
 
-  const askWithoutClosing = async <T>(ask: () => Promise<T>): Promise<T> => {
-    const wasOpen = dialog.open && !dialog.classList.contains("is-closed");
-    if (wasOpen) {
-      releasePopup(close);
-    }
-    try {
-      return await ask();
-    } finally {
-      if (wasOpen && dialog.open && !dialog.classList.contains("is-closed")) {
-        if (isOtherPopupShowing(close)) {
-          close();
-        } else {
-          claimPopup(close);
-        }
-      }
-    }
-  };
+  const askWithoutClosing = <T>(ask: () => Promise<T>): Promise<T> =>
+    withPopupOpen(dialog, close, ask);
 
   body.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;

@@ -38,6 +38,28 @@ export function dismissPopup(): void {
   showing?.();
 }
 
+export async function withPopupOpen<T>(
+  dialog: HTMLDialogElement,
+  dismiss: Dismiss,
+  ask: () => Promise<T>,
+): Promise<T> {
+  const wasOpen = dialog.open && !dialog.classList.contains("is-closed");
+  if (wasOpen) {
+    releasePopup(dismiss);
+  }
+  try {
+    return await ask();
+  } finally {
+    if (wasOpen && dialog.open && !dialog.classList.contains("is-closed")) {
+      if (isOtherPopupShowing(dismiss)) {
+        dismiss();
+      } else {
+        claimPopup(dismiss);
+      }
+    }
+  }
+}
+
 export function listenForPress(
   target: EventTarget,
   listener: (event: Event) => void,

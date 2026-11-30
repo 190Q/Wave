@@ -52,7 +52,7 @@ import { mountCollectionPicker } from "./collection-picker";
 import { openEq } from "./eq";
 import { fillIcons } from "./icons";
 import { placePicker } from "./picker";
-import { claimPopup, listenForBackdropPress, releasePopup } from "./popups";
+import { claimPopup, listenForBackdropPress, releasePopup, withPopupOpen } from "./popups";
 import { openUpdate } from "./update";
 
 const DIALOG_MS = 220;
@@ -481,12 +481,12 @@ export function mountSettings(): void {
       case "diagnostic-delete": {
         const action = command === "diagnostic-start" ? "start"
           : command === "diagnostic-stop" ? "stop" : "delete";
-        if (action === "delete" && !(await confirmDialog({
+        if (action === "delete" && !(await withPopupOpen(dialog, closeDialog, () => confirmDialog({
           title: "Delete CPU diagnostic",
           message: "Delete the retained recording? Export it first if you want to keep it.",
           confirmLabel: "Delete",
           danger: true,
-        }))) return;
+        })))) return;
         try {
           await changeDiagnostics(action);
           if (action === "delete") setNotice("CPU diagnostic deleted.");

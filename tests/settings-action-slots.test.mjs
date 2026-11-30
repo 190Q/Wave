@@ -16,10 +16,20 @@ const mocks = {
     export const diagnosticView = () => context().diagnostics;
     export const subscribeDiagnostics = (listener) => { context().notifyDiagnostics = listener; };
     export const refreshDiagnosticStatus = async () => {};
-    export const changeDiagnostics = async (action) => context().diagnosticActions.push(action);
+    export const changeDiagnostics = async (action) => {
+      context().diagnosticActions.push(action);
+      if (context().realDialogs && action === "delete") {
+        context().diagnostics.status = { ...context().diagnostics.status, available: false, bytes: 0 };
+        context().notifyDiagnostics();
+      }
+    };
     export const exportDiagnostics = async () => { context().diagnosticActions.push("export"); return true; };
   `,
-  "./confirm": "export const confirmDialog = async () => globalThis.__settingsTest.confirm;",
+  "./confirm": `
+    import { confirmDialog as realConfirm } from "/src/ui/confirm.ts";
+    export const confirmDialog = (options) => globalThis.__settingsTest.realDialogs
+      ? realConfirm(options) : Promise.resolve(globalThis.__settingsTest.confirm);
+  `,
   "../lib/format": `
     export const escapeHtml = (value) => String(value);
     export const formatTotalDuration = (value) => String(value);
@@ -75,8 +85,7 @@ const mocks = {
       globalThis.__settingsTest.placements.push({ picker, anchor });
     };
   `,
-  "./popups": `export const claimPopup = () => {}; export const releasePopup = () => {};
-    export { listenForBackdropPress } from "/src/ui/popups.ts";`,
+  "./popups": `export * from "/src/ui/popups.ts";`,
   "./update": "export const openUpdate = () => { globalThis.__settingsTest.updateOpens += 1; };",
 };
 
@@ -194,7 +203,15 @@ function setup(device = "desktop", androidPlatform = false) {
     "settings-body": body,
     "settings-toggle": new Element(),
     "settings-drop-list": new Element(),
+    "confirm-dialog": new Element(),
+    "confirm-title": new Element(),
+    "confirm-message": new Element(),
+    "confirm-cancel": new Element(),
+    "confirm-accept": new Element(),
   };
+  elements["confirm-dialog"].open = false;
+  elements["confirm-dialog"].showModal = () => { elements["confirm-dialog"].open = true; };
+  elements["confirm-dialog"].close = () => { elements["confirm-dialog"].open = false; };
   globalThis.document = {
     activeElement: null,
     getElementById: (id) => elements[id] ?? null,
@@ -230,10 +247,12 @@ function setup(device = "desktop", androidPlatform = false) {
     },
   };
   globalThis.__settingsTest = context;
-  return { body, dialog, context, save: elements["settings-save"] };
+  return { body, dialog, context, elements, save: elements["settings-save"] };
 }
 
 const { mountSettings, openSettings } = await vite.ssrLoadModule("/src/ui/settings.ts");
+const { mountConfirm } = await vite.ssrLoadModule("/src/ui/confirm.ts");
+const { claimPopup, releasePopup } = await vite.ssrLoadModule("/src/ui/popups.ts");
 const { setAndroidPlatform } = await vite.ssrLoadModule("\0settings-test:../lib/device");
 
 test("listening-record transfers honor cancellation and confirm replacement", async () => {
@@ -298,6 +317,99 @@ test("diagnostic controls reflect active, retained and automatically stopped rec
     await Promise.resolve();
     assert.deepEqual(context.diagnosticActions, ["delete"]);
   }
+});
+
+test("deleting a CPU diagnostic keeps settings and its unsaved changes open", async () => {
+  for (const device of ["desktop", "android", "linuxPhone"]) {
+    const { body, dialog, context, elements, save } = setup(device, device === "android");
+    context.realDialogs = true;
+    context.diagnostics.status.available = true;
+    const timers = new Map();
+    let timerId = 0;
+    window.setTimeout = (callback) => { timers.set(++timerId, callback); return timerId; };
+    window.clearTimeout = (id) => timers.delete(id);
+    const flush = () => {
+      for (const [id, callback] of [...timers]) {
+        timers.delete(id);
+        callback();
+      }
+    };
+    mountConfirm();
+    mountSettings();
+    openSettings();
+    const toggle = new Element();
+    toggle.dataset.toggle = "resumeOnLaunch";
+    body.dispatch("click", { target: toggle });
+    body.scrollTop = 450;
+    body.dispatch("scroll");
+    const button = new Element();
+    button.dataset.command = "diagnostic-delete";
+
+    body.dispatch("click", { target: button });
+    assert.equal(elements["confirm-dialog"].open, true);
+    assert.equal(dialog.classList.contains("is-closed"), false);
+    elements["confirm-cancel"].dispatch("click");
+    flush();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(dialog.open, true);
+    assert.equal(dialog.classList.contains("is-closed"), false);
+    assert.deepEqual(context.diagnosticActions, []);
+
+    body.dispatch("click", { target: button });
+    elements["confirm-accept"].dispatch("click");
+    flush();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(context.diagnosticActions, ["delete"]);
+    assert.equal(context.notice, "CPU diagnostic deleted.");
+    assert.equal(dialog.open, true);
+    assert.equal(dialog.classList.contains("is-closed"), false);
+    assert.equal(body.scrollTop, 450);
+    assert.match(body.innerHTML, /Recording is inactive/);
+    assert.match(body.innerHTML, /data-command="diagnostic-delete" disabled/);
+    assert.equal(save.hidden, false);
+    save.dispatch("click");
+    await Promise.resolve();
+    assert.deepEqual(context.saved, [{ resumeOnLaunch: true }]);
+
+    const otherPopup = () => {};
+    claimPopup(otherPopup);
+    assert.equal(dialog.classList.contains("is-closed"), true);
+    releasePopup(otherPopup);
+    flush();
+  }
+});
+
+test("a different popup dismisses both the CPU confirmation and settings", async () => {
+  const { body, dialog, context, elements } = setup();
+  context.realDialogs = true;
+  context.diagnostics.status.available = true;
+  const timers = new Map();
+  let timerId = 0;
+  window.setTimeout = (callback) => { timers.set(++timerId, callback); return timerId; };
+  window.clearTimeout = (id) => timers.delete(id);
+  const flush = () => {
+    for (const [id, callback] of [...timers]) {
+      timers.delete(id);
+      callback();
+    }
+  };
+  mountConfirm();
+  mountSettings();
+  openSettings();
+  const button = new Element();
+  button.dataset.command = "diagnostic-delete";
+  body.dispatch("click", { target: button });
+  assert.equal(elements["confirm-dialog"].open, true);
+  assert.equal(dialog.classList.contains("is-closed"), false);
+  const otherPopup = () => {};
+  claimPopup(otherPopup);
+  flush();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(elements["confirm-dialog"].open, false);
+  assert.equal(dialog.classList.contains("is-closed"), true);
+  assert.deepEqual(context.diagnosticActions, []);
+  releasePopup(otherPopup);
+  flush();
 });
 
 test("Discord presence appears on desktop and Linux phones, not Android", () => {

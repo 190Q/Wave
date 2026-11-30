@@ -220,3 +220,22 @@ test("native queue payloads are reused until the queue or track data changes", a
   assert.equal(queueMessages().length, 8);
   assert.equal(queueMessages().at(-1).tracks[50].colour, "#abcdef");
 });
+
+test("starting a collection track sends a single native load and the selected queue", () => {
+  const state = app.getState();
+  state.collections = [{
+    id: "selection", kind: "playlist", name: "Selection",
+    entries: ["track-0", "track-1"], trackIds: ["track-0", "track-1"],
+  }];
+  messages.length = 0;
+
+  app.playFromCollection("selection", "track-1");
+  app.syncNativeQueue();
+
+  const loads = messages.filter((message) => message.type === "load");
+  assert.equal(loads.length, 1);
+  assert.equal(loads[0].path, state.tracksById.get("track-1").path);
+  assert.equal(loads[0].autoplay, true);
+  assert.equal(queueMessages().at(-1).playback.cursor, 1);
+  assert.equal(app.player.snapshot().playing, true);
+});

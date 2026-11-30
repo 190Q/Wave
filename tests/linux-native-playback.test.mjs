@@ -463,3 +463,41 @@ test("clearing the queue during native activation still stops the pending hand-o
   assert.equal(app.player.snapshot().currentId, null);
   assert.equal(app.usesNativePlayback(), false);
 });
+
+test("selecting a collection track starts it in a single native sync", async () => {
+  const count = syncs.length;
+  app.playFromCollection("all", "two");
+  await tick();
+  await tick();
+  await tick();
+
+  assert.equal(app.player.snapshot().currentId, "two");
+  assert.equal(app.player.snapshot().playing, true);
+  assert.equal(syncs.length, count + 1);
+  assert.equal(syncs.at(-1).report.currentId, "two");
+  assert.equal(syncs.at(-1).report.playing, true);
+});
+
+test("selecting a collection track loads it once in the WebKit fallback", async () => {
+  app.setEqEnabled(true);
+  await tick();
+  await tick();
+  assert.equal(app.usesNativePlayback(), false);
+
+  const engine = app.player.engine;
+  const load = engine.load;
+  const loads = [];
+  engine.load = function (path, options) {
+    loads.push({ path, ...options });
+    return load.call(this, path, options);
+  };
+  try {
+    app.playFromCollection("all", "three");
+    assert.equal(app.player.snapshot().currentId, "three");
+    assert.equal(app.player.snapshot().playing, true);
+    assert.equal(loads.length, 1);
+    assert.equal(loads[0].autoplay, true);
+  } finally {
+    engine.load = load;
+  }
+});

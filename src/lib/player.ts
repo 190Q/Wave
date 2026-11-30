@@ -226,8 +226,11 @@ export class Player {
     };
   }
 
-  /** Replaces the queue. Keeps playing if something was already playing. */
-  setQueue(sourceId: string | null, sourceName: string, trackIds: string[], startTrackId?: string): void {
+  /** Replaces the queue, keeping playback unless a state is requested. */
+  setQueue(
+    sourceId: string | null, sourceName: string, trackIds: string[], startTrackId?: string,
+    playing = this.playing,
+  ): void {
     for (const listener of this.queueListeners) listener();
     this.sourceId = sourceId;
     this.sourceName = sourceName;
@@ -236,6 +239,7 @@ export class Player {
     const keep = startTrackId && trackIds.includes(startTrackId) ? startTrackId : (trackIds[0] ?? null);
     this.rebuildOrder(keep);
 
+    this.playing = playing;
     this.loadCurrent(this.playing);
     this.emitChange();
     this.emitProgress();

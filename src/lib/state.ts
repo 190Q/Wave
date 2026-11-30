@@ -2953,14 +2953,14 @@ export function setNotice(notice: string | null): void {
   emit();
 }
 
-/** Loads a collection into the queue without starting playback. */
-export function openCollection(id: string, startTrackId?: string): void {
+/** Loads a collection into the queue, preserving playback unless requested otherwise. */
+export function openCollection(id: string, startTrackId?: string, playing?: boolean): void {
   const collection = findCollection(state.collections, id);
   if (!collection || collection.trackIds.length === 0) {
     return;
   }
 
-  player.setQueue(collection.id, collection.name, queueOrder(collection), startTrackId);
+  player.setQueue(collection.id, collection.name, queueOrder(collection), startTrackId, playing);
   state.recents = [id, ...state.recents.filter((entry) => entry !== id)].slice(0, 3);
   schedulePersist();
   emit();
@@ -2975,8 +2975,13 @@ function queueOrder(collection: Collection): string[] {
 
 /** Used by search results and card clicks: load the collection and start there. */
 export function playFromCollection(id: string, trackId: string): void {
-  openCollection(id, trackId);
-  player.playTrack(trackId);
+  const collection = findCollection(state.collections, id);
+  if (collection?.trackIds.includes(trackId)) {
+    openCollection(id, trackId, true);
+  } else {
+    openCollection(id, trackId);
+    player.playTrack(trackId);
+  }
 }
 
 export function playTrackInContext(trackId: string): void {

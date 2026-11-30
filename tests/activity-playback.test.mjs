@@ -86,6 +86,26 @@ const { AudioEngine } = await vite.ssrLoadModule("/src/lib/audio.ts");
 const { Player } = await vite.ssrLoadModule("/src/lib/player.ts");
 const { mountActivity } = await vite.ssrLoadModule("/src/lib/activity-platform.ts");
 
+test("starting a queue with playback loads the selected track only once", () => {
+  const engine = new AudioEngine();
+  const loads = [];
+  const load = engine.load.bind(engine);
+  engine.load = (path, options) => {
+    loads.push({ path, ...options });
+    load(path, options);
+  };
+  const player = new Player(engine, (id) => ({ path: id, durationMs: 120000, gain: 1 }));
+
+  player.setQueue("queue", "Queue", ["one", "two"], "two", true);
+
+  assert.equal(player.snapshot().currentId, "two");
+  assert.equal(player.snapshot().playing, true);
+  assert.equal(loads.length, 1);
+  assert.equal(loads[0].path, "two");
+  assert.equal(loads[0].autoplay, true);
+  player.finishTransitions();
+});
+
 test("playback progress follows media events, pauses visual updates in the background, and catches up", () => {
   const engine = new AudioEngine();
   const player = new Player(engine, () => ({ path: "http://127.0.0.1:1234/song", durationMs: 120000, gain: 1 }));

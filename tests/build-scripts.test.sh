@@ -14,13 +14,14 @@ for script in flatpak-build.sh flatpak-runtime-test.sh musl-build.sh musl-runtim
   sh -n "$root/scripts/$script"
 done
 sh -n "$root/install.sh"
-python3 - "$root/scripts/test-mpris.py" "$root/scripts/check-webkit-paths.py" "$root/scripts/wave-webkit.py" <<'PY'
+python3 - "$root/scripts/test-mpris.py" "$root/scripts/check-webkit-paths.py" "$root/scripts/wave-webkit.py" "$root/scripts/click-accessible.py" <<'PY'
 import ast
 import pathlib
 import sys
 for path in sys.argv[1:]:
     ast.parse(pathlib.Path(path).read_text(encoding="utf-8"), filename=path)
 PY
+python3 "$root/tests/phone-accessible.test.py"
 
 cat > "$work/bin/xprop" <<'MOCK'
 #!/bin/sh

@@ -29,7 +29,7 @@ for attempt in $(seq 1 60); do
   [ "$attempt" -lt 60 ] || { printf 'The lab import panel did not visibly open\n' >&2; exit 1; }
   sleep 1
 done
-xdotool mousemove --window "$window" 65 178 click 1
+python3 "${1:-$(dirname "$0")/../scripts/click-accessible.py}" wave-bin "Import folder"
 picker=""
 for attempt in $(seq 1 120); do
   picker="$(xdotool search --onlyvisible --name '^xdg-desktop-portal-phosh$' | sed -n '1p')"

@@ -177,9 +177,13 @@ else
   xdotool key space
   sleep 1
 fi
-xwd -silent -id "$window" -out "$work/window.xwd"
-colours="$(magick "$work/window.xwd" -format '%k' info:)"
-[ "$colours" -gt 30 ] || { printf 'Wave rendered an almost blank window (%s colours)\n' "$colours" >&2; exit 1; }
+for attempt in $(seq 1 60); do
+  xwd -silent -id "$window" -out "$work/window.xwd"
+  colours="$(magick "$work/window.xwd" -format '%k' info:)"
+  [ "$colours" -le 30 ] || break
+  [ "$attempt" -lt 60 ] || { cat "$work/app.log" >&2; printf 'Wave rendered an almost blank window (%s colours)\n' "$colours" >&2; exit 1; }
+  sleep 1
+done
 xdotool windowfocus "$window"
 xdotool key i
 for attempt in $(seq 1 60); do
@@ -193,7 +197,7 @@ for attempt in $(seq 1 60); do
   [ "$attempt" -lt 60 ] || { printf 'The phone import panel did not visibly open\n' >&2; exit 1; }
   sleep 1
 done
-xdotool mousemove --window "$window" 65 178 click 1
+python3 "$(dirname "$0")/click-accessible.py" wave-bin "Import folder"
 picker=""
 for attempt in $(seq 1 120); do
   picker="$(xdotool search --onlyvisible --name '^xdg-desktop-portal-phosh$' | sed -n '1p')"
@@ -216,7 +220,7 @@ done
 sleep 2
 xdotool mousemove --window "$picker" 65 105 click --repeat 2 --delay 150 1
 sleep 2
-xdotool mousemove --window "$picker" 315 28 click 1
+python3 "$(dirname "$0")/click-accessible.py" xdg-desktop-portal-phosh Select
 for attempt in $(seq 1 60); do
   xdotool search --onlyvisible --name '^xdg-desktop-portal-phosh$' >/dev/null || break
   sleep 1
@@ -225,8 +229,7 @@ if xdotool search --onlyvisible --name '^xdg-desktop-portal-phosh$' >/dev/null; 
   printf 'The folder picker did not accept the selected folder\n' >&2
   exit 1
 fi
-sleep 2
-xdotool mousemove --window "$window" 160 431 click 1
+python3 "$(dirname "$0")/click-accessible.py" wave-bin "Songs only"
 for attempt in $(seq 1 120); do
   "$wave" list --json > "$work/gui-songs.json"
   if python3 - "$work/gui-songs.json" <<'PY'

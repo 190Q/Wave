@@ -143,3 +143,18 @@ test("play and pause update the pending clock without losing the requested posit
   assert.equal(player.snapshot().playing, false);
   assert.equal(player.positionMs, 20000);
 });
+
+test("refuses an invalid restored native track", async () => {
+  const { engine, messages } = await setup();
+  const errors = [];
+  const player = new Player(engine, () => ({
+    path: "/edited", durationMs: 117000, gain: 1, audioCutError: "",
+  }), (message) => errors.push(message));
+  player.restore({
+    sourceId: null, sourceName: "", sourceOrder: ["edited"], order: ["edited"],
+    cursor: 0, positionMs: 1000, shuffle: false, repeat: "off", muted: false,
+  }, { playing: true });
+  assert.equal(player.snapshot().playing, false);
+  assert.equal(messages.at(-1).type, "clear");
+  assert.deepEqual(errors, [""]);
+});

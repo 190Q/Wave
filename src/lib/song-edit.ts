@@ -103,6 +103,46 @@ export function sourceCutRanges(range: AudioCut, cuts: AudioCut[]): AudioCut[] {
   return ranges;
 }
 
+export function editedWaveform(peaks: number[], durationMs: number, cuts: AudioCut[]): number[] {
+  if (!peaks.length || durationMs <= 0 || !cuts.length) return peaks;
+  const kept: { source: number; start: number; end: number }[] = [];
+  let source = 0;
+  let elapsed = 0;
+  for (const cut of [...cuts].sort((a, b) => a.startMs - b.startMs)) {
+    if (cut.startMs > source) {
+      const end = elapsed + cut.startMs - source;
+      kept.push({ source, start: elapsed, end });
+      elapsed = end;
+    }
+    source = cut.endMs;
+  }
+  if (source < durationMs) {
+    kept.push({ source, start: elapsed, end: elapsed + durationMs - source });
+    elapsed += durationMs - source;
+  }
+  if (!elapsed) return [];
+
+  const count = Math.max(1, Math.ceil(peaks.length * elapsed / durationMs));
+  const result = new Array<number>(count);
+  let first = 0;
+  for (let index = 0; index < count; index += 1) {
+    const start = index * elapsed / count;
+    const end = (index + 1) * elapsed / count;
+    while (first < kept.length && kept[first].end <= start) first += 1;
+    let peak = 0;
+    for (let at = first; at < kept.length && kept[at].start < end; at += 1) {
+      const range = kept[at];
+      const fromMs = range.source + Math.max(start, range.start) - range.start;
+      const toMs = range.source + Math.min(end, range.end) - range.start;
+      const from = Math.floor(fromMs / durationMs * peaks.length);
+      const to = Math.min(peaks.length, Math.max(from + 1, Math.ceil(toMs / durationMs * peaks.length)));
+      for (let sample = from; sample < to; sample += 1) peak = Math.max(peak, peaks[sample] ?? 0);
+    }
+    result[index] = peak;
+  }
+  return result;
+}
+
 export function writeEditableLyrics(lyrics: EditableLyrics): string {
   const lines = lyrics.lines.map((line) => line.timeMs === null
     ? line.text

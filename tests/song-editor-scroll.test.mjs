@@ -6,6 +6,9 @@ import { createServer } from "vite";
 const mocks = {
   "../lib/audio": `
     export const assetUrl = (path) => path;
+    export class CutAudioPreview {
+      constructor(...args) { return new globalThis.__CutAudioPreview(...args); }
+    }
     export { prepareDirectAudio } from "/src/lib/audio.ts";
   `,
   "../lib/device": `
@@ -16,6 +19,13 @@ const mocks = {
   `,
   "../lib/ipc": `
     export const loadLyrics = async () => globalThis.__songEditorTest.lyrics ?? null;
+    export const loadEditorCuts = async () => {
+      const state = globalThis.__songEditorTest;
+      return {
+        record: structuredClone(state.savedCuts ?? null),
+        lyricsMatch: !state.savedCuts || state.savedCuts.lyricsSnapshot === (state.lyrics ?? null),
+      };
+    };
     export const editorWaveform = async (id, path) => {
       globalThis.__songEditorTest.waveforms.push([id, path]);
       return globalThis.__songEditorTest.wavePeaks ?? [];
@@ -23,21 +33,12 @@ const mocks = {
     export const pickEditorAudio = async () => "replacement.wav";
     export const stageEditorAudio = async () => "staged.wav";
     export const discardEditorAudio = async (path) => globalThis.__songEditorTest.discarded.push(path);
-    export const renderEditorCuts = async (id, path, cuts) => {
-      const state = globalThis.__songEditorTest;
-      state.renders.push(structuredClone([id, path, cuts]));
-      if (state.renderGate) await state.renderGate;
-      if (state.renderFailure) throw new Error(state.renderFailure);
-      const output = "cut-" + ++state.renderSerial + ".flac";
-      state.durations.set(output, (state.durations.get(path ?? "audio") ?? 120)
-        - cuts.reduce((total, cut) => total + (cut.endMs - cut.startMs) / 1000, 0));
-      return output;
-    };
   `,
   "../lib/motion": "export const reduceMotionActive = () => globalThis.__songEditorTest.reducedMotion ?? true;",
   "../lib/state": `
     export const getState = () => globalThis.__songEditorTest.state;
     export const player = { pause() {}, finishTransitions() {} };
+    export const createCutPreviewOutput = () => undefined;
     export const connectPreviewAudio = (element, id, original, bypass) => {
       const state = globalThis.__songEditorTest;
       state.bypass = bypass;
@@ -45,7 +46,17 @@ const mocks = {
     };
     export const previewAudioPath = () => "audio";
     export const previewStagedAudioPath = (path) => path;
-    export const saveEditedSong = async (...args) => globalThis.__songEditorTest.saves.push(structuredClone(args));
+    export const saveEditedSong = async (...args) => {
+      const state = globalThis.__songEditorTest;
+      const [, , expectedLyrics, lyrics, , , cuts] = args;
+      if ((state.lyrics ?? null) !== expectedLyrics) {
+        throw new Error("The lyrics changed while the editor was open. Reopen it and try again.");
+      }
+      state.saves.push(structuredClone(args));
+      if (lyrics !== null) state.lyrics = lyrics;
+      const lyricsSnapshot = state.lyrics?.trim() ? state.lyrics : null;
+      state.savedCuts = structuredClone({ ...cuts, sourceHash: "source-hash", lyricsSnapshot });
+    };
   `,
   "./icons": "export const fillIcons = () => {};",
   "./song-editor-markup": "export const createSongEditor = () => globalThis.__songEditorTest.modal;",
@@ -176,13 +187,89 @@ class Audio extends Element {
 
   get src() { return this.path; }
   getAttribute(name) { return name === "src" ? this.path : null; }
-  load() { if (this.path && !globalThis.__songEditorTest.deferMetadata) this.dispatch("loadedmetadata"); }
+  load() {
+    if (!this.path || globalThis.__songEditorTest.deferMetadata) return;
+    if (globalThis.__songEditorTest.failCors && this.crossOrigin === "anonymous") this.dispatch("error");
+    else this.dispatch("loadedmetadata");
+  }
   finishMetadata() {
     this.duration = this.actualDuration;
     this.readyState = 1;
     this.dispatch("loadedmetadata");
+    this.finishPreviewLoad?.();
   }
   removeAttribute(name) { if (name === "src") this.path = ""; }
+}
+
+class CutAudioPreview {
+  constructor(element, handlers) {
+    this.element = element;
+    this.handlers = handlers;
+    this.cuts = [];
+    this.wanted = false;
+    this.revision = 0;
+    this.disposed = false;
+    element.removeAttribute("src");
+    element.srcObject = {};
+    globalThis.__songEditorTest.preview = this;
+  }
+
+  get durationMs() {
+    return this.sourceDurationMs - this.cuts.reduce((total, cut) => total + cut.endMs - cut.startMs, 0);
+  }
+
+  get positionMs() { return this.element.currentTime * 1000; }
+  get playing() { return this.wanted; }
+
+  async load(path, cuts) {
+    const state = globalThis.__songEditorTest;
+    this.path = path;
+    this.sourceDurationMs = (state.durations.get(path) ?? 120) * 1000;
+    this.cuts = structuredClone(cuts).sort((a, b) => a.startMs - b.startMs);
+    state.previewLoads.push(structuredClone([path, cuts]));
+    if (state.deferMetadata) await new Promise((resolve) => { this.element.finishPreviewLoad = resolve; });
+    if (state.loadFailure) {
+      const error = new Error(state.loadFailure);
+      this.handlers.onError?.(error);
+      throw error;
+    }
+    if (!this.disposed) this.handlers.onLoaded?.();
+  }
+
+  setCuts(cuts) {
+    const state = globalThis.__songEditorTest;
+    if (state.cutFailure) throw new Error(state.cutFailure);
+    this.cuts = structuredClone(cuts).sort((a, b) => a.startMs - b.startMs);
+    state.cutUpdates.push(structuredClone([this.path, cuts]));
+  }
+
+  async play() {
+    if (this.wanted) return;
+    this.wanted = true;
+    const revision = ++this.revision;
+    try {
+      await this.element.play();
+    } catch (error) {
+      if (revision === this.revision) this.pause();
+      throw error;
+    }
+  }
+
+  pause() {
+    this.wanted = false;
+    this.revision += 1;
+    this.element.pause();
+  }
+
+  seek(positionMs) {
+    this.element.currentTime = Math.min(this.durationMs, Math.max(0, positionMs)) / 1000;
+  }
+
+  dispose() {
+    this.pause();
+    this.disposed = true;
+    this.element.srcObject = null;
+  }
 }
 
 test("song editor timeline navigation and lyric selection", async (t) => {
@@ -199,11 +286,12 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     ? element(selector.slice("#song-editor-".length)) : new Element();
   const track = { id: "track", path: "audio", title: "Song", artist: "Artist", durationMs: 120000 };
   globalThis.__songEditorTest = {
-    modal, discarded: [], saves: [], renders: [], waveforms: [], renderSerial: 0,
+    modal, discarded: [], saves: [], cutUpdates: [], previewLoads: [], waveforms: [],
     durations: new Map([["audio", 120], ["staged.wav", 120]]),
     state: { tracksById: new Map([[track.id, track]]) },
   };
   globalThis.Audio = Audio;
+  globalThis.__CutAudioPreview = CutAudioPreview;
   globalThis.HTMLMediaElement = { HAVE_METADATA: 1 };
   globalThis.HTMLInputElement = class extends Element {
     blur() { globalThis.document.activeElement = null; }
@@ -266,14 +354,24 @@ test("song editor timeline navigation and lyric selection", async (t) => {
   };
 
   openSongEditor(track.id);
-  await Promise.resolve();
+  await settle();
   const audio = globalThis.__songEditorTest.audio;
   element("play").dispatch("click");
+  await settle();
   audio.currentTime = 9;
   advance();
   assert.equal(viewport.scrollLeft, 70);
 
-  await t.test("a pending preview replacement is cancelled when routing changes", async () => {
+  await t.test("uncut preview plays the original audio without decoding a cut preview", async () => {
+    const state = globalThis.__songEditorTest;
+    assert.deepEqual(state.previewLoads, []);
+    assert.equal(state.audio.src, "audio");
+    assert.equal(state.audio.srcObject, undefined);
+    assert.equal(state.audio.paused, false);
+    assert.equal(element("position").textContent, "00:09.000");
+  });
+
+  await t.test("a pending direct preview replacement is cancelled when routing changes", async () => {
     const state = globalThis.__songEditorTest;
     const original = state.audio;
     state.deferMetadata = true;
@@ -292,10 +390,9 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     state.deferMetadata = false;
   });
 
-  await t.test("a playing preview switches to direct audio at the same position", async () => {
+  await t.test("a playing direct preview bypasses the equaliser at the same position", async () => {
     const state = globalThis.__songEditorTest;
     const original = state.audio;
-    assert.equal(original.paused, false);
     state.bypass(true);
     await settle();
     const replacement = state.audio;
@@ -347,12 +444,48 @@ test("song editor timeline navigation and lyric selection", async (t) => {
   assert.equal(viewport.scrollLeft, zoomedPosition);
 
   openSongEditor(track.id);
-  await Promise.resolve();
+  await settle();
   const reopenedAudio = globalThis.__songEditorTest.audio;
   element("play").dispatch("click");
+  await settle();
   reopenedAudio.currentTime = 9;
   advance();
   assert.equal(viewport.scrollLeft, 70);
+
+  await t.test("uncut playback falls back when the equaliser cannot read the audio", async () => {
+    const state = globalThis.__songEditorTest;
+    state.failCors = true;
+    openSongEditor(track.id);
+    await settle();
+    state.failCors = false;
+    assert.equal(state.audio.src, "audio");
+    assert.equal(state.audio.crossOrigin, null);
+    assert.match(element("error").textContent, /equaliser cannot read/);
+    assert.deepEqual(state.previewLoads, []);
+    element("play").dispatch("click");
+    assert.equal(state.audio.paused, false);
+  });
+
+  await t.test("a failed first cut restores the original playback without saving an edit", async () => {
+    const state = globalThis.__songEditorTest;
+    openSongEditor(track.id);
+    await settle();
+    state.audio.currentTime = 10;
+    element("play").dispatch("click");
+    state.loadFailure = "Audio decoding failed";
+    element("cut-start").value = "00:02.000";
+    element("cut-end").value = "00:04.000";
+    element("add-cut").dispatch("click");
+    await settle();
+    state.loadFailure = null;
+    assert.match(element("error").textContent, /Audio decoding failed/);
+    assert.equal(state.audio.src, "audio");
+    assert.equal(state.audio.currentTime, 10);
+    assert.equal(state.audio.paused, false);
+    assert.equal(element("duration").textContent, "02:00.000");
+    assert.equal(element("save").disabled, true);
+    assert.match(element("cuts").innerHTML, /No cuts added/);
+  });
 
   await t.test("seeking reveals the playhead while paused", async () => {
     const state = globalThis.__songEditorTest;
@@ -400,17 +533,19 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     await settle();
     viewport.scrollLeft = 0;
     press("End");
-    assert.equal(element("position").textContent, "02:00.000");
-    assert.ok(viewport.scrollLeft > 0);
+    assert.equal(element("position").textContent, "00:00.000");
     state.deferMetadata = false;
     state.audio.finishMetadata();
+    await settle();
+    press("End");
     assert.equal(state.audio.currentTime, 120);
+    assert.ok(viewport.scrollLeft > 0);
   });
 
   await t.test("one highlight follows active lyrics and respects reduced motion", async () => {
     globalThis.__songEditorTest.lyrics = "[00:01.000]First\n[00:02.000]Second\n[00:03.000]Third";
     openSongEditor(track.id);
-    await Promise.resolve();
+    await settle();
     globalThis.__songEditorTest.reducedMotion = false;
 
     const lines = element("lines");
@@ -463,6 +598,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     assert.equal(content.classList.contains("is-highlighted"), true);
     assert.equal(content.style["--lyric-highlight-top"], "120px");
     element("undo").dispatch("click");
+    await settle();
     assert.equal(content.classList.contains("is-highlighted"), true);
     assert.equal(content.style["--lyric-highlight-top"], "250px");
 
@@ -528,6 +664,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     rowQueries = 0;
     chipQueries = 0;
     element("play").dispatch("click");
+    await settle();
     for (let i = 0; i < 5; i += 1) {
       audio.currentTime += 0.1;
       advance();
@@ -643,7 +780,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
   await t.test("lyric selection clears outside its fields and timeline chip", async () => {
     globalThis.__songEditorTest.lyrics = "[00:01.000]First\n[00:02.000]Second";
     openSongEditor(track.id);
-    await Promise.resolve();
+    await settle();
 
     const lines = element("lines");
     const lyricTrack = element("lyric-track");
@@ -780,8 +917,10 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     assertUnchanged();
 
     element("undo").dispatch("click");
+    await settle();
     assert.equal(element("source").textContent, "Library audio");
     element("redo").dispatch("click");
+    await settle();
     audio = globalThis.__songEditorTest.audio;
     element("play").dispatch("click");
     lines = element("lines-content").innerHTML;
@@ -976,6 +1115,8 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     await settle();
     assert.equal(modal.hidden, true);
 
+    const state = globalThis.__songEditorTest;
+    state.savedCuts = null;
     const addCut = async (start, end) => {
       element("cut-start").value = start;
       element("cut-end").value = end;
@@ -983,7 +1124,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
       await settle();
     };
     const original = "[ar:Singer]\r\n[offset:250]\r\n[00:01.25]Before\r\n[00:03.25][00:08.25]Repeated\r\n";
-    globalThis.__songEditorTest.lyrics = original;
+    state.lyrics = original;
     openSongEditor(track.id);
     await settle();
     const before = element("lines-content").innerHTML;
@@ -994,16 +1135,21 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     await addCut("00:06.000", "00:07.000");
     assert.equal(element("lines-content").innerHTML, before);
     chipPositions().forEach((position, index) => assert.ok(Math.abs(position - chips[index]) < 0.001));
-    const cutAudio = globalThis.__songEditorTest.audio.src;
+    assert.equal(state.preview.path, "audio");
+    assert.equal(state.audio.path, "");
     element("save").dispatch("click");
     await settle();
-    assert.deepEqual(globalThis.__songEditorTest.saves.pop(), [
-      track.id, track.path, original, null, cutAudio, [],
+    const firstSave = state.saves.pop();
+    assert.deepEqual(firstSave.slice(0, 6), [track.id, track.path, original, null, null, []]);
+    assert.deepEqual(firstSave[6].cuts.map(({ ranges, withLyrics }) => ({ ranges, withLyrics })), [
+      { ranges: [{ startMs: 2000, endMs: 4000 }], withLyrics: false },
+      { ranges: [{ startMs: 8000, endMs: 9000 }], withLyrics: false },
     ]);
     assert.equal(modal.hidden, true);
 
     const lyrics = "[00:01.000]Before\n[00:03.000]Inside\n[00:08.000]After\nUntimed\n";
-    globalThis.__songEditorTest.lyrics = lyrics;
+    state.savedCuts = null;
+    state.lyrics = lyrics;
     openSongEditor(track.id);
     await settle();
     const input = new HTMLInputElement();
@@ -1015,32 +1161,35 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     await settle();
     await addCut("00:02.000", "00:04.000");
     await addCut("00:06.000", "00:07.000");
-    const replacementCutAudio = globalThis.__songEditorTest.audio.src;
-    assert.deepEqual(globalThis.__songEditorTest.renders.slice(-2).map((render) => render[1]), ["staged.wav", "staged.wav"]);
+    assert.equal(state.previewLoads.at(-1)[0], "staged.wav");
+    assert.equal(state.cutUpdates.at(-1)[0], "staged.wav");
     element("save").dispatch("click");
     await settle();
-    assert.deepEqual(globalThis.__songEditorTest.saves.pop(), [
+    const replacementSave = state.saves.pop();
+    assert.deepEqual(replacementSave.slice(0, 6), [
       track.id, track.path, lyrics,
       "[00:01.100]Before\n[00:03.100]Edited\n[00:08.100]After\nUntimed\n",
-      replacementCutAudio, [],
+      "staged.wav", [],
     ]);
+    assert.equal(replacementSave[6].cuts.length, 2);
     assert.equal(modal.hidden, true);
 
-    globalThis.__songEditorTest.lyrics = null;
+    state.savedCuts = null;
+    state.lyrics = null;
     openSongEditor(track.id);
     await settle();
     await addCut("00:02.000", "00:04.000");
-    const cutWithoutLyrics = globalThis.__songEditorTest.audio.src;
     element("save").dispatch("click");
     await settle();
-    assert.deepEqual(globalThis.__songEditorTest.saves.pop(), [
-      track.id, track.path, null, null, cutWithoutLyrics, [],
-    ]);
+    const noLyricsSave = state.saves.pop();
+    assert.deepEqual(noLyricsSave.slice(0, 6), [track.id, track.path, null, null, null, []]);
+    assert.equal(noLyricsSave[6].cuts.length, 1);
     assert.equal(modal.hidden, true);
   });
 
   await t.test("audio and lyric cuts remove timed lines and preserve later edits", async () => {
     const state = globalThis.__songEditorTest;
+    state.savedCuts = null;
     const original = "[ar:Singer]\n[00:01.000]Before\n[00:02.000]Start\n[00:03.000]Inside\n[00:04.000]End\n[00:08.000]After\nUntimed\n";
     state.lyrics = original;
     state.saves = [];
@@ -1077,36 +1226,30 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     element("cut-audio-lyrics").dispatch("click");
     assert.equal(element("cut-audio-lyrics").classList.contains("is-on"), true);
     assert.match(element("cut-mode-hint").textContent, /Timed lines in the cut are removed/);
-    let releaseRender;
-    state.renderGate = new Promise((resolve) => { releaseRender = resolve; });
     element("cut-start").value = "00:02.000";
     element("cut-end").value = "00:04.000";
     element("add-cut").dispatch("click");
-    await Promise.resolve();
-    assert.deepEqual(entries(), initial);
-    releaseRender();
     await settle();
-    state.renderGate = null;
     assert.deepEqual(entries(), cut);
     assert.match(element("cuts").innerHTML, /audio &amp; lyrics/);
     const chipLeft = /data-chip="2" style="left:([\d.]+)px/.exec(element("lyric-track").innerHTML);
     assert.ok(chipLeft && Math.abs(Number(chipLeft[1]) - 60) < 0.001);
-    const cutAudio = state.audio.src;
+    assert.equal(state.preview.path, "audio");
 
     element("undo").dispatch("click");
     assert.deepEqual(entries(), initial);
-    assert.equal(state.audio.src, "audio");
+    assert.deepEqual(state.preview.cuts, []);
     assert.equal(element("cut-audio-lyrics").classList.contains("is-on"), true);
     element("redo").dispatch("click");
     assert.deepEqual(entries(), cut);
-    assert.equal(state.audio.src, cutAudio);
+    assert.deepEqual(state.preview.cuts, [{ startMs: 2000, endMs: 4000 }]);
 
-    state.renderFailure = "Rendering failed";
+    state.cutFailure = "Cut preview failed";
     await addCut("00:05.000", "00:07.000");
-    assert.equal(element("error").textContent, "Rendering failed");
+    assert.equal(element("error").textContent, "Cut preview failed");
     assert.deepEqual(entries(), cut);
-    assert.equal(state.audio.src, cutAudio);
-    state.renderFailure = null;
+    assert.deepEqual(state.preview.cuts, [{ startMs: 2000, endMs: 4000 }]);
+    state.cutFailure = null;
     let reported = false;
     element("lines").querySelector = (selector) => selector === "input:invalid"
       ? { reportValidity() { reported = true; } } : null;
@@ -1122,23 +1265,124 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     await restoreCut(0);
     assert.deepEqual(entries(), initial.map((entry) => entry[1] === "After"
       ? [entry[0], "Edited after the cut"] : entry));
-    assert.equal(state.audio.src, "audio");
+    assert.deepEqual(state.preview.cuts, []);
     element("undo").dispatch("click");
-    assert.equal(state.audio.src, cutAudio);
+    assert.deepEqual(state.preview.cuts, [{ startMs: 2000, endMs: 4000 }]);
     assert.deepEqual(entries(), cut.map((entry) => entry[1] === "After"
       ? [entry[0], "Edited after the cut"] : entry));
     element("save").dispatch("click");
     await settle();
-    assert.deepEqual(state.saves.pop(), [
+    const saved = state.saves.pop();
+    assert.deepEqual(saved.slice(0, 6), [
       track.id, track.path, original,
       "[ar:Singer]\n[00:01.000]Before\n[00:02.000]End\n[00:06.000]Edited after the cut\nUntimed\n",
-      cutAudio, [],
+      null, [],
     ]);
+    assert.equal(saved[6].cuts[0].removedLyrics.length, 2);
     assert.equal(modal.hidden, true);
+  });
+
+  await t.test("saved grouped cuts reopen and restore lyrics without overwriting external changes", async () => {
+    const state = globalThis.__songEditorTest;
+    state.savedCuts = null;
+    state.lyrics = "[00:01.000]Before\n[00:03.000]Removed\n[00:08.000]After\nUntimed\n";
+    const entries = () => {
+      const html = element("lines-content").innerHTML;
+      const times = [...html.matchAll(/data-lyric-time="\d+"[^>]*value="([^"]*)"/g)].map((match) => match[1]);
+      const texts = [...html.matchAll(/data-lyric-text="\d+"[^>]*value="([^"]*)"/g)].map((match) => match[1]);
+      return times.map((time, index) => [time, texts[index]]);
+    };
+    const addCut = async (start, end) => {
+      element("cut-start").value = start;
+      element("cut-end").value = end;
+      element("add-cut").dispatch("click");
+      await settle();
+    };
+    const restoreCut = async (index) => {
+      const button = new Element();
+      button.dataset.removeCut = String(index);
+      button.closest = () => button;
+      element("cuts").dispatch("click", { target: button });
+      await settle();
+    };
+
+    openSongEditor(track.id);
+    await settle();
+    element("cut-audio-lyrics").dispatch("click");
+    await addCut("00:02.000", "00:04.000");
+    element("cut-audio-only").dispatch("click");
+    await addCut("00:09.000", "00:10.000");
+    const input = new HTMLInputElement();
+    input.dataset.lyricText = "1";
+    input.value = "Edited after";
+    element("lines").dispatch("input", { target: input });
+    const cutLyrics = [["00:01.000", "Before"], ["00:06.000", "Edited after"], ["", "Untimed"]];
+    element("save").dispatch("click");
+    await settle();
+    assert.equal(modal.hidden, true);
+    assert.equal(state.savedCuts.cuts.length, 2);
+    assert.deepEqual(state.savedCuts.cuts.map(({ ranges }) => ranges), [
+      [{ startMs: 2000, endMs: 4000 }], [{ startMs: 11000, endMs: 12000 }],
+    ]);
+    assert.equal(state.savedCuts.cuts[0].removedLyrics[0].line.text, "Removed");
+    assert.equal(state.savedCuts.lyricsSnapshot, state.lyrics);
+    const persisted = structuredClone(state.savedCuts);
+
+    openSongEditor(track.id);
+    await settle();
+    assert.deepEqual(entries(), cutLyrics);
+    assert.equal(element("duration").textContent, "01:57.000");
+    assert.equal((element("cuts").innerHTML.match(/data-remove-cut=/g) ?? []).length, 2);
+    assert.deepEqual(state.previewLoads.at(-1), ["audio", [
+      { startMs: 2000, endMs: 4000 }, { startMs: 11000, endMs: 12000 },
+    ]]);
+    await restoreCut(0);
+    assert.deepEqual(entries(), [
+      ["00:01.000", "Before"], ["00:03.000", "Removed"], ["00:08.000", "Edited after"], ["", "Untimed"],
+    ]);
+    assert.equal(element("duration").textContent, "01:59.000");
+    await restoreCut(0);
+    assert.equal(element("duration").textContent, "02:00.000");
+    element("save").dispatch("click");
+    await settle();
+    assert.equal(state.savedCuts.cuts.length, 0);
+
+    state.savedCuts = persisted;
+    state.lyrics = persisted.lyricsSnapshot;
+    openSongEditor(track.id);
+    await settle();
+    state.lyrics = "[00:01.000]External before\n[00:06.000]External after\n";
+    await restoreCut(0);
+    element("save").dispatch("click");
+    await settle();
+    assert.match(element("error").textContent, /lyrics changed while the editor was open/);
+    assert.deepEqual(state.savedCuts, persisted);
+    assert.equal(state.lyrics, "[00:01.000]External before\n[00:06.000]External after\n");
+    element("close").dispatch("click");
+    confirmElements["confirm-accept"].dispatch("click");
+    flushTimers(220);
+    await settle();
+    assert.equal(modal.hidden, true);
+
+    state.lyrics = "[00:01.000]External before\n[00:06.000]External after\n";
+    openSongEditor(track.id);
+    await settle();
+    assert.match(element("error").textContent, /lyrics have changed/);
+    assert.deepEqual(entries(), [["00:01.000", "External before"], ["00:06.000", "External after"]]);
+    await restoreCut(0);
+    assert.deepEqual(entries(), [["00:01.000", "External before"], ["00:06.000", "External after"]]);
+    assert.equal(element("duration").textContent, "01:59.000");
+    await restoreCut(0);
+    assert.deepEqual(entries(), [["00:01.000", "External before"], ["00:06.000", "External after"]]);
+    element("save").dispatch("click");
+    await settle();
+    assert.equal(state.lyrics, "[00:01.000]External before\n[00:06.000]External after\n");
+    assert.equal(state.savedCuts.cuts.length, 0);
   });
 
   await t.test("lyric cuts restore independently across mixed modes and imports", async () => {
     const state = globalThis.__songEditorTest;
+    state.savedCuts = null;
     const entries = () => {
       const html = element("lines-content").innerHTML;
       const times = [...html.matchAll(/data-lyric-time="\d+"[^>]*value="([^"]*)"/g)].map((match) => match[1]);
@@ -1175,13 +1419,13 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     assert.deepEqual(entries(), [
       ["00:00.500", "Before"], ["00:01.500", "After"], ["00:04.000", "Later"], ["", "Untimed"],
     ]);
-    state.renderFailure = "Restoration failed";
+    state.cutFailure = "Restoration failed";
     await restoreCut(0);
     assert.equal(element("error").textContent, "Restoration failed");
     assert.deepEqual(entries(), [
       ["00:00.500", "Before"], ["00:01.500", "After"], ["00:04.000", "Later"], ["", "Untimed"],
     ]);
-    state.renderFailure = null;
+    state.cutFailure = null;
     await restoreCut(0);
     const firstRestored = [
       ["00:00.500", "Before"], ["00:01.500", "A1"], ["00:02.500", "A2"],
@@ -1256,9 +1500,9 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     let finishImport;
     file.files = [{ text: () => new Promise((resolve) => { finishImport = resolve; }) }];
     file.dispatch("change");
-    const rendersBeforeImport = state.renders.length;
+    const cutsBeforeImport = state.cutUpdates.length;
     element("add-cut").dispatch("click");
-    assert.equal(state.renders.length, rendersBeforeImport);
+    assert.equal(state.cutUpdates.length, cutsBeforeImport);
     assert.deepEqual(entries(), oldCutLyrics);
     finishImport("[00:01.000]New before\n[00:06.000]New after\nUntimed");
     await settle();
@@ -1276,8 +1520,10 @@ test("song editor timeline navigation and lyric selection", async (t) => {
 
   await t.test("cuts change playback and waveform immediately and can be restored independently", async () => {
     const state = globalThis.__songEditorTest;
+    state.savedCuts = null;
     state.discarded = [];
-    state.renders = [];
+    state.cutUpdates = [];
+    state.previewLoads = [];
     state.waveforms = [];
     state.wavePeaks = [0.5, 0.8];
     state.lyrics = "[00:03.000]Early\n[01:59.000]Late";
@@ -1298,43 +1544,25 @@ test("song editor timeline navigation and lyric selection", async (t) => {
       await settle();
     };
     const before = element("lines-content").innerHTML;
-    let releaseRender;
-    state.renderGate = new Promise((resolve) => { releaseRender = resolve; });
     const originalAudio = state.audio;
     originalAudio.currentTime = 10;
     element("play").dispatch("click");
-    element("cut-start").value = "00:02.000";
-    element("cut-end").value = "00:04.000";
-    element("add-cut").dispatch("click");
-    await Promise.resolve();
-    assert.equal(element("save").disabled, true);
-    assert.equal(element("wave-status").textContent, "Cutting audio...");
-    element("close").dispatch("click");
-    assert.equal(modal.hidden, false);
-    state.deferMetadata = true;
-    releaseRender();
+    await addCut("00:02.000", "00:04.000");
+    assert.deepEqual(state.previewLoads.at(-1), ["audio", [{ startMs: 2000, endMs: 4000 }]]);
+    assert.equal(state.audio.path, "");
+    const cutAudio = state.audio;
+    state.bypass(true);
     await settle();
-    state.renderGate = null;
-    state.deferMetadata = false;
-
-    const first = state.audio.src;
-    assert.notEqual(first, "audio");
+    assert.equal(state.audio, cutAudio);
+    assert.deepEqual(state.preview.cuts, [{ startMs: 2000, endMs: 4000 }]);
     assert.equal(element("duration").textContent, "01:58.000");
-    assert.equal(element("position").textContent, "00:08.000");
-    state.deferMetadata = true;
-    state.audio.dispatch("error");
-    state.deferMetadata = false;
-    assert.equal(state.audio.src, first);
-    assert.equal(state.audio.crossOrigin, null);
     assert.equal(element("position").textContent, "00:08.000");
     element("ruler").dispatch("pointerdown", { clientX: 70 });
     assert.equal(element("position").textContent, "00:07.000");
-    state.audio.finishMetadata();
     assert.equal(state.audio.currentTime, 7);
     assert.equal(state.audio.paused, false);
     assert.equal(element("duration").textContent, "01:58.000");
-    assert.deepEqual(state.waveforms.at(-1), [track.id, first]);
-    assert.deepEqual(state.renders[0], [track.id, null, [{ startMs: 2000, endMs: 4000 }]]);
+    assert.deepEqual(state.waveforms.at(-1), [track.id, null]);
     assert.equal(element("lines-content").innerHTML, before);
     assert.match(element("lyric-track").innerHTML, /data-chip="1" style="left:1190px/);
     const bars = [];
@@ -1351,51 +1579,50 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     advance();
     assert.equal(state.audio.currentTime, 2.5);
 
-    state.renderFailure = "Rendering failed";
+    state.cutFailure = "Cut preview failed";
     await addCut("00:10.000", "00:11.000");
-    assert.equal(element("error").textContent, "Rendering failed");
-    assert.equal(state.audio.src, first);
+    assert.equal(element("error").textContent, "Cut preview failed");
+    assert.deepEqual(state.preview.cuts, [{ startMs: 2000, endMs: 4000 }]);
     assert.equal(state.audio.paused, false);
     assert.equal(element("duration").textContent, "01:58.000");
-    state.renderFailure = null;
+    state.cutFailure = null;
 
     await addCut("00:01.000", "00:03.000");
-    const second = state.audio.src;
     assert.equal(element("duration").textContent, "01:56.000");
-    assert.deepEqual(state.renders.at(-1), [track.id, null, [
-      { startMs: 2000, endMs: 4000 },
+    assert.deepEqual(state.preview.cuts, [
       { startMs: 1000, endMs: 2000 },
+      { startMs: 2000, endMs: 4000 },
       { startMs: 4000, endMs: 5000 },
-    ]]);
+    ]);
     assert.equal(element("lines-content").innerHTML, before);
 
     await restoreCut(0);
-    const restored = state.audio.src;
     assert.equal(element("duration").textContent, "01:58.000");
-    assert.deepEqual(state.renders.at(-1), [track.id, null, [
+    assert.deepEqual(state.preview.cuts, [
       { startMs: 1000, endMs: 2000 }, { startMs: 4000, endMs: 5000 },
-    ]]);
+    ]);
     element("undo").dispatch("click");
-    assert.equal(state.audio.src, second);
+    await settle();
     assert.equal(element("duration").textContent, "01:56.000");
     element("redo").dispatch("click");
-    assert.equal(state.audio.src, restored);
+    await settle();
     await restoreCut(0);
-    assert.equal(state.audio.src, "audio");
     assert.equal(element("duration").textContent, "02:00.000");
     assert.equal(element("save").disabled, true);
     element("close").dispatch("click");
     await settle();
     assert.equal(modal.hidden, true);
-    assert.deepEqual(new Set(state.discarded), new Set([first, second, restored]));
+    assert.deepEqual(state.discarded, []);
     element("wave").getContext = () => null;
     state.wavePeaks = null;
   });
 
   await t.test("context menu and shortcuts edit selected audio without interrupting typing", async () => {
     const state = globalThis.__songEditorTest;
+    state.savedCuts = null;
     state.lyrics = "[00:05.000]Words";
-    state.renders = [];
+    state.cutUpdates = [];
+    state.previewLoads = [];
     state.saves = [];
     viewport.contains = (target) => target === element("wave-track") || target === viewport;
     const openContext = (x = 50, target = element("wave-track")) => {
@@ -1466,13 +1693,13 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     key("x", { target: new HTMLSelectElement() });
     key("x", { target: Object.assign(new Element(), { isContentEditable: true }) });
     key("x", { repeat: true });
-    assert.equal(state.renders.length, 0);
+    assert.equal(state.previewLoads.length + state.cutUpdates.length, 0);
 
     menu = openContext();
     assert.match(menu.innerHTML, /data-index="0">Cut selected audio/);
     key("x", { target: input });
     key("i");
-    assert.equal(state.renders.length, 0);
+    assert.equal(state.previewLoads.length + state.cutUpdates.length, 0);
     flushTimers(0);
     document.dispatch("pointerdown", { target: viewport });
     assert.equal(menu.removed, true);
@@ -1481,7 +1708,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     choose(3);
     assert.equal(element("selection").hidden, true);
     key("x");
-    assert.equal(state.renders.length, 0);
+    assert.equal(state.previewLoads.length + state.cutUpdates.length, 0);
     state.audio.currentTime = 2;
     key("i");
     state.audio.currentTime = 5;
@@ -1490,7 +1717,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     choose(0);
     await settle();
     assert.equal(menu.removed, true);
-    assert.deepEqual(state.renders[0], [track.id, null, [{ startMs: 2000, endMs: 5000 }]]);
+    assert.deepEqual(state.preview.cuts, [{ startMs: 2000, endMs: 5000 }]);
     assert.equal(element("duration").textContent, "01:57.000");
     assert.equal(element("selection").hidden, true);
     assert.equal(element("lines-content").innerHTML, lyricsBefore);
@@ -1498,10 +1725,12 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     menu = openContext();
     assert.match(menu.innerHTML, /data-index="1">Undo/);
     choose(1);
-    assert.equal(state.audio.src, "audio");
+    await settle();
+    assert.equal(element("duration").textContent, "02:00.000");
     menu = openContext();
     assert.match(menu.innerHTML, /data-index="2">Redo/);
     choose(2);
+    await settle();
     assert.equal(element("duration").textContent, "01:57.000");
 
     openContext(50);
@@ -1527,9 +1756,9 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     key("X");
     await settle();
     assert.equal(menu.removed, true);
-    assert.deepEqual(state.renders.at(-1), [track.id, null, [
+    assert.deepEqual(state.preview.cuts, [
       { startMs: 2000, endMs: 5000 }, { startMs: 10000, endMs: 13000 },
-    ]]);
+    ]);
     assert.equal(element("duration").textContent, "01:54.000");
 
     element("cut-start").value = "00:01.000";
@@ -1550,19 +1779,19 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     assert.equal(document.activeElement, viewport);
     assert.equal(element("cut-start").value, "00:02.000");
     assert.equal(element("cut-end").value, "00:04.000");
-    const rendersBeforeShortcut = state.renders.length;
+    const cutsBeforeShortcut = state.cutUpdates.length;
     key("x", { ctrlKey: true });
     key("x", { altKey: true });
     key("x", { metaKey: true });
     key("x", { shiftKey: true });
-    assert.equal(state.renders.length, rendersBeforeShortcut);
+    assert.equal(state.cutUpdates.length, cutsBeforeShortcut);
     assert.equal(key("x"), true);
     await settle();
     assert.equal(element("duration").textContent, "01:51.000");
-    assert.deepEqual(state.renders.at(-1), [track.id, null, [
-      { startMs: 2000, endMs: 5000 }, { startMs: 10000, endMs: 13000 },
-      { startMs: 1000, endMs: 2000 }, { startMs: 6000, endMs: 8000 },
-    ]]);
+    assert.deepEqual(state.preview.cuts, [
+      { startMs: 1000, endMs: 2000 }, { startMs: 2000, endMs: 5000 },
+      { startMs: 6000, endMs: 8000 }, { startMs: 10000, endMs: 13000 },
+    ]);
     assert.equal(key("z", { ctrlKey: true }), true);
     assert.equal(element("duration").textContent, "01:53.000");
     assert.equal(key("z", { ctrlKey: true, shiftKey: true }), true);

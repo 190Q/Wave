@@ -9,6 +9,7 @@ import type {
   AudioCut,
   CoversOutcome,
   DeezerStatus,
+  EditorCutRecord,
   GenerateOutcome,
   GenresOutcome,
   ImportOutcome,
@@ -16,6 +17,7 @@ import type {
   LibraryInfo,
   LinuxNativePlaybackStatus,
   LinuxNativePlaybackSync,
+  LoadedEditorCuts,
   LoudnessOutcome,
   LyricsOutcome,
   NowPlaying,
@@ -262,6 +264,10 @@ export function editorWaveform(trackId: string, stagedAudio: string | null): Pro
   return invoke("editor_waveform", { trackId, stagedAudio });
 }
 
+export function loadEditorCuts(trackId: string): Promise<LoadedEditorCuts> {
+  return invoke("load_editor_cuts", { trackId });
+}
+
 export function renderEditorCuts(trackId: string, stagedAudio: string | null, cuts: AudioCut[]): Promise<string> {
   return invoke("render_editor_cuts", { trackId, stagedAudio, cuts });
 }
@@ -273,8 +279,9 @@ export function saveSongEdit(
   lyrics: string | null,
   stagedAudio: string | null,
   cuts: AudioCut[],
+  editorCuts: EditorCutRecord | null = null,
 ): Promise<Track> {
-  return invoke("save_song_edit", { trackId, expectedPath, expectedLyrics, lyrics, stagedAudio, cuts });
+  return invoke("save_song_edit", { trackId, expectedPath, expectedLyrics, lyrics, stagedAudio, cuts, editorCuts });
 }
 
 export function cleanupEditedAudio(trackId: string, oldPath: string): Promise<void> {

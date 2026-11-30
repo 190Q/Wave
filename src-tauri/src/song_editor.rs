@@ -7,20 +7,13 @@ use lofty::config::WriteOptions;
 use lofty::file::AudioFile;
 use lofty::prelude::{Accessor, ItemKey, TagExt, TaggedFileExt};
 use lofty::tag::{items::Timestamp, Tag};
-use serde::Deserialize;
+use serde::Serialize;
 use tauri::{AppHandle, State};
 
-use crate::catalog::{Catalog, TrackRow};
+use crate::catalog::{AudioCut as Cut, Catalog, EditorCut, EditorCutRecord, TrackRow};
 use crate::{identity, library, source, tools};
 
 const STAGE_PREFIX: &str = ".song-editor-";
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Cut {
-    start_ms: u64,
-    end_ms: u64,
-}
 
 #[tauri::command(async)]
 pub fn stage_editor_audio(app: AppHandle, path: String) -> Result<String, String> {
@@ -76,44 +69,6 @@ pub fn editor_waveform(
     let ffmpeg = tools::tool_path(env.ffmpeg.as_ref(), "ffmpeg", tools::bundled_dir(&app).as_deref())
         .ok_or_else(|| "FFmpeg is needed to display the waveform.".to_string())?;
     waveform(&path, &ffmpeg)
-}
-
-#[tauri::command(async)]
-pub fn render_editor_cuts(
-    app: AppHandle,
-    catalog: State<'_, Catalog>,
-    track_id: String,
-    staged_audio: Option<String>,
-    cuts: Vec<Cut>,
-) -> Result<String, String> {
-    let root = library::library_root(&app)?;
-    let _operation = catalog.library_operation();
-    let row = catalog.track(&track_id)?.filter(|row| !row.missing)
-        .ok_or_else(|| "That song is no longer in the library.".to_string())?;
-    let audio = match staged_audio {
-        Some(path) => stage_path(&root, &path)?,
-        None => root.join(&row.rel_path),
-    };
-    let env = source::read_env(&app);
-    let ffmpeg = tools::tool_path(env.ffmpeg.as_ref(), "ffmpeg", tools::bundled_dir(&app).as_deref())
-        .ok_or_else(|| "FFmpeg was not found. Install it or set FFMPEG_PATH in Wave's config to cut audio.".to_string())?;
-    stage_cuts(&root, &audio, &cuts, &ffmpeg)
-}
-
-fn stage_cuts(root: &Path, source: &Path, cuts: &[Cut], ffmpeg: &Path) -> Result<String, String> {
-    if cuts.is_empty() {
-        return Err("No cuts were provided.".to_string());
-    }
-    let info = lofty::read_from_path(source).map_err(|e| format!("Could not read the audio: {e}"))?;
-    let duration = info.properties().duration().as_millis() as u64;
-    let kept = kept_ranges(cuts, duration)?;
-    let target = root.join(library::CONFIG_DIR)
-        .join(format!("{STAGE_PREFIX}{}.flac", identity::new_id()));
-    if let Err(error) = render_cuts(source, &target, ffmpeg, &kept) {
-        let _ = fs::remove_file(&target);
-        return Err(error);
-    }
-    Ok(target.to_string_lossy().into_owned())
 }
 
 fn waveform(path: &Path, ffmpeg: &Path) -> Result<Vec<f32>, String> {
@@ -227,6 +182,167 @@ mod tests {
     }
 
     #[test]
+    fn changed_audio_is_blocked_and_removing_all_cuts_clears_metadata() {
+        let (root, catalog, row) = song();
+        let path = root.join(&row.rel_path);
+        let saved = save_edit(
+            &root, &catalog, &row.id, &path.to_string_lossy(), None,
+            None, None, &[], Some(&cut_record()),
+        ).unwrap();
+        let mut stale = saved.clone();
+        stale.content_hash = Some("different".into());
+        assert!(library::to_track(&stale, &root).audio_cut_error.is_some());
+        assert!(load_cuts(&root, &stale).is_err());
+        catalog.upsert_track(&stale).unwrap();
+        assert!(save_edit(
+            &root, &catalog, &row.id, &path.to_string_lossy(), None,
+            None, None, &[], Some(&cut_record()),
+        ).is_err());
+        fs::write(&path, b"changed externally").unwrap();
+        assert!(library::to_track(&saved, &root).audio_cut_error.is_some());
+        assert!(load_cuts(&root, &saved).is_err());
+
+        wav(&path, 10);
+        let mut refreshed = library::describe(&root, &row.id, &path, &row.original_name, None).unwrap();
+        refreshed.editor_cuts = saved.editor_cuts.clone();
+        catalog.upsert_track(&refreshed).unwrap();
+        let empty = EditorCutRecord { cuts: vec![], ..cut_record() };
+        let restored = save_edit(
+            &root, &catalog, &row.id, &path.to_string_lossy(), None,
+            None, None, &[], Some(&empty),
+        ).unwrap();
+        assert!(restored.editor_cuts.is_none());
+        assert!(catalog.editor_cuts(&row.id).unwrap().is_none());
+        assert_eq!(library::to_track(&restored, &root).duration_ms, 10000);
+        drop(catalog);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn cut_record() -> EditorCutRecord {
+        EditorCutRecord {
+            version: 1,
+            source_hash: String::new(),
+            cuts: vec![
+                EditorCut {
+                    start_ms: 2000,
+                    end_ms: 4000,
+                    ranges: vec![Cut { start_ms: 2000, end_ms: 4000 }],
+                    lyric_ranges: vec![Cut { start_ms: 2000, end_ms: 4000 }],
+                    with_lyrics: true,
+                    removed_lyrics: vec![crate::catalog::RemovedLyric {
+                        line: crate::catalog::EditorLyric { id: 7, time_ms: Some(3000), text: "Removed".into() },
+                        source_ms: 3000,
+                    }],
+                },
+                EditorCut {
+                    start_ms: 4000,
+                    end_ms: 5000,
+                    ranges: vec![Cut { start_ms: 6000, end_ms: 7000 }],
+                    lyric_ranges: vec![],
+                    with_lyrics: false,
+                    removed_lyrics: vec![],
+                },
+            ],
+            saved_lyric_ids: vec![1, 9],
+            lyrics_snapshot: None,
+        }
+    }
+
+    #[test]
+    fn grouped_cuts_and_lyrics_survive_reopen_without_creating_audio() {
+        let (root, catalog, row) = song();
+        let path = root.join(&row.rel_path);
+        let original = fs::read(&path).unwrap();
+        let backup = root.join(library::CONFIG_DIR).join("audio-backups").join(&row.id);
+        fs::create_dir_all(&backup).unwrap();
+        fs::write(backup.join("existing.wav"), b"keep this backup").unwrap();
+        let lyrics = "[00:01.000]Before\n[00:06.000]After\n";
+        let saved = save_edit(
+            &root, &catalog, &row.id, &path.to_string_lossy(), None,
+            Some(lyrics), None, &[], Some(&cut_record()),
+        ).unwrap();
+        let track = library::to_track(&saved, &root);
+        assert_eq!(track.source_duration_ms, 10000);
+        assert_eq!(track.duration_ms, 7000);
+        assert_eq!(track.audio_cuts, vec![Cut { start_ms: 2000, end_ms: 4000 }, Cut { start_ms: 6000, end_ms: 7000 }]);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::read(backup.join("existing.wav")).unwrap(), b"keep this backup");
+        assert_eq!(fs::read_dir(&backup).unwrap().count(), 1);
+        let audio: Vec<_> = fs::read_dir(library::track_dir(&root, &row.id)).unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| library::has_extension(path, library::AUDIO_EXTENSIONS)).collect();
+        assert_eq!(audio, vec![path.clone()]);
+        assert!(fs::read_dir(root.join(library::CONFIG_DIR)).unwrap()
+            .all(|entry| !entry.unwrap().file_name().to_string_lossy().starts_with(STAGE_PREFIX)));
+        drop(catalog);
+
+        let catalog = Catalog::open(&root).unwrap();
+        let loaded = catalog.track(&row.id).unwrap().unwrap();
+        let history = load_cuts(&root, &loaded).unwrap();
+        assert!(history.lyrics_match);
+        let history = history.record.unwrap();
+        assert_eq!(history.cuts, cut_record().cuts);
+        assert_eq!(history.saved_lyric_ids, vec![1, 9]);
+        assert_eq!(history.lyrics_snapshot.as_deref(), Some(lyrics));
+        assert_eq!(library::to_track(&loaded, &root).duration_ms, 7000);
+
+        let lyrics_path = root.join(loaded.lyrics_path.as_ref().unwrap());
+        fs::write(&lyrics_path, "[00:01.000]Changed externally\n").unwrap();
+        assert!(!load_cuts(&root, &loaded).unwrap().lyrics_match);
+        assert!(save_edit(
+            &root, &catalog, &row.id, &path.to_string_lossy(), Some(lyrics),
+            Some("New lyrics"), None, &[], Some(&history),
+        ).is_err());
+        assert_eq!(catalog.editor_cuts(&row.id).unwrap().unwrap(), history);
+        assert_eq!(fs::read_to_string(lyrics_path).unwrap(), "[00:01.000]Changed externally\n");
+        drop(catalog);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_ranges_do_not_write_lyrics_or_metadata() {
+        let (root, catalog, row) = song();
+        let path = root.join(&row.rel_path);
+        let mut record = cut_record();
+        record.cuts[1].ranges[0].start_ms = 3000;
+        assert!(save_edit(
+            &root, &catalog, &row.id, &path.to_string_lossy(), None,
+            Some("Words"), None, &[], Some(&record),
+        ).is_err());
+        assert_eq!(catalog.editor_cuts(&row.id).unwrap(), None);
+        assert!(library::lyrics_in(&library::track_dir(&root, &row.id)).is_none());
+        assert_eq!(fs::read_dir(library::track_dir(&root, &row.id)).unwrap().count(), 1);
+        drop(catalog);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn replacement_resets_previous_cuts_and_preserves_existing_backup_behaviour() {
+        let (root, catalog, row) = song();
+        let path = root.join(&row.rel_path);
+        let before = fs::read(&path).unwrap();
+        save_edit(
+            &root, &catalog, &row.id, &path.to_string_lossy(), None,
+            None, None, &[], Some(&cut_record()),
+        ).unwrap();
+        let staged = root.join(library::CONFIG_DIR).join(format!("{STAGE_PREFIX}{}.wav", identity::new_id()));
+        wav(&staged, 8);
+        let saved = save_edit(
+            &root, &catalog, &row.id, &path.to_string_lossy(), None,
+            None, Some(&staged.to_string_lossy()), &[], None,
+        ).unwrap();
+        assert!(saved.editor_cuts.is_none());
+        assert_eq!(saved.duration_ms, 8000);
+        assert_eq!(catalog.editor_cuts(&row.id).unwrap(), None);
+        let backup = root.join(library::CONFIG_DIR).join("audio-backups").join(&row.id);
+        let backups: Vec<_> = fs::read_dir(backup).unwrap().map(|entry| entry.unwrap().path()).collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(fs::read(&backups[0]).unwrap(), before);
+        drop(catalog);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn rejects_stale_lyrics_without_writing_anything() {
         let (root, catalog, row) = song();
         let path = root.join(&row.rel_path);
@@ -237,171 +353,6 @@ mod tests {
         );
         assert!(result.unwrap_err().contains("lyrics changed"));
         assert_eq!(fs::read_to_string(library::lyrics_path(&root, &row.id)).unwrap(), "[00:01.00]Changed");
-        drop(catalog);
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn invalid_cuts_and_missing_ffmpeg_leave_original_intact() {
-        let (root, catalog, row) = song();
-        let path = root.join(&row.rel_path);
-        let before = fs::read(&path).unwrap();
-        let cut = [Cut { start_ms: 1000, end_ms: 2000 }];
-        let result = save_edit(
-            &root, &catalog, &row.id, &path.to_string_lossy(), None,
-            Some("Words"), None, &cut, None,
-        );
-        assert!(result.unwrap_err().contains("FFmpeg"));
-        assert_eq!(fs::read(&path).unwrap(), before);
-        assert_eq!(catalog.track(&row.id).unwrap().unwrap().rel_path, row.rel_path);
-        assert!(!library::lyrics_path(&root, &row.id).exists());
-        assert!(kept_ranges(&[Cut { start_ms: 1, end_ms: 4 }, Cut { start_ms: 3, end_ms: 5 }], 10).is_err());
-        assert!(kept_ranges(&[Cut { start_ms: 0, end_ms: 10 }], 10).is_err());
-        drop(catalog);
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn cutting_audio_keeps_the_existing_lyrics_file_unchanged() {
-        let Some(ffmpeg) = tools::find_tool("ffmpeg") else { return };
-        let (root, catalog, mut row) = song();
-        let original = root.join(&row.rel_path);
-        let lyrics_path = library::lyrics_path(&root, &row.id);
-        let lyrics = "[ar:Singer]\r\n[offset:250]\r\n[00:01.25]Before\r\n[00:03.25][00:08.25]Repeated\r\n";
-        fs::write(&lyrics_path, lyrics).unwrap();
-        row.lyrics_path = library::relative(&root, &lyrics_path);
-        catalog.upsert_track(&row).unwrap();
-        let cuts = [Cut { start_ms: 2000, end_ms: 4000 }, Cut { start_ms: 6000, end_ms: 7000 }];
-        let saved = save_edit(
-            &root, &catalog, &row.id, &original.to_string_lossy(), Some(lyrics),
-            None, None, &cuts, Some(&ffmpeg),
-        ).unwrap();
-        assert!((saved.duration_ms as i64 - 7000).abs() < 50, "{}", saved.duration_ms);
-        assert_eq!(saved.lyrics_path, row.lyrics_path);
-        assert_eq!(fs::read(&lyrics_path).unwrap(), lyrics.as_bytes());
-        assert_eq!(current_lyrics(&root, &saved).as_deref(), Some(lyrics));
-        drop(catalog);
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn staged_cuts_remove_audio_before_saving_and_preserve_lyrics() {
-        let Some(ffmpeg) = tools::find_tool("ffmpeg") else { return };
-        let (root, catalog, mut row) = song();
-        let original = root.join(&row.rel_path);
-        let mut bytes = fs::read(&original).unwrap();
-        for (index, sample) in bytes[44..].chunks_exact_mut(2).enumerate() {
-            let value = ((index / 8000 + 1) * 2000) as i16;
-            sample.copy_from_slice(&value.to_le_bytes());
-        }
-        fs::write(&original, &bytes).unwrap();
-        row = library::describe(&root, &row.id, &original, "Singer - Title.wav", None).unwrap();
-        let lyrics = "[offset:250]\r\n[00:03.25]Inside\r\n[00:08.25]After\r\n";
-        let lyrics_path = library::lyrics_path(&root, &row.id);
-        fs::write(&lyrics_path, lyrics).unwrap();
-        row.lyrics_path = library::relative(&root, &lyrics_path);
-        catalog.upsert_track(&row).unwrap();
-
-        let cuts = [Cut { start_ms: 2000, end_ms: 4000 }, Cut { start_ms: 6000, end_ms: 7000 }];
-        let staged = stage_cuts(&root, &original, &cuts, &ffmpeg).unwrap();
-        assert!(stage_path(&root, &staged).unwrap().is_file());
-        assert_eq!(fs::read(&original).unwrap(), bytes);
-        let source_peaks = waveform(&original, &ffmpeg).unwrap();
-        let staged_peaks = waveform(Path::new(&staged), &ffmpeg).unwrap();
-        assert_eq!(staged_peaks.len(), 140);
-        for (output_second, source_second) in [(1, 1), (2, 4), (4, 7)] {
-            let difference = (staged_peaks[output_second * 20 + 10] - source_peaks[source_second * 20 + 10]).abs();
-            assert!(difference < 0.01, "{difference}");
-        }
-
-        let saved = save_edit(
-            &root, &catalog, &row.id, &original.to_string_lossy(), Some(lyrics),
-            None, Some(&staged), &[], Some(&ffmpeg),
-        ).unwrap();
-        assert!((saved.duration_ms as i64 - 7000).abs() < 50, "{}", saved.duration_ms);
-        assert_eq!(fs::read(&lyrics_path).unwrap(), lyrics.as_bytes());
-        assert_eq!(saved.lyrics_path, row.lyrics_path);
-        assert_eq!(waveform(&root.join(&saved.rel_path), &ffmpeg).unwrap().len(), 140);
-        drop(catalog);
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn cuts_at_the_start_preserve_the_remaining_samples() {
-        let Some(ffmpeg) = tools::find_tool("ffmpeg") else { return };
-        let (root, catalog, row) = song();
-        let original = root.join(&row.rel_path);
-        let mut bytes = fs::read(&original).unwrap();
-        for (index, sample) in bytes[44..].chunks_exact_mut(2).enumerate() {
-            sample.copy_from_slice(&((index % 20000) as i16 - 10000).to_le_bytes());
-        }
-        fs::write(&original, &bytes).unwrap();
-        let source = root.join("source.flac");
-        let encoded = Command::new(&ffmpeg)
-            .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i"])
-            .arg(&original)
-            .args(["-c:a", "flac", "-frame_size", "3201"])
-            .arg(&source)
-            .output().unwrap();
-        assert!(encoded.status.success(), "{}", String::from_utf8_lossy(&encoded.stderr));
-
-        for start_ms in [0, 1] {
-            let cuts = [Cut { start_ms, end_ms: 400 }];
-            let staged = stage_cuts(&root, &source, &cuts, &ffmpeg).unwrap();
-            let decoded = Command::new(&ffmpeg)
-                .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
-                .arg(staged)
-                .args(["-map", "0:a:0", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"])
-                .output().unwrap();
-            assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
-            let mut expected = bytes[44..44 + start_ms as usize * 8 * 2].to_vec();
-            expected.extend_from_slice(&bytes[44 + 3200 * 2..]);
-            assert_eq!(decoded.stdout, expected);
-        }
-        drop(catalog);
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn failed_staged_cut_does_not_leave_a_temporary_file() {
-        let (root, catalog, row) = song();
-        let original = root.join(&row.rel_path);
-        let cuts = [Cut { start_ms: 2000, end_ms: 4000 }];
-        assert!(stage_cuts(&root, &original, &cuts, &original).is_err());
-        assert!(fs::read_dir(root.join(library::CONFIG_DIR)).unwrap()
-            .all(|entry| !entry.unwrap().file_name().to_string_lossy().starts_with(STAGE_PREFIX)));
-        assert_eq!(lofty::read_from_path(&original).unwrap().properties().duration().as_secs(), 10);
-        drop(catalog);
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn replaces_and_cuts_audio_while_preserving_identity_and_backing_up_original() {
-        let Some(ffmpeg) = tools::find_tool("ffmpeg") else { return };
-        let (root, catalog, row) = song();
-        let original = root.join(&row.rel_path);
-        let before = fs::read(&original).unwrap();
-        let staged = root.join(library::CONFIG_DIR).join(format!("{STAGE_PREFIX}{}.wav", identity::new_id()));
-        wav(&staged, 10);
-        let cuts = [Cut { start_ms: 2000, end_ms: 4000 }, Cut { start_ms: 6000, end_ms: 8000 }];
-        let saved = save_edit(
-            &root, &catalog, &row.id, &original.to_string_lossy(), None,
-            Some("[00:05.000]Words\n"), Some(&staged.to_string_lossy()), &cuts, Some(&ffmpeg),
-        ).unwrap();
-        assert_eq!(saved.id, row.id);
-        assert_eq!(saved.title, row.title);
-        assert_eq!(saved.artist, row.artist);
-        assert_eq!(saved.added_at, row.added_at);
-        assert_eq!(catalog.meta(&format!("edited-audio:{}", row.id)).as_deref(), Some("1"));
-        assert!(saved.rel_path.ends_with(".flac"));
-        assert!((saved.duration_ms as i64 - 6000).abs() < 50, "{}", saved.duration_ms);
-        assert_eq!(current_lyrics(&root, &saved).as_deref(), Some("[00:05.000]Words\n"));
-        assert_eq!(catalog.track(&row.id).unwrap().unwrap().lufs, None);
-        let backups: Vec<_> = fs::read_dir(root.join(library::CONFIG_DIR).join("audio-backups").join(&row.id))
-            .unwrap().map(|entry| entry.unwrap().path()).collect();
-        assert_eq!(backups.len(), 1);
-        assert_eq!(fs::read(&backups[0]).unwrap(), before);
-        assert_eq!(fs::read(&original).unwrap(), before);
         drop(catalog);
         fs::remove_dir_all(root).unwrap();
     }
@@ -447,15 +398,41 @@ pub fn save_song_edit(
     lyrics: Option<String>,
     staged_audio: Option<String>,
     cuts: Vec<Cut>,
+    editor_cuts: Option<EditorCutRecord>,
 ) -> Result<library::Track, String> {
     let root = library::library_root(&app)?;
-    let env = source::read_env(&app);
-    let ffmpeg = tools::tool_path(env.ffmpeg.as_ref(), "ffmpeg", tools::bundled_dir(&app).as_deref());
     let row = save_edit(
         &root, &catalog, &track_id, &expected_path, expected_lyrics.as_deref(),
-        lyrics.as_deref(), staged_audio.as_deref(), &cuts, ffmpeg.as_deref(),
+        lyrics.as_deref(), staged_audio.as_deref(), &cuts, editor_cuts.as_ref(),
     )?;
     Ok(library::to_track(&row, &root))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedEditorCuts {
+    record: Option<EditorCutRecord>,
+    lyrics_match: bool,
+}
+
+#[tauri::command(async)]
+pub fn load_editor_cuts(
+    app: AppHandle,
+    catalog: State<'_, Catalog>,
+    track_id: String,
+) -> Result<LoadedEditorCuts, String> {
+    let root = library::library_root(&app)?;
+    let _operation = catalog.library_operation();
+    let row = catalog.track(&track_id)?.filter(|row| !row.missing)
+        .ok_or_else(|| "That song is no longer in the library.".to_string())?;
+    load_cuts(&root, &row)
+}
+
+fn load_cuts(root: &Path, row: &TrackRow) -> Result<LoadedEditorCuts, String> {
+    let record = row.editor_cuts.clone();
+    library::verify_cut_source(root, row)?;
+    let lyrics_match = record.as_ref().is_none_or(|record| record.lyrics_snapshot == current_lyrics(root, row));
+    Ok(LoadedEditorCuts { record, lyrics_match })
 }
 
 fn current_lyrics(root: &Path, row: &TrackRow) -> Option<String> {
@@ -463,56 +440,6 @@ fn current_lyrics(root: &Path, row: &TrackRow) -> Option<String> {
         .filter(|path| path.is_file())
         .or_else(|| library::lyrics_in(&library::track_dir(root, &row.id)))?;
     fs::read_to_string(path).ok().filter(|text| !text.trim().is_empty())
-}
-
-fn kept_ranges(cuts: &[Cut], duration_ms: u64) -> Result<Vec<(u64, Option<u64>)>, String> {
-    if cuts.len() > 100 || duration_ms == 0 {
-        return Err("The audio length or cut ranges could not be read.".to_string());
-    }
-    let mut cuts = cuts.to_vec();
-    cuts.sort_by_key(|cut| cut.start_ms);
-    let mut end = 0;
-    let mut kept = Vec::new();
-    for cut in cuts {
-        if cut.start_ms >= cut.end_ms || cut.end_ms > duration_ms || cut.start_ms < end {
-            return Err("Cut ranges must be within the audio and must not overlap.".to_string());
-        }
-        if cut.start_ms > end {
-            kept.push((end, Some(cut.start_ms)));
-        }
-        end = cut.end_ms;
-    }
-    if end < duration_ms {
-        kept.push((end, None));
-    }
-    if kept.is_empty() {
-        return Err("The cuts cannot remove the entire song.".to_string());
-    }
-    Ok(kept)
-}
-
-fn render_cuts(source: &Path, target: &Path, ffmpeg: &Path, kept: &[(u64, Option<u64>)]) -> Result<(), String> {
-    let mut filters = Vec::new();
-    let mut inputs = String::new();
-    for (index, (start, end)) in kept.iter().enumerate() {
-        let end = end.map(|value| format!(":end={:.3}", value as f64 / 1000.0)).unwrap_or_default();
-        filters.push(format!("[0:a:0]atrim=start={:.3}{end},asetpts=PTS-STARTPTS[a{index}]", *start as f64 / 1000.0));
-        inputs.push_str(&format!("[a{index}]"));
-    }
-    filters.push(format!("{inputs}concat=n={}:v=0:a=1[out]", kept.len()));
-    let mut command = Command::new(ffmpeg);
-    // A trimmed first frame can be too small to use as a FLAC block size.
-    command.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i"])
-        .arg(source)
-        .args(["-filter_complex", &filters.join(";"), "-map", "[out]", "-c:a", "flac", "-frame_size", "4096"])
-        .arg(target);
-    tools::hide_console(&mut command);
-    let output = command.output().map_err(|e| format!("Could not start FFmpeg: {e}"))?;
-    if !output.status.success() {
-        let detail = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Could not render the audio: {}", detail.trim()));
-    }
-    Ok(())
 }
 
 fn preserve_tags(original: &Path, target: &Path, row: &TrackRow) -> Result<(), String> {
@@ -558,7 +485,7 @@ fn save_edit(
     lyrics: Option<&str>,
     staged_audio: Option<&str>,
     cuts: &[Cut],
-    ffmpeg: Option<&Path>,
+    editor_cuts: Option<&EditorCutRecord>,
 ) -> Result<TrackRow, String> {
     let _operation = catalog.library_operation();
     let previous = catalog.track(track_id)?.filter(|row| !row.missing)
@@ -571,35 +498,55 @@ fn save_edit(
     if stamp.bytes != previous.bytes || stamp.modified_ms != previous.modified_ms {
         return Err("The song changed since the last scan. Rescan the library and try again.".to_string());
     }
-    if lyrics.is_some() && current_lyrics(root, &previous).as_deref() != expected_lyrics {
+    library::verify_cut_source(root, &previous)?;
+    if (lyrics.is_some() || editor_cuts.is_some() || !cuts.is_empty())
+        && current_lyrics(root, &previous).as_deref() != expected_lyrics {
         return Err("The lyrics changed while the editor was open. Reopen it and try again.".to_string());
     }
-    let audio_changed = staged_audio.is_some() || !cuts.is_empty();
+    if editor_cuts.is_some() && !cuts.is_empty() {
+        return Err("Provide either grouped cuts or legacy cut ranges, not both.".to_string());
+    }
+    let update_cuts = editor_cuts.is_some() || !cuts.is_empty() || staged_audio.is_some();
+    let mut record = editor_cuts.cloned().or_else(|| (!cuts.is_empty()).then(|| EditorCutRecord {
+        version: 1,
+        source_hash: String::new(),
+        cuts: cuts.iter().map(|cut| EditorCut {
+            start_ms: cut.start_ms,
+            end_ms: cut.end_ms,
+            ranges: vec![cut.clone()],
+            lyric_ranges: Vec::new(),
+            with_lyrics: false,
+            removed_lyrics: Vec::new(),
+        }).collect(),
+        saved_lyric_ids: Vec::new(),
+        lyrics_snapshot: None,
+    }));
+    let audio_changed = staged_audio.is_some();
     let source = match staged_audio {
         Some(path) => stage_path(root, path)?,
         None => original.clone(),
     };
+    if let Some(record) = &record {
+        let duration = if audio_changed {
+            lofty::read_from_path(&source).map_err(|e| format!("Could not read the audio: {e}"))?
+                .properties().duration().as_millis() as u64
+        } else {
+            previous.duration_ms
+        };
+        record.audio_cuts(duration)?;
+    }
+    if record.as_ref().is_some_and(|record| record.cuts.is_empty()) {
+        record = None;
+    }
     let dir = library::track_dir(root, track_id);
     let mut created = Vec::new();
     let result = (|| {
         let mut row = previous.clone();
         if audio_changed {
-            let info = lofty::read_from_path(&source).map_err(|e| format!("Could not read the audio: {e}"))?;
-            let duration = info.properties().duration().as_millis() as u64;
-            let extension = if cuts.is_empty() {
-                source.extension().and_then(|value| value.to_str()).unwrap_or("audio")
-            } else {
-                "flac"
-            };
+            let extension = source.extension().and_then(|value| value.to_str()).unwrap_or("audio");
             let target = dir.join(format!("audio-{}.{}", identity::new_id(), extension));
             created.push(target.clone());
-            if cuts.is_empty() {
-                fs::copy(&source, &target).map_err(|e| format!("Could not prepare the new audio: {e}"))?;
-            } else {
-                let kept = kept_ranges(cuts, duration)?;
-                let ffmpeg = ffmpeg.ok_or_else(|| "FFmpeg was not found. Install it or set FFMPEG_PATH in Wave's config to cut audio.".to_string())?;
-                render_cuts(&source, &target, ffmpeg, &kept)?;
-            }
+            fs::copy(&source, &target).map_err(|e| format!("Could not prepare the new audio: {e}"))?;
             preserve_tags(&original, &target, &previous)?;
             row = library::describe(root, track_id, &target, &previous.original_name, None)?;
             if row.title != previous.title || row.artist != previous.artist || row.album != previous.album
@@ -625,22 +572,23 @@ fn save_edit(
         if identity::stamp_of(&original)? != stamp {
             return Err("The song changed while it was being edited. Try again.".to_string());
         }
-        if audio_changed {
-            catalog.replace_audio_track(&row)?;
-        } else {
-            catalog.upsert_track(&row)?;
+        if let Some(record) = &mut record {
+            record.source_hash = row.content_hash.clone()
+                .ok_or_else(|| "The audio hash is unavailable. Rescan the library and try again.".to_string())?;
+            record.lyrics_snapshot = lyrics.or(expected_lyrics)
+                .filter(|text| !text.trim().is_empty()).map(str::to_string);
+            record.audio_cuts(row.duration_ms)?;
+        }
+        let update = if update_cuts { Some(record.as_ref()) } else { None };
+        catalog.save_song_edit(&row, audio_changed, update)?;
+        if update_cuts {
+            row.editor_cuts = record.clone();
         }
         Ok(row)
     })();
     if result.is_err() {
         for path in created {
             let _ = fs::remove_file(path);
-        }
-    } else if lyrics.is_some() {
-        if let Some(path) = previous.lyrics_path.as_deref().map(|path| root.join(path)) {
-            if path.parent() == Some(dir.as_path()) {
-                let _ = fs::remove_file(path);
-            }
         }
     }
     result

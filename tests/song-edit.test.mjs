@@ -15,7 +15,7 @@ const vite = await createServer({
 after(() => vite.close());
 const {
   readEditableLyrics, writeEditableLyrics, parseEditTime, formatEditTime, validateCuts,
-  sourceCutRanges, sourceTime, editedTime,
+  sourceCutRanges, sourceTime, editedTime, editedWaveform,
 } = await vite.ssrLoadModule("/src/lib/song-edit.ts");
 const { EditHistory } = await vite.ssrLoadModule("/src/lib/edit-history.ts");
 
@@ -65,6 +65,14 @@ test("selections on shortened audio map to their surviving source ranges", () =>
   assert.equal(sourceTime(5000, previous), 8000);
   assert.equal(editedTime(3000, previous), 2000);
   assert.equal(editedTime(8000, previous), 5000);
+});
+
+test("waveform peaks follow the retained audio without rendering a new file", () => {
+  const peaks = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1];
+  assert.deepEqual(editedWaveform(peaks, 10000, [
+    { startMs: 2000, endMs: 4000 }, { startMs: 6000, endMs: 7000 },
+  ]), [0.1, 0.2, 0.5, 0.6, 0.8, 0.9, 1]);
+  assert.deepEqual(editedWaveform(peaks, 10000, []), peaks);
 });
 
 test("cut mapping preserves every selected source sample across existing cuts", () => {

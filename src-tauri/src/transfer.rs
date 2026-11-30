@@ -10,7 +10,7 @@ use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
 #[cfg(target_os = "android")]
 use std::str::FromStr;
 
-use crate::catalog::{Catalog, TrackRow};
+use crate::catalog::{Catalog, EditorCutRecord, TrackRow};
 use crate::download;
 use crate::download_log;
 use crate::import::{self, ImportOutcome};
@@ -82,6 +82,8 @@ const VERSION: u32 = 3;
 const MAGIC: &[u8] = b"WAVE\x03";
 const AUDIO_VERSION: u32 = 4;
 const AUDIO_MAGIC: &[u8] = b"WAVE\x04";
+const CUT_VERSION: u32 = 5;
+const CUT_MAGIC: &[u8] = b"WAVE\x05";
 const MAX_AUDIO_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 
@@ -110,11 +112,13 @@ struct WaveList {
 struct AudioAsset {
     name: String,
     hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    editor: Option<EditorCutRecord>,
 }
 
 impl WaveList {
     fn validate(&self) -> Result<(), String> {
-        if self.format != "wave-playlist" || ![VERSION, AUDIO_VERSION].contains(&self.version) {
+        if self.format != "wave-playlist" || ![VERSION, AUDIO_VERSION, CUT_VERSION].contains(&self.version) {
             return Err("This is not a supported Wave playlist export.".into());
         }
         if !self.lyrics.is_empty() && self.lyrics.len() != self.tracks.len() {
@@ -124,7 +128,7 @@ impl WaveList {
             || self.audio.iter().flatten().any(|index| *index >= self.audio_assets.len())
             || self.audio_assets.len() > self.tracks.len()
             || self.version == VERSION && (!self.audio.is_empty() || !self.audio_assets.is_empty())
-            || self.version == AUDIO_VERSION && (self.audio.len() != self.tracks.len() || self.audio_assets.is_empty())
+            || self.version != VERSION && (self.audio.len() != self.tracks.len() || self.audio_assets.is_empty())
         {
             return Err("The playlist audio does not match the song list.".into());
         }
@@ -145,6 +149,18 @@ impl WaveList {
             {
                 return Err("The playlist contains invalid audio details.".into());
             }
+            if let Some(editor) = &asset.editor {
+                if self.version != CUT_VERSION || editor.source_hash != asset.hash {
+                    return Err("The playlist contains invalid cut details.".into());
+                }
+                for (position, _) in self.audio.iter().enumerate().filter(|(_, value)| **value == Some(index)) {
+                    let duration = self.tracks[position].duration_ms.ok_or("The cut source duration is missing.")?;
+                    editor.audio_cuts(duration).map_err(|e| format!("The playlist contains invalid cut details: {e}"))?;
+                }
+            }
+        }
+        if self.version == CUT_VERSION && !self.audio_assets.iter().any(|asset| asset.editor.is_some()) {
+            return Err("The playlist contains no cut details.".into());
         }
         if self.name.trim().is_empty() || self.name.len() > 1024
             || self.tracks.is_empty() || self.tracks.len() > 10_000
@@ -210,8 +226,9 @@ fn read_list_in(mut file: impl Read, staging_root: &Path) -> Result<WaveList, St
         if read == 0 { break; }
         length += read;
     }
-    if length == prefix.len() && prefix == AUDIO_MAGIC {
-        return read_archive(file, staging_root);
+    if length == prefix.len() && (prefix == AUDIO_MAGIC || prefix == CUT_MAGIC) {
+        let version = if prefix == CUT_MAGIC { CUT_VERSION } else { AUDIO_VERSION };
+        return read_archive(file, staging_root, version);
     }
     let file = prefix[..length].chain(file);
     let mut bytes = Vec::new();
@@ -261,7 +278,7 @@ fn read_list_in(mut file: impl Read, staging_root: &Path) -> Result<WaveList, St
     Ok(list)
 }
 
-fn read_archive(file: impl Read, staging_root: &Path) -> Result<WaveList, String> {
+fn read_archive(file: impl Read, staging_root: &Path, version: u32) -> Result<WaveList, String> {
     let mut archive = tar::Archive::new(file);
     let mut entries = archive.entries().map_err(|e| format!("Could not read the playlist archive: {e}"))?;
     let manifest = entries.next().ok_or("The playlist archive is empty.")?
@@ -280,8 +297,8 @@ fn read_archive(file: impl Read, staging_root: &Path) -> Result<WaveList, String
     let mut list: WaveList = serde_json::from_slice(&raw)
         .map_err(|e| format!("Could not read the Wave playlist export: {e}"))?;
     list.validate()?;
-    if list.version != AUDIO_VERSION || list.audio_assets.is_empty() {
-        return Err("The playlist archive has no edited audio.".into());
+    if list.version != version || list.audio_assets.is_empty() {
+        return Err("The playlist archive has invalid audio.".into());
     }
     fs::create_dir_all(staging_root).map_err(|e| format!("Could not prepare the playlist: {e}"))?;
     let staging = tempfile::Builder::new().prefix("wave-transfer-").tempdir_in(staging_root)
@@ -394,9 +411,11 @@ fn export_list(catalog: &Catalog, name: String, ids: &[String]) -> Result<WaveLi
         let asset = if let Some(index) = audio_indices.get(id) {
             *index
         } else if let Some(track) = tracks.get(id) {
+            let editor = catalog.editor_cuts(id)?;
             let backup = catalog.root().join(library::CONFIG_DIR).join("audio-backups").join(id);
             let edited = catalog.meta(&format!("edited-audio:{id}")).is_some()
-                || fs::read_dir(backup).ok().is_some_and(|mut entries| entries.next().is_some());
+                || fs::read_dir(backup).ok().is_some_and(|mut entries| entries.next().is_some())
+                || editor.is_some();
             let index = if edited {
                 let path = catalog.root().join(&track.rel_path);
                 let extension = path.extension().and_then(|value| value.to_str())
@@ -410,12 +429,20 @@ fn export_list(catalog: &Catalog, name: String, ids: &[String]) -> Result<WaveLi
                 if track.missing || stamp.bytes == 0 || stamp.bytes != track.bytes
                     || stamp.modified_ms != track.modified_ms
                 {
-                    return Err(format!("The edited audio for {} is unavailable or changed. Rescan the library and try again.", track.title));
+                    return Err(format!("The audio for {} is unavailable or changed. Rescan the library and try again.", track.title));
+                }
+                let hash = crate::identity::content_hash(&path)?;
+                if let Some(record) = &editor {
+                    if track.content_hash.as_deref() != Some(record.source_hash.as_str()) || record.source_hash != hash {
+                        return Err(format!("The original audio for {} changed since it was cut.", track.title));
+                    }
+                    record.audio_cuts(track.duration_ms)?;
                 }
                 let index = audio_assets.len();
                 audio_assets.push(AudioAsset {
                     name: format!("{index}.{extension}"),
-                    hash: crate::identity::content_hash(&path)?,
+                    hash,
+                    editor,
                 });
                 audio_paths.push(path);
                 Some(index)
@@ -432,7 +459,9 @@ fn export_list(catalog: &Catalog, name: String, ids: &[String]) -> Result<WaveLi
     }).collect::<Result<Vec<_>, _>>()?;
     let list = WaveList {
         format: "wave-playlist".into(),
-        version: if audio_assets.is_empty() { VERSION } else { AUDIO_VERSION },
+        version: if audio_assets.is_empty() { VERSION }
+            else if audio_assets.iter().any(|asset| asset.editor.is_some()) { CUT_VERSION }
+            else { AUDIO_VERSION },
         name,
         tracks: entries,
         lyrics: if words.iter().any(Option::is_some) { words } else { Vec::new() },
@@ -500,7 +529,8 @@ fn write_export(mut output: impl Write, list: &WaveList) -> Result<(), String> {
     let mut compressed = Vec::new();
     brotli::CompressorReader::new(raw.as_slice(), 4096, 11, 22)
         .read_to_end(&mut compressed).map_err(|e| format!("Could not compress the playlist export: {e}"))?;
-    output.write_all(AUDIO_MAGIC).map_err(|e| format!("Could not save the export: {e}"))?;
+    output.write_all(if list.version == CUT_VERSION { CUT_MAGIC } else { AUDIO_MAGIC })
+        .map_err(|e| format!("Could not save the export: {e}"))?;
     let mut archive = tar::Builder::new(output);
     let mut header = tar::Header::new_gnu();
     header.set_size(compressed.len() as u64);
@@ -548,6 +578,18 @@ fn restore_lyrics(catalog: &Catalog, id: &str, text: Option<&str>, label: &str, 
     }
 }
 
+fn verify_audio(catalog: &Catalog, row: &TrackRow, hash: &str) -> Result<(), String> {
+    let path = catalog.root().join(&row.rel_path);
+    let stamp = crate::identity::stamp_of(&path)
+        .map_err(|_| format!("The existing audio for {} is unavailable or changed.", row.title))?;
+    if row.missing || stamp.bytes != row.bytes || stamp.modified_ms != row.modified_ms
+        || crate::identity::content_hash(&path)? != hash
+    {
+        return Err(format!("The existing audio for {} changed. Rescan the library and try again.", row.title));
+    }
+    Ok(())
+}
+
 fn import_audio(
     catalog: &Catalog,
     list: &WaveList,
@@ -563,9 +605,36 @@ fn import_audio(
             outcome.duplicates += 1;
             continue;
         }
+        let asset = list.audio_assets.get(*index).ok_or("The playlist audio is unavailable.")?;
+        if let Some(row) = catalog.find_by_hash(&asset.hash)?.filter(|row| !row.missing) {
+            verify_audio(catalog, &row, &asset.hash)?;
+            let existing = catalog.editor_cuts(&row.id)?;
+            if existing.is_some() && existing != asset.editor {
+                return Err(format!("{}: this audio already exists with different cuts.", import_source::track_label(&list.tracks[position])));
+            }
+        }
         let path = list.audio_paths.get(*index).ok_or("The edited audio is unavailable.")?;
         let song = land(path).map_err(|e| format!("{}: {e}", import_source::track_label(&list.tracks[position])))?;
-        catalog.set_meta(&format!("edited-audio:{}", song.id), "1")?;
+        let row = catalog.track(&song.id)?.ok_or("The imported audio is unavailable.")?;
+        verify_audio(catalog, &row, &asset.hash)?;
+        let existing = catalog.editor_cuts(&song.id)?;
+        if existing.is_some() && existing != asset.editor {
+            return Err(format!("{}: this audio already exists with different cuts.", import_source::track_label(&list.tracks[position])));
+        }
+        if let Some(editor) = &asset.editor {
+            let hash = row.content_hash.ok_or("The imported audio has no content hash.")?;
+            if hash != asset.hash {
+                return Err("The imported audio does not match the playlist.".into());
+            }
+            outcome.lyrics += usize::from(lyrics::restore(catalog, &song.id, list.lyrics_at(position))?);
+            if existing.is_none() {
+                let mut record = editor.clone();
+                record.source_hash = hash;
+                catalog.set_editor_cuts(&song.id, Some(&record))?;
+            }
+        } else {
+            catalog.set_meta(&format!("edited-audio:{}", song.id), "1")?;
+        }
         outcome.songs += usize::from(!song.duplicate);
         outcome.duplicates += usize::from(song.duplicate);
         outcome.similar += usize::from(song.similar);
@@ -980,6 +1049,130 @@ mod tests {
         tag.save_to_path(path, lofty::config::WriteOptions::default()).unwrap();
     }
 
+    fn cut_wav(path: &Path) {
+        let samples = 32_000u32;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + samples * 2).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&8000u32.to_le_bytes());
+        bytes.extend_from_slice(&16000u32.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&(samples * 2).to_le_bytes());
+        bytes.resize(bytes.len() + samples as usize * 2, 0);
+        fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn cut_history_and_original_audio_round_trip_without_duplicate_audio() {
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let original = Catalog::open(source.path()).unwrap();
+        let input = source.path().join("input.wav");
+        cut_wav(&input);
+        let landed = import::land_at(source.path(), &original, &input).unwrap();
+        let row = original.track(&landed.id).unwrap().unwrap();
+        let words = "[00:01.000]Original lyrics\n";
+        assert!(lyrics::restore(&original, &landed.id, Some(words)).unwrap());
+        let record: EditorCutRecord = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "sourceHash": row.content_hash,
+            "cuts": [{
+                "startMs": 1000, "endMs": 2000,
+                "ranges": [{"startMs": 1000, "endMs": 2000}],
+                "lyricRanges": [], "withLyrics": false, "removedLyrics": []
+            }],
+            "savedLyricIds": [], "lyricsSnapshot": words
+        })).unwrap();
+        original.set_editor_cuts(&landed.id, Some(&record)).unwrap();
+        let exported = export_list(&original, "Cuts".into(), &[landed.id.clone(), landed.id]).unwrap();
+        assert_eq!(exported.version, CUT_VERSION);
+        assert_eq!(exported.audio, [Some(0), Some(0)]);
+        assert_eq!(exported.audio_assets.len(), 1);
+        let mut bytes = Vec::new();
+        write_export(&mut bytes, &exported).unwrap();
+        assert!(bytes.starts_with(CUT_MAGIC));
+        let list = read_list(bytes.as_slice()).unwrap();
+        assert_eq!(fs::read(&list.audio_paths[0]).unwrap(), fs::read(&input).unwrap());
+
+        let catalog = Catalog::open(destination.path()).unwrap();
+        let (ids, outcome) = import_audio(&catalog, &list, |path| import::land_at(destination.path(), &catalog, path)).unwrap();
+        assert_eq!((outcome.songs, outcome.duplicates), (1, 1));
+        let id = ids[0].as_ref().unwrap();
+        assert_eq!(ids[0], ids[1]);
+        let restored = catalog.editor_cuts(id).unwrap().unwrap();
+        assert_eq!(serde_json::to_value(restored).unwrap(), serde_json::to_value(&record).unwrap());
+        let row = catalog.track(id).unwrap().unwrap();
+        assert_eq!(lyrics::read_track(destination.path(), &row, MAX_FILE_BYTES).unwrap().as_deref(), Some(words));
+        let dir = library::track_dir(destination.path(), id);
+        let files = fs::read_dir(dir).unwrap().filter_map(Result::ok).filter(|entry| {
+            entry.path().extension().and_then(|value| value.to_str())
+                .is_some_and(|extension| library::AUDIO_EXTENSIONS.contains(&extension))
+        }).count();
+        assert_eq!(files, 1);
+
+        let (again, _) = import_audio(&catalog, &list, |path| import::land_at(destination.path(), &catalog, path)).unwrap();
+        assert_eq!(again, ids);
+
+        let preimport = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(preimport.path()).unwrap();
+        let held = import::land_at(preimport.path(), &catalog, &input).unwrap();
+        let destination_words = "[00:01.000]Destination lyrics\n";
+        assert!(lyrics::restore(&catalog, &held.id, Some(destination_words)).unwrap());
+        let (ids, _) = import_audio(&catalog, &list, |path| import::land_at(preimport.path(), &catalog, path)).unwrap();
+        assert_eq!(ids[0].as_deref(), Some(held.id.as_str()));
+        assert_eq!(catalog.editor_cuts(&held.id).unwrap().as_ref(), Some(&record));
+        let row = catalog.track(&held.id).unwrap().unwrap();
+        assert_eq!(lyrics::read_track(preimport.path(), &row, MAX_FILE_BYTES).unwrap().as_deref(), Some(destination_words));
+    }
+
+    #[test]
+    fn cut_import_rejects_an_existing_original_with_different_history() {
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let original = Catalog::open(source.path()).unwrap();
+        let input = source.path().join("input.wav");
+        cut_wav(&input);
+        let landed = import::land_at(source.path(), &original, &input).unwrap();
+        let row = original.track(&landed.id).unwrap().unwrap();
+        let record: EditorCutRecord = serde_json::from_value(serde_json::json!({
+            "version": 1, "sourceHash": row.content_hash,
+            "cuts": [{
+                "startMs": 1000, "endMs": 2000,
+                "ranges": [{"startMs": 1000, "endMs": 2000}],
+                "lyricRanges": [], "withLyrics": false, "removedLyrics": []
+            }],
+            "savedLyricIds": [], "lyricsSnapshot": null
+        })).unwrap();
+        original.set_editor_cuts(&landed.id, Some(&record)).unwrap();
+        let exported = export_list(&original, "Cuts".into(), &[landed.id]).unwrap();
+        let mut bytes = Vec::new();
+        write_export(&mut bytes, &exported).unwrap();
+        let list = read_list(bytes.as_slice()).unwrap();
+        let catalog = Catalog::open(destination.path()).unwrap();
+        let existing = import::land_at(destination.path(), &catalog, &input).unwrap();
+        let mut different = record.clone();
+        different.cuts[0].start_ms = 200;
+        different.cuts[0].end_ms = 500;
+        different.cuts[0].ranges[0].start_ms = 200;
+        different.cuts[0].ranges[0].end_ms = 500;
+        catalog.set_editor_cuts(&existing.id, Some(&different)).unwrap();
+        let error = import_audio(&catalog, &list, |_| panic!("a conflict must be detected before landing")).err().unwrap();
+        assert!(error.contains("different cuts"));
+        assert_eq!(catalog.editor_cuts(&existing.id).unwrap().as_ref(), Some(&different));
+        let path = destination.path().join(catalog.track(&existing.id).unwrap().unwrap().rel_path);
+        assert_eq!(fs::read(&path).unwrap(), fs::read(&input).unwrap());
+        fs::write(&path, b"changed audio").unwrap();
+        let error = import_audio(&catalog, &list, |_| panic!("changed audio must not be landed")).err().unwrap();
+        assert!(error.contains("changed"));
+        assert_eq!(catalog.editor_cuts(&existing.id).unwrap().as_ref(), Some(&different));
+    }
+
     #[test]
     fn edited_audio_round_trips_without_overwriting_a_matching_recording() {
         let source = tempfile::tempdir().unwrap();
@@ -1183,7 +1376,7 @@ mod tests {
     #[test]
     fn rejects_unknown_versions_and_invalid_songs() {
         let mut list = list();
-        list.version = 5;
+        list.version = 6;
         assert!(list.validate().is_err());
         list.version = VERSION;
         list.tracks[0].title.clear();

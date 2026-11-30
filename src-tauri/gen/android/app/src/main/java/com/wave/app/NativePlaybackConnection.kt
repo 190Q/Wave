@@ -142,7 +142,7 @@ class NativePlaybackConnectionService : Service() {
         "queue" -> NativePlayback.updateQueue(this, json)
         "equaliser" -> NativePlayback.updateEqualiser(this, json)
         "load" -> {
-          NativePlayback.load(this, json.getString("path"), json.optLong("positionMs"), json.optBoolean("autoplay"))
+          NativePlayback.load(this, json.getString("path"), json.optLong("positionMs"), json.optBoolean("autoplay"), json)
           acknowledge(message, json)
         }
         "play" -> NativePlayback.play(this)
@@ -152,7 +152,10 @@ class NativePlaybackConnectionService : Service() {
           acknowledge(message, json)
         }
         "volume" -> NativePlayback.setVolume(json.optDouble("volume", 1.0))
-        "clear" -> NativePlayback.clear()
+        "clear" -> {
+          NativePlayback.clear()
+          acknowledge(message, json)
+        }
       }
     } catch (error: Exception) {
       Log.w("Wave", "invalid native playback command", error)

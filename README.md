@@ -24,7 +24,8 @@ and colours that follow the artwork.
 - **Lyrics and artwork:** View synced lyrics and look up missing lyrics, cover
   art and genres. Edit song details and replace covers when needed.
 - **Audio and lyrics editor:** On desktop, edit lyrics and their timing, cut
-  audio, or import replacements. Audio edits keep a backup in the library.
+  audio, or import replacements. Cuts preserve the original; replacements keep
+  a backup in the library.
 - **Sound:** Adjust the equaliser, save or import AutoEq and Equalizer APO
   profiles, and use volume normalisation to make tracks more consistent.
 - **Link imports:** Download YouTube videos, playlists and mixes on desktop and
@@ -119,8 +120,9 @@ are not imported.
 
 To move a playlist, export it on desktop from **Settings → Library → Export
 playlist**, then use **Import → Import Wave playlist** on the destination. A
-`.wavelist` includes song details, timed lyrics and audio edited in Wave, but
-not other audio. Import your music first to preserve the original recordings.
+`.wavelist` includes song details, timed lyrics and audio edited in Wave,
+including the original audio and saved cuts for cut songs, but not other audio.
+Import your music first to preserve the original recordings.
 
 Listening history can be exported and imported separately through **Settings →
 Wave Swell**. Importing it replaces the destination's listening record.
@@ -131,9 +133,13 @@ See the [transfer guide](docs/guides.md#moving-playlists-and-music), including
 
 On desktop, right-click a song and choose **Edit audio & lyrics**. You can
 edit lyric lines and timings, cut audio or import replacement audio and lyrics.
-Wave keeps a backup of edited audio in `config/audio-backups` inside the
-library. Waveforms and FLAC cuts require FFmpeg, included in normal desktop
-builds.
+Cuts are saved separately from the original audio and can be restored
+individually after reopening Wave. Other applications still see the uncut
+file. Cuts saved by older versions cannot be restored individually because
+their ranges were not recorded. When replacing audio, Wave keeps a backup in
+`config/audio-backups` inside the library. Waveforms require FFmpeg, included
+in normal desktop builds. On Android, songs with cuts play only while Wave is
+visible; notification and lock-screen controls cannot control these songs.
 
 ### Sound, appearance and shortcuts
 

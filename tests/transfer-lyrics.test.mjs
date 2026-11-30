@@ -22,7 +22,7 @@ const lyricsRequests = [];
 const exports = [];
 const scans = [];
 let importOutcome;
-const importedTrack = {
+let importedTrack = {
   id: "same", title: "Same", path: "song.mp3", artist: null, album: null, genre: null,
   durationMs: 180000, artworkPath: null, lyricsPath: "lyrics.lrc", lufs: null, peak: null,
 };
@@ -174,7 +174,9 @@ test("playlist imports and downloads refresh restored lyrics for the current tra
   assert.deepEqual(state.scanErrors, []);
 
   importOutcome.lyrics = 0;
+  importedTrack = { ...importedTrack, audioCuts: [{ startMs: 1000, endMs: 2000 }] };
   await importWaveList(async () => false);
-  assert.deepEqual(scans, [true, true, false]);
+  assert.deepEqual(scans, [true, true, true]);
+  assert.deepEqual(state.tracksById.get("same").audioCuts, importedTrack.audioCuts);
   assert.equal(lyricsRequests.length, 0);
 });

@@ -1,4 +1,4 @@
-import type { Playback, RepeatMode } from "../types";
+import type { AudioCut, Playback, RepeatMode } from "../types";
 import { subscribeActivity, uiActive } from "./activity";
 import type { AudioEngine } from "./audio";
 import { isAndroidPlatform } from "./device";
@@ -26,6 +26,9 @@ export interface PlayerSnapshot {
 export interface PlayerSource {
   path: string;
   durationMs: number;
+  sourceDurationMs?: number;
+  audioCuts?: readonly AudioCut[];
+  audioCutError?: string | null;
   /** The loudness gain, `1` for a song that has not been measured. */
   gain: number;
 }
@@ -94,7 +97,11 @@ export class Player {
   private readonly seekListeners = new Set<SeekListener>();
   private readonly queueListeners = new Set<() => void>();
 
-  constructor(engine: AudioEngine, sourceOf: (trackId: string) => PlayerSource | undefined) {
+  constructor(
+    engine: AudioEngine,
+    sourceOf: (trackId: string) => PlayerSource | undefined,
+    private readonly sourceError?: (message: string) => void,
+  ) {
     this.engine = engine;
     this.sourceOf = sourceOf;
     this.applyLevel();
@@ -107,11 +114,11 @@ export class Player {
     });
   }
 
-  refreshCurrentSource(): void {
+  refreshCurrentSource(positionMs?: number): void {
     if (!this.currentId) {
       return;
     }
-    const position = Math.min(this.engine.positionMs, this.sourceOf(this.currentId)?.durationMs ?? 0);
+    const position = Math.min(positionMs ?? this.engine.positionMs, this.sourceOf(this.currentId)?.durationMs ?? 0);
     this.loadCurrent(this.playing, position);
     this.emitChange();
     this.emitProgress();
@@ -120,6 +127,20 @@ export class Player {
   followNative(trackId: string, playing: boolean): void {
     const index = this.order.indexOf(trackId);
     if (index < 0) return;
+    const error = this.sourceOf(trackId)?.audioCutError;
+    if (error != null) {
+      if (!playing && !this.playing && this.loadedId === null) return;
+      this.engine.unload();
+      this.loadedId = null;
+      this.playing = false;
+      this.pendingNativeState = null;
+      this.stopFade();
+      this.level = 0;
+      this.sourceError?.(error);
+      this.emitChange();
+      this.emitProgress();
+      return;
+    }
     if (this.pendingNativeState !== null) {
       if (trackId !== this.currentId || this.pendingNativeState !== playing) return;
       this.pendingNativeState = null;
@@ -269,7 +290,14 @@ export class Player {
     this.pendingNativeState = null;
     this.resumeAfterInterruption = false;
     this.stopFade();
-    if (native) {
+    const error = this.currentId ? this.sourceOf(this.currentId)?.audioCutError : null;
+    if (native && error != null) {
+      this.loadedId = null;
+      this.playing = false;
+      this.level = 0;
+      this.engine.unload();
+      this.sourceError?.(error);
+    } else if (native) {
       this.loadedId = this.currentId;
       this.level = this.targetLevel();
       this.startClock();
@@ -660,9 +688,22 @@ export class Player {
       return;
     }
 
+    if (source.audioCutError != null) {
+      this.loadedId = null;
+      this.pendingNativeState = null;
+      this.playing = false;
+      this.engine.unload();
+      this.resetListeningClock();
+      this.sourceError?.(source.audioCutError);
+      return;
+    }
+
     this.loadedId = id;
     this.pendingNativeState = autoplay;
-    this.engine.load(source.path, { autoplay, positionMs });
+    this.engine.load(source.path, {
+      autoplay, positionMs, audioCuts: source.audioCuts,
+      sourceDurationMs: source.sourceDurationMs, audioCutError: source.audioCutError,
+    });
     this.resetListeningClock();
 
     if (autoplay) {

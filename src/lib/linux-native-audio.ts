@@ -158,7 +158,20 @@ export class LinuxNativeAudioEngine extends AudioEngine {
   }
 
   override unload(): void {
-    if (!this.nativeControlled()) {
+    if (this.nativeControlled()) {
+      void this.command({
+        id: `linux-native-engine-${++this.commandId}`,
+        action: "stop",
+        value: null,
+        trackId: null,
+        trackIds: [],
+        sourceId: null,
+        sourceName: null,
+        startTrackId: null,
+        text: null,
+        flag: null,
+      }).catch(() => {});
+    } else {
       super.unload();
     }
   }

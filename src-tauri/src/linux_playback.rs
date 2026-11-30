@@ -35,12 +35,47 @@ pub struct NativeTrack {
     pub genre: String,
     pub year: Option<u16>,
     pub duration_ms: u64,
+    pub source_duration_ms: u64,
+    pub audio_cuts: Vec<NativeAudioCut>,
+    pub audio_cut_error: Option<String>,
     pub codec: String,
     pub media_type: String,
     pub artwork: String,
     pub colour: String,
     /// Loudness normalisation selected by the frontend for this exact track.
     pub gain: f64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NativeAudioCut {
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
+impl NativeTrack {
+    fn validate_cuts(&self) -> Result<(), String> {
+        if let Some(error) = self.audio_cut_error.as_ref() {
+            return Err(error.clone());
+        }
+        if self.audio_cuts.is_empty() {
+            return Ok(());
+        }
+        let mut end = 0;
+        let mut removed = 0_u64;
+        for cut in &self.audio_cuts {
+            if cut.start_ms < end || cut.start_ms >= cut.end_ms || cut.end_ms > self.source_duration_ms {
+                return Err("the native cut ranges are invalid".to_string());
+            }
+            end = cut.end_ms;
+            removed += cut.end_ms - cut.start_ms;
+        }
+        if removed >= self.source_duration_ms || self.duration_ms != self.source_duration_ms - removed {
+            return Err("the native cut duration is invalid".to_string());
+        }
+        Ok(())
+    }
+
 }
 
 /// `replace` distinguishes an explicit queue edit from a stale reconnect.
@@ -232,6 +267,18 @@ impl Queue {
         let previous = self.report.clone();
         let previous_track = self.track().cloned();
         let was_active = self.active;
+        for track in &sync.tracks {
+            let unavailable = track.validate_cuts().err().or_else(|| {
+                (!track.audio_cuts.is_empty())
+                    .then(|| "edited audio needs the WebKit playback path".to_string())
+            });
+            if let Some(error) = unavailable {
+                self.report = normalise_report(sync.report);
+                self.deactivate(error);
+                self.transition("fallback", previous.current_id.clone());
+                return Ok(Effect::None);
+            }
+        }
         for track in sync.tracks {
             self.tracks.insert(track.id.clone(), track);
         }
@@ -272,7 +319,9 @@ impl Queue {
             && previous.current_id == self.report.current_id
             && previous_track
                 .as_ref()
-                .is_some_and(|before| before.path == track.path);
+                .is_some_and(|before| before.path == track.path
+                    && before.audio_cuts == track.audio_cuts
+                    && before.source_duration_ms == track.source_duration_ms);
         if retain_slot {
             self.report.position_ms = previous.position_ms;
             self.report.duration_ms = previous.duration_ms;
@@ -655,7 +704,9 @@ fn normalise_report(mut report: Report) -> Report {
 }
 
 fn duration_for(track: &NativeTrack, reported: f64) -> f64 {
-    if reported > 0.0 {
+    if !track.audio_cuts.is_empty() {
+        track.duration_ms as f64
+    } else if reported > 0.0 {
         reported
     } else {
         track.duration_ms as f64
@@ -690,7 +741,7 @@ pub(crate) mod runtime {
     use tauri::{AppHandle, Emitter, Manager, State};
     use zbus::blocking::{Connection, Proxy};
 
-    use super::{Effect, MAX_GAIN, NativeTrack, Queue, STATE_EVENT, Status, Sync, loudness_gain};
+    use super::{Effect, MAX_GAIN, NativeAudioCut, NativeTrack, Queue, STATE_EVENT, Status, Sync, loudness_gain};
     use crate::analytics::{Analytics, PlayRecord, TrackSnapshot};
     use crate::api::player::{Command, Report};
     use crate::catalog::{Catalog, TrackRow};
@@ -1948,25 +1999,45 @@ pub(crate) mod runtime {
         ids: &[String],
     ) -> Result<Vec<NativeTrack>, String> {
         let rows = catalog.tracks_by_ids(ids)?;
-        Ok(ids
+        ids
             .iter()
             .filter_map(|id| rows.get(id))
             .filter(|row| !row.missing)
             .map(|row| native_track(catalog, state, row))
-            .collect())
+            .collect()
     }
 
     fn native_track(
         catalog: &Catalog,
         state: &crate::state::PersistedState,
         row: &TrackRow,
-    ) -> NativeTrack {
+    ) -> Result<NativeTrack, String> {
+        let cuts = catalog.editor_cuts(&row.id)?;
+        let audio_cuts = if let Some(record) = cuts {
+            if row.content_hash.as_deref() != Some(record.source_hash.as_str()) {
+                return Err("the audio changed since its cuts were saved".to_string());
+            }
+            let stamp = crate::identity::stamp_of(&catalog.root().join(&row.rel_path))?;
+            if stamp.bytes != row.bytes || stamp.modified_ms != row.modified_ms {
+                return Err("the audio changed since its cuts were saved".to_string());
+            }
+            record.audio_cuts(row.duration_ms)?
+                .into_iter()
+                .map(|cut| NativeAudioCut { start_ms: cut.start_ms, end_ms: cut.end_ms })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        if !audio_cuts.is_empty() {
+            return Err("edited audio needs the WebKit playback path".to_string());
+        }
+        let removed: u64 = audio_cuts.iter().map(|cut| cut.end_ms - cut.start_ms).sum();
         let gain = if state.settings.normalize_volume {
             loudness_gain(row)
         } else {
             1.0
         };
-        NativeTrack {
+        Ok(NativeTrack {
             id: row.id.clone(),
             path: catalog
                 .root()
@@ -1979,7 +2050,10 @@ pub(crate) mod runtime {
             album_artist: row.album_artist.clone().unwrap_or_default(),
             genre: row.genre.clone().unwrap_or_default(),
             year: row.year,
-            duration_ms: row.duration_ms,
+            duration_ms: row.duration_ms - removed,
+            source_duration_ms: row.duration_ms,
+            audio_cuts,
+            audio_cut_error: None,
             codec: row.codec.clone(),
             media_type: String::new(),
             artwork: row
@@ -1993,7 +2067,7 @@ pub(crate) mod runtime {
                 .cloned()
                 .unwrap_or_default(),
             gain,
-        }
+        })
     }
 
     enum WorkerMessage {
@@ -2680,6 +2754,34 @@ mod tests {
             replace,
             ..Sync::default()
         }
+    }
+
+    #[test]
+    fn invalid_cuts_are_rejected() {
+        let mut track = track("one");
+        track.source_duration_ms = 10_000;
+        track.duration_ms = 7_000;
+        track.audio_cuts = vec![
+            NativeAudioCut { start_ms: 1_000, end_ms: 3_000 },
+            NativeAudioCut { start_ms: 2_000, end_ms: 3_000 },
+        ];
+        assert!(track.validate_cuts().is_err());
+    }
+
+    #[test]
+    fn cut_queue_falls_back_at_the_requested_edited_position() {
+        let mut queue = Queue::default();
+        queue.sync(sync(false)).unwrap();
+        let mut update = sync(true);
+        update.tracks[0].source_duration_ms = 60_000;
+        update.tracks[0].duration_ms = 59_000;
+        update.tracks[0].audio_cuts = vec![NativeAudioCut { start_ms: 1_000, end_ms: 2_000 }];
+        update.report.position_ms = 4_000.0;
+        update.report.duration_ms = 59_000.0;
+        assert!(matches!(queue.sync(update).unwrap(), Effect::None));
+        assert!(!queue.active);
+        assert_eq!(queue.report.position_ms, 4_000.0);
+        assert_eq!(queue.report.duration_ms, 59_000.0);
     }
 
     #[test]

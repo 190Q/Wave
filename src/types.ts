@@ -11,6 +11,9 @@ export interface Track {
   year: number | null;
   genre: string | null;
   durationMs: number;
+  sourceDurationMs?: number;
+  audioCuts?: AudioCut[];
+  audioCutError?: string | null;
   codec: string;
   bitrate: number | null;
   sampleRate: number | null;
@@ -43,6 +46,32 @@ export interface TrackMetadata {
 export interface AudioCut {
   startMs: number;
   endMs: number;
+}
+
+export interface EditorLyric {
+  id: number;
+  timeMs: number | null;
+  text: string;
+}
+
+export interface EditorCut extends AudioCut {
+  ranges: AudioCut[];
+  lyricRanges: AudioCut[];
+  withLyrics: boolean;
+  removedLyrics: { line: EditorLyric; sourceMs: number }[];
+}
+
+export interface EditorCutRecord {
+  version: 1;
+  sourceHash: string;
+  cuts: EditorCut[];
+  savedLyricIds: number[];
+  lyricsSnapshot: string | null;
+}
+
+export interface LoadedEditorCuts {
+  record: EditorCutRecord | null;
+  lyricsMatch: boolean;
 }
 
 export type PlaylistKind = "custom" | "generated";
@@ -304,6 +333,9 @@ export interface NativePlaybackTrack {
   genre: string;
   year: number | null;
   durationMs: number;
+  sourceDurationMs?: number;
+  audioCuts?: AudioCut[];
+  audioCutError?: string | null;
   codec: string;
   mediaType: MediaType;
   artwork: string;

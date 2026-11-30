@@ -8,6 +8,7 @@ import type {
   CollectionFilter,
   CollectionSort,
   AudioCut,
+  EditorCutRecord,
   CoversOutcome,
   DeezerStatus,
   EqBand,
@@ -56,8 +57,9 @@ import {
   recordEvent,
   rememberTracks,
 } from "./analytics";
+import { uiActive } from "./activity";
 import { nearbyArtwork } from "./artwork-priority";
-import { AndroidAudioEngine, type NativeSnapshot } from "./android-audio";
+import { AndroidAudioEngine, nextForegroundCut, type NativeSnapshot } from "./android-audio";
 import { AudioEngine, trackAudioPath } from "./audio";
 import { mountAudioWatchdog } from "./audio-watchdog";
 import type { EqProfile } from "./autoeq";
@@ -72,6 +74,7 @@ import { LinuxNativeAudioEngine } from "./linux-native-audio";
 import { parseLrc } from "./lrc";
 import { MAX_VOLUME, MIN_VOLUME, Player, easeOutCubic } from "./player";
 import { newestSession, readSessionRecovery, SESSION_RECOVERY_KEY } from "./session-recovery";
+import { editedTime, sourceTime } from "./song-edit";
 
 /** Follows whatever the current artwork produced. */
 export const ADAPTIVE_THEME = "adaptive";
@@ -577,10 +580,18 @@ const audioHandlers = {
       eq.detach(element);
     }
   },
+  onCutOutput: (element) => createCutPreviewOutput(element),
 } satisfies import("./audio").AudioEngineHandlers;
 
 const nativeAudio = isAndroidPlatform && window.waveNativePlayback
-  ? new AndroidAudioEngine(audioHandlers, noteTrackEnded)
+  ? new AndroidAudioEngine(audioHandlers, () => {
+    noteTrackEnded();
+    if (!uiActive()) return;
+    if (nextForegroundCut(player.snapshot(), (id) => state.tracksById.get(id))) player.next();
+  }, (path) => {
+    const track = state.tracksById.get(player.currentId ?? "");
+    return track?.path === path && audioStreamBase ? audioPath(track) : null;
+  }, () => setNotice("Songs with audio cuts pause when Wave is in the background."))
   : null;
 const linuxNativeAudio = isWebKitGtk && !isAndroidPlatform && isTauri()
   ? new LinuxNativeAudioEngine(audioHandlers)
@@ -679,10 +690,13 @@ export const player = new Player(engine, (trackId) => {
     ? {
       path: nativeAudio || linuxNativeAudio?.active ? track.path : audioPath(track),
       durationMs: track.durationMs,
+      sourceDurationMs: track.sourceDurationMs,
+      audioCuts: track.audioCuts,
+      audioCutError: track.audioCutError,
       gain: trackGain(track),
     }
     : undefined;
-});
+}, (message) => setNotice(`Could not play this song: ${message}`));
 
 eq.onRoutingChange(() => {
   if (eq.canBypass && eq.hasSource(engine.element)) {
@@ -749,6 +763,7 @@ let linuxNativeWasActive = false;
 let linuxNativeFallback: { playback: Playback; playing: boolean; volume: number } | null = null;
 let linuxNativeIntent: PlayerReport | null = null;
 let linuxNativeDeferredSeek: number | null = null;
+let linuxNativeSourceRefresh: { trackId: string; positionMs: number } | null = null;
 let linuxNativeOperation = 0;
 let linuxNativeActivationBlocked = false;
 let linuxNativeActivationBlockedKey = "";
@@ -783,6 +798,9 @@ function nativeTracksFor(order: readonly string[], revision: number): NativeQueu
       genre: track.genre ?? "",
       year: nativeTrackYear(track.year),
       durationMs: track.durationMs,
+      ...(track.sourceDurationMs === undefined ? {} : { sourceDurationMs: track.sourceDurationMs }),
+      ...(track.audioCuts?.length ? { audioCuts: track.audioCuts } : {}),
+      ...(track.audioCutError != null ? { audioCutError: track.audioCutError } : {}),
       codec: track.codec,
       mediaType: mediaTypeOf(track),
       artwork: track.artworkPath ?? "",
@@ -836,6 +854,7 @@ function syncAndroidNativeQueue(): void {
     muted: snapshot.muted,
   };
   const tracks = nativeTracksFor(snapshot.order, snapshot.queueRevision);
+  nativeAudio.rememberTracks(tracks);
   // Native track loads and seeks update the cursor directly, so queue entries stay cached.
   const playbackKey = JSON.stringify({
     sourceId: playback.sourceId,
@@ -857,6 +876,7 @@ function reportForNative(snapshot: ReturnType<Player["snapshot"]>): PlayerReport
     linuxNativeReportOrder = [...snapshot.order];
     linuxNativeReportSourceOrder = [...snapshot.sourceOrder];
   }
+  const refresh = linuxNativeSourceRefresh?.trackId === snapshot.currentId ? linuxNativeSourceRefresh : null;
   return {
     command: null,
     currentId: snapshot.currentId,
@@ -865,8 +885,8 @@ function reportForNative(snapshot: ReturnType<Player["snapshot"]>): PlayerReport
     order: linuxNativeReportOrder,
     sourceOrder: linuxNativeReportSourceOrder,
     cursor: snapshot.cursor,
-    positionMs: Math.round(snapshot.positionMs),
-    durationMs: Math.round(snapshot.durationMs),
+    positionMs: Math.round(refresh?.positionMs ?? snapshot.positionMs),
+    durationMs: Math.round(refresh ? state.tracksById.get(refresh.trackId)?.durationMs ?? snapshot.durationMs : snapshot.durationMs),
     playing: snapshot.playing,
     shuffle: snapshot.shuffle,
     repeat: snapshot.repeat,
@@ -990,6 +1010,7 @@ function syncLinuxNativePlayback(): void {
   }
   const snapshot = player.snapshot();
   const report = reportForNative(snapshot);
+  nativeTracksFor(snapshot.order, snapshot.queueRevision);
   const queueKey = linuxQueueKey(snapshot);
   const controlKey = linuxControlKey(report);
   const pendingKey = `${queueKey}|${controlKey}`;
@@ -999,7 +1020,8 @@ function syncLinuxNativePlayback(): void {
   if (pendingKey === linuxNativePending) {
     return;
   }
-  if (linuxNativeAudio.active && linuxNativeDeferredSeek !== null &&
+  if (linuxNativeAudio.active && linuxNativeDeferredSeek !== null && queueKey === linuxNativeQueueSent &&
+      linuxNativeSourceRefresh === null &&
       linuxNativeReportSent?.currentId === report.currentId) {
     const positionMs = linuxNativeDeferredSeek;
     linuxNativeDeferredSeek = null;
@@ -1053,6 +1075,7 @@ function syncLinuxNativePlayback(): void {
   const tracks = nativeTracksFor(snapshot.order, snapshot.queueRevision);
   linuxNativeQueueSent = queueKey;
   linuxNativeReportSent = report;
+  linuxNativeSourceRefresh = null;
   void linuxNativeAudio.sync({
     report,
     tracks,
@@ -1261,6 +1284,11 @@ export function subscribe(listener: () => void): () => void {
   return () => {
     listeners.delete(listener);
   };
+}
+
+export function createCutPreviewOutput(element: HTMLAudioElement): import("./audio").CutAudioOutput {
+  eq.detach(element);
+  return eq.acquireDirect();
 }
 
 export function connectPreviewAudio(
@@ -1962,6 +1990,7 @@ async function applyScan(
   sequence?: number,
   deferQueueRepair = false,
 ): Promise<void> {
+  const previousCurrent = currentTrack();
   // Only what moved is merged in, so a scan that changed nothing does not have
   // to rebuild the whole listing.
   if (full || summary.changed.length > 0 || summary.removed.length > 0) {
@@ -1977,6 +2006,14 @@ async function applyScan(
     state.tracks = [...byId.values()].sort((left, right) =>
       left.title.toLowerCase().localeCompare(right.title.toLowerCase()),
     );
+    const current = currentTrack();
+    if (previousCurrent && current &&
+        (JSON.stringify(previousCurrent.audioCuts ?? []) !== JSON.stringify(current.audioCuts ?? []) ||
+         previousCurrent.audioCutError !== current.audioCutError || previousCurrent.path !== current.path)) {
+      const sourcePosition = sourceTime(player.positionMs, previousCurrent.audioCuts ?? []);
+      invalidateNativeQueueTracks();
+      refreshEditedCurrent(current, editedTime(sourcePosition, current.audioCuts ?? []));
+    }
   }
 
   artworkFailed.clear();
@@ -2251,8 +2288,8 @@ export async function importPhoneMusic(): Promise<void> {
 
 let transferPending = false;
 
-async function refreshImportedLyrics(outcome: ImportOutcome): Promise<void> {
-  await rescan(outcome.lyrics > 0);
+async function refreshImportedLyrics(outcome: ImportOutcome, forceFull = false): Promise<void> {
+  await rescan(forceFull || outcome.lyrics > 0);
   const track = state.lyricsTrackId && state.tracksById.get(state.lyricsTrackId);
   if (outcome.lyrics > 0 && track) {
     state.lyricsTrackId = null;
@@ -2282,7 +2319,7 @@ export async function importWaveList(choose: () => Promise<boolean | null>): Pro
     emit();
     const outcome = await ipc.importWaveList(path, createPlaylist);
     applyPersisted(outcome.state);
-    await refreshImportedLyrics(outcome);
+    await refreshImportedLyrics(outcome, true);
     const message = importSummary(outcome, isAndroidPlatform || Boolean(outcome.playlistId));
     setNotice(message);
     state.transferProgress = {
@@ -3109,16 +3146,24 @@ export async function saveEditedSong(
   lyrics: string | null,
   stagedAudio: string | null,
   cuts: AudioCut[],
+  editorCuts: EditorCutRecord | null = null,
 ): Promise<void> {
-  const track = await ipc.saveSongEdit(trackId, expectedPath, expectedLyrics, lyrics, stagedAudio, cuts);
+  const previous = state.tracksById.get(trackId);
+  const track = await ipc.saveSongEdit(trackId, expectedPath, expectedLyrics, lyrics, stagedAudio, cuts, editorCuts);
+  const cutsChanged = JSON.stringify(previous?.audioCuts ?? []) !== JSON.stringify(track.audioCuts ?? []) ||
+    previous?.audioCutError !== track.audioCutError;
+  const sourcePosition = player.currentId === trackId
+    ? sourceTime(player.positionMs, previous?.audioCuts ?? [])
+    : 0;
   scanSequence += 1;
   state.tracksById = new Map(state.tracksById).set(track.id, track);
   state.tracks = state.tracks.map((entry) => entry.id === track.id ? track : entry);
   refreshCollections();
   rememberTracks([track]);
-  if (player.currentId === trackId && track.path !== expectedPath) {
-    player.refreshCurrentSource();
-    player.finishTransitions();
+  invalidateNativeQueueTracks();
+  if (player.currentId === trackId && (track.path !== expectedPath || stagedAudio !== null || cutsChanged)) {
+    const position = stagedAudio === null ? editedTime(sourcePosition, track.audioCuts ?? []) : 0;
+    refreshEditedCurrent(track, position);
   }
   if (state.lyricsTrackId === trackId) {
     state.lyricsTrackId = null;
@@ -3139,6 +3184,15 @@ export async function saveEditedSong(
     }
   }
   setNotice(`Audio and lyrics saved for "${track.title}".`);
+}
+
+function refreshEditedCurrent(track: Track, positionMs: number): void {
+  if (linuxNativeAudio?.active || linuxNativeAudio?.pending) {
+    linuxNativeDeferredSeek = null;
+    linuxNativeSourceRefresh = { trackId: track.id, positionMs };
+  }
+  player.refreshCurrentSource(positionMs);
+  player.finishTransitions();
 }
 
 export async function replaceTrackCover(trackId: string): Promise<void> {

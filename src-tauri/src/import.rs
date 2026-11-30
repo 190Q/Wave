@@ -196,6 +196,7 @@ pub fn refresh(app: &AppHandle, id: &str) -> Result<(), String> {
     // A song is not newly added just because something was written into it.
     row.added_at = known.added_at;
     row.youtube_id = known.youtube_id;
+    row.editor_cuts = known.editor_cuts;
     catalog.upsert_track(&row)?;
 
     let _ = app.emit(LANDED_EVENT, vec![library::to_track(&row, &root)]);
@@ -227,6 +228,7 @@ pub(crate) fn fetched_track(
     if stamp.bytes != row.bytes || stamp.modified_ms != row.modified_ms {
         return Err("the song changed since the last scan".to_string());
     }
+    library::verify_cut_source(root, &row)?;
     Ok(row)
 }
 
@@ -240,8 +242,8 @@ pub(crate) fn refresh_after_tags(
     )?;
     row.added_at = known.added_at;
     row.youtube_id = known.youtube_id.clone();
-    catalog.upsert_edited_track(&row, known.bytes)?;
-    Ok(row)
+    catalog.upsert_edited_track(&row, known)?;
+    catalog.track(&known.id)?.ok_or_else(|| "the song is no longer in the library".to_string())
 }
 
 #[tauri::command]
@@ -1463,7 +1465,7 @@ mod tests {
         tag.save_to_path(&path, WriteOptions::default()).unwrap();
         let mut edited = library::describe(&root, &original_id, &path, "Song.wav", None).unwrap();
         edited.added_at = old.added_at;
-        catalog.upsert_edited_track(&edited, old.bytes).unwrap();
+        catalog.upsert_edited_track(&edited, &old).unwrap();
         let edited_bytes = fs::read(&path).unwrap();
 
         let (placed, new_id) = import_test_song(&root, &catalog, &source, false);

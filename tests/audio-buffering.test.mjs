@@ -174,3 +174,44 @@ test("a pending seek remains visible before its metadata event applies the posit
   assert.equal(engine.positionMs, 42000);
   assert.deepEqual(positions, [42000, 42000]);
 });
+
+test("cut playback restores element routing and retires a playing preview", async (t) => {
+  environment(t);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) });
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const context = {
+    currentTime: 0,
+    destination: {},
+    createGain: () => ({ gain: { value: 1 }, connect() {}, disconnect() {} }),
+    createBufferSource: () => ({ connect() {}, disconnect() {}, start() {}, stop() {}, onended: null }),
+    decodeAudioData: async () => ({ duration: 10 }),
+    resume: async () => {},
+  };
+  const attached = new Set();
+  let releases = 0;
+  const engine = new AudioEngine({
+    onElement: (element, phase) => phase === "created" ? attached.add(element) : attached.delete(element),
+    onCutOutput: (element) => {
+      attached.delete(element);
+      return { context, input: context.destination, release: () => { releases += 1; } };
+    },
+  });
+  const cuts = [{ startMs: 1000, endMs: 2000 }];
+  engine.load("http://127.0.0.1:1234/cut", { audioCuts: cuts });
+  const pausedElement = engine.element;
+  assert.equal(attached.has(pausedElement), false);
+  engine.load("http://127.0.0.1:1234/plain");
+  assert.equal(engine.element, pausedElement);
+  assert.equal(attached.has(pausedElement), true);
+
+  engine.load("http://127.0.0.1:1234/cut", { audioCuts: cuts, autoplay: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  engine.setVolume(0.5);
+  const playingElement = engine.element;
+  assert.equal(engine.isPlaying, true);
+  engine.load("http://127.0.0.1:1234/plain");
+  assert.notEqual(engine.element, playingElement);
+  assert.equal(attached.has(engine.element), true);
+  assert.equal(releases, 2);
+});

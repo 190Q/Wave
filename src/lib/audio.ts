@@ -1,7 +1,9 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 
+import type { AudioCut } from "../types";
 import { subscribeActivity, uiActive } from "./activity";
 import { FADE_MS, smoothstep } from "./fade";
+import { editedTime, sourceTime, validateCuts } from "./song-edit";
 
 export interface AudioEngineHandlers {
   /** The track ran to its end. */
@@ -18,6 +20,7 @@ export interface AudioEngineHandlers {
   onBuffering?: (durationMs: number, element: HTMLAudioElement) => void;
   onPlaying?: () => void;
   onPause?: () => void;
+  onCutOutput?: (element: HTMLAudioElement) => CutAudioOutput;
 }
 
 const REPORT_BUFFERING_MS = 250;
@@ -27,6 +30,222 @@ export interface LoadOptions {
   autoplay?: boolean;
   /** Where the playhead should sit, in milliseconds. */
   positionMs?: number;
+  audioCuts?: readonly AudioCut[];
+  sourceDurationMs?: number;
+  audioCutError?: string | null;
+}
+
+export interface CutPreviewHandlers {
+  onLoaded?: () => void;
+  onEnded?: () => void;
+  onError?: (error: Error) => void;
+}
+
+export interface CutAudioOutput {
+  context: AudioContext;
+  input: AudioNode;
+  release: () => void;
+}
+
+export class CutAudioPreview {
+  private readonly context: AudioContext;
+  private readonly output: GainNode;
+  private readonly releaseOutput: () => void;
+  private readonly handlers: CutPreviewHandlers;
+  private buffer: AudioBuffer | null = null;
+  private cuts: AudioCut[] = [];
+  private nodes: AudioBufferSourceNode[] = [];
+  private position = 0;
+  private startedAt: number | null = null;
+  private wanted = false;
+  private revision = 0;
+  private loadRevision = 0;
+  private loading: Promise<void> = Promise.resolve();
+  private abort: AbortController | null = null;
+  private disposed = false;
+  private endedNaturally = false;
+
+  constructor(
+    private readonly element: HTMLAudioElement,
+    handlers: CutPreviewHandlers = {},
+    destination?: CutAudioOutput,
+  ) {
+    this.handlers = handlers;
+    this.element.pause();
+    this.element.removeAttribute("src");
+    this.context = destination?.context ?? new AudioContext({ latencyHint: "playback" });
+    this.output = this.context.createGain();
+    this.output.connect(destination?.input ?? this.context.destination);
+    this.releaseOutput = destination?.release ?? (() => { void this.context.close().catch(() => {}); });
+    this.element.addEventListener?.("volumechange", this.syncVolume);
+    this.syncVolume();
+  }
+
+  syncVolume = (): void => {
+    this.output.gain.value = this.element.muted ? 0
+      : Number.isFinite(this.element.volume) ? this.element.volume : 1;
+  };
+
+  get durationMs(): number {
+    if (!this.buffer) return 0;
+    return this.buffer.duration * 1000 - this.cuts.reduce((total, cut) => total + cut.endMs - cut.startMs, 0);
+  }
+
+  get positionMs(): number {
+    const elapsed = this.startedAt === null ? 0 : (this.context.currentTime - this.startedAt) * 1000;
+    const position = Math.max(0, this.position + elapsed);
+    return this.buffer ? Math.min(position, this.durationMs) : position;
+  }
+
+  get playing(): boolean {
+    return this.wanted;
+  }
+
+  load(path: string, cuts: readonly AudioCut[]): Promise<void> {
+    if (this.disposed) return Promise.reject(new Error("The audio preview has been closed."));
+    this.pause();
+    this.abort?.abort();
+    const controller = new AbortController();
+    this.abort = controller;
+    const revision = ++this.loadRevision;
+    this.buffer = null;
+    this.endedNaturally = false;
+    this.position = 0;
+    this.cuts = cuts.map((cut) => ({ ...cut })).sort((a, b) => a.startMs - b.startMs);
+    this.loading = (async () => {
+      try {
+        const response = await fetch(sourceUrl(path), { signal: controller.signal });
+        if (!response.ok) throw new Error(`Audio could not be loaded (${response.status}).`);
+        const buffer = await this.context.decodeAudioData(await response.arrayBuffer());
+        if (this.disposed || revision !== this.loadRevision) return;
+        const error = validateCuts(this.cuts, buffer.duration * 1000);
+        if (error) throw new Error(error);
+        this.buffer = buffer;
+        this.position = Math.min(this.position, this.durationMs);
+        this.handlers.onLoaded?.();
+      } catch (reason) {
+        if (this.disposed || revision !== this.loadRevision) return;
+        const error = reason instanceof Error ? reason : new Error(String(reason));
+        this.pause();
+        this.handlers.onError?.(error);
+        throw error;
+      }
+    })();
+    return this.loading;
+  }
+
+  setCuts(cuts: readonly AudioCut[]): void {
+    if (this.disposed) return;
+    const next = cuts.map((cut) => ({ ...cut })).sort((a, b) => a.startMs - b.startMs);
+    if (this.buffer) {
+      const error = validateCuts(next, this.buffer.duration * 1000);
+      if (error) throw new Error(error);
+    }
+    const source = sourceTime(this.positionMs, this.cuts);
+    this.cuts = next;
+    this.position = editedTime(source, next);
+    if (this.buffer) this.position = Math.min(this.position, this.durationMs);
+    if (this.wanted && this.startedAt !== null) this.schedule();
+  }
+
+  async play(): Promise<void> {
+    if (this.disposed) throw new Error("The audio preview has been closed.");
+    if (this.wanted) return;
+    this.endedNaturally = false;
+    this.wanted = true;
+    const revision = ++this.revision;
+    try {
+      const resume = this.context.resume();
+      await Promise.all([this.loading, resume]);
+      if (!this.wanted || revision !== this.revision || this.disposed) return;
+      if (!this.buffer) throw new Error("The audio preview is not loaded.");
+      if (this.position >= this.durationMs) this.position = 0;
+      this.schedule();
+    } catch (reason) {
+      if (revision === this.revision) this.pause();
+      throw reason;
+    }
+  }
+
+  pause(): void {
+    this.position = this.positionMs;
+    this.wanted = false;
+    this.stopNodes();
+  }
+
+  seek(positionMs: number): void {
+    if (this.disposed || !Number.isFinite(positionMs)) return;
+    this.position = Math.max(0, positionMs);
+    if (this.buffer) this.position = Math.min(this.position, this.durationMs);
+    if (this.wanted && this.startedAt !== null) this.schedule();
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.pause();
+    this.disposed = true;
+    this.loadRevision += 1;
+    this.abort?.abort();
+    this.abort = null;
+    this.buffer = null;
+    this.element.removeEventListener?.("volumechange", this.syncVolume);
+    this.output.disconnect();
+    if (this.endedNaturally) {
+      const latency = (this.context.baseLatency || 0) + (this.context.outputLatency || 0);
+      setTimeout(this.releaseOutput, Math.max(300, Math.ceil(latency * 1000) + 50));
+    } else {
+      this.releaseOutput();
+    }
+  }
+
+  private stopNodes(): void {
+    this.revision += 1;
+    this.startedAt = null;
+    for (const node of this.nodes) {
+      node.onended = null;
+      node.stop();
+      node.disconnect();
+    }
+    this.nodes = [];
+  }
+
+  private schedule(): void {
+    const buffer = this.buffer;
+    if (!buffer) return;
+    this.stopNodes();
+    const revision = this.revision;
+    const startAt = this.context.currentTime;
+    this.startedAt = startAt;
+    let source = sourceTime(this.position, this.cuts);
+    let elapsed = 0;
+    const append = (end: number): void => {
+      if (end <= source) return;
+      const node = this.context.createBufferSource();
+      node.buffer = buffer;
+      node.connect(this.output);
+      const length = (end - source) / 1000;
+      node.start(startAt + elapsed, source / 1000, length);
+      this.nodes.push(node);
+      elapsed += length;
+    };
+    for (const cut of this.cuts) {
+      if (cut.endMs <= source) continue;
+      append(cut.startMs);
+      source = Math.max(source, cut.endMs);
+    }
+    append(buffer.duration * 1000);
+    const last = this.nodes[this.nodes.length - 1];
+    const ended = (): void => {
+      if (revision !== this.revision || !this.wanted) return;
+      this.position = this.durationMs;
+      this.wanted = false;
+      this.endedNaturally = true;
+      this.stopNodes();
+      this.handlers.onEnded?.();
+    };
+    if (last) last.onended = ended;
+    else queueMicrotask(ended);
+  }
 }
 
 export class AudioEngine {
@@ -37,6 +256,9 @@ export class AudioEngine {
 
   /** The file the element is holding, so a reload can ask for it again. */
   private loadedPath: string | null = null;
+  private loadedCuts: readonly AudioCut[] = [];
+  private loadedSourceDurationMs: number | undefined;
+  private readonly previews = new Map<HTMLAudioElement, { preview: CutAudioPreview; path: string }>();
 
   private cors = true;
 
@@ -67,7 +289,8 @@ export class AudioEngine {
 
   uses(path: string): boolean {
     const url = sourceUrl(path);
-    return this.el.src === url || [...this.retiring.keys()].some((element) => element.src === url);
+    return this.el.src === url || [...this.retiring.keys()].some((element) => element.src === url) ||
+      [...this.previews.values()].some((entry) => entry.path === path);
   }
 
   onRelease(listener: () => void): () => void {
@@ -87,6 +310,8 @@ export class AudioEngine {
 
   /** The media clock, which is what everything on screen is timed against. */
   get positionMs(): number {
+    const preview = this.previews.get(this.el)?.preview;
+    if (preview) return preview.positionMs;
     if (this.requestedMs !== null) {
       return this.requestedMs;
     }
@@ -96,11 +321,15 @@ export class AudioEngine {
 
   /** The decoded length, or `0` until it is known. */
   get durationMs(): number {
+    const preview = this.previews.get(this.el)?.preview;
+    if (preview) return preview.durationMs;
     const seconds = this.el.duration;
     return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;
   }
 
   get isPlaying(): boolean {
+    const preview = this.previews.get(this.el)?.preview;
+    if (preview) return preview.playing;
     return !this.el.paused && !this.el.ended;
   }
 
@@ -116,13 +345,20 @@ export class AudioEngine {
 
   /** Points the element at a file, crossing over from whatever was playing. */
   load(path: string, options: LoadOptions = {}): void {
-    const { autoplay = false, positionMs = 0 } = options;
+    const { autoplay = false, positionMs = 0, audioCuts = [], sourceDurationMs } = options;
 
+    if (options.audioCutError != null) {
+      this.unload();
+      this.handlers.onError?.();
+      return;
+    }
     this.cancelBypass();
     this.finishIncoming();
     this.handlers.onBeforeLoad?.();
     this.requestedMs = null;
     this.loadedPath = path;
+    this.loadedCuts = audioCuts.map((cut) => ({ ...cut }));
+    this.loadedSourceDurationMs = sourceDurationMs;
     this.swap();
     this.elementLoaded = false;
     this.elementPlayed = false;
@@ -132,6 +368,36 @@ export class AudioEngine {
     const crossOrigin = this.cors ? "anonymous" : null;
     if (this.el.crossOrigin !== crossOrigin) {
       this.el.crossOrigin = crossOrigin;
+    }
+    if (audioCuts.length > 0) {
+      const element = this.el;
+      try {
+        const preview = new CutAudioPreview(element, {
+          onLoaded: () => {
+            if (this.el !== element) return;
+            this.elementLoaded = true;
+            this.handlers.onLoaded?.();
+          },
+          onEnded: () => {
+            if (this.el === element) this.handlers.onEnded?.();
+          },
+          onError: () => {
+            if (this.el === element) this.handlers.onError?.();
+          },
+        }, this.handlers.onCutOutput?.(element));
+        this.previews.set(element, { preview, path });
+        void preview.load(path, audioCuts).catch(() => {});
+        preview.seek(positionMs);
+        if (autoplay) {
+          void preview.play().catch(() => {
+            if (this.el === element && this.previews.get(element)?.preview === preview) this.handlers.onError?.();
+          });
+        }
+      } catch {
+        this.handlers.onError?.();
+      }
+      this.notifyRelease();
+      return;
     }
     this.el.src = sourceUrl(path);
     this.notifyRelease();
@@ -149,6 +415,12 @@ export class AudioEngine {
   reload(autoplay: boolean, positionMs: number): void {
     const path = this.loadedPath;
     if (path === null) {
+      return;
+    }
+    if (this.loadedCuts.length > 0) {
+      this.load(path, {
+        autoplay, positionMs, audioCuts: this.loadedCuts, sourceDurationMs: this.loadedSourceDurationMs,
+      });
       return;
     }
 
@@ -173,11 +445,17 @@ export class AudioEngine {
     this.finishIncoming();
     this.requestedMs = null;
     this.loadedPath = null;
+    this.loadedCuts = [];
+    this.loadedSourceDurationMs = undefined;
     this.retire(this.el);
     this.el = this.create();
   }
 
   play(): Promise<void> {
+    const preview = this.previews.get(this.el)?.preview;
+    if (preview) return preview.play().catch(() => {
+      if (this.previews.get(this.el)?.preview === preview) this.handlers.onError?.();
+    });
     return this.el.play().catch(() => {
       // A load that interrupted an earlier `play()` rejects; a file that truly
       // cannot be played reports through `onError` instead.
@@ -185,7 +463,9 @@ export class AudioEngine {
   }
 
   pause(): void {
-    this.el.pause();
+    const preview = this.previews.get(this.el)?.preview;
+    if (preview) preview.pause();
+    else this.el.pause();
   }
 
   finishTransitions(): void {
@@ -199,6 +479,11 @@ export class AudioEngine {
 
   /** Moves the playhead, now or as soon as the element can be moved. */
   seek(positionMs: number): void {
+    const preview = this.previews.get(this.el)?.preview;
+    if (preview) {
+      preview.seek(positionMs);
+      return;
+    }
     const ms = Math.max(positionMs, 0);
     if (this.el.readyState >= HTMLMediaElement.HAVE_METADATA) {
       this.el.currentTime = ms / 1000;
@@ -212,9 +497,11 @@ export class AudioEngine {
   setVolume(level: number): void {
     this.volume = Math.min(Math.max(level, 0), 1);
     this.el.volume = this.volume * (this.incoming?.factor ?? 1);
+    this.previews.get(this.el)?.preview.syncVolume();
   }
 
   bypass(): void {
+    if (this.previews.has(this.el)) return;
     if (this.cancelReplacement) return;
     const old = this.el;
     this.cancelReplacement = prepareDirectAudio(old, () => this.positionMs / 1000, () => {
@@ -297,11 +584,14 @@ export class AudioEngine {
 
   /** Takes a silent element, handing an audible one over to the cross-fade. */
   private swap(): void {
-    if (!this.el.paused || this.handlers.shouldReplace?.(this.el)) {
+    if (!this.el.paused || this.previews.get(this.el)?.preview.playing || this.handlers.shouldReplace?.(this.el)) {
       this.retire(this.el);
       this.el = this.create();
       return;
     }
+    const hadPreview = this.previews.has(this.el);
+    this.releasePreview(this.el);
+    if (hadPreview) this.handlers.onElement?.(this.el, "created");
     this.el.volume = 0;
   }
 
@@ -310,7 +600,7 @@ export class AudioEngine {
     this.forget(el);
 
     const from = el.volume;
-    if (el.paused || from <= 0 || !uiActive()) {
+    if ((el.paused && !this.previews.get(el)?.preview.playing) || from <= 0 || !uiActive()) {
       this.release(el);
       return;
     }
@@ -319,6 +609,7 @@ export class AudioEngine {
     const step = (now: number): void => {
       const progress = Math.min((now - startedAt) / FADE_MS, 1);
       el.volume = from * (1 - smoothstep(progress));
+      this.previews.get(el)?.preview.syncVolume();
 
       if (progress < 1) {
         this.retiring.set(el, requestAnimationFrame(step));
@@ -345,10 +636,18 @@ export class AudioEngine {
 
   private release(el: HTMLAudioElement): void {
     this.handlers.onElement?.(el, "retired");
+    this.releasePreview(el);
     el.pause();
     el.removeAttribute("src");
     el.load();
     this.notifyRelease();
+  }
+
+  private releasePreview(el: HTMLAudioElement): void {
+    const entry = this.previews.get(el);
+    if (!entry) return;
+    this.previews.delete(el);
+    entry.preview.dispose();
   }
 
   private notifyRelease(): void {

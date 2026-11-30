@@ -91,6 +91,22 @@ pub fn library_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     Ok(root)
 }
 
+pub(crate) fn verify_cut_source(root: &Path, row: &TrackRow) -> Result<(), String> {
+    let Some(cuts) = &row.editor_cuts else { return Ok(()) };
+    let path = root.join(&row.rel_path);
+    let stamp = identity::stamp_of(&path)?;
+    if stamp.bytes != row.bytes || stamp.modified_ms != row.modified_ms
+        || row.content_hash.as_deref() != Some(cuts.source_hash.as_str())
+    {
+        return Err("The audio changed since its cuts were saved. Rescan the library and resolve the cut history.".to_string());
+    }
+    cuts.audio_cuts(row.duration_ms)?;
+    if identity::content_hash(&path)? != cuts.source_hash || identity::stamp_of(&path)? != stamp {
+        return Err("The audio changed since its cuts were saved. Rescan the library and resolve the cut history.".to_string());
+    }
+    Ok(())
+}
+
 pub fn track_dir(root: &Path, id: &str) -> PathBuf {
     root.join(SONGS_DIR).join(id)
 }
@@ -137,6 +153,9 @@ pub struct Track {
     pub year: Option<u16>,
     pub genre: Option<String>,
     pub duration_ms: u64,
+    pub source_duration_ms: u64,
+    pub audio_cuts: Vec<crate::catalog::AudioCut>,
+    pub audio_cut_error: Option<String>,
     pub codec: String,
     pub bitrate: Option<u32>,
     pub sample_rate: Option<u32>,
@@ -521,6 +540,7 @@ fn reconcile(
         row.peak = previous.peak;
         row.loudness_bytes = previous.loudness_bytes;
         row.youtube_id = previous.youtube_id.clone();
+        row.editor_cuts = previous.editor_cuts.clone();
     }
     Ok(Some((row, true)))
 }
@@ -652,6 +672,7 @@ fn read_row(
         added_at: identity::now_ms(),
         updated_at: identity::now_ms(),
         youtube_id: None,
+        editor_cuts: None,
     })
 }
 
@@ -811,6 +832,19 @@ fn write_cover(dir: &Path, data: &[u8], extension: &str) -> Option<PathBuf> {
 
 pub fn to_track(row: &TrackRow, root: &Path) -> Track {
     let path = root.join(&row.rel_path);
+    let cuts = match &row.editor_cuts {
+        Some(_) if !identity::stamp_of(&path).is_ok_and(|stamp| stamp.bytes == row.bytes && stamp.modified_ms == row.modified_ms) =>
+            Err("The audio changed since its cuts were saved. Rescan the library before playback.".to_string()),
+        Some(record) if row.content_hash.as_deref() != Some(record.source_hash.as_str()) =>
+            Err("The audio changed since its cuts were saved. Playback is unavailable until the cut history is resolved.".to_string()),
+        Some(record) => record.audio_cuts(row.duration_ms),
+        None => Ok(Vec::new()),
+    };
+    let (audio_cuts, audio_cut_error) = match cuts {
+        Ok(cuts) => (cuts, None),
+        Err(error) => (Vec::new(), Some(error)),
+    };
+    let removed: u64 = audio_cuts.iter().map(|cut| cut.end_ms - cut.start_ms).sum();
     Track {
         id: row.id.clone(),
         path: path.to_string_lossy().into_owned(),
@@ -823,7 +857,10 @@ pub fn to_track(row: &TrackRow, root: &Path) -> Track {
         disc_no: row.disc_no,
         year: row.year,
         genre: row.genre.clone(),
-        duration_ms: row.duration_ms,
+        duration_ms: row.duration_ms - removed,
+        source_duration_ms: row.duration_ms,
+        audio_cuts,
+        audio_cut_error,
         codec: row.codec.clone(),
         bitrate: row.bitrate,
         sample_rate: row.sample_rate,
@@ -1103,6 +1140,7 @@ fn edit_metadata(
     if stamp.bytes != previous.bytes || stamp.modified_ms != previous.modified_ms {
         return Err("The song changed since the last scan. Rescan the library and try again.".to_string());
     }
+    verify_cut_source(root, &previous)?;
     let tagged = lofty::read_from_path(&audio)
         .map_err(|e| format!("Could not read the song tags: {e}"))?;
     let tag_type = tagged.file_type().primary_tag_type();
@@ -1198,7 +1236,7 @@ fn edit_metadata(
         fs::rename(&temp, &target)
             .map_err(|e| format!("Could not save the edited song file: {e}"))?;
         updated.added_at = previous.added_at;
-        catalog.upsert_edited_track(&updated, previous.bytes)?;
+        catalog.upsert_edited_track(&updated, &previous)?;
         committed = true;
         let row = catalog.track(&updated.id)?
             .ok_or_else(|| "The updated song is no longer in the library.".to_string())?;
@@ -1386,6 +1424,80 @@ mod tests {
         catalog.upsert_track(&row).unwrap();
         catalog.set_loudness(&row.id, -12.0, 0.8, row.bytes).unwrap();
         (root, catalog, row)
+    }
+
+    fn editable_cut_song() -> (PathBuf, Catalog, TrackRow) {
+        let (root, catalog, original) = editable_song("Artist - Song.wav");
+        let path = root.join(&original.rel_path);
+        let mut wav = fs::read(&path).unwrap();
+        let length = 16000u32 * 3;
+        wav[4..8].copy_from_slice(&(length + 36).to_le_bytes());
+        wav[40..44].copy_from_slice(&length.to_le_bytes());
+        wav.resize(44 + length as usize, 0);
+        fs::write(&path, wav).unwrap();
+        let row = describe(&root, &original.id, &path, &original.original_name, None).unwrap();
+        catalog.upsert_track(&row).unwrap();
+        let cuts = crate::catalog::EditorCutRecord {
+            version: 1,
+            source_hash: row.content_hash.clone().unwrap(),
+            cuts: vec![crate::catalog::EditorCut {
+                start_ms: 500,
+                end_ms: 1000,
+                ranges: vec![crate::catalog::AudioCut { start_ms: 500, end_ms: 1000 }],
+                lyric_ranges: vec![],
+                with_lyrics: false,
+                removed_lyrics: vec![],
+            }],
+            saved_lyric_ids: vec![],
+            lyrics_snapshot: None,
+        };
+        catalog.set_editor_cuts(&row.id, Some(&cuts)).unwrap();
+        let row = catalog.track(&row.id).unwrap().unwrap();
+        (root, catalog, row)
+    }
+
+    #[test]
+    fn cut_history_survives_metadata_and_fetched_tag_updates() {
+        let (root, catalog, original) = editable_cut_song();
+        let mut metadata = TrackMetadata::from_row(&original);
+        metadata.title = "Renamed".into();
+        let (updated, _) = edit_metadata(&root, &catalog, &original.id, metadata).unwrap();
+        let cuts = updated.editor_cuts.as_ref().unwrap();
+        assert_eq!(Some(&cuts.source_hash), updated.content_hash.as_ref());
+        assert_eq!(to_track(&updated, &root).duration_ms, 2500);
+        assert!(to_track(&updated, &root).audio_cut_error.is_none());
+
+        let known = crate::import::fetched_track(&root, &catalog, &to_track(&updated, &root)).unwrap();
+        crate::genre_fetch::write_genre(&root.join(&known.rel_path).to_string_lossy(), "Rock").unwrap();
+        let refreshed = crate::import::refresh_after_tags(&root, &catalog, &known).unwrap();
+        let cuts = refreshed.editor_cuts.as_ref().unwrap();
+        assert_eq!(Some(&cuts.source_hash), refreshed.content_hash.as_ref());
+        assert_eq!(cuts.cuts, original.editor_cuts.unwrap().cuts);
+        assert_eq!(to_track(&refreshed, &root).duration_ms, 2500);
+        assert!(to_track(&refreshed, &root).audio_cut_error.is_none());
+        drop(catalog);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn tag_writes_refuse_stale_cut_history_before_modifying_audio() {
+        let (root, catalog, original) = editable_cut_song();
+        let path = root.join(&original.rel_path);
+        let mut tag = Tag::new(lofty::tag::TagType::Id3v2);
+        tag.set_title("Changed externally".into());
+        tag.save_to_path(&path, WriteOptions::default()).unwrap();
+        let external = describe(&root, &original.id, &path, &original.original_name, None).unwrap();
+        catalog.upsert_track(&external).unwrap();
+        let external = catalog.track(&original.id).unwrap().unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let mut metadata = TrackMetadata::from_row(&external);
+        metadata.album = Some("Another album".into());
+        assert!(edit_metadata(&root, &catalog, &external.id, metadata).is_err());
+        assert!(crate::import::fetched_track(&root, &catalog, &to_track(&external, &root)).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(catalog.track(&external.id).unwrap().unwrap().editor_cuts, original.editor_cuts);
+        drop(catalog);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

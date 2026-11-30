@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
 #[cfg(desktop)]
 use rusqlite::OpenFlags;
 
@@ -21,7 +22,8 @@ const TRACK_COLUMNS: &str = "id, rel_path, original_name, bytes, modified_ms, co
      title, artist, album, album_artist, track_no, disc_no, year, genre, duration_ms, codec, \
      bitrate, sample_rate, has_embedded_art, cover_path, lyrics_path, lufs, peak, \
      loudness_bytes, missing, added_at, updated_at, \
-     (SELECT value FROM meta WHERE key = 'youtube:' || tracks.id)";
+     (SELECT value FROM meta WHERE key = 'youtube:' || tracks.id), \
+     (SELECT value FROM meta WHERE key = 'editor-cuts:' || tracks.id)";
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS tracks (
@@ -102,6 +104,92 @@ CREATE INDEX IF NOT EXISTS pending_tracks_playlist ON pending_tracks (playlist_i
 const PENDING_COLUMNS: &str = "id, title, artists, album, album_artist, genres, isrc, cover_url, \
      cover_path, release_date, track_number, disc_number, source, source_id, duration_ms, synced_lyrics";
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioCut {
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorLyric {
+    pub id: u64,
+    pub time_ms: Option<u64>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedLyric {
+    pub line: EditorLyric,
+    pub source_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorCut {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub ranges: Vec<AudioCut>,
+    pub lyric_ranges: Vec<AudioCut>,
+    pub with_lyrics: bool,
+    pub removed_lyrics: Vec<RemovedLyric>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorCutRecord {
+    pub version: u32,
+    pub source_hash: String,
+    pub cuts: Vec<EditorCut>,
+    pub saved_lyric_ids: Vec<u64>,
+    pub lyrics_snapshot: Option<String>,
+}
+
+impl EditorCutRecord {
+    pub fn audio_cuts(&self, duration_ms: u64) -> Result<Vec<AudioCut>, String> {
+        if self.version != 1 {
+            return Err("This song's cut record uses an unsupported version.".to_string());
+        }
+        let mut ranges: Vec<AudioCut> = self.cuts.iter().flat_map(|cut| cut.ranges.iter().cloned()).collect();
+        ranges.sort_by_key(|cut| cut.start_ms);
+        if ranges.len() > 100 || self.cuts.iter().any(|cut| cut.start_ms >= cut.end_ms || cut.ranges.is_empty()) {
+            return Err("The song's cut record is invalid.".to_string());
+        }
+        let mut end = 0;
+        let mut removed = 0;
+        for cut in &ranges {
+            if cut.start_ms < end || cut.start_ms >= cut.end_ms || cut.end_ms > duration_ms {
+                return Err("Cut ranges must be within the audio and must not overlap.".to_string());
+            }
+            end = cut.end_ms;
+            removed += cut.end_ms - cut.start_ms;
+        }
+        if !ranges.is_empty() && removed >= duration_ms {
+            return Err("The cuts cannot remove the entire song.".to_string());
+        }
+        let mut lyric_ranges: Vec<_> = self.cuts.iter().flat_map(|cut| cut.lyric_ranges.iter()).collect();
+        lyric_ranges.sort_by_key(|cut| cut.start_ms);
+        let mut lyric_end = 0;
+        for range in lyric_ranges {
+            if range.start_ms < lyric_end || range.start_ms >= range.end_ms || range.end_ms > duration_ms {
+                return Err("The song's lyric cut record is invalid.".to_string());
+            }
+            lyric_end = range.end_ms;
+        }
+        let mut lyric_ids = HashSet::new();
+        if self.saved_lyric_ids.iter().chain(self.cuts.iter().flat_map(|cut|
+            cut.removed_lyrics.iter().map(|removed| &removed.line.id)))
+            .any(|id| !lyric_ids.insert(*id))
+            || self.cuts.iter().any(|cut| !cut.with_lyrics && (!cut.lyric_ranges.is_empty() || !cut.removed_lyrics.is_empty()))
+        {
+            return Err("The song's lyric cut record is invalid.".to_string());
+        }
+        Ok(ranges)
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct TrackRow {
     pub id: String,
@@ -137,6 +225,7 @@ pub struct TrackRow {
     pub added_at: i64,
     pub updated_at: i64,
     pub youtube_id: Option<String>,
+    pub editor_cuts: Option<EditorCutRecord>,
 }
 
 pub struct Catalog {
@@ -266,25 +355,37 @@ impl Catalog {
             .map_err(|e| format!("could not finish a catalog write: {e}"))
     }
 
-    pub fn replace_audio_track(&self, row: &TrackRow) -> Result<(), String> {
+    pub fn save_song_edit(
+        &self,
+        row: &TrackRow,
+        replace_audio: bool,
+        cuts: Option<Option<&EditorCutRecord>>,
+    ) -> Result<(), String> {
+        if let Some(Some(cuts)) = cuts {
+            if row.content_hash.as_deref() != Some(cuts.source_hash.as_str()) {
+                return Err("The cut record belongs to different audio.".to_string());
+            }
+            cuts.audio_cuts(row.duration_ms)?;
+        }
         let mut connection = self.guard();
         let transaction = connection
             .transaction()
             .map_err(|e| format!("could not start a catalog write: {e}"))?;
         write_row(&transaction, row)?;
-        transaction
-            .execute(
+        if replace_audio {
+            transaction.execute(
                 "UPDATE tracks SET lufs = NULL, peak = NULL, loudness_bytes = NULL WHERE id = ?1",
                 params![row.id],
-            )
-            .map_err(|e| format!("could not clear the old loudness reading: {e}"))?;
-        transaction
-            .execute(
+            ).map_err(|e| format!("could not clear the old loudness reading: {e}"))?;
+            transaction.execute(
                 "INSERT INTO meta (key, value) VALUES ('edited-audio:' || ?1, '1') \
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 params![row.id],
-            )
-            .map_err(|e| format!("could not record the audio edit: {e}"))?;
+            ).map_err(|e| format!("could not record the audio edit: {e}"))?;
+        }
+        if let Some(cuts) = cuts {
+            write_editor_cuts(&transaction, &row.id, cuts)?;
+        }
         transaction
             .commit()
             .map_err(|e| format!("could not finish a catalog write: {e}"))
@@ -388,6 +489,28 @@ impl Catalog {
             )
             .map(|_| ())
             .map_err(|e| format!("could not record {key}: {e}"))
+    }
+
+    pub fn editor_cuts(&self, id: &str) -> Result<Option<EditorCutRecord>, String> {
+        Ok(self.track(id)?.and_then(|row| row.editor_cuts))
+    }
+
+    pub fn set_editor_cuts(&self, id: &str, cuts: Option<&EditorCutRecord>) -> Result<(), String> {
+        let mut connection = self.guard();
+        let transaction = connection.transaction().map_err(|e| format!("could not start a catalog write: {e}"))?;
+        let row = transaction.query_row(
+            &format!("SELECT {TRACK_COLUMNS} FROM tracks WHERE id = ?1"),
+            params![id], read_track,
+        ).optional().map_err(|e| format!("could not read the song: {e}"))?
+            .ok_or_else(|| "That song is no longer in the library.".to_string())?;
+        if let Some(cuts) = cuts {
+            if row.content_hash.as_deref() != Some(cuts.source_hash.as_str()) {
+                return Err("The cut record belongs to different audio.".to_string());
+            }
+            cuts.audio_cuts(row.duration_ms)?;
+        }
+        write_editor_cuts(&transaction, id, cuts)?;
+        transaction.commit().map_err(|e| format!("could not finish a catalog write: {e}"))
     }
 
     pub fn set_youtube_id(&self, id: &str, video_id: &str) -> Result<(), String> {
@@ -525,16 +648,43 @@ impl Catalog {
         self.upsert_tracks(std::slice::from_ref(row))
     }
 
-    pub fn upsert_edited_track(&self, row: &TrackRow, old_bytes: u64) -> Result<(), String> {
+    pub fn upsert_edited_track(&self, row: &TrackRow, expected: &TrackRow) -> Result<(), String> {
         let mut connection = self.guard();
         let transaction = connection
             .transaction()
             .map_err(|e| format!("could not start a catalog write: {e}"))?;
+        let previous = transaction.query_row(
+            &format!("SELECT {TRACK_COLUMNS} FROM tracks WHERE id = ?1"),
+            params![row.id], read_track,
+        ).optional().map_err(|e| format!("could not read the song: {e}"))?
+            .ok_or_else(|| "The song changed while its tags were being edited.".to_string())?;
+        if row.id != expected.id || previous.rel_path != expected.rel_path
+            || previous.bytes != expected.bytes || previous.modified_ms != expected.modified_ms
+            || previous.content_hash != expected.content_hash || previous.editor_cuts != expected.editor_cuts
+            || previous.lyrics_path != expected.lyrics_path || previous.missing
+        {
+            return Err("The song changed while its tags were being edited.".to_string());
+        }
+        let cuts = if let Some(mut cuts) = previous.editor_cuts {
+            if previous.content_hash.as_deref() != Some(cuts.source_hash.as_str()) {
+                return Err("The audio changed since its cuts were saved.".to_string());
+            }
+            cuts.audio_cuts(previous.duration_ms)?;
+            cuts.source_hash = row.content_hash.clone()
+                .ok_or_else(|| "The edited audio hash is unavailable.".to_string())?;
+            cuts.audio_cuts(row.duration_ms)?;
+            Some(cuts)
+        } else {
+            None
+        };
         write_row(&transaction, row)?;
+        if let Some(cuts) = &cuts {
+            write_editor_cuts(&transaction, &row.id, Some(cuts))?;
+        }
         transaction
             .execute(
                 "UPDATE tracks SET loudness_bytes = ?2 WHERE id = ?1 AND loudness_bytes = ?3",
-                params![row.id, row.bytes as i64, old_bytes as i64],
+                params![row.id, row.bytes as i64, expected.bytes as i64],
             )
             .map_err(|e| format!("could not preserve a loudness reading: {e}"))?;
         transaction
@@ -713,7 +863,7 @@ impl Catalog {
 
         for id in ids {
             transaction
-                .execute("DELETE FROM meta WHERE key IN ('youtube:' || ?1, 'edited-audio:' || ?1, 'loudness-attempt:' || ?1, 'loudness-estimate:' || ?1)", params![id])
+                .execute("DELETE FROM meta WHERE key IN ('youtube:' || ?1, 'edited-audio:' || ?1, 'editor-cuts:' || ?1, 'loudness-attempt:' || ?1, 'loudness-estimate:' || ?1)", params![id])
                 .map_err(|e| format!("could not remove the song details: {e}"))?;
             transaction
                 .execute("DELETE FROM playlist_tracks WHERE track_id = ?1", params![id])
@@ -1232,8 +1382,22 @@ fn fold(value: &str) -> String {
         .to_lowercase()
 }
 
-/// One row written. The loudness columns are absent from both the insert and the
-/// update, so writing a row can never wipe a reading taken earlier.
+fn write_editor_cuts(transaction: &rusqlite::Transaction<'_>, id: &str, cuts: Option<&EditorCutRecord>) -> Result<(), String> {
+    if let Some(cuts) = cuts {
+        let json = serde_json::to_string(cuts).map_err(|e| format!("could not encode the cut record: {e}"))?;
+        transaction.execute(
+            "INSERT INTO meta (key, value) VALUES ('editor-cuts:' || ?1, ?2) \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![id, json],
+        ).map_err(|e| format!("could not save the cut record: {e}"))?;
+    } else {
+        transaction.execute("DELETE FROM meta WHERE key = 'editor-cuts:' || ?1", params![id])
+            .map_err(|e| format!("could not remove the cut record: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Writes a row without changing its loudness reading.
 fn write_row(transaction: &rusqlite::Transaction<'_>, row: &TrackRow) -> Result<(), String> {
     transaction
         .execute(
@@ -1330,6 +1494,10 @@ fn read_track(row: &Row<'_>) -> rusqlite::Result<TrackRow> {
         added_at: row.get(25)?,
         updated_at: row.get(26)?,
         youtube_id: row.get(27)?,
+        editor_cuts: row.get::<_, Option<String>>(28)?
+            .map(|text| serde_json::from_str(&text).map_err(|error|
+                rusqlite::Error::FromSqlConversionFailure(28, rusqlite::types::Type::Text, Box::new(error))))
+            .transpose()?,
     })
 }
 
@@ -1495,6 +1663,40 @@ fn has_column(connection: &Connection, table: &str, column: &str) -> bool {
 mod tests {
     use super::*;
     use crate::state::CUSTOM_KIND;
+
+    #[test]
+    fn trusted_tag_edits_rebind_only_matching_cut_records() {
+        let catalog = Catalog::in_memory().unwrap();
+        let original = song("one", "One", "original");
+        catalog.upsert_track(&original).unwrap();
+        let mut cuts = EditorCutRecord {
+            version: 1,
+            source_hash: "original".into(),
+            cuts: vec![EditorCut {
+                start_ms: 100, end_ms: 200,
+                ranges: vec![AudioCut { start_ms: 100, end_ms: 200 }],
+                lyric_ranges: vec![], with_lyrics: false, removed_lyrics: vec![],
+            }],
+            saved_lyric_ids: vec![],
+            lyrics_snapshot: None,
+        };
+        catalog.set_editor_cuts("one", Some(&cuts)).unwrap();
+        let known = catalog.track("one").unwrap().unwrap();
+        let mut tagged = known.clone();
+        tagged.content_hash = Some("tagged".into());
+        catalog.upsert_edited_track(&tagged, &known).unwrap();
+        assert_eq!(catalog.editor_cuts("one").unwrap().unwrap().source_hash, "tagged");
+        assert!(catalog.upsert_edited_track(&tagged, &known).is_err());
+        cuts.source_hash = "stale".into();
+        assert!(catalog.set_editor_cuts("one", Some(&cuts)).is_err());
+        tagged.content_hash = Some("external".into());
+        catalog.upsert_track(&tagged).unwrap();
+        let external = catalog.track("one").unwrap().unwrap();
+        tagged.content_hash = Some("edited-after-external".into());
+        assert!(catalog.upsert_edited_track(&tagged, &external).is_err());
+        assert_eq!(catalog.editor_cuts("one").unwrap().unwrap().source_hash, "tagged");
+        assert_eq!(catalog.track("one").unwrap().unwrap().content_hash.as_deref(), Some("external"));
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("wave-catalog-{name}"));

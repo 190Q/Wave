@@ -29,6 +29,7 @@ Object.defineProperty(globalThis, "navigator", {
   configurable: true,
   value: { userAgent: "Linux WebKit" },
 });
+
 globalThis.HTMLMediaElement = { HAVE_METADATA: 1 };
 globalThis.Audio = class {
   paused = true;
@@ -394,4 +395,26 @@ test("native connection keeps a newer event when the initial state reply is stal
     globalThis.__linuxNativeIpc.linuxNativePlaybackState = originalState;
     listeners.set("linux-native-playback-state", originalListener);
   }
+});
+
+test("changing cuts sends native playback the mapped edited position", async () => {
+  nativeStatus = {
+    ...nativeStatus,
+    report: { ...nativeStatus.report, currentId: "one", positionMs: 12000, playing: false },
+    revision: nativeStatus.revision + 1,
+  };
+  listeners.get("linux-native-playback-state")({ payload: clone(nativeStatus) });
+  await tick();
+  const saved = {
+    ...tracks[0], durationMs: 119000, sourceDurationMs: 120000,
+    audioCuts: [{ startMs: 1000, endMs: 2000 }],
+  };
+  globalThis.__linuxNativeIpc.saveSongEdit = async () => clone(saved);
+  await app.saveEditedSong("one", saved.path, null, null, null, saved.audioCuts, null);
+  await tick();
+  await tick();
+  const update = syncs.at(-1);
+  assert.deepEqual(update.tracks.find((track) => track.id === "one").audioCuts, saved.audioCuts);
+  assert.equal(update.report.positionMs, 11000, JSON.stringify(syncs.slice(-3)));
+  assert.equal(update.report.durationMs, 119000);
 });

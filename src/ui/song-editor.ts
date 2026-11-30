@@ -1,19 +1,19 @@
 import "../styles/song-editor.css";
-import { assetUrl, prepareDirectAudio } from "../lib/audio";
+import { assetUrl, CutAudioPreview, prepareDirectAudio } from "../lib/audio";
 import { device } from "../lib/device";
 import { EditHistory } from "../lib/edit-history";
 import { escapeHtml } from "../lib/format";
 import * as ipc from "../lib/ipc";
 import { reduceMotionActive } from "../lib/motion";
 import {
-  editedTime, formatEditTime, parseEditTime, readEditableLyrics, sourceCutRanges, sourceTime,
+  editedTime, editedWaveform, formatEditTime, parseEditTime, readEditableLyrics, sourceCutRanges, sourceTime,
   validateCuts, writeEditableLyrics,
   type EditableLyric, type EditableLyrics,
 } from "../lib/song-edit";
 import {
-  connectPreviewAudio, getState, player, previewAudioPath, previewStagedAudioPath, saveEditedSong,
+  connectPreviewAudio, createCutPreviewOutput, getState, player, previewAudioPath, previewStagedAudioPath, saveEditedSong,
 } from "../lib/state";
-import type { AudioCut, Track } from "../types";
+import type { AudioCut, EditorCutRecord, Track } from "../types";
 import { confirmDialog } from "./confirm";
 import { fillIcons } from "./icons";
 import { closeMenu, openMenu, type MenuItem } from "./menu";
@@ -24,7 +24,6 @@ interface EditorSnapshot {
   lyrics: EditorLyrics;
   cuts: EditorCut[];
   stagedAudio: string | null;
-  cutAudio: string | null;
   sourceDuration: number;
   source: string;
 }
@@ -89,6 +88,9 @@ function mountSongEditor(): void {
   const shiftFromBack = byId<HTMLButtonElement>("shift-from-back");
   const shiftFromForward = byId<HTMLButtonElement>("shift-from-forward");
   let audio: HTMLAudioElement;
+  let preview: CutAudioPreview | null = null;
+  let previewReady = false;
+  let previewGeneration = 0;
   let disconnectPreview: (() => void) | null = null;
   let cancelPreviewReplacement: (() => void) | null = null;
   let wantsPlayback = false;
@@ -98,16 +100,17 @@ function mountSongEditor(): void {
   let track: Track | null = null;
   let originalLyrics: string | null = null;
   let initialLyrics = "";
+  let initialCuts = "";
   let lyrics: EditorLyrics = { metadata: [], lines: [] };
   let lyricSerial = 0;
   let cutWithLyrics = false;
   let cuts: EditorCut[] = [];
   let stagedAudio: string | null = null;
-  let cutAudio: string | null = null;
   let sourceDuration = 0;
   let history: EditHistory<EditorSnapshot> | null = null;
   let stages = new Set<string>();
   let waveTasks = new Map<string, Promise<number[]>>();
+  let sourcePeaks: number[] = [];
   let peaks: number[] = [];
   let busy = false;
   let loaded = false;
@@ -134,12 +137,17 @@ function mountSongEditor(): void {
   const cutRanges = (items: EditorCut[] = cuts): AudioCut[] => items.flatMap((cut) => cut.ranges);
   // Audio-only cuts do not change the lyric timeline.
   const lyricCutRanges = (items: EditorCut[] = cuts): AudioCut[] => items.flatMap((cut) => cut.lyricRanges);
-  const duration = (): number => Number.isFinite(audio.duration) && audio.duration > 0
-    ? Math.floor(audio.duration * 1000)
-    : Math.max(0, sourceDuration - cutRanges().reduce((total, cut) => total + cut.endMs - cut.startMs, 0));
-  const current = (): number => pendingSeek ?? Math.round((Number.isFinite(audio.currentTime) ? audio.currentTime : 0) * 1000);
+  const duration = (): number => {
+    if (previewReady && preview) return Math.round(preview.durationMs);
+    if (previewReady && Number.isFinite(audio.duration) && audio.duration > 0) return Math.floor(audio.duration * 1000);
+    return Math.max(0, sourceDuration - cutRanges().reduce((total, cut) => total + cut.endMs - cut.startMs, 0));
+  };
+  const current = (): number => pendingSeek ?? Math.round(preview
+    ? preview.positionMs
+    : Number.isFinite(audio?.currentTime) ? audio.currentTime * 1000 : 0);
+  const playing = (): boolean => preview ? preview.playing : !!audio && !audio.paused;
   const snapshot = (): EditorSnapshot => ({
-    lyrics, cuts, stagedAudio, cutAudio, sourceDuration, source: source.textContent ?? "",
+    lyrics, cuts, stagedAudio, sourceDuration, source: source.textContent ?? "",
   });
   const lyricContent = (): EditableLyrics => ({
     metadata: lyrics.metadata, lines: lyrics.lines.map(({ timeMs, text }) => ({ timeMs, text })),
@@ -148,16 +156,16 @@ function mountSongEditor(): void {
     ...value, lines: value.lines.map((line) => ({ ...line, id: lyricSerial++ })),
   });
   const lyricsChanged = (): boolean => JSON.stringify(lyricContent()) !== initialLyrics;
-  const dirty = (): boolean => lyricsChanged() || cuts.length > 0 || stagedAudio !== null
+  const dirty = (): boolean => lyricsChanged() || JSON.stringify(cuts) !== initialCuts || stagedAudio !== null
     || lines.querySelector("input:invalid") !== null;
   const updateShiftFrom = (): void => {
-    shiftFromBack.disabled = shiftFromForward.disabled = busy || !loaded || selectedLine === null;
+    shiftFromBack.disabled = shiftFromForward.disabled = busy || !loaded || !previewReady || selectedLine === null;
   };
   const updateSave = (): void => {
-    save.disabled = busy || !loaded || !dirty();
-    undo.disabled = busy || !loaded || !history?.canUndo;
-    redo.disabled = busy || !loaded || !history?.canRedo;
-    body.inert = busy || !loaded;
+    save.disabled = busy || !loaded || !previewReady || !dirty();
+    undo.disabled = busy || !loaded || !previewReady || !history?.canUndo;
+    redo.disabled = busy || !loaded || !previewReady || !history?.canRedo;
+    body.inert = busy || !loaded || !previewReady;
     updateShiftFrom();
   };
   const record = (group: string | null = null): void => {
@@ -178,6 +186,10 @@ function mountSongEditor(): void {
     if (!audio) return;
     cancelPreviewReplacement?.();
     cancelPreviewReplacement = null;
+    previewGeneration += 1;
+    previewReady = false;
+    preview?.dispose();
+    preview = null;
     wantsPlayback = false;
     pendingSeek = null;
     audio.pause();
@@ -205,7 +217,6 @@ function mountSongEditor(): void {
     for (const path of stages) discardStage(path);
     stages = new Set();
     stagedAudio = null;
-    cutAudio = null;
     track = null;
     if (frame !== null) cancelAnimationFrame(frame);
     frame = null;
@@ -250,9 +261,10 @@ function mountSongEditor(): void {
     if (duration() <= 0) return;
     followPlayback = true;
     const target = Math.min(duration(), Math.max(0, ms));
-    if (audio.readyState >= HTMLMediaElement.HAVE_METADATA) {
+    if (previewReady) {
       pendingSeek = null;
-      audio.currentTime = target / 1000;
+      if (preview) preview.seek(target);
+      else audio.currentTime = target / 1000;
     } else {
       pendingSeek = target;
     }
@@ -374,7 +386,7 @@ function mountSongEditor(): void {
     const ms = current();
     position.textContent = formatEditTime(ms);
     const total = formatEditTime(duration());
-    const label = audio.paused ? "Play" : "Pause";
+    const label = playing() ? "Pause" : "Play";
     if (durationLabel.textContent !== total) durationLabel.textContent = total;
     if (play.textContent !== label) play.textContent = label;
     playhead.style.transform = `translateX(${xAt(ms)}px)`;
@@ -430,6 +442,7 @@ function mountSongEditor(): void {
   const loadWave = (song: Track, staged: string | null): void => {
     const request = ++waveGeneration;
     const key = staged ?? song.path;
+    sourcePeaks = [];
     peaks = [];
     waveStatus.textContent = "Loading waveform...";
     let task = waveTasks.get(key);
@@ -439,7 +452,8 @@ function mountSongEditor(): void {
     }
     void task.then((result) => {
       if (request !== waveGeneration) return;
-      peaks = result;
+      sourcePeaks = result;
+      peaks = editedWaveform(sourcePeaks, sourceDuration, cutRanges());
       waveStatus.textContent = "";
       paintWave();
     }).catch((reason: unknown) => {
@@ -451,113 +465,153 @@ function mountSongEditor(): void {
   };
 
   const playAudio = (): void => {
+    const instance = preview;
     const element = audio;
+    if (!previewReady) return;
     const request = ++playRequest;
     wantsPlayback = true;
-    void element.play().catch((reason: unknown) => {
-      if (audio === element && request === playRequest && wantsPlayback && !element.error) showError(describe(reason));
+    void (instance ? instance.play() : element.play()).then(() => {
+      if (audio !== element || preview !== instance) return;
+      if (frame === null) frame = requestAnimationFrame(tick);
+      paintClock();
+    }).catch((reason: unknown) => {
+      if (audio === element && preview === instance && request === playRequest && wantsPlayback) {
+        wantsPlayback = false;
+        showError(describe(reason));
+        paintClock();
+      }
     });
   };
 
-  const createAudio = (cors: boolean, replacement?: HTMLAudioElement): void => {
+  const createAudio = (withCuts: boolean, cors: boolean, replacement?: HTMLAudioElement): void => {
     clearAudio();
     const element = replacement ?? new Audio();
     audio = element;
     element.preload = "auto";
     if (!replacement) element.crossOrigin = cors ? "anonymous" : null;
-    disconnectPreview = connectPreviewAudio(
-      element, track!.id, () => stagedAudio === null && cutAudio === null,
-      (wanted) => {
-        if (!wanted) {
-          cancelPreviewReplacement?.();
-          cancelPreviewReplacement = null;
-          return;
-        }
-        if (cancelPreviewReplacement || audio !== element) return;
-        cancelPreviewReplacement = prepareDirectAudio(element, () => current() / 1000, () => audio === element,
-          (next) => {
-            cancelPreviewReplacement = null;
-            const playing = wantsPlayback;
-            createAudio(cors, next);
-            wantsPlayback = playing;
-            if (!next.paused && frame === null) frame = requestAnimationFrame(tick);
-          },
-          () => { cancelPreviewReplacement = null; },
-        );
-      },
-    );
-    const metadata = (): void => {
-      if (audio !== element) return;
-      if (!cutAudio && Number.isFinite(element.duration) && element.duration > 0) {
-        sourceDuration = Math.floor(element.duration * 1000);
-      }
-      if (pendingSeek !== null) {
-        element.currentTime = Math.min(duration(), pendingSeek) / 1000;
-        pendingSeek = null;
-      }
-      if (!cors) {
-        showError("The equaliser cannot read this audio, so it is unavailable for this preview.");
-      }
-      if (!selectedRange) end.value = formatEditTime(duration());
-      paintTimeline();
-    };
-    element.addEventListener("loadedmetadata", metadata);
-    element.addEventListener("timeupdate", () => { if (audio === element) paintClock(); });
-    element.addEventListener("pause", () => { if (audio === element) paintClock(); });
-    element.addEventListener("ended", () => { if (audio === element) wantsPlayback = false; });
-    element.addEventListener("play", () => {
-      if (audio !== element) return;
-      if (frame === null) frame = requestAnimationFrame(tick);
-      paintClock();
-    });
-    element.addEventListener("error", () => {
-      if (audio !== element || !element.getAttribute("src")) return;
-      if (cors && element.readyState < HTMLMediaElement.HAVE_METADATA) {
-        const path = element.src;
-        const position = current();
-        const playing = wantsPlayback || !element.paused;
-        createAudio(false);
-        pendingSeek = position;
-        audio.src = path;
-        audio.load();
-        if (playing) playAudio();
+    disconnectPreview = connectPreviewAudio(element, track!.id, () => stagedAudio === null, (wanted) => {
+      if (!wanted) {
+        cancelPreviewReplacement?.();
+        cancelPreviewReplacement = null;
         return;
       }
-      showError("This audio could not be previewed on this device.");
+      if (withCuts || !previewReady || cancelPreviewReplacement || audio !== element) return;
+      cancelPreviewReplacement = prepareDirectAudio(element, () => current() / 1000, () => audio === element,
+        (next) => {
+          cancelPreviewReplacement = null;
+          const wasPlaying = wantsPlayback;
+          createAudio(false, cors, next);
+          previewReady = true;
+          wantsPlayback = wasPlaying;
+          if (!next.paused && frame === null) frame = requestAnimationFrame(tick);
+          paintClock();
+        },
+        () => { cancelPreviewReplacement = null; },
+      );
     });
-    if (replacement && element.readyState >= HTMLMediaElement.HAVE_METADATA) metadata();
+    const ended = (): void => {
+      if (audio !== element) return;
+      wantsPlayback = false;
+      paintClock();
+    };
+    if (withCuts) {
+      preview = new CutAudioPreview(element, {
+        onEnded: ended,
+        onError: (reason) => {
+          if (audio === element) showError(describe(reason));
+        },
+      }, createCutPreviewOutput(element));
+    } else {
+      element.addEventListener("timeupdate", () => {
+        if (audio !== element) return;
+        paintClock();
+      });
+      element.addEventListener("ended", ended);
+    }
   };
 
-  const updateAudio = (positionMs = 0, playing = false): void => {
-    if (!track) return;
-    createAudio(true);
+  const updateAudio = async (positionMs = 0, resume = false, ranges = cutRanges(), cors = true): Promise<boolean> => {
+    if (!track) return false;
+    try {
+      createAudio(ranges.length > 0, cors);
+    } catch (reason: unknown) {
+      showError(`Could not preview the audio: ${describe(reason)}`);
+      updateSave();
+      return false;
+    }
+    const instance = preview;
+    const element = audio;
+    const request = previewGeneration;
     pendingSeek = positionMs;
-    const preview = cutAudio ?? stagedAudio;
-    audio.src = assetUrl(preview ? previewStagedAudioPath(preview) : previewAudioPath(track));
-    audio.load();
-    loadWave(track, preview);
+    const path = stagedAudio ? previewStagedAudioPath(stagedAudio) : previewAudioPath(track);
+    loadWave(track, stagedAudio);
     paintTimeline();
-    if (playing) playAudio();
+    updateSave();
+    try {
+      if (instance) {
+        await instance.load(path, ranges);
+      } else {
+        await new Promise<void>((resolve, reject) => {
+          element.addEventListener("loadedmetadata", () => resolve(), { once: true });
+          element.addEventListener("error", () => reject(new Error("This audio could not be previewed on this device.")), { once: true });
+          element.src = assetUrl(path);
+          element.load();
+        });
+      }
+      if (request !== previewGeneration || audio !== element || preview !== instance) return false;
+      sourceDuration = instance
+        ? Math.round(instance.durationMs + ranges.reduce((total, cut) => total + cut.endMs - cut.startMs, 0))
+        : Number.isFinite(element.duration) ? Math.floor(element.duration * 1000) : sourceDuration;
+      previewReady = true;
+      const position = Math.min(duration(), pendingSeek ?? positionMs);
+      if (instance) instance.seek(position);
+      else element.currentTime = position / 1000;
+      pendingSeek = null;
+      peaks = editedWaveform(sourcePeaks, sourceDuration, ranges);
+      if (!selectedRange) end.value = formatEditTime(duration());
+      paintTimeline();
+      updateSave();
+      if (resume) playAudio();
+      return true;
+    } catch (reason: unknown) {
+      if (request !== previewGeneration || audio !== element || preview !== instance) return false;
+      if (!instance && cors) {
+        const ready = await updateAudio(positionMs, resume, ranges, false);
+        if (ready) showError("The equaliser cannot read this audio, so it is unavailable for this preview.");
+        return ready;
+      }
+      showError(`Could not preview the audio: ${describe(reason)}`);
+      updateSave();
+      return false;
+    }
   };
 
   const restore = (value: EditorSnapshot | null): void => {
     if (!value) return;
-    const audioChanged = stagedAudio !== value.stagedAudio || cutAudio !== value.cutAudio;
     const sameSource = stagedAudio === value.stagedAudio;
     const position = sameSource ? editedTime(sourceTime(current(), cutRanges()), cutRanges(value.cuts)) : 0;
-    const playing = wantsPlayback || !audio.paused;
+    const wasPlaying = wantsPlayback || playing();
+    if (preview) preview.pause();
+    else audio.pause();
     lyrics = value.lyrics;
     cuts = value.cuts;
     stagedAudio = value.stagedAudio;
-    cutAudio = value.cutAudio;
     sourceDuration = value.sourceDuration;
     source.textContent = value.source;
     selectedLine = null;
     selectedRange = null;
     showError("");
     paintLines();
-    if (audioChanged) updateAudio(position, sameSource && playing);
-    else paintTimeline();
+    if (!sameSource || (!preview && cutRanges().length > 0)) {
+      void updateAudio(position, sameSource && wasPlaying);
+    } else {
+      preview?.setCuts(cutRanges());
+      if (preview) preview.seek(position);
+      else audio.currentTime = position / 1000;
+      peaks = editedWaveform(sourcePeaks, sourceDuration, cutRanges());
+      paintTimeline();
+      if (wasPlaying) playAudio();
+    }
     updateSave();
   };
 
@@ -570,21 +624,23 @@ function mountSongEditor(): void {
   };
   const tick = (): void => {
     frame = null;
-    if (!audio.paused) {
+    if (playing()) {
       paintClock();
       followPlayhead();
       frame = requestAnimationFrame(tick);
     }
   };
   const togglePlay = (): void => {
-    if (audio.paused) {
+    if (!playing() && !wantsPlayback) {
       player.pause();
       player.finishTransitions();
-      if (audio.ended) seekTo(0);
+      if (current() >= duration()) seekTo(0);
       playAudio();
     } else {
       wantsPlayback = false;
-      audio.pause();
+      if (preview) preview.pause();
+      else audio.pause();
+      paintClock();
     }
   };
 
@@ -605,9 +661,9 @@ function mountSongEditor(): void {
     initialLyrics = JSON.stringify(lyricContent());
     originalLyrics = null;
     cuts = [];
+    initialCuts = JSON.stringify(cuts);
     stagedAudio = null;
-    cutAudio = null;
-    sourceDuration = next.durationMs;
+    sourceDuration = next.sourceDurationMs ?? next.durationMs;
     history = null;
     stages = new Set();
     waveTasks = new Map();
@@ -631,23 +687,39 @@ function mountSongEditor(): void {
     void panel.offsetWidth;
     modal.classList.remove("is-closed");
     viewport.scrollLeft = 0;
-    updateAudio();
     paintLines();
     updateSave();
     byId<HTMLButtonElement>("close").focus();
-    void ipc.loadLyrics(id).then((raw) => {
+    void Promise.all([ipc.loadLyrics(id), ipc.loadEditorCuts(id)]).then(([raw, saved]) => {
       if (currentGeneration !== generation) return;
       originalLyrics = raw;
       lyrics = numberLyrics(readEditableLyrics(raw ?? ""));
+      if (saved.record) {
+        const ids = saved.record.savedLyricIds;
+        const matching = saved.lyricsMatch && ids.length === lyrics.lines.length;
+        cuts = saved.record.cuts.map((cut) => matching ? cut : {
+          ...cut, withLyrics: false, lyricRanges: [], removedLyrics: [],
+        });
+        if (matching) {
+          lyrics.lines.forEach((line, index) => { line.id = ids[index]; });
+          for (const id of ids) lyricSerial = Math.max(lyricSerial, id + 1);
+          for (const cut of cuts) {
+            for (const removed of cut.removedLyrics) lyricSerial = Math.max(lyricSerial, removed.line.id + 1);
+          }
+        } else if (saved.record.cuts.some((cut) => cut.withLyrics)) {
+          showError("The lyrics have changed since these cuts were saved, so their removed lines cannot be restored.");
+        }
+      }
       initialLyrics = JSON.stringify(lyricContent());
+      initialCuts = JSON.stringify(cuts);
       history = new EditHistory(snapshot());
       loaded = true;
       paintLines();
-      paintTimeline();
+      void updateAudio();
       updateSave();
     }).catch((reason: unknown) => {
       if (currentGeneration !== generation) return;
-      showError(`Could not load the lyrics: ${describe(reason)}`);
+      showError(`Could not load the song editor: ${describe(reason)}`);
     });
   };
 
@@ -693,7 +765,7 @@ function mountSongEditor(): void {
       requestClose();
       return;
     }
-    if (busy || !loaded) { event.stopPropagation(); return; }
+    if (busy || !loaded || !previewReady) { event.stopPropagation(); return; }
     const lyricInput = target instanceof HTMLInputElement && target.closest(".song-editor-lines");
     if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === "s") {
       event.preventDefault();
@@ -875,39 +947,50 @@ function mountSongEditor(): void {
   start.addEventListener("input", syncSelection);
   end.addEventListener("input", syncSelection);
   const changeCuts = (next: EditorCut[], nextLyrics: EditorLyrics = lyrics): void => {
-    if (!track || busy || !loaded) return;
+    if (!track || busy || !loaded || !previewReady) return;
     const ranges = cutRanges(next);
     if (ranges.length > 100) { showError("A song cannot have more than 100 cut ranges."); return; }
-    const position = editedTime(sourceTime(current(), cutRanges()), ranges);
-    const playing = wantsPlayback || !audio.paused;
+    const oldPosition = current();
+    const position = editedTime(sourceTime(oldPosition, cutRanges()), ranges);
+    const wasPlaying = wantsPlayback || playing();
     wantsPlayback = false;
-    audio.pause();
-    busy = true;
-    updateSave();
+    if (preview) preview.pause();
+    else audio.pause();
     showError("");
-    waveGeneration += 1;
-    waveStatus.textContent = "Cutting audio...";
-    void (async () => {
-      const rendered = ranges.length ? await ipc.renderEditorCuts(track!.id, stagedAudio, ranges) : null;
-      if (rendered) stages.add(rendered);
+    const commit = (): void => {
       cuts = next;
-      cutAudio = rendered;
       selectedRange = null;
       if (nextLyrics !== lyrics) {
         lyrics = nextLyrics;
         selectedLine = null;
         paintLines();
       }
+      peaks = editedWaveform(sourcePeaks, sourceDuration, ranges);
       record();
-      updateAudio(position, playing);
-    })().catch((reason: unknown) => {
-      loadWave(track!, cutAudio ?? stagedAudio);
-      showError(describe(reason));
-      if (playing) playAudio();
-    }).finally(() => {
-      busy = false;
+      paintTimeline();
+      if (wasPlaying) playAudio();
+    };
+    if (!preview && ranges.length) {
+      busy = true;
       updateSave();
-    });
+      void updateAudio(position, false, ranges).then((ready) => {
+        if (ready) commit();
+        else void updateAudio(oldPosition, wasPlaying);
+      }).finally(() => {
+        busy = false;
+        updateSave();
+      });
+      return;
+    }
+    try {
+      preview?.setCuts(ranges);
+      if (preview) preview.seek(position);
+      else audio.currentTime = position / 1000;
+      commit();
+    } catch (reason: unknown) {
+      showError(describe(reason));
+      if (wasPlaying) playAudio();
+    }
   };
   const applyCut = (range: AudioCut): void => {
     if (busy || !loaded) return;
@@ -1017,13 +1100,12 @@ function mountSongEditor(): void {
       stages.add(staged);
       stagedAudio = staged;
       cuts = [];
-      cutAudio = null;
       sourceDuration = 0;
       selectedRange = null;
       source.textContent = `Replacement: ${path.split(/[\\/]/).pop() ?? path}`;
       showError("");
       record();
-      updateAudio();
+      void updateAudio();
     })().catch((reason: unknown) => showError(describe(reason))).finally(() => {
       busy = false;
       updateSave();
@@ -1131,23 +1213,26 @@ function mountSongEditor(): void {
   });
 
   save.addEventListener("click", () => {
-    if (!track || busy || !loaded || !dirty()) return;
+    if (!track || busy || !loaded || !previewReady || !dirty()) return;
     const invalid = lines.querySelector<HTMLInputElement>("input:invalid");
     if (invalid) { invalid.reportValidity(); return; }
     const song = track;
     const raw = lyricsChanged() ? writeEditableLyrics(lyrics) : null;
+    const editorCuts: EditorCutRecord = {
+      version: 1, sourceHash: "", cuts, savedLyricIds: lyrics.lines.map((line) => line.id), lyricsSnapshot: null,
+    };
     clearAudio();
     busy = true;
     updateSave();
     showError("");
     save.textContent = "Saving...";
-    void saveEditedSong(song.id, song.path, originalLyrics, raw, cutAudio ?? stagedAudio, [])
+    void saveEditedSong(song.id, song.path, originalLyrics, raw, stagedAudio, [], editorCuts)
       .then(() => {
         busy = false;
         forceClose();
       }).catch((reason: unknown) => {
         showError(describe(reason));
-        updateAudio();
+        void updateAudio();
       }).finally(() => {
         busy = false;
         save.textContent = "Save changes";

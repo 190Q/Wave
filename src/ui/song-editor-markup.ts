@@ -61,7 +61,7 @@ export function createSongEditor(): HTMLElement {
               <button class="pill pill-strong" id="song-editor-add-cut" type="button">Add cut</button>
             </div>
             <div class="song-editor-cuts" id="song-editor-cuts"></div>
-            <p class="settings-hint song-editor-note">Audio changes keep a backup of the previous file. Cuts are saved as FLAC.</p>
+            <p class="settings-hint song-editor-note">Cuts leave the audio file unchanged and can be restored later. Replacing audio keeps a backup of the previous file.</p>
           </section>
           <section class="song-editor-card song-editor-lyrics-panel" aria-labelledby="song-editor-lyrics-title">
             <div class="song-editor-lyrics-head">

@@ -476,11 +476,11 @@ pub fn run() {
             #[cfg(desktop)]
             song_editor::save_song_edit,
             #[cfg(desktop)]
+            song_editor::load_editor_cuts,
+            #[cfg(desktop)]
             song_editor::cleanup_edited_audio,
             #[cfg(desktop)]
             song_editor::editor_waveform,
-            #[cfg(desktop)]
-            song_editor::render_editor_cuts,
             library::library_info,
             library::open_library_folder,
             library::delete_tracks,

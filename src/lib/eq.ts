@@ -68,6 +68,7 @@ export class EqChain {
 
   private readonly elements = new Set<HTMLAudioElement>();
   private readonly sources = new Map<HTMLAudioElement, MediaElementAudioSourceNode>();
+  private directInputs = 0;
   private readonly statusListeners = new Set<() => void>();
   private readonly routingListeners = new Set<() => void>();
   private lastLive = false;
@@ -105,7 +106,8 @@ export class EqChain {
   /** True while the curve is being applied rather than passed through. */
   get live(): boolean {
     return this.enabled && this.context?.state === "running" &&
-      this.elements.size > 0 && [...this.elements].every((element) => this.sources.has(element));
+      (this.elements.size > 0 || this.directInputs > 0) &&
+      [...this.elements].every((element) => this.sources.has(element));
   }
 
   private get enabled(): boolean {
@@ -181,7 +183,7 @@ export class EqChain {
   /** Wakes the context, which a browser may have started suspended. */
   resume(): void {
     const context = this.context;
-    if (!context || (!this.enabled && this.canBypass && this.sources.size === 0)) {
+    if (!context || (!this.enabled && this.canBypass && this.sources.size === 0 && this.directInputs === 0)) {
       return;
     }
     if (context.state === "running") {
@@ -198,8 +200,12 @@ export class EqChain {
     if (!context) {
       return;
     }
-    if (this.canBypass && this.sources.size === 0) {
+    if (this.canBypass && this.sources.size === 0 && this.directInputs === 0) {
       this.close();
+      return;
+    }
+    if (this.directInputs > 0) {
+      this.cancelSuspend();
       return;
     }
     if ([...this.sources.keys()].some((element) => !element.paused)) {
@@ -209,9 +215,11 @@ export class EqChain {
     if (context.state !== "running" || this.suspendTimer !== null) return;
     this.suspendTimer = setTimeout(() => {
       this.suspendTimer = null;
-      if (this.context !== context || [...this.sources.keys()].some((element) => !element.paused)) return;
+      if (this.context !== context || this.directInputs > 0 ||
+          [...this.sources.keys()].some((element) => !element.paused)) return;
       void context.suspend().then(() => {
-        if (this.context === context && [...this.sources.keys()].some((element) => !element.paused)) this.resume();
+        if (this.context === context && (this.directInputs > 0 ||
+            [...this.sources.keys()].some((element) => !element.paused))) this.resume();
       }).catch(() => {});
     }, IDLE_DRAIN_MS);
   };
@@ -275,6 +283,33 @@ export class EqChain {
     }
     this.notifyStatus();
     this.pauseIfIdle();
+  }
+
+  acquireDirect(): { context: AudioContext; input: AudioNode; release: () => void } {
+    if (this.blocked === "cors") {
+      this.blocked = null;
+      this.curveDirty = true;
+    }
+    if (!this.start() || !this.context || !this.input) {
+      throw new Error("The audio output could not be started.");
+    }
+    this.directInputs += 1;
+    this.cancelSuspend();
+    this.rebuild();
+    this.applyPreamp();
+    this.notifyStatus();
+    let released = false;
+    return {
+      context: this.context,
+      input: this.input,
+      release: () => {
+        if (released) return;
+        released = true;
+        this.directInputs -= 1;
+        this.notifyStatus();
+        this.pauseIfIdle();
+      },
+    };
   }
 
   /** Applies the settings, rebuilding only what has changed shape. */

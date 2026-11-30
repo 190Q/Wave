@@ -30,6 +30,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 @OptIn(UnstableApi::class)
+internal fun audioMediaItems(uri: Uri, timeline: AudioCutTimeline): List<MediaItem> =
+  timeline.segments.map { segment ->
+    MediaItem.Builder().setUri(uri)
+      .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
+        .setStartPositionMs(segment.startMs)
+        .setEndPositionMs(segment.endMs)
+        .build())
+      .build()
+  }
+
+@OptIn(UnstableApi::class)
 internal object NativePlayback {
   private const val PREFERENCES = "wave-native-playback"
   private const val STATE = "state"
@@ -52,6 +63,7 @@ internal object NativePlayback {
   private var audioTrackGeneration = 0
   private var saved = JSONObject()
   private var path: String? = null
+  private var timeline: AudioCutTimeline? = null
   private var position = 0L
   private var volume = 1f
   private var listener: ((JSONObject) -> Unit)? = null
@@ -70,6 +82,36 @@ internal object NativePlayback {
       if (player?.isPlaying != true) return
       publish()
     }
+  }
+
+  private fun editedPosition(): Long {
+    val playback = player?.takeIf { it.currentMediaItem != null } ?: return position
+    return timeline?.editedPosition(playback.currentMediaItemIndex, playback.currentPosition)
+      ?: playback.currentPosition.coerceAtLeast(0)
+  }
+
+  private fun trackTimeline(track: JSONObject?): AudioCutTimeline? {
+    if (track?.has("audioCutError") == true && !track.isNull("audioCutError")) {
+      throw IllegalArgumentException("The cut record is unavailable")
+    }
+    if (track == null || !track.has("audioCuts") || track.isNull("audioCuts")) return null
+    val values = track.optJSONArray("audioCuts")
+      ?: throw IllegalArgumentException("Invalid audio cuts")
+    if (values.length() == 0) return null
+    throw IllegalArgumentException("Cut playback is unavailable")
+  }
+
+  private fun failInvalidCuts(error: IllegalArgumentException) {
+    Log.w("Wave", "the audio cuts are invalid", error)
+    pendingPlay = false
+    pendingSystemPlay = false
+    loading = true
+    player?.stop()
+    player?.clearMediaItems()
+    loading = false
+    timeline = null
+    listener?.invoke(JSONObject().put("type", "error"))
+    publish()
   }
 
   fun backgroundEnabled(context: Context): Boolean {
@@ -209,8 +251,9 @@ internal object NativePlayback {
     initialise(context)
     val track = currentTrack()
     val playback = player
-    val currentPosition = playback?.currentPosition?.coerceAtLeast(0) ?: position
-    val duration = playback?.duration?.takeIf { it > 0 } ?: track?.optLong("durationMs", 0) ?: 0
+    val currentPosition = editedPosition()
+    val duration = timeline?.durationMs ?: playback?.duration?.takeIf { it > 0 }
+      ?: track?.optLong("durationMs", 0) ?: 0
     val state = JSONObject()
       .put("available", track != null)
       .put("live", playback?.currentMediaItem != null)
@@ -231,11 +274,37 @@ internal object NativePlayback {
 
   fun updateQueue(context: Context, message: JSONObject) {
     initialise(context)
+    val playback = player
+    val oldTimeline = if (playback?.currentMediaItem != null) timeline else try {
+      trackTimeline(currentTrack())
+    } catch (_: IllegalArgumentException) {
+      null
+    }
+    val oldSourcePosition = if (playback?.currentMediaItem != null) {
+      oldTimeline?.sourcePosition(playback.currentMediaItemIndex, playback.currentPosition) ?: playback.currentPosition
+    } else if (oldTimeline != null) {
+      val (index, offset) = oldTimeline.locate(position)
+      oldTimeline.sourcePosition(index, offset)
+    } else position
     val tracks = message.optJSONArray("tracks") ?: JSONArray()
-    val playback = message.optJSONObject("playback") ?: JSONObject()
+    val playbackState = message.optJSONObject("playback") ?: JSONObject()
     saved.put("tracks", tracks)
-    saved.put("playback", playback)
+    saved.put("playback", playbackState)
     currentTrack()?.let { saved.put("currentId", it.optString("id")) }
+    val updatedTrack = currentTrack()
+    val nextTimeline = try {
+      if (updatedTrack == null && playback?.currentMediaItem != null) timeline else trackTimeline(updatedTrack)
+    } catch (error: IllegalArgumentException) {
+      failInvalidCuts(error)
+      return
+    }
+    if (oldTimeline?.segments != nextTimeline?.segments) {
+      position = nextTimeline?.editedFromSource(oldSourcePosition) ?: oldSourcePosition
+      if (playback?.currentMediaItem != null && path != null) {
+        val resume = playback.playWhenReady || pendingPlay
+        load(context, path!!, position, resume)
+      }
+    }
     updateSessionQueue(context)
     persist()
     if (path != null) {
@@ -244,7 +313,7 @@ internal object NativePlayback {
     }
   }
 
-  fun load(context: Context, filePath: String, startMs: Long, autoplay: Boolean) {
+  fun load(context: Context, filePath: String, startMs: Long, autoplay: Boolean, metadata: JSONObject? = null) {
     initialise(context)
     val startPlaying = autoplay && (backgroundEnabled || uiVisible)
     pendingPlay = startPlaying
@@ -260,11 +329,32 @@ internal object NativePlayback {
     }
     path = file.absolutePath
     position = startMs.coerceAtLeast(0)
-    trackForPath(path!!)?.let { saved.put("currentId", it.optString("id")) }
+    val track = trackForPath(path!!)
+    track?.let {
+      saved.put("currentId", it.optString("id"))
+      for (field in listOf("audioCuts", "sourceDurationMs", "durationMs", "audioCutError")) {
+        if (metadata?.has(field) == true) it.put(field, metadata.opt(field))
+      }
+    }
+    val nextTimeline = try {
+      if (metadata?.has("audioCutError") == true && !metadata.isNull("audioCutError")) {
+        throw IllegalArgumentException("The cut record is unavailable")
+      }
+      trackTimeline(track ?: metadata)
+    } catch (error: IllegalArgumentException) {
+      failInvalidCuts(error)
+      return
+    }
+    timeline = nextTimeline
     val playback = ensurePlayer()
     loading = true
-    playback.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
-    playback.seekTo(position)
+    val uri = Uri.fromFile(file)
+    if (nextTimeline == null) {
+      playback.setMediaItem(MediaItem.fromUri(uri), position)
+    } else {
+      val (index, offset) = nextTimeline.locate(position)
+      playback.setMediaItems(audioMediaItems(uri, nextTimeline), index, offset)
+    }
     playback.playWhenReady = false
     playback.prepare()
     loading = false
@@ -293,7 +383,7 @@ internal object NativePlayback {
       load(context, track.optString("path"), position, true)
       return
     }
-    if (playback.playbackState == Player.STATE_ENDED) playback.seekTo(0)
+    if (playback.playbackState == Player.STATE_ENDED) seek(0)
     if (playback.playbackState == Player.STATE_IDLE) playback.prepare()
     playback.play()
     pendingPlay = false
@@ -310,7 +400,14 @@ internal object NativePlayback {
 
   fun seek(value: Long) {
     position = value.coerceAtLeast(0)
-    player?.seekTo(position)
+    val current = player
+    val cutTimeline = timeline
+    if (current != null && cutTimeline != null) {
+      val (index, offset) = cutTimeline.locate(position)
+      current.seekTo(index, offset)
+    } else {
+      current?.seekTo(position)
+    }
     publish()
   }
 
@@ -325,6 +422,7 @@ internal object NativePlayback {
     pendingSystemPlay = false
     saved = JSONObject()
     path = null
+    timeline = null
     position = 0
     player?.stop()
     player?.clearMediaItems()
@@ -344,7 +442,7 @@ internal object NativePlayback {
       "next" -> step(1)
       "previous" -> step(-1)
       "seekTo" -> seek((value ?: 0.0).toLong())
-      "seekBy" -> seek((player?.currentPosition ?: position) + (value ?: 0.0).toLong())
+      "seekBy" -> seek(editedPosition() + (value ?: 0.0).toLong())
       "skipToQueueItem" -> jump((value ?: -1.0).toInt())
       else -> return false
     }
@@ -363,13 +461,14 @@ internal object NativePlayback {
     audioTrackGeneration++
     clearAudioTrack()
     player?.let {
-      position = it.currentPosition.coerceAtLeast(0)
+      position = editedPosition()
       saved.put("positionMs", position)
       persist()
       it.release()
     }
     player = null
     path = null
+    timeline = null
   }
 
   private fun clearAudioTrack() {

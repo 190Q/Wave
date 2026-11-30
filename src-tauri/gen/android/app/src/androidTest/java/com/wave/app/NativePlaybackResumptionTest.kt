@@ -42,6 +42,7 @@ class NativePlaybackResumptionTest {
   @Volatile private var snapshotState = JSONObject()
   @Volatile private var checkpointState = JSONObject()
   @Volatile private var snapshots = 0
+  @Volatile private var errors = 0
 
   @Before
   fun prepare() {
@@ -69,6 +70,20 @@ class NativePlaybackResumptionTest {
       .put("playback", JSONObject().put("order", JSONArray().put("test").put("next")).put("cursor", 0)))
     send(JSONObject().put("type", "load").put("path", audio.absolutePath).put("positionMs", 1_500))
     assertTrue(waitFor { it.optBoolean("live") && it.optString("currentId") == "test" })
+  }
+
+  @Test
+  fun staleCutMetadataCannotPlayTheOriginalAudio() {
+    val track = JSONObject().put("id", "test").put("path", audio.absolutePath)
+      .put("title", "Resumption test").put("durationMs", 30_000)
+      .put("audioCuts", JSONArray()).put("audioCutError", "The source changed")
+    val before = errors
+    send(JSONObject().put("type", "queue").put("tracks", JSONArray().put(track))
+      .put("playback", JSONObject().put("order", JSONArray().put("test")).put("cursor", 0)))
+    send(JSONObject().put("type", "load").put("path", audio.absolutePath).put("autoplay", true)
+      .put("audioCuts", JSONArray()).put("audioCutError", "The source changed"))
+    send(JSONObject().put("type", "play"))
+    assertTrue(waitFor { errors > before && !it.optBoolean("live") && !it.optBoolean("playing") })
   }
 
   @Test
@@ -177,6 +192,22 @@ class NativePlaybackResumptionTest {
       checkpointState.optString("currentId") == "next" && checkpointState.optLong("positionMs") >= 2_500
     })
     assertTrue(!checkpointState.has("playback"))
+  }
+
+  @Test
+  fun cutTracksAreNotPlayedByTheNativeClippingPath() {
+    val cut = JSONObject().put("startMs", 2_000).put("endMs", 10_000)
+    val track = JSONObject().put("id", "test").put("path", audio.absolutePath)
+      .put("title", "Resumption test").put("artist", "Wave")
+      .put("durationMs", 22_000).put("sourceDurationMs", 30_000)
+      .put("audioCuts", JSONArray().put(cut))
+    val before = errors
+    send(JSONObject().put("type", "queue").put("tracks", JSONArray().put(track))
+      .put("playback", JSONObject().put("order", JSONArray().put("test")).put("cursor", 0)))
+    send(JSONObject().put("type", "load").put("path", audio.absolutePath).put("positionMs", 1_500)
+      .put("sourceDurationMs", 30_000).put("audioCuts", JSONArray().put(cut)).put("autoplay", true))
+    send(JSONObject().put("type", "play"))
+    assertTrue(waitFor { errors > before && !it.optBoolean("live") && !it.optBoolean("playing") })
   }
 
   @Test
@@ -434,6 +465,7 @@ class NativePlaybackResumptionTest {
         state = next
         checkpointState = next
       }
+      "error" -> errors++
     }
   }
 

@@ -9,16 +9,21 @@ and choose **Export**. On the other device, open **Import → Import Wave
 playlist** and choose whether to create a playlist or import only its songs.
 
 A `.wavelist` contains an ordered song list, metadata, available timed
-lyrics and copies of audio edited in Wave. Other audio is not included. Wave
-matches songs already in the destination library and searches YouTube for
-missing audio; downloaded matches may differ from the original recordings.
+lyrics and copies of audio edited in Wave. For cut songs it includes the
+original audio and the saved cuts, so they remain reversible. Other audio is
+not included. Wave matches songs already in the destination library and
+searches YouTube for missing audio; downloaded matches may differ from the
+original recordings.
 Entries that cannot be downloaded remain in the playlist and can be retried
 with **Download**, or their audio can be imported later.
 
 Edited audio can make an export much larger. It is limited to 4 GiB per song
 and 64 GiB per export. Existing lyrics and different recordings on the
-destination are left untouched. Older exports can still be imported, but
-cannot restore audio edits; older Wave versions cannot read the newer formats.
+destination are left untouched. Saved cuts can be applied to an existing
+original recording, but importing a different existing cut history reports a
+conflict instead of replacing it. Older exports can still be imported, but
+cannot restore individual cuts from older Wave versions; older Wave versions
+cannot read the newer formats.
 
 ### Migrating to Android
 
@@ -46,6 +51,10 @@ Wave copies the audio into its own library, so allow enough space for both
 copies during import. After checking the songs and playlists, you can remove
 the temporary copy from phone storage. Settings are not transferred. Listening
 history can be transferred separately as described below.
+
+Songs with cuts play only while Wave is visible and pause when it goes into
+the background. Notification and lock-screen controls cannot control them or
+skip directly to them.
 
 The Android file browser's menu can switch between internal storage, SD cards
 and other available providers. File selection shows all file types, but only

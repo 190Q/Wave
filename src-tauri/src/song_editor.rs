@@ -63,7 +63,7 @@ pub fn editor_waveform(
         .ok_or_else(|| "That song is no longer in the library.".to_string())?;
     let path = match staged_audio {
         Some(path) => stage_path(&root, &path)?,
-        None => root.join(&row.rel_path),
+        None => library::audio_file(&root, &row)?,
     };
     let env = source::read_env(&app);
     let ffmpeg = tools::tool_path(env.ffmpeg.as_ref(), "ffmpeg", tools::bundled_dir(&app).as_deref())
@@ -490,7 +490,7 @@ fn save_edit(
     let _operation = catalog.library_operation();
     let previous = catalog.track(track_id)?.filter(|row| !row.missing)
         .ok_or_else(|| "That song is no longer in the library.".to_string())?;
-    let original = root.join(&previous.rel_path);
+    let original = library::audio_file(root, &previous)?;
     if original.to_string_lossy() != expected_path {
         return Err("The song changed while the editor was open. Reopen it and try again.".to_string());
     }
@@ -590,6 +590,8 @@ fn save_edit(
         for path in created {
             let _ = fs::remove_file(path);
         }
+    } else if audio_changed && library::is_audio_link(Path::new(&previous.rel_path)) {
+        let _ = fs::remove_file(root.join(&previous.rel_path));
     }
     result
 }
@@ -600,8 +602,10 @@ pub fn cleanup_edited_audio(catalog: State<'_, Catalog>, track_id: String, old_p
     let _operation = catalog.library_operation();
     let row = catalog.track(&track_id)?.ok_or_else(|| "That song is no longer in the library.".to_string())?;
     let old = PathBuf::from(old_path);
-    if old.parent() != Some(library::track_dir(root, &track_id).as_path())
-        || old == root.join(&row.rel_path)
+    if old.parent() != Some(library::track_dir(root, &track_id).as_path()) {
+        return Ok(());
+    }
+    if old == library::audio_file(root, &row)?
         || !library::has_extension(&old, library::AUDIO_EXTENSIONS) {
         return Err("That audio cannot be removed.".to_string());
     }

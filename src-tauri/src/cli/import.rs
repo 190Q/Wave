@@ -35,7 +35,7 @@ fn looks_like_a_link(value: &str) -> bool {
     value.contains("://") || value.starts_with("spotify:") || value.starts_with("deezer:") || value.starts_with("tidal:")
 }
 
-/// A folder on this machine, copied into the library.
+/// A folder on this machine, linked into the library.
 fn folder(app: &AppHandle, path: &Path, options: &Import) -> Result<(), String> {
     if options.plan {
         return Err("--plan reads a link; a folder is imported as it stands".to_string());

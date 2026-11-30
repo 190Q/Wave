@@ -801,6 +801,7 @@ export function assetUrl(path: string): string {
 
 export function trackAudioPath(path: string, id: string, streamBase: string | null): string {
   if (!streamBase) return path;
+  if (path.startsWith("content://")) return `${streamBase}/${encodeURIComponent(id)}`;
   const file = path.split(/[\\/]/).pop() ?? "";
   return `${streamBase}/${encodeURIComponent(id)}?file=${encodeURIComponent(file)}`;
 }

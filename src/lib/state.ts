@@ -2140,7 +2140,11 @@ async function completeImport(outcome: ImportOutcome): Promise<string> {
   }
 
   setNotice(`Looking for missing cover art and genres for ${plural(ids.length, "song")}...`);
-  const parts = [await fillCovers(ids), await fillGenres(ids)];
+  const owned = ids.filter((id) => {
+    const track = state.tracksById.get(id);
+    return track && !track.relativePath.endsWith(".wave-link");
+  });
+  const parts = [await fillCovers(ids), ...(owned.length > 0 ? [await fillGenres(owned)] : [])];
   return joinNotices(parts);
 }
 

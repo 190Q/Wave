@@ -132,6 +132,27 @@ fn serve(request: Request, app: &AppHandle, root: &Path, token: &str, port: u16)
     }
 
     let catalog = app.state::<Catalog>();
+    let range = request
+        .headers()
+        .iter()
+        .find(|header| header.field.equiv("Range"))
+        .map(|header| header.value.as_str());
+    if let Some(row) = catalog.track(id).ok().flatten()
+        .filter(|row| !row.missing && library::is_audio_link(Path::new(&row.rel_path)))
+    {
+        let response = library::library_root(app).ok().and_then(|base| {
+            let audio = library::audio_file(&base, &row).ok()?;
+            if let Some(file) = file {
+                let requested = percent_encoding::percent_decode_str(file).decode_utf8().ok()?;
+                if audio.file_name().and_then(|name| name.to_str()) != Some(requested.as_ref()) {
+                    return None;
+                }
+            }
+            file_response(&audio, range, request.method() == &Method::Head).ok()
+        }).unwrap_or_else(|| empty(404));
+        let _ = request.respond(response);
+        return;
+    }
     #[cfg(target_os = "linux")]
     let staged = id.strip_prefix("editor-").filter(|_| file.is_none()).and_then(|id| {
         library::library_root(app).ok().and_then(|base| resolve_staged_audio(&base, id))
@@ -150,11 +171,6 @@ fn serve(request: Request, app: &AppHandle, root: &Path, token: &str, port: u16)
         return;
     };
 
-    let range = request
-        .headers()
-        .iter()
-        .find(|header| header.field.equiv("Range"))
-        .map(|header| header.value.as_str());
     let response = file_response(&path, range, request.method() == &Method::Head)
         .unwrap_or_else(|_| empty(500));
     let _ = request.respond(response);

@@ -753,7 +753,7 @@ function localSection(): string {
   if (device() === "android") {
     return section(
       "Import from this phone",
-      `<p class="import-hint">Pick audio files or a folder, including a copied Wave songs folder, or scan the phone's music folders. Use the file browser's menu to switch storage locations. Wave playlists match songs in your library and search YouTube for missing audio.</p>
+      `<p class="import-hint">Pick audio files or a folder, or scan the phone's music. The original audio stays where it is; keep it accessible and grant Wave permission to read it. Wave playlists match songs in your library and search YouTube for missing audio.</p>
       <div class="import-actions">
         <button class="pill" type="button" data-import="files">Import files</button>
         <button class="pill" type="button" data-import="phone-folder">Import folder</button>
@@ -772,7 +772,7 @@ function localSection(): string {
     : "Playlist downloads use the yt-dlp, ffmpeg and Deno that ship with Wave.";
   return section(
     "Local import",
-    `<p class="import-hint">Bring in music files or a folder, or import a Wave playlist to download missing songs. ${tools}</p>
+    `<p class="import-hint">Bring in music files or a folder, or import a Wave playlist to download missing songs. Local audio stays where it is; moving or deleting it makes the song unavailable. Editing tags can change the original. ${tools}</p>
     <div class="import-actions">
       <button class="pill" type="button" data-import="folder">Import folder</button>
       <button class="pill" type="button" data-import="files">Import files</button>
@@ -1092,7 +1092,7 @@ const FETCH_SECTIONS: FetchSection[] = [
   {
     key: "genres",
     title: "Fetch genres",
-    hint: "Look up the genre of every song in a collection that has none, and write it into the file.",
+    hint: "Look up missing genres and write them into the audio file, including linked originals. Android content links cannot be edited.",
     target: "Collection to fetch genres for",
     action: "genres",
   },

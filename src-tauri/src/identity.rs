@@ -25,10 +25,16 @@ pub fn is_id(value: &str) -> bool {
 }
 
 pub fn content_hash(path: &Path) -> Result<String, String> {
+    content_hash_with_progress(path, &mut |_, _| {})
+}
+
+pub fn content_hash_with_progress(path: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<String, String> {
     let mut file =
         fs::File::open(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    let bytes = file.metadata().map(|metadata| metadata.len()).unwrap_or(0);
     let mut hasher = Hasher::new();
     let mut buffer = vec![0u8; HASH_BUFFER];
+    let mut read_bytes = 0;
 
     loop {
         let read = file
@@ -38,6 +44,8 @@ pub fn content_hash(path: &Path) -> Result<String, String> {
             return Ok(hasher.finish());
         }
         hasher.update(&buffer[..read]);
+        read_bytes += read as u64;
+        progress(read_bytes, bytes);
     }
 }
 

@@ -2017,7 +2017,7 @@ pub(crate) mod runtime {
             if row.content_hash.as_deref() != Some(record.source_hash.as_str()) {
                 return Err("the audio changed since its cuts were saved".to_string());
             }
-            let stamp = crate::identity::stamp_of(&catalog.root().join(&row.rel_path))?;
+            let stamp = crate::identity::stamp_of(&crate::library::audio_file(catalog.root(), row)?)?;
             if stamp.bytes != row.bytes || stamp.modified_ms != row.modified_ms {
                 return Err("the audio changed since its cuts were saved".to_string());
             }
@@ -2039,9 +2039,7 @@ pub(crate) mod runtime {
         };
         Ok(NativeTrack {
             id: row.id.clone(),
-            path: catalog
-                .root()
-                .join(&row.rel_path)
+            path: crate::library::audio_file(catalog.root(), row)?
                 .to_string_lossy()
                 .into_owned(),
             title: row.title.clone(),

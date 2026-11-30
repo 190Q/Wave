@@ -131,7 +131,8 @@ fn run_inner(
         if wants_tags(&track) {
             match named_by_title(&track.title, track.artist.as_deref()) {
                 Ok(Some(named)) => {
-                    match write_tags(&root, &catalog, &track, &named) {
+                    let linked = library::is_audio_link(Path::new(&track.relative_path));
+                    match if linked { Ok(false) } else { write_tags(&root, &catalog, &track, &named) } {
                         Ok(true) => {
                             outcome.tagged += 1;
                             if let Some(row) = catalog.track(&track.id)? {
@@ -193,8 +194,8 @@ fn run_inner(
 fn find_cover(root: &Path, catalog: &Catalog, token: Option<&str>, track: &Track, hint: Option<&str>) -> Result<Option<Found>, String> {
     let embedded_cover = {
         let _operation = catalog.library_operation();
-        crate::import::fetched_track(root, catalog, track)?;
-        embedded(track)
+        let known = crate::import::fetched_track(root, catalog, track)?;
+        embedded(&library::audio_file(root, &known)?)
     };
     if let Some(bytes) = embedded_cover {
         return Ok(Some(Found {
@@ -423,8 +424,8 @@ fn write_tags_to_file(path: &Path, named: &Named) -> Result<bool, String> {
 }
 
 /// The art already inside the file, if it has any.
-fn embedded(track: &Track) -> Option<Vec<u8>> {
-    let tagged = lofty::read_from_path(&track.path).ok()?;
+fn embedded(path: &Path) -> Option<Vec<u8>> {
+    let tagged = lofty::read_from_path(path).ok()?;
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
     tag.pictures().first().map(|picture| picture.data().to_vec())
 }
@@ -454,7 +455,9 @@ fn write_cover(root: &Path, catalog: &Catalog, track: &Track, bytes: &[u8]) -> R
         catalog.set_cover(&track.id, Some(&relative))?;
     }
 
-    let _ = embed(&track.path, bytes, mime);
+    if !library::is_audio_link(Path::new(&known.rel_path)) {
+        let _ = embed(&track.path, bytes, mime);
+    }
     crate::import::refresh_after_tags(root, catalog, &known)?;
     Ok(true)
 }

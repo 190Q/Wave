@@ -39,7 +39,7 @@ internal data class IndexedMusicFile(val uri: String, val name: String, val mime
 
 internal fun musicPickerIntent(folder: Boolean): Intent {
   val intent = Intent(if (folder) Intent.ACTION_OPEN_DOCUMENT_TREE else Intent.ACTION_OPEN_DOCUMENT)
-  intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+  intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
   if (!folder) {
     intent.addCategory(Intent.CATEGORY_OPENABLE)
     intent.type = "*/*"
@@ -166,8 +166,17 @@ class MusicLibraryPlugin(private val activity: Activity) : Plugin(activity) {
 
   @ActivityCallback
   fun filesResult(invoke: Invoke, result: ActivityResult) {
+    val files = pickedFileUris(result)
+    try {
+      for (uri in files) {
+        activity.contentResolver.takePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+    } catch (error: Exception) {
+      invoke.reject(error.message ?: "Could not keep access to the selected files")
+      return
+    }
     val answer = JSObject()
-    answer.put("files", jsArray(pickedFileUris(result)))
+    answer.put("files", jsArray(files))
     invoke.resolve(answer)
   }
 
@@ -182,8 +191,17 @@ class MusicLibraryPlugin(private val activity: Activity) : Plugin(activity) {
 
   @ActivityCallback
   fun folderResult(invoke: Invoke, result: ActivityResult) {
+    val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
+    if (uri != null) {
+      try {
+        activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      } catch (error: Exception) {
+        invoke.reject(error.message ?: "Could not keep access to the selected folder")
+        return
+      }
+    }
     val answer = JSObject()
-    answer.put("uri", if (result.resultCode == Activity.RESULT_OK) result.data?.data?.toString() else null)
+    answer.put("uri", uri?.toString())
     invoke.resolve(answer)
   }
 

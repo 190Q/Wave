@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
+use tauri_plugin_fs::FilePath;
+#[cfg(target_os = "android")]
+use tauri_plugin_fs::{FsExt, OpenOptions};
 
 use crate::catalog::Catalog;
 use crate::cover_fetch;
@@ -28,6 +30,7 @@ const COPY_BUFFER: usize = 128 * 1024;
 /// until it is known what it is.
 const STAGING_DIR: &str = "staging";
 
+#[cfg(any(target_os = "android", test))]
 const PICKED_DIR: &str = "picked";
 
 #[derive(Debug, Default, Serialize)]
@@ -47,6 +50,32 @@ pub struct ImportOutcome {
     pub track_ids: Vec<String>,
     pub errors: Vec<String>,
     pub state: PersistedState,
+}
+
+#[derive(Clone, Copy)]
+enum ImportMode<'a> {
+    Copy,
+    Link(Option<&'a str>),
+}
+
+fn land_local(app: &AppHandle, path: &Path, name: &str, mode: ImportMode<'_>) -> Result<Landed, String> {
+    let root = library_root(app)?;
+    let catalog = app.state::<Catalog>();
+    let landed = land_named_at(&root, &catalog, path, name, mode)?;
+    if let Some(row) = catalog.track(&landed.id)? {
+        let track = library::to_track(&row, &root);
+        library::allow_linked_tracks(app, &root, std::slice::from_ref(&track));
+        let _ = app.emit(LANDED_EVENT, vec![track]);
+    }
+    Ok(landed)
+}
+
+fn describe_known(root: &Path, known: &crate::catalog::TrackRow, audio: &Path) -> Result<crate::catalog::TrackRow, String> {
+    if library::is_audio_link(Path::new(&known.rel_path)) {
+        library::describe_link(root, &known.id, &root.join(&known.rel_path), audio, &known.original_name, None)
+    } else {
+        library::describe(root, &known.id, audio, &known.original_name, None)
+    }
 }
 
 impl ImportOutcome {
@@ -127,20 +156,28 @@ fn land_with_source(app: &AppHandle, path: &Path, youtube_id: Option<&str>) -> R
 }
 
 pub(crate) fn land_at(root: &Path, catalog: &Catalog, path: &Path) -> Result<Landed, String> {
+    land_at_with_mode(root, catalog, path, ImportMode::Copy)
+}
+
+fn land_at_with_mode(root: &Path, catalog: &Catalog, path: &Path, mode: ImportMode<'_>) -> Result<Landed, String> {
     let file_name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .ok_or_else(|| format!("{} has no name", path.display()))?;
+    land_named_at(root, catalog, path, &file_name, mode)
+}
 
+fn land_named_at(root: &Path, catalog: &Catalog, path: &Path, file_name: &str, mode: ImportMode<'_>) -> Result<Landed, String> {
     // A song that arrives on its own has no folder of sidecars to match against.
-    let (placed, id) = import_one(
+    let (placed, id) = import_one_with_progress(
         root,
         catalog,
         path,
-        &file_name,
-        &SidecarIndex::default(),
-        &SidecarIndex::default(),
+        file_name,
+        (&SidecarIndex::default(), &SidecarIndex::default()),
         false,
+        mode,
+        &mut |_, _| {},
     )?;
     Ok(Landed {
         id,
@@ -185,14 +222,8 @@ pub fn refresh(app: &AppHandle, id: &str) -> Result<(), String> {
         return Ok(());
     };
 
-    let audio = root.join(&known.rel_path);
-    let mut row = library::describe(
-        &root,
-        id,
-        &audio,
-        &known.original_name,
-        None,
-    )?;
+    let audio = library::audio_file(&root, &known)?;
+    let mut row = describe_known(&root, &known, &audio)?;
     // A song is not newly added just because something was written into it.
     row.added_at = known.added_at;
     row.youtube_id = known.youtube_id;
@@ -211,8 +242,11 @@ pub(crate) fn fetched_track(
     let row = catalog.track(&track.id)?
         .filter(|row| !row.missing)
         .ok_or_else(|| "the song is no longer in the library".to_string())?;
+    let expected_path = library::audio_reference(root, &row)?
+        .filter(|source| source.starts_with("content://"))
+        .unwrap_or_else(|| library::audio_file(root, &row).map(|path| path.to_string_lossy().into_owned()).unwrap_or_default());
     if row.rel_path != track.relative_path
-        || Path::new(&track.path) != root.join(&row.rel_path)
+        || track.path != expected_path
         || row.title != track.title
         || row.artist != track.artist
         || row.album != track.album
@@ -224,7 +258,7 @@ pub(crate) fn fetched_track(
     {
         return Err("the song changed while it was being looked up".to_string());
     }
-    let stamp = identity::stamp_of(&root.join(&row.rel_path))?;
+    let stamp = identity::stamp_of(&library::audio_file(root, &row)?)?;
     if stamp.bytes != row.bytes || stamp.modified_ms != row.modified_ms {
         return Err("the song changed since the last scan".to_string());
     }
@@ -237,9 +271,7 @@ pub(crate) fn refresh_after_tags(
     catalog: &Catalog,
     known: &crate::catalog::TrackRow,
 ) -> Result<crate::catalog::TrackRow, String> {
-    let mut row = library::describe(
-        root, &known.id, &root.join(&known.rel_path), &known.original_name, None,
-    )?;
+    let mut row = describe_known(root, known, &library::audio_file(root, known)?)?;
     row.added_at = known.added_at;
     row.youtube_id = known.youtube_id.clone();
     catalog.upsert_edited_track(&row, known)?;
@@ -290,10 +322,6 @@ fn import_folder_inner(
 
 /// Imports the files the user picked out of the system's own file picker.
 ///
-/// On Android the picker hands back a `content://` URI, which `std::fs` cannot
-/// open and only the fs plugin can, so the bytes come in through it and are
-/// staged inside the library before the usual tagging pass reads them. On
-/// desktop the picker hands back a plain path and the same code reads it.
 #[tauri::command(async)]
 pub fn import_picked_files(app: AppHandle, paths: Vec<String>) -> Result<ImportOutcome, String> {
     if paths.is_empty() {
@@ -332,15 +360,17 @@ fn import_selected(
             outcome.errors.push(error);
             continue;
         }
-        let staged = match stage_picked(app, &uri, &name) {
-            Ok(staged) => staged,
-            Err(error) => {
-                outcome.errors.push(format!("{name}: {error}"));
-                continue;
-            }
-        };
-
-        let landed = land(app, &staged.path);
+        #[cfg(target_os = "android")]
+        let landed = library_root(app).and_then(|root| {
+            let staged = PickedStage::new(&root, &name)?;
+            let audio = crate::music_library::open_content_at(&uri, &staged.path)?;
+            land_local(app, &audio, &name, ImportMode::Link(Some(&uri)))
+        });
+        #[cfg(not(target_os = "android"))]
+        let landed = FilePath::from_str(&uri)
+            .map_err(|error| format!("invalid file path: {error}"))
+            .and_then(|path| path.into_path().map_err(|error| format!("invalid file path: {error}")))
+            .and_then(|path| land_local(app, &path, &name, ImportMode::Link(None)));
 
         match landed {
             Ok(landed) => {
@@ -410,11 +440,13 @@ pub fn import_phone_folder(app: AppHandle) -> Result<Option<ImportOutcome>, Stri
             let name = picked_name(&file.name);
             let staged = PickedStage::new(&root, &name)?;
             let dir = &staged.dir;
-            let audio = &staged.path;
-            if let Err(error) = stage_picked_at(&app, &file.uri, &audio) {
-                outcome.errors.push(format!("{name}: {error}"));
-                continue;
-            }
+            let audio = match crate::music_library::open_content_at(&file.uri, &staged.path) {
+                Ok(audio) => audio,
+                Err(error) => {
+                    outcome.errors.push(format!("{name}: {error}"));
+                    continue;
+                }
+            };
 
             let stem = library::file_stem_lower(Path::new(&name));
             let mut associated = sidecars.get(&stem).cloned().unwrap_or_default();
@@ -439,7 +471,10 @@ pub fn import_phone_folder(app: AppHandle) -> Result<Option<ImportOutcome>, Stri
 
             let images = SidecarIndex::build(&dir, IMAGE_EXTENSIONS);
             let lyrics = SidecarIndex::build(&dir, LYRICS_EXTENSIONS);
-            match import_one(&root, &catalog, audio, &name, &images, &lyrics, true) {
+            match import_one_with_progress(
+                &root, &catalog, &audio, &name, (&images, &lyrics), true,
+                ImportMode::Link(Some(&file.uri)), &mut |_, _| {},
+            ) {
                 Ok((Placed::Duplicate, _)) => outcome.duplicates += 1,
                 Ok((Placed::Added { similar, cover, lyrics }, id)) => {
                     outcome.songs += 1;
@@ -552,14 +587,14 @@ fn picked_name(path: &str) -> String {
     last.to_string()
 }
 
-/// Copies a picked file into the library, so the tagging pass has a real path
-/// to read. The fs plugin is what opens a `content://` URI; a plain path goes
-/// straight through it.
+/// Keeps temporary paths for picked audio and sidecars.
+#[cfg(any(target_os = "android", test))]
 struct PickedStage {
     dir: PathBuf,
     path: PathBuf,
 }
 
+#[cfg(any(target_os = "android", test))]
 impl PickedStage {
     fn new(root: &Path, name: &str) -> Result<Self, String> {
         let parent = root.join(CONFIG_DIR).join(PICKED_DIR);
@@ -575,19 +610,14 @@ impl PickedStage {
     }
 }
 
+#[cfg(any(target_os = "android", test))]
 impl Drop for PickedStage {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
-fn stage_picked(app: &AppHandle, uri: &str, name: &str) -> Result<PickedStage, String> {
-    let root = library_root(app)?;
-    let staged = PickedStage::new(&root, name)?;
-    stage_picked_at(app, uri, &staged.path)?;
-    Ok(staged)
-}
-
+#[cfg(target_os = "android")]
 fn stage_picked_at(app: &AppHandle, uri: &str, staged: &Path) -> Result<(), String> {
     let mut options = OpenOptions::new();
     options.read(true);
@@ -650,6 +680,7 @@ pub fn import_into_library(
             &file_name,
             (&artwork_index, &lyrics_index),
             false,
+            ImportMode::Link(None),
             &mut |copied, bytes| {
                 if copied == bytes || last_update.elapsed() >= Duration::from_millis(500) {
                     let message = if bytes > 0 && copied < bytes {
@@ -682,7 +713,9 @@ pub fn import_into_library(
                 similar += usize::from(near);
                 landed.push(id.clone());
                 if let Ok(Some(row)) = catalog.track(&id) {
-                    let _ = app.emit(LANDED_EVENT, vec![library::to_track(&row, &root)]);
+                    let track = library::to_track(&row, &root);
+                    library::allow_linked_tracks(app, &root, std::slice::from_ref(&track));
+                    let _ = app.emit(LANDED_EVENT, vec![track]);
                 }
                 playlist_tracks.push(id);
             }
@@ -791,6 +824,7 @@ fn walk(
     Ok(())
 }
 
+#[cfg(test)]
 fn import_one(
     root: &Path,
     catalog: &Catalog,
@@ -801,7 +835,7 @@ fn import_one(
     generic_sidecars: bool,
 ) -> Result<(Placed, String), String> {
     import_one_with_progress(
-        root, catalog, source, file_name, (artwork_index, lyrics_index), generic_sidecars, &mut |_, _| {},
+        root, catalog, source, file_name, (artwork_index, lyrics_index), generic_sidecars, ImportMode::Copy, &mut |_, _| {},
     )
 }
 
@@ -812,6 +846,7 @@ fn import_one_with_progress(
     file_name: &str,
     sidecars: (&SidecarIndex, &SidecarIndex),
     generic_sidecars: bool,
+    mode: ImportMode<'_>,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(Placed, String), String> {
     let (artwork_index, lyrics_index) = sidecars;
@@ -821,11 +856,22 @@ fn import_one_with_progress(
         .map(|value| value.to_lowercase())
         .ok_or_else(|| "that file has no extension".to_string())?;
 
-    let staged_path = staging_path(root, &extension)?;
-    let hash = copy_and_hash_with_progress(source, &staged_path, progress)?;
-    let staged = StagedFile(staged_path);
+    let source = std::path::absolute(source).map_err(|e| format!("could not resolve {}: {e}", source.display()))?;
+    let stamp = identity::stamp_of(&source)?;
+    let (staged, hash) = match mode {
+        ImportMode::Copy => {
+            let staged_path = staging_path(root, &extension)?;
+            let hash = copy_and_hash_with_progress(&source, &staged_path, progress)?;
+            (Some(StagedFile(staged_path)), hash)
+        }
+        ImportMode::Link(_) => (None, identity::content_hash_with_progress(&source, progress)?),
+    };
+    if identity::stamp_of(&source)? != stamp {
+        return Err("the audio changed while it was being imported".to_string());
+    }
+    let read_path = staged.as_ref().map_or(source.as_path(), |staged| staged.0.as_path());
     let detected = if extension == "ogg" {
-        lofty::probe::Probe::open(&staged.0)
+        lofty::probe::Probe::open(read_path)
             .and_then(|probe| probe.guess_file_type().map_err(Into::into))
             .ok()
             .and_then(|probe| probe.file_type())
@@ -843,20 +889,43 @@ fn import_one_with_progress(
     // instead, so a song deleted outside Wave comes back to its likes.
     let known = catalog.find_by_hash(&hash)?;
     if let Some(row) = &known {
-        if !row.missing {
+        if !row.missing && (!library::is_audio_link(Path::new(&row.rel_path))
+            || library::audio_file(root, row).is_ok_and(|audio| audio.is_file()))
+        {
             return Ok((Placed::Duplicate, row.id.clone()));
         }
     }
     let (id, dir) = reserve_track_dir(root, catalog, known.as_ref(), &hash)?;
     let mut created = PlacedFiles { dir: dir.clone(), paths: Vec::new(), committed: false };
 
-    let target = audio_path(root, &id, extension);
-    place_staged(&staged.0, &target)?;
+    let target = match mode {
+        ImportMode::Copy => {
+            let target = audio_path(root, &id, extension);
+            place_staged(&staged.as_ref().expect("copied audio is staged").0, &target)?;
+            target
+        }
+        ImportMode::Link(reference) => {
+            let target = dir.join(format!("audio-{}.{}", identity::new_id(), library::AUDIO_LINK_EXTENSION));
+            let link = library::AudioLink {
+                source: reference.map(str::to_string).unwrap_or_else(|| source.to_string_lossy().into_owned()),
+                name: file_name.to_string(),
+            };
+            let bytes = serde_json::to_vec(&link).map_err(|e| format!("could not create the audio link: {e}"))?;
+            let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&target)
+                .map_err(|e| format!("could not create {}: {e}", target.display()))?;
+            if let Err(error) = file.write_all(&bytes) {
+                drop(file);
+                let _ = fs::remove_file(&target);
+                return Err(format!("could not write {}: {error}", target.display()));
+            }
+            target
+        }
+    };
     created.paths.push(target.clone());
 
     // Covers and lyrics are matched by name here and only here: this is a folder
     // Wave has never seen, and its file names are all there is to go on.
-    let stem = library::file_stem_lower(source);
+    let stem = library::file_stem_lower(&source);
     let wave_folder = stem == library::AUDIO_STEM;
     let cover = match artwork_index.resolve(&stem, file_name).or_else(|| {
         (wave_folder || generic_sidecars).then(|| source.parent().and_then(library::cover_in)).flatten()
@@ -877,7 +946,7 @@ fn import_one_with_progress(
 
     let lyrics = match lyrics_index
         .resolve(&stem, file_name)
-        .or_else(|| sidecar_beside(source))
+        .or_else(|| sidecar_beside(&source))
         .or_else(|| (wave_folder || generic_sidecars).then(|| source.parent().and_then(library::lyrics_in)).flatten())
     {
         Some(text) if library::lyrics_in(&dir).is_none() => {
@@ -889,9 +958,21 @@ fn import_one_with_progress(
         _ => false,
     };
 
-    let row = library::describe(root, &id, &target, file_name, Some(&hash))?;
+    let row = match mode {
+        ImportMode::Copy => library::describe(root, &id, &target, file_name, Some(&hash))?,
+        ImportMode::Link(_) => library::describe_link(root, &id, &target, &source, file_name, Some(&hash))?,
+    };
+    if identity::stamp_of(&source)? != stamp {
+        return Err("the audio changed while it was being imported".to_string());
+    }
     catalog.upsert_track(&row)?;
     created.committed = true;
+    if let Some(previous) = known.as_ref().filter(|row| row.id == id && library::is_audio_link(Path::new(&row.rel_path))) {
+        let old = root.join(&previous.rel_path);
+        if old != target {
+            let _ = fs::remove_file(old);
+        }
+    }
 
     // Another recording of the same song is not a duplicate, but it is worth
     // saying so rather than letting it look like one.
@@ -988,8 +1069,16 @@ fn reserve_track_dir(
 
     if let Some(row) = missing {
         let dir = library::track_dir(root, &row.id);
-        let recorded_exists = root.join(&row.rel_path).try_exists()
-            .map_err(|e| format!("could not check {}: {e}", row.rel_path))?;
+        let recorded = root.join(&row.rel_path);
+        let recorded_exists = if library::is_audio_link(&recorded) && !recorded.exists() {
+            false
+        } else {
+            match library::audio_file(root, row) {
+                Ok(audio) => audio.try_exists().map_err(|e| format!("could not check {}: {e}", row.rel_path))?,
+                Err(_) if library::audio_reference(root, row)?.is_some_and(|source| source.starts_with("content://")) => false,
+                Err(error) => return Err(error),
+            }
+        };
         if !recorded_exists && recovery_dir_available(&dir)? {
             match fs::create_dir(&dir) {
                 Ok(()) => return Ok((row.id.clone(), dir)),
@@ -1119,6 +1208,45 @@ mod tests {
         wav.extend_from_slice(&2u32.to_le_bytes());
         wav.extend_from_slice(&[0, 0]);
         fs::write(path, wav).unwrap();
+    }
+
+    #[test]
+    fn linked_import_keeps_sidecars_and_recovers_a_moved_original() {
+        let library = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let audio = source.path().join("Song.wav");
+        write_test_wave(&audio);
+        fs::write(source.path().join("Song.lrc"), "[00:01]words").unwrap();
+        fs::write(source.path().join("cover.jpg"), b"cover").unwrap();
+        let catalog = Catalog::open(library.path()).unwrap();
+        let images = SidecarIndex::build(source.path(), IMAGE_EXTENSIONS);
+        let lyrics = SidecarIndex::build(source.path(), LYRICS_EXTENSIONS);
+        let import = |path: &Path| import_one_with_progress(
+            library.path(), &catalog, path, "Song.wav", (&images, &lyrics), true,
+            ImportMode::Link(None), &mut |_, _| {},
+        );
+        let (placed, id) = import(&audio).unwrap();
+        assert!(matches!(placed, Placed::Added { cover: true, lyrics: true, .. }));
+        let row = catalog.track(&id).unwrap().unwrap();
+        assert!(library::is_audio_link(Path::new(&row.rel_path)));
+        assert_eq!(library::audio_file(library.path(), &row).unwrap(), audio);
+        assert_eq!(fs::read(cover_path(library.path(), &id, "jpg")).unwrap(), b"cover");
+        assert_eq!(fs::read_to_string(lyrics_path(library.path(), &id)).unwrap(), "[00:01]words");
+        assert!(!fs::read_dir(library::track_dir(library.path(), &id)).unwrap()
+            .filter_map(Result::ok).any(|entry| has_extension(&entry.path(), AUDIO_EXTENSIONS)));
+        assert!(matches!(import(&audio).unwrap().0, Placed::Duplicate));
+
+        let moved = source.path().join("Moved.wav");
+        fs::rename(&audio, &moved).unwrap();
+        let (placed, recovered_id) = import(&moved).unwrap();
+        assert!(matches!(placed, Placed::Added { .. }));
+        assert_eq!(recovered_id, id);
+        let recovered = catalog.track(&id).unwrap().unwrap();
+        assert!(!recovered.missing);
+        assert_eq!(library::audio_file(library.path(), &recovered).unwrap(), moved);
+        assert!(lyrics_path(library.path(), &id).is_file());
+        assert_eq!(fs::read_dir(library::track_dir(library.path(), &id)).unwrap()
+            .filter_map(Result::ok).filter(|entry| library::is_audio_link(&entry.path())).count(), 1);
     }
 
     #[test]

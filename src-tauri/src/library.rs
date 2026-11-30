@@ -38,6 +38,7 @@ pub const PENDING_DIR: &str = "pending";
 pub const AUDIO_STEM: &str = "audio";
 pub const COVER_STEM: &str = "cover";
 pub const LYRICS_NAME: &str = "lyrics.lrc";
+pub const AUDIO_LINK_EXTENSION: &str = "wave-link";
 
 static ROOT: OnceLock<PathBuf> = OnceLock::new();
 
@@ -93,7 +94,7 @@ pub fn library_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
 
 pub(crate) fn verify_cut_source(root: &Path, row: &TrackRow) -> Result<(), String> {
     let Some(cuts) = &row.editor_cuts else { return Ok(()) };
-    let path = root.join(&row.rel_path);
+    let path = audio_file(root, row)?;
     let stamp = identity::stamp_of(&path)?;
     if stamp.bytes != row.bytes || stamp.modified_ms != row.modified_ms
         || row.content_hash.as_deref() != Some(cuts.source_hash.as_str())
@@ -115,6 +116,64 @@ pub fn track_dir(root: &Path, id: &str) -> PathBuf {
 /// song's own `rel_path` is the authority, not this.
 pub fn audio_path(root: &Path, id: &str, extension: &str) -> PathBuf {
     track_dir(root, id).join(format!("{AUDIO_STEM}.{extension}"))
+}
+
+pub(crate) fn is_audio_link(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == AUDIO_LINK_EXTENSION)
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) type AudioPath = PathBuf;
+#[cfg(target_os = "android")]
+pub(crate) type AudioPath = crate::music_library::AudioPath;
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct AudioLink {
+    pub source: String,
+    pub name: String,
+}
+
+fn read_audio_link(root: &Path, row: &TrackRow) -> Result<Option<AudioLink>, String> {
+    let path = root.join(&row.rel_path);
+    if !is_audio_link(&path) {
+        return Ok(None);
+    }
+    if path.parent() != Some(track_dir(root, &row.id).as_path()) {
+        return Err("The audio link is outside the song folder.".to_string());
+    }
+    let bytes = fs::read(&path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    let link: AudioLink = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("could not read the audio link {}: {e}", path.display()))?;
+    if !link.source.starts_with("content://")
+        && (!Path::new(&link.source).is_absolute() || !has_extension(Path::new(&link.source), AUDIO_EXTENSIONS))
+    {
+        return Err(format!("the audio link {} is invalid", path.display()));
+    }
+    Ok(Some(link))
+}
+
+pub(crate) fn audio_reference(root: &Path, row: &TrackRow) -> Result<Option<String>, String> {
+    Ok(read_audio_link(root, row)?.map(|link| link.source))
+}
+
+pub(crate) fn ensure_tags_writable(root: &Path, row: &TrackRow) -> Result<(), String> {
+    if audio_reference(root, row)?.is_some_and(|source| source.starts_with("content://")) {
+        return Err("Editing tags in linked Android files is not supported; edit the original with another app.".to_string());
+    }
+    Ok(())
+}
+
+pub(crate) fn audio_file(root: &Path, row: &TrackRow) -> Result<AudioPath, String> {
+    let Some(link) = read_audio_link(root, row)? else {
+        return Ok(root.join(&row.rel_path).into());
+    };
+    if link.source.starts_with("content://") {
+        #[cfg(target_os = "android")]
+        return crate::music_library::open_content(root, &link.source, &link.name);
+        #[cfg(not(target_os = "android"))]
+        return Err("Android audio links can only be opened on the original device.".to_string());
+    }
+    Ok(PathBuf::from(link.source).into())
 }
 
 pub fn cover_path(root: &Path, id: &str, extension: &str) -> PathBuf {
@@ -264,8 +323,22 @@ pub fn all_tracks<R: Runtime>(app: &AppHandle<R>, catalog: &Catalog) -> Result<V
         .iter()
         .map(|row| to_track(row, &root))
         .collect();
+    allow_linked_tracks(app, &root, &tracks);
     tracks.sort_by_key(|track| track.title.to_lowercase());
     Ok(tracks)
+}
+
+pub(crate) fn allow_linked_tracks<R: Runtime>(app: &AppHandle<R>, root: &Path, tracks: &[Track]) {
+    for track in tracks {
+        if is_audio_link(Path::new(&track.relative_path)) {
+            let path = Path::new(&track.path);
+            if path.is_absolute() && !path.starts_with(root) {
+                if let Err(error) = app.asset_protocol_scope().allow_file(path) {
+                    eprintln!("could not allow {} on the asset protocol: {error}", path.display());
+                }
+            }
+        }
+    }
 }
 
 pub fn scan<R: Runtime>(app: &AppHandle<R>, catalog: &Catalog, full: bool) -> ScanSummary {
@@ -305,7 +378,9 @@ fn sweep<R: Runtime>(
         }
     };
 
-    sweep_root(&root, catalog, full, reread)
+    let summary = sweep_root(&root, catalog, full, reread);
+    allow_linked_tracks(app, &root, &summary.changed);
+    summary
 }
 
 fn sweep_root(root: &Path, catalog: &Catalog, full: bool, reread: bool) -> ScanSummary {
@@ -457,6 +532,69 @@ fn reconcile(
         None
     };
 
+    let link = match known {
+        Some(row) if is_audio_link(Path::new(&row.rel_path)) => Some(root.join(&row.rel_path)),
+        Some(_) => None,
+        None if named_as_id => fs::read_dir(dir)
+            .map_err(|e| format!("could not read {}: {e}", dir.display()))?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| is_audio_link(path)),
+        None => None,
+    };
+    if let Some(link) = link {
+        if !link.is_file() {
+            return Ok(None);
+        }
+        let rel_path = relative(root, &link)
+            .ok_or_else(|| format!("{} is outside the library", link.display()))?;
+        let reference = TrackRow {
+            id: dir_name.clone(),
+            rel_path: rel_path.clone(),
+            original_name: known.map(|row| row.original_name.clone()).unwrap_or_default(),
+            ..TrackRow::default()
+        };
+        let audio = match audio_file(root, &reference) {
+            Ok(audio) => audio,
+            Err(error) if audio_reference(root, &reference)?.is_some_and(|source| source.starts_with("content://")) => {
+                errors.push(error);
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        if !audio.try_exists().map_err(|e| format!("could not check {}: {e}", audio.display()))? || !audio.is_file() {
+            return Ok(None);
+        }
+        let stamp = identity::stamp_of(&audio)?;
+        if !reread && known.is_some_and(|row| row.rel_path == rel_path
+            && row.bytes == stamp.bytes && row.modified_ms == stamp.modified_ms)
+        {
+            let source = known.expect("checked above");
+            let mut row = source.clone();
+            let cover = kept(root, row.cover_path.clone(), dir, cover_in);
+            let lyrics = kept(root, row.lyrics_path.clone(), dir, lyrics_in);
+            let moved = source.missing || cover != row.cover_path || lyrics != row.lyrics_path;
+            row.cover_path = cover;
+            row.lyrics_path = lyrics;
+            row.missing = false;
+            return Ok(Some((row, moved)));
+        }
+        let original_name = known.map(|row| row.original_name.clone())
+            .filter(|name| !name.trim().is_empty())
+            .or_else(|| read_audio_link(root, &reference).ok().flatten().map(|link| link.name))
+            .unwrap_or_else(|| audio.file_name().unwrap_or_default().to_string_lossy().into_owned());
+        let mut row = read_row(&dir_name, &audio, dir, &rel_path, &original_name, stamp, None)?;
+        if let Some(previous) = known {
+            row.added_at = previous.added_at;
+            row.lufs = previous.lufs;
+            row.peak = previous.peak;
+            row.loudness_bytes = previous.loudness_bytes;
+            row.youtube_id = previous.youtube_id.clone();
+            row.editor_cuts = previous.editor_cuts.clone();
+        }
+        return Ok(Some((row, true)));
+    }
+
     // The file the catalog recorded, or the only audio file in the directory,
     // which covers a file renamed by hand.
     let recorded = known
@@ -570,6 +708,20 @@ pub fn describe(
         stamp,
         hash.map(str::to_string),
     )
+}
+
+pub(crate) fn describe_link(
+    root: &Path,
+    id: &str,
+    link: &Path,
+    audio: &Path,
+    original_name: &str,
+    hash: Option<&str>,
+) -> Result<TrackRow, String> {
+    let dir = track_dir(root, id);
+    let rel_path = relative(root, link)
+        .ok_or_else(|| format!("{} is outside the library", link.display()))?;
+    read_row(id, audio, &dir, &rel_path, original_name, identity::stamp_of(audio)?, hash.map(str::to_string))
 }
 
 fn read_row(
@@ -768,7 +920,7 @@ pub(crate) fn replace_cover(
         .map_err(|e| format!("Could not read the selected image: {e}"))?;
 
     let dir = track_dir(root, &row.id);
-    if !root.join(&row.rel_path).is_file() || !dir.is_dir() {
+    if !audio_file(root, &row)?.is_file() || !dir.is_dir() {
         return Err("That song is no longer in the library.".to_string());
     }
     let previous_stamp = row.cover_path.as_deref()
@@ -831,9 +983,11 @@ fn write_cover(dir: &Path, data: &[u8], extension: &str) -> Option<PathBuf> {
 }
 
 pub fn to_track(row: &TrackRow, root: &Path) -> Track {
-    let path = root.join(&row.rel_path);
+    let playback_path = audio_reference(root, row).ok().flatten()
+        .unwrap_or_else(|| root.join(&row.rel_path).to_string_lossy().into_owned());
     let cuts = match &row.editor_cuts {
-        Some(_) if !identity::stamp_of(&path).is_ok_and(|stamp| stamp.bytes == row.bytes && stamp.modified_ms == row.modified_ms) =>
+        Some(_) if !audio_file(root, row).and_then(|path| identity::stamp_of(&path))
+            .is_ok_and(|stamp| stamp.bytes == row.bytes && stamp.modified_ms == row.modified_ms) =>
             Err("The audio changed since its cuts were saved. Rescan the library before playback.".to_string()),
         Some(record) if row.content_hash.as_deref() != Some(record.source_hash.as_str()) =>
             Err("The audio changed since its cuts were saved. Playback is unavailable until the cut history is resolved.".to_string()),
@@ -847,7 +1001,7 @@ pub fn to_track(row: &TrackRow, root: &Path) -> Track {
     let removed: u64 = audio_cuts.iter().map(|cut| cut.end_ms - cut.start_ms).sum();
     Track {
         id: row.id.clone(),
-        path: path.to_string_lossy().into_owned(),
+        path: playback_path,
         relative_path: row.rel_path.clone(),
         title: row.title.clone(),
         artist: row.artist.clone(),
@@ -1135,7 +1289,8 @@ fn edit_metadata(
         return Ok((previous, None));
     }
 
-    let audio = root.join(&previous.rel_path);
+    ensure_tags_writable(root, &previous)?;
+    let audio = audio_file(root, &previous)?;
     let stamp = identity::stamp_of(&audio)?;
     if stamp.bytes != previous.bytes || stamp.modified_ms != previous.modified_ms {
         return Err("The song changed since the last scan. Rescan the library and try again.".to_string());
@@ -1200,6 +1355,31 @@ fn edit_metadata(
             Some(value) => tag.set_disk(value),
             None => tag.remove_disk(),
         }
+    }
+
+    if is_audio_link(Path::new(&previous.rel_path)) {
+        let source = fs::canonicalize(&audio)
+            .map_err(|e| format!("Could not locate the original audio: {e}"))?;
+        let parent = source.parent().ok_or_else(|| "The song has no folder.".to_string())?;
+        let extension = audio.extension().and_then(|value| value.to_str()).unwrap_or("audio");
+        let staged = tempfile::Builder::new().suffix(&format!(".{extension}")).tempfile_in(parent)
+            .map_err(|e| format!("Could not prepare the song for editing: {e}"))?;
+        fs::copy(&audio, staged.path()).map_err(|e| format!("Could not prepare the song for editing: {e}"))?;
+        tag.save_to_path(staged.path(), WriteOptions::default())
+            .map_err(|e| format!("Could not write the song tags: {e}"))?;
+        let mut updated = describe_link(root, &previous.id, &root.join(&previous.rel_path), staged.path(), &previous.original_name, None)?;
+        if TrackMetadata::from_row(&updated) != metadata {
+            return Err("This song's format or original filename could not preserve all the requested values.".to_string());
+        }
+        if identity::stamp_of(&audio)? != stamp {
+            return Err("The song changed while it was being edited. Try again.".to_string());
+        }
+        staged.persist(&source).map_err(|e| format!("Could not save the edited song file: {e}"))?;
+        updated.added_at = previous.added_at;
+        catalog.upsert_edited_track(&updated, &previous)?;
+        let row = catalog.track(&updated.id)?
+            .ok_or_else(|| "The updated song is no longer in the library.".to_string())?;
+        return Ok((row, None));
     }
 
     let extension = audio.extension().and_then(|value| value.to_str()).unwrap_or("audio");
@@ -1359,17 +1539,7 @@ pub fn delete(
             continue;
         };
 
-        let dir = track_dir(&root, id);
-        if dir.is_dir() {
-            fs::remove_dir_all(&dir)
-                .map_err(|e| format!("could not delete {}: {e}", dir.display()))?;
-        } else {
-            let audio = root.join(&row.rel_path);
-            if audio.is_file() {
-                fs::remove_file(&audio)
-                    .map_err(|e| format!("could not delete {}: {e}", audio.display()))?;
-            }
-        }
+        delete_track_files(&root, &row)?;
 
         removed.push(id.clone());
     }
@@ -1388,6 +1558,19 @@ pub fn delete(
     })?;
 
     crate::playlists::refresh_saved(app, store)
+}
+
+fn delete_track_files(root: &Path, row: &TrackRow) -> Result<(), String> {
+    let dir = track_dir(root, &row.id);
+    if dir.is_dir() {
+        fs::remove_dir_all(&dir).map_err(|e| format!("could not delete {}: {e}", dir.display()))?;
+    } else if !is_audio_link(Path::new(&row.rel_path)) {
+        let audio = root.join(&row.rel_path);
+        if audio.is_file() {
+            fs::remove_file(&audio).map_err(|e| format!("could not delete {}: {e}", audio.display()))?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1424,6 +1607,37 @@ mod tests {
         catalog.upsert_track(&row).unwrap();
         catalog.set_loudness(&row.id, -12.0, 0.8, row.bytes).unwrap();
         (root, catalog, row)
+    }
+
+    #[test]
+    fn linked_audio_rescans_edits_and_deletes_without_removing_the_original() {
+        let (root, catalog, original) = editable_song("Song.wav");
+        let audio = root.join("original.wav");
+        fs::rename(root.join(&original.rel_path), &audio).unwrap();
+        let link = track_dir(&root, &original.id).join("audio.wave-link");
+        fs::write(&link, serde_json::to_vec(&AudioLink {
+            source: audio.to_string_lossy().into_owned(),
+            name: "Song.wav".into(),
+        }).unwrap()).unwrap();
+        let row = describe_link(&root, &original.id, &link, &audio, "Song.wav", None).unwrap();
+        catalog.upsert_track(&row).unwrap();
+
+        let scan = sweep_root(&root, &catalog, true, true);
+        assert!(scan.errors.is_empty(), "{:?}", scan.errors);
+        assert_eq!(scan.changed[0].path, audio.to_string_lossy());
+        let mut metadata = TrackMetadata::from_row(&row);
+        metadata.title = "Edited".into();
+        let (edited, cleanup) = edit_metadata(&root, &catalog, &row.id, metadata).unwrap();
+        assert!(cleanup.is_none());
+        assert_eq!(edited.rel_path, row.rel_path);
+        assert_eq!(edited.title, "Edited");
+        assert_eq!(lofty::read_from_path(&audio).unwrap().primary_tag().unwrap().title().as_deref(), Some("Edited"));
+
+        delete_track_files(&root, &edited).unwrap();
+        assert!(audio.is_file());
+        assert!(!link.exists());
+        drop(catalog);
+        fs::remove_dir_all(root).unwrap();
     }
 
     fn editable_cut_song() -> (PathBuf, Catalog, TrackRow) {

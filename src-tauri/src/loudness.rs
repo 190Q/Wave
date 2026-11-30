@@ -528,7 +528,13 @@ fn analyse_with(app: &AppHandle, track_ids: &[String], background: bool) -> Loud
     let mut throttle = AnalysisThrottle::new(Instant::now());
 
     for (position, row) in todo.iter().enumerate() {
-        let path = root.join(&row.rel_path);
+        let path = match library::audio_file(&root, row) {
+            Ok(path) => path,
+            Err(error) => {
+                failures.push(error);
+                continue;
+            }
+        };
         let sampled = background && sampled(row);
         let mut attempted = false;
         #[cfg(any(target_os = "android", target_os = "linux"))]

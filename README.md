@@ -87,9 +87,12 @@ the Flatpak sandbox's security boundary.
 4. Choose **New playlist** in the library, or use a song's **Add to playlist**
    action to add it to an existing or new playlist.
 
-Wave copies imported audio into its own library rather than playing the
-original files directly, so allow enough storage for the copy. Duplicate audio
-is skipped. Your library folder can be opened from **Settings → Library**.
+Wave links local imports to the original audio without copying it. Keep the
+original files in place and accessible, or the songs will become unavailable.
+Artwork and lyrics are stored in Wave's library; duplicate audio is skipped.
+Tag edits and some explicit lookups can change linked originals, although
+Android content-provider links cannot be edited in Wave. Downloaded songs are
+stored in the library. Open it from **Settings → Library**.
 
 Local playback works offline. Link imports, missing metadata lookups, generated
 playlists and update checks need a connection.

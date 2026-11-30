@@ -33,13 +33,15 @@ metadata, and names derived only from filenames may not survive the copy.
 
 1. On desktop, export each playlist from **Settings → Library → Export
    playlist**. You can also export **Liked Songs**.
-2. In the same settings section, choose **Open in Explorer** and copy the
-   entire `songs` folder, including its subfolders, artwork and lyrics.
-3. Install Wave on your phone and transfer the `songs` folder and `.wavelist`
-   files to accessible storage, for example over USB. Put `songs` inside a
-   folder such as `Music/Wave transfer`.
-4. On Android, open **Import → Import folder**, select the copied `songs`
-   folder and grant access when prompted. Wait for the import to finish.
+2. Transfer the original audio files and `.wavelist` files to accessible phone
+   storage, for example over USB. For tracks stored in Wave's library, also
+   transfer the `songs` folder from **Open in Explorer**.
+3. If linked tracks have artwork or lyrics in Wave's `songs` folder, copy
+   those sidecars alongside their corresponding original audio files. Rename
+   each sidecar to match its audio's filename, keeping its own extension.
+4. On Android, open **Import → Import folder**, select the transferred music
+   folder and grant access when prompted. Import the transferred `songs`
+   folder separately if it contains library-owned audio.
 5. Open **Import → Import Wave playlist**, select each `.wavelist` and choose
    **As a playlist**. Wave restores included edited audio, matches the other
    songs and searches YouTube for any that are missing.
@@ -47,10 +49,10 @@ metadata, and names derived only from filenames may not survive the copy.
    as likes. Open that playlist, long-press a song and choose **Select all**;
    long-press again and choose **Like** if offered.
 
-Wave copies the audio into its own library, so allow enough space for both
-copies during import. After checking the songs and playlists, you can remove
-the temporary copy from phone storage. Settings are not transferred. Listening
-history can be transferred separately as described below.
+Wave links to the selected audio rather than copying it, so keep the
+transferred files in place and accessible. A linked desktop track's `.wave-link`
+file alone does not transfer its audio. Settings are not transferred.
+Listening history can be transferred separately as described below.
 
 Songs with cuts play only while Wave is visible and pause when it goes into
 the background. Notification and lock-screen controls cannot control them or

@@ -1825,8 +1825,8 @@ async function removeTracks(trackIds: string[]): Promise<void> {
   const confirmed = await confirmDialog({
     title: many ? `Delete ${trackIds.length} songs` : "Delete song",
     message: many
-      ? `Are you sure you want to delete ${trackIds.length} songs? The files are removed from your library and from every playlist.`
-      : `Are you sure you want to delete "${titles[0]}"? The file is removed from your library and from every playlist.`,
+      ? `Are you sure you want to delete ${trackIds.length} songs? Library copies and playlist entries are removed; linked original files are kept.`
+      : `Are you sure you want to delete "${titles[0]}"? Its library copy and playlist entries are removed; a linked original file is kept.`,
     confirmLabel: "Delete",
     danger: true,
   });

@@ -829,30 +829,33 @@ test("library lookup notices explain results, missing information and unfinished
   }
 });
 
-test("import results retain metadata lookup failures and explain reused songs", async () => {
+test("import results retain lookup failures without tagging linked originals", async () => {
   const originalImport = globalThis.__testIpc.importPickedFiles;
   const originalCovers = globalThis.__testIpc.fetchCovers;
   const originalGenres = globalThis.__testIpc.fetchGenres;
+  scanTracks = [{
+    id: "new", title: "Song", path: "song.wav", relativePath: "songs/new/audio.wave-link",
+    durationMs: 1000, artist: null, album: null, genre: null,
+  }];
   globalThis.__testIpc.importPickedFiles = async () => ({
     ...outcome(), songs: 1, duplicates: 2, images: 1, lyrics: 1, trackIds: ["new"], errors: [],
   });
   globalThis.__testIpc.fetchCovers = async () => { throw new Error("Connection unavailable"); };
-  globalThis.__testIpc.fetchGenres = async () => ({
-    tagged: 0, skipped: 1, untagged: 0, missing: 0, paused: 0, gaveUp: false, remaining: 0, errors: [],
-  });
+  let genresCalled = false;
+  globalThis.__testIpc.fetchGenres = async () => { genresCalled = true; };
   try {
     await app.importPickedFiles();
     const message = app.getState().localImportResult;
     assert.match(message, /1 song imported\. 2 songs already in your library\./);
     assert.match(message, /Cover art added for 1 song\. Lyrics added for 1 song\./);
     assert.match(message, /Could not finish looking for cover art: Connection unavailable/);
-    assert.match(message, /No genres were added\./);
-    assert.match(message, /1 song already had a genre\./);
+    assert.equal(genresCalled, false);
     assert.equal(app.getState().coversProgress.phase, "failed");
   } finally {
     globalThis.__testIpc.importPickedFiles = originalImport;
     globalThis.__testIpc.fetchCovers = originalCovers;
     globalThis.__testIpc.fetchGenres = originalGenres;
+    scanTracks = [];
   }
 });
 

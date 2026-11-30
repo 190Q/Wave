@@ -158,6 +158,11 @@ fn file_lyrics(root: &Path, catalog: &Catalog, track: &Track, found: &Found) -> 
         return Ok(false);
     }
     let synced = found.synced_lyrics.trim();
+    let plain = found.plain_lyrics.trim();
+    let writable = library::ensure_tags_writable(root, &known);
+    if synced.is_empty() && !plain.is_empty() {
+        writable.as_ref().map_err(Clone::clone)?;
+    }
     if !synced.is_empty() {
         let target = lyrics_path(root, &track.id);
         let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&target)
@@ -169,8 +174,7 @@ fn file_lyrics(root: &Path, catalog: &Catalog, track: &Track, found: &Found) -> 
         }
     }
 
-    let plain = found.plain_lyrics.trim();
-    if !plain.is_empty() {
+    if !plain.is_empty() && writable.is_ok() {
         let written = embed(&track.path, plain);
         let refreshed = crate::import::refresh_after_tags(root, catalog, &known);
         written?;
@@ -234,8 +238,8 @@ impl Source {
 fn look_up(root: &Path, catalog: &Catalog, track: &Track) -> Result<Option<Found>, String> {
     let length = {
         let _operation = catalog.library_operation();
-        crate::import::fetched_track(root, catalog, track)?;
-        song_length(track)
+        let known = crate::import::fetched_track(root, catalog, track)?;
+        song_length(&library::audio_file(root, &known)?, track.duration_ms)
     };
     let mut refusals: Vec<String> = Vec::new();
 
@@ -253,8 +257,8 @@ fn look_up(root: &Path, catalog: &Catalog, track: &Track) -> Result<Option<Found
     Ok(None)
 }
 
-fn song_length(track: &Track) -> u64 {
-    let recorded = lofty::read_from_path(Path::new(&track.path))
+fn song_length(path: &Path, duration_ms: u64) -> u64 {
+    let recorded = lofty::read_from_path(path)
         .ok()
         .and_then(|tagged| {
             tagged
@@ -265,8 +269,8 @@ fn song_length(track: &Track) -> u64 {
         });
 
     match recorded {
-        Some(length) if within_a_song(length, track.duration_ms) => length,
-        _ => track.duration_ms,
+        Some(length) if within_a_song(length, duration_ms) => length,
+        _ => duration_ms,
     }
 }
 

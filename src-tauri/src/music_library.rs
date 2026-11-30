@@ -4,9 +4,18 @@
 //! beside the app, at gen/android/app/src/main/java/com/wave/app/
 //! MusicLibraryPlugin.kt. This module is the Rust half of it.
 
+use std::fs::{self, File};
+use std::io::{Seek, SeekFrom};
+use std::ops::Deref;
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::OnceLock;
+
 use serde::{Deserialize, Serialize};
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
 use tauri::{Manager, Wry};
+use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
 
 /// Where the Kotlin plugin lives, and what it is called.
 const PLUGIN_PACKAGE: &str = "com.wave.app";
@@ -14,6 +23,75 @@ const PLUGIN_CLASS: &str = "MusicLibraryPlugin";
 
 /// The name the plugin is registered under.
 const PLUGIN_NAME: &str = "wave-music-library";
+
+static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+static SESSION: OnceLock<String> = OnceLock::new();
+
+#[derive(Debug)]
+pub struct AudioPath {
+    path: PathBuf,
+    file: Option<File>,
+}
+
+impl From<PathBuf> for AudioPath {
+    fn from(path: PathBuf) -> Self {
+        Self { path, file: None }
+    }
+}
+
+impl Deref for AudioPath {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl AsRef<Path> for AudioPath {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for AudioPath {
+    fn drop(&mut self) {
+        if self.file.is_some() {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+pub fn open_content(root: &Path, uri: &str, name: &str) -> Result<AudioPath, String> {
+    let extension = Path::new(name).extension().and_then(|value| value.to_str())
+        .filter(|extension| crate::library::AUDIO_EXTENSIONS.iter().any(|known| extension.eq_ignore_ascii_case(known)))
+        .ok_or_else(|| "the audio file has no supported extension".to_string())?;
+    let dir = root.join(crate::library::CONFIG_DIR).join("content-links")
+        .join(SESSION.get_or_init(crate::identity::new_id));
+    fs::create_dir_all(&dir).map_err(|e| format!("could not prepare the audio: {e}"))?;
+    let path = dir.join(format!("{}.{}", crate::identity::new_id(), extension));
+    open_content_at(uri, &path)
+}
+
+pub fn open_content_at(uri: &str, path: &Path) -> Result<AudioPath, String> {
+    let app = APP.get().ok_or_else(|| "the phone's music library is not loaded".to_string())?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    let source = FilePath::from_str(uri).map_err(|e| format!("invalid audio URI: {e}"))?;
+    let mut file = app.fs().open(source, options)
+        .map_err(|e| format!("could not open the original audio: {e}"))?;
+    if !file.metadata().is_ok_and(|metadata| metadata.is_file())
+        || file.seek(SeekFrom::Current(0)).is_err()
+    {
+        return Err("The selected provider does not offer seekable audio. Choose a local file instead.".to_string());
+    }
+    std::os::unix::fs::symlink(format!("/proc/self/fd/{}", file.as_raw_fd()), &path)
+        .map_err(|e| format!("could not open the original audio: {e}"))?;
+    if let Err(error) = File::open(path) {
+        let _ = fs::remove_file(path);
+        return Err(format!("could not access the original audio: {error}"));
+    }
+    Ok(AudioPath { path: path.to_path_buf(), file: Some(file) })
+}
 
 #[derive(Debug, Deserialize)]
 struct Granted {
@@ -134,6 +212,7 @@ pub fn init() -> TauriPlugin<Wry> {
     Builder::new(PLUGIN_NAME)
         .setup(|app, api| {
             let handle = api.register_android_plugin(PLUGIN_PACKAGE, PLUGIN_CLASS)?;
+            let _ = APP.set(app.clone());
             app.manage(MusicLibrary(handle));
             Ok(())
         })

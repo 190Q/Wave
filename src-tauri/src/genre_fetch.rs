@@ -60,6 +60,7 @@ pub struct GenresOutcome {
 fn file_genre(root: &Path, catalog: &Catalog, track: &library::Track, genre: &str) -> Result<(), String> {
     let _operation = catalog.library_operation();
     let known = crate::import::fetched_track(root, catalog, track)?;
+    library::ensure_tags_writable(root, &known)?;
     let written = write_genre(&track.path, genre);
     let refreshed = crate::import::refresh_after_tags(root, catalog, &known);
     written?;

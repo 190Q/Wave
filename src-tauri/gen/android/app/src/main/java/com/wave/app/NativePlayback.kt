@@ -318,8 +318,13 @@ internal object NativePlayback {
     val startPlaying = autoplay && (backgroundEnabled || uiVisible)
     pendingPlay = startPlaying
     pendingSystemPlay = false
+    val content = filePath.startsWith("content://")
     val file = File(filePath)
-    if (!file.isFile) {
+    val uri = if (content) Uri.parse(filePath) else Uri.fromFile(file)
+    val available = if (content) {
+      runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false }.getOrDefault(false)
+    } else file.isFile
+    if (!available) {
       pendingPlay = false
       player?.stop()
       player?.clearMediaItems()
@@ -327,7 +332,7 @@ internal object NativePlayback {
       publish()
       return
     }
-    path = file.absolutePath
+    path = if (content) filePath else file.absolutePath
     position = startMs.coerceAtLeast(0)
     val track = trackForPath(path!!)
     track?.let {
@@ -348,7 +353,6 @@ internal object NativePlayback {
     timeline = nextTimeline
     val playback = ensurePlayer()
     loading = true
-    val uri = Uri.fromFile(file)
     if (nextTimeline == null) {
       playback.setMediaItem(MediaItem.fromUri(uri), position)
     } else {
@@ -451,7 +455,12 @@ internal object NativePlayback {
 
   fun recentTrack(context: Context): JSONObject? {
     initialise(context)
-    return currentTrack()?.takeIf { File(it.optString("path")).isFile }
+    return currentTrack()?.takeIf {
+      val path = it.optString("path")
+      if (path.startsWith("content://")) {
+        runCatching { context.contentResolver.openFileDescriptor(Uri.parse(path), "r")?.use { true } ?: false }.getOrDefault(false)
+      } else File(path).isFile
+    }
   }
 
   fun release() {

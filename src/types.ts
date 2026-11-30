@@ -693,6 +693,7 @@ export interface DeezerStatus {
 
 export interface TidalStatus extends DeezerStatus {
   configured: boolean;
+  accepted: boolean;
 }
 
 /** What the backend reports about the tools a pasted link needs. */

@@ -2456,6 +2456,7 @@ export async function refreshTidalStatus(): Promise<void> {
     state.tidal = {
       envPath: "",
       configured: false,
+      accepted: false,
       ytDlp: false,
       ytDlpSource: "",
       ffmpeg: false,

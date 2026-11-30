@@ -69,9 +69,9 @@ function tidalStateHtml(state: AppState): string {
 
 function tidalStatusHtml(state: AppState): string {
   const status = state.tidal;
-  const ready = status?.configured && (device() === "android" || (status.ytDlp && status.ffmpeg && status.deno));
-  const message = status?.message ?? (state.tidalChecking ? "Checking the Tidal setup..." : "Tidal has not been checked yet.");
-  const dot = status == null ? "" : ready ? " is-ok" : " is-warn";
+  const ready = status?.configured && status.accepted && (device() === "android" || (status.ytDlp && status.ffmpeg && status.deno));
+  const message = state.tidalChecking ? "Checking the Tidal setup..." : status?.message ?? "Tidal has not been checked yet.";
+  const dot = state.tidalChecking || status == null ? "" : ready ? " is-ok" : " is-warn";
   return `
     <div class="import-status">
       <span class="import-dot${dot}" aria-hidden="true"></span>
@@ -113,6 +113,7 @@ export function mountImportDialog(): void {
 
   let setupService: "spotify" | "tidal" | null = null;
   let setupRevision = 0;
+  let setupSaved = { clientId: "", clientSecret: "", countryCode: "" };
   let linkOnly = false;
 
   const setOrigin = (): void => {
@@ -142,11 +143,13 @@ export function mountImportDialog(): void {
     const country = body.querySelector<HTMLInputElement>("#import-country-code");
     const message = body.querySelector<HTMLElement>("[data-setup-result]");
     const button = body.querySelector<HTMLButtonElement>('[data-import="save-setup"]');
+    const check = body.querySelector<HTMLButtonElement>('[data-import="recheck-setup"]');
     if (!id || !secret || !message || !button) return;
     id.disabled = true;
     secret.disabled = true;
     if (country) country.disabled = true;
     button.disabled = true;
+    if (check) check.disabled = true;
     message.textContent = "Loading saved credentials...";
     try {
       const saved = await loadImportCredentials(service);
@@ -154,16 +157,20 @@ export function mountImportDialog(): void {
       id.value = saved.clientId;
       secret.value = saved.clientSecret;
       if (country) country.value = saved.countryCode;
+      setupSaved = saved;
       message.textContent = "";
     } catch (error) {
       if (setupRevision === revision) {
         message.textContent = `Could not load credentials: ${error instanceof Error ? error.message : String(error)}`;
       }
     } finally {
-      id.disabled = false;
-      secret.disabled = false;
-      if (country) country.disabled = false;
-      button.disabled = false;
+      if (setupRevision === revision) {
+        id.disabled = false;
+        secret.disabled = false;
+        if (country) country.disabled = false;
+        button.disabled = false;
+        if (check) check.disabled = false;
+      }
     }
   };
 
@@ -176,12 +183,14 @@ export function mountImportDialog(): void {
     const country = body.querySelector<HTMLInputElement>("#import-country-code");
     const message = body.querySelector<HTMLElement>("[data-setup-result]");
     const button = body.querySelector<HTMLButtonElement>('[data-import="save-setup"]');
-    if (!service || !setup || !id || !secret || !message || !button) return;
+    const check = body.querySelector<HTMLButtonElement>('[data-import="recheck-setup"]');
+    if (!service || !setup || !id || !secret || !message || !button || button.disabled) return;
     if (!id.value.trim() || !secret.value.trim()) {
       message.textContent = "Enter both the Client ID and Client Secret.";
       return;
     }
     button.disabled = true;
+    if (check) check.disabled = true;
     id.disabled = true;
     secret.disabled = true;
     if (country) country.disabled = true;
@@ -189,17 +198,25 @@ export function mountImportDialog(): void {
     try {
       await saveImportCredentials(service, id.value, secret.value, country?.value.trim() || null);
       if (setupRevision === revision) {
-        message.textContent = "Credentials saved. Checking the setup...";
+        setupSaved = {
+          clientId: id.value.trim(),
+          clientSecret: secret.value.trim(),
+          countryCode: country?.value.trim() ?? "",
+        };
+        message.textContent = "Credentials saved.";
       }
     } catch (error) {
       if (setupRevision === revision) {
         message.textContent = `Could not save credentials: ${error instanceof Error ? error.message : String(error)}`;
       }
     } finally {
-      button.disabled = false;
-      id.disabled = false;
-      secret.disabled = false;
-      if (country) country.disabled = false;
+      if (setupRevision === revision) {
+        button.disabled = false;
+        if (check) check.disabled = false;
+        id.disabled = false;
+        secret.disabled = false;
+        if (country) country.disabled = false;
+      }
     }
   };
 
@@ -236,7 +253,8 @@ export function mountImportDialog(): void {
       const message = body.querySelector<HTMLElement>("[data-setup-status]");
       const path = body.querySelector<HTMLElement>("[data-setup-path]");
       const redirect = body.querySelector<HTMLElement>("[data-setup-redirect]");
-      if (message) message.textContent = details?.message ?? "Checking the setup...";
+      const checking = setupService === "spotify" ? state.spotifyChecking : state.tidalChecking;
+      if (message) message.textContent = checking ? "Checking the setup..." : details?.message ?? "The setup has not been checked yet.";
       if (path) path.textContent = details?.envPath ?? "";
       if (redirect) redirect.textContent = state.spotify?.redirectUri || "http://127.0.0.1:45678";
     }
@@ -429,6 +447,7 @@ export function mountImportDialog(): void {
     closeCombo(true);
     setupRevision += 1;
     setupService = null;
+    setupSaved = { clientId: "", clientSecret: "", countryCode: "" };
     const setup = body.querySelector<HTMLElement>("#import-setup");
     if (setup) setup.innerHTML = "";
     setOrigin();
@@ -540,6 +559,7 @@ export function mountImportDialog(): void {
         const service = action === "setup-spotify" ? "spotify" : "tidal";
         setupRevision += 1;
         setupService = setupService === service ? null : service;
+        setupSaved = { clientId: "", clientSecret: "", countryCode: "" };
         renderSetup();
         if (setupService) void loadSetup(setupService, setupRevision);
         if (setupService === "spotify") void refreshSpotifyStatus();
@@ -567,10 +587,26 @@ export function mountImportDialog(): void {
           });
         }
         return;
-      case "recheck-setup":
+      case "recheck-setup": {
+        const id = body.querySelector<HTMLInputElement>("#import-client-id");
+        const secret = body.querySelector<HTMLInputElement>("#import-client-secret");
+        const country = body.querySelector<HTMLInputElement>("#import-country-code");
+        const check = body.querySelector<HTMLButtonElement>('[data-import="recheck-setup"]');
+        if (check?.disabled) return;
+        if (id && secret && (
+          id.value.trim() !== setupSaved.clientId.trim() ||
+          secret.value.trim() !== setupSaved.clientSecret.trim() ||
+          (country?.value.trim() ?? "") !== setupSaved.countryCode.trim()
+        )) {
+          void saveSetup();
+          return;
+        }
+        const result = body.querySelector<HTMLElement>("[data-setup-result]");
+        if (result) result.textContent = "";
         if (setupService === "spotify") void refreshSpotifyStatus();
         if (setupService === "tidal") void refreshTidalStatus();
         return;
+      }
       case "config":
         void openSpotifyConfig();
         return;
@@ -837,12 +873,10 @@ function statusHtml(state: AppState): string {
     status.accepted &&
     (device() === "android" || (status.ytDlp && status.ffmpeg && status.deno));
 
-  const message = status
-    ? status.message
-    : state.spotifyChecking
-      ? "Checking the Spotify setup..."
-      : "Spotify has not been checked yet.";
-  const dot = status === null ? "" : ready ? " is-ok" : " is-warn";
+  const message = state.spotifyChecking
+    ? "Checking the Spotify setup..."
+    : status?.message ?? "Spotify has not been checked yet.";
+  const dot = state.spotifyChecking || status == null ? "" : ready ? " is-ok" : " is-warn";
 
   return `
     <div class="import-status">
@@ -879,7 +913,7 @@ function setupHtml(service: "spotify" | "tidal"): string {
       </div>
       <div class="import-actions">
         <button class="pill" type="button" data-import="dashboard">Open developer dashboard</button>
-        <button class="pill" type="button" data-import="save-setup">Save credentials</button>
+        <button class="pill" type="button" data-import="save-setup">Save and check</button>
         <button class="pill" type="button" data-import="recheck-setup">Check again</button>
       </div>
       <p class="import-hint" data-setup-result aria-live="polite"></p>

@@ -375,6 +375,7 @@ const handlers: Record<string, Handler> = {
   tidal_status: () => ({
     ...toolStatus(),
     configured: simulatedCredentials.has("tidal"),
+    accepted: false,
     message: simulatedCredentials.has("tidal")
       ? "Credentials are set for this simulator session, but are not saved or checked."
       : "The simulator has no Tidal credentials.",

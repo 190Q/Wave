@@ -100,7 +100,7 @@ Spotify link imports need your own developer app.
 1. Create an app in the [Spotify developer dashboard](https://developer.spotify.com/dashboard).
 2. Add `http://127.0.0.1:45678` as a redirect URI in the app's settings.
 3. In Wave, open **Import → Set up Spotify**, enter the app's Client ID and
-   Client Secret and choose **Save credentials**. Wave stores them as plain
+   Client Secret and choose **Save and check**. Wave stores them as plain
    text in its local config `.env`. On desktop, you can instead choose **Open
    the config folder** and enter them manually:
 
@@ -123,7 +123,7 @@ open the download log. To use your own copies instead of bundled tools, set
 Tidal link imports need a Tidal developer app.
 Create an app in the [Tidal developer dashboard](https://developer.tidal.com/dashboard),
 then open **Import → Set up Tidal**. Enter the app's Client ID and Client Secret,
-optionally enter a country code and choose **Save credentials**. Wave stores
+optionally enter a country code and choose **Save and check**. Wave stores
 them as plain text in its local config `.env`. On desktop, you can instead choose
 **Open the config folder** and add them manually:
 
@@ -134,7 +134,8 @@ TIDAL_COUNTRY_CODE=US
 ```
 
 Set the country code to your two-letter catalogue country; it defaults to `US`
-when omitted. The app must have access to Tidal's catalogue and playlist API.
+when omitted. A successful credential check does not verify catalogue or playlist
+access; the app must also have access to Tidal's catalogue and playlist API.
 Track, album and public playlist links are supported where the API makes them
 available to the developer app. Videos and other non-track playlist items are
 skipped. Tidal supplies metadata only: Wave searches YouTube for matching

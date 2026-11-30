@@ -144,6 +144,7 @@ fn token(env: &Env) -> Result<String, String> {
     }
     let response = client()?
         .post(TOKEN_URL)
+        .timeout(std::time::Duration::from_secs(15))
         .basic_auth(
             env.tidal_client_id.trim(),
             Some(env.tidal_client_secret.trim()),
@@ -168,6 +169,14 @@ fn token(env: &Env) -> Result<String, String> {
         .and_then(|body| body["access_token"].as_str().map(str::to_string))
         .filter(|value| !value.is_empty())
         .ok_or_else(|| "Tidal returned no access token.".to_string())
+}
+
+fn check_setup(env: &Env, authenticate: impl FnOnce(&Env) -> Result<(), String>) -> Result<(), String> {
+    if !env.tidal_complete() {
+        return Err("Add TIDAL_CLIENT_ID and TIDAL_CLIENT_SECRET to the config .env.".to_string());
+    }
+    country(env)?;
+    authenticate(env)
 }
 
 fn limited(retry: Option<u64>) -> String {
@@ -584,6 +593,7 @@ pub(crate) fn resolve(app: &AppHandle, input: &str, report: &mut Reporter) -> Re
 pub struct TidalStatus {
     env_path: String,
     configured: bool,
+    accepted: bool,
     yt_dlp: bool,
     yt_dlp_source: String,
     ffmpeg: bool,
@@ -599,20 +609,17 @@ pub async fn tidal_status(app: AppHandle) -> Result<TidalStatus, String> {
         let env = read_env(&app);
         let bundled = tools::bundled_dir(&app);
         let found = tools::status(&env, bundled.as_deref());
-        let message = if !env.tidal_complete() {
-            "Add TIDAL_CLIENT_ID and TIDAL_CLIENT_SECRET to the config .env.".to_string()
-        } else if cfg!(target_os = "android") {
-            "Tidal credentials are configured.".to_string()
-        } else {
-            found
-                .problem()
-                .unwrap_or_else(|| "Tidal credentials are configured.".to_string())
-        };
+        let checked = check_setup(&env, |env| token(env).map(|_| ()));
+        let accepted = checked.is_ok();
+        let message = checked.err()
+            .or_else(|| if cfg!(target_os = "android") { None } else { found.problem() })
+            .unwrap_or_else(|| "Tidal accepted the developer credentials.".to_string());
         Ok(TidalStatus {
             env_path: env_path(&app)
                 .map(|path| path.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             configured: env.tidal_complete(),
+            accepted,
             yt_dlp: found.yt_dlp,
             yt_dlp_source: found.yt_dlp_source,
             ffmpeg: found.ffmpeg,
@@ -681,6 +688,24 @@ pub async fn tidal_import(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn setup_checks_the_country_and_authentication() {
+        let mut env = Env {
+            tidal_client_id: "id".to_string(),
+            tidal_client_secret: "secret".to_string(),
+            ..Env::default()
+        };
+        assert!(check_setup(&env, |_| Ok(())).is_ok());
+        assert_eq!(
+            check_setup(&env, |_| Err("Tidal refused the credentials.".to_string())).unwrap_err(),
+            "Tidal refused the credentials."
+        );
+        env.tidal_country_code = "GBR".to_string();
+        assert!(check_setup(&env, |_| panic!("invalid country should not authenticate")).is_err());
+        env.tidal_client_id.clear();
+        assert!(check_setup(&env, |_| panic!("missing credentials should not authenticate")).is_err());
+    }
 
     fn catalogue() -> Catalogue {
         Catalogue {

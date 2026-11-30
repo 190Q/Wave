@@ -161,6 +161,7 @@ fn probe(env: &Env) -> Result<(), String> {
 fn client_credentials_token(env: &Env) -> Result<String, String> {
     let response = client()
         .post(TOKEN_URL)
+        .timeout(std::time::Duration::from_secs(15))
         .basic_auth(env.client_id.trim(), Some(env.client_secret.trim()))
         .form(&[("grant_type", "client_credentials")])
         .send()

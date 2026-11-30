@@ -750,7 +750,7 @@ test("service setup remains editable during status updates on desktop and phones
           assert.equal(await secret.inputValue(), "example-secret");
           assert.equal(await secret.evaluate((element) => document.activeElement === element), true);
           await check(page, "#import-dialog");
-          await page.locator('[data-import="save-setup"]').click();
+          await page.locator('[data-import="recheck-setup"]').click();
           await page.waitForFunction(() => document.querySelector("[data-setup-result]")?.textContent.includes("Credentials saved"));
           assert.equal(await id.inputValue(), "example-id");
           assert.equal(await secret.inputValue(), "example-secret");

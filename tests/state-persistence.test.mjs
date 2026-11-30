@@ -315,6 +315,34 @@ test("older credential checks cannot overwrite newer setup status", async () => 
   }
 });
 
+test("saving import credentials checks the matching service after the write", async () => {
+  for (const [service, method] of [["spotify", "spotifyStatus"], ["tidal", "tidalStatus"]]) {
+    const write = deferred();
+    const calls = [];
+    globalThis.__testIpc.saveImportCredentials = (...args) => {
+      calls.push(["save", ...args]);
+      return write.promise;
+    };
+    globalThis.__testIpc[method] = async () => {
+      calls.push(["check"]);
+      return { message: "Checked" };
+    };
+    const saving = app.saveImportCredentials(service, "id", "secret", null);
+    assert.deepEqual(calls, [["save", service, "id", "secret", null]]);
+    write.resolve();
+    await saving;
+    assert.deepEqual(calls, [["save", service, "id", "secret", null], ["check"]]);
+    await tick();
+    assert.equal(app.getState()[service].message, "Checked");
+
+    globalThis.__testIpc.saveImportCredentials = async () => { throw new Error("Save failed"); };
+    await assert.rejects(app.saveImportCredentials(service, "id", "secret", null), /Save failed/);
+    assert.equal(calls.length, 2);
+    delete globalThis.__testIpc[method];
+  }
+  delete globalThis.__testIpc.saveImportCredentials;
+});
+
 function completeWrite(index) {
   const request = writes[index];
   assert.ok(request, `No settings request ${index}`);

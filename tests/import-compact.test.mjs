@@ -31,6 +31,10 @@ const mocks = {
     export const saveImportCredentials = async (...args) => {
       context().actions.push(["save-credentials", ...args]);
       if (context().saveError) throw new Error(context().saveError);
+      if (context().saveCredentials) await context().saveCredentials();
+      const [service, clientId, clientSecret, countryCode] = args;
+      context().credentials ??= {};
+      context().credentials[service] = { clientId, clientSecret, countryCode: countryCode ?? "" };
     };
     export const jobRunning = (progress) => !!progress && progress.phase !== "done" && progress.phase !== "failed";
     export const serviceOf = () => context().service ?? "youtube";
@@ -232,6 +236,83 @@ test("late credential loads cannot fill a different service's form", async () =>
   assert.equal(secret.value, "tidal-secret");
 });
 
+test("checking saves edited credentials and leaves unchanged credentials alone", async () => {
+  for (const service of ["spotify", "tidal"]) {
+    const { context, elements } = setup("android", 800);
+    const guide = { innerHTML: "" };
+    const id = { value: "", disabled: false };
+    const secret = { value: "", disabled: false };
+    const country = { value: "", disabled: false };
+    const result = { textContent: "" };
+    const status = { textContent: "" };
+    const button = { disabled: false };
+    const check = { disabled: false };
+    elements["import-body"].querySelector = (selector) => ({
+      "#import-setup": guide,
+      "#import-client-id": id,
+      "#import-client-secret": secret,
+      "#import-country-code": service === "tidal" ? country : null,
+      "[data-setup-result]": result,
+      "[data-setup-status]": status,
+      '[data-import="save-setup"]': button,
+      '[data-import="recheck-setup"]': check,
+    })[selector] ?? null;
+    mountImportDialog();
+    elements["import-open"].dispatch("click");
+    clickImport(elements, `setup-${service}`);
+    assert.equal(check.disabled, true);
+    await Promise.resolve();
+    assert.equal(check.disabled, false);
+
+    id.value = "new-id";
+    clickImport(elements, "recheck-setup");
+    assert.match(result.textContent, /Enter both/);
+    assert.deepEqual(context.actions, [`${service}-check`]);
+
+    secret.value = "new-secret";
+    if (service === "tidal") country.value = "GB";
+    context.saveError = "Unable to save";
+    clickImport(elements, "recheck-setup");
+    await Promise.resolve();
+    assert.match(result.textContent, /Unable to save/);
+    assert.equal(secret.value, "new-secret");
+
+    context.saveError = null;
+    let finishSave;
+    context.saveCredentials = () => new Promise((resolve) => { finishSave = resolve; });
+    clickImport(elements, "recheck-setup");
+    assert.equal(check.disabled, true);
+    clickImport(elements, "recheck-setup");
+    assert.equal(context.actions.filter((action) => Array.isArray(action)).length, 2);
+    finishSave();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(result.textContent, "Credentials saved.");
+    assert.equal(check.disabled, false);
+
+    clickImport(elements, "recheck-setup");
+    assert.equal(context.actions.at(-1), `${service}-check`);
+    assert.equal(context.actions.filter((action) => Array.isArray(action)).length, 2);
+
+    clickImport(elements, `setup-${service}`);
+    clickImport(elements, `setup-${service}`);
+    id.value = "";
+    secret.value = "";
+    await Promise.resolve();
+    assert.equal(id.value, "new-id");
+    assert.equal(secret.value, "new-secret");
+    if (service === "tidal") assert.equal(country.value, "GB");
+
+    context.state[`${service}Checking`] = true;
+    context.state[service] = { message: "Old status" };
+    context.subscribers.forEach((handler) => handler());
+    assert.equal(status.textContent, "Checking the setup...");
+    context.state[`${service}Checking`] = false;
+    context.state[service] = { message: "Credentials refused" };
+    context.subscribers.forEach((handler) => handler());
+    assert.equal(status.textContent, "Credentials refused");
+  }
+});
+
 test("Wave playlist import offers a playlist or songs only", async () => {
   const { context, elements } = setup("desktop", 350);
   mountImportDialog();
@@ -382,13 +463,18 @@ test("an empty link shows both service statuses and keeps import progress separa
   const { context, elements } = setup("android", 800);
   const status = { innerHTML: "" };
   context.state.spotify = { configured: true, accepted: true, message: "Spotify is set up." };
-  context.state.tidal = { configured: true, message: "Tidal credentials are configured." };
+  context.state.tidal = { configured: true, accepted: true, message: "Tidal credentials are configured." };
   elements["import-body"].querySelector = (selector) => selector === "#import-link-state" ? status : null;
   mountImportDialog();
   elements["import-open"].dispatch("click");
   assert.match(status.innerHTML, /Spotify is set up/);
   assert.match(status.innerHTML, /Tidal credentials are configured/);
   assert.equal((status.innerHTML.match(/import-dot is-ok/g) ?? []).length, 2);
+
+  context.state.tidal = { configured: true, accepted: false, message: "Tidal refused the credentials." };
+  context.subscribers.forEach((handler) => handler());
+  assert.match(status.innerHTML, /Tidal refused the credentials/);
+  assert.equal((status.innerHTML.match(/import-dot is-warn/g) ?? []).length, 1);
 
   context.state.tidal = { configured: false, message: "Credentials are missing." };
   context.state.importing = {

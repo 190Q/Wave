@@ -224,4 +224,6 @@ for build commands, library modes and testing, and the
 
 ## Licence
 
-Wave is released under the [MIT licence](LICENSE).
+Copyright (c) 2026 190Q
+
+Wave is released under the [GNU General Public License version 3 only](LICENSE) (GPL-3.0-only).

@@ -93,6 +93,59 @@ async function overflow(page, selector) {
   });
 }
 
+test("scrollbars appear while scrolling and fade independently", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.evaluate(() => {
+      const parent = document.createElement("div");
+      parent.id = "scrollbar-test-parent";
+      parent.style.cssText = "position: fixed; top: 50px; left: 50px; z-index: 1000; width: 150px; height: 150px; overflow: auto";
+      parent.innerHTML = '<div style="height: 300px"><div id="scrollbar-test-child" style="height: 100px; overflow: auto"><div style="width: 300px; height: 300px"></div></div></div>';
+      document.body.append(parent);
+    });
+
+    const child = page.locator("#scrollbar-test-child");
+    const parent = page.locator("#scrollbar-test-parent");
+    const thumb = (element) => getComputedStyle(element).getPropertyValue("--scrollbar-thumb").trim();
+    assert.equal(await child.evaluate(thumb), "transparent");
+    assert.equal(await parent.evaluate(thumb), "transparent");
+
+    await child.hover();
+    await page.mouse.wheel(0, 40);
+    await page.waitForFunction(() => document.querySelector("#scrollbar-test-child").style.getPropertyValue("--scrollbar-thumb") !== "");
+    assert.ok(await child.evaluate((element) => element.scrollTop) > 0);
+    assert.equal(await child.evaluate(thumb), "rgba(255, 255, 255, 0.16)");
+    assert.equal(await parent.evaluate(thumb), "transparent");
+    assert.match(await child.evaluate((element) => getComputedStyle(element).scrollbarColor), /rgba\(255, 255, 255, 0\.16\)/);
+    assert.equal(await child.evaluate((element) => getComputedStyle(element, "::-webkit-scrollbar-thumb").backgroundColor), "rgba(255, 255, 255, 0.16)");
+    assert.equal(await child.evaluate((element) => getComputedStyle(element, "::-webkit-scrollbar-corner").backgroundColor), "rgba(0, 0, 0, 0)");
+    assert.equal(await page.locator("#results-list").evaluate((element) => getComputedStyle(element).scrollbarWidth), "none");
+
+    await page.waitForFunction(() => {
+      const value = document.querySelector("#scrollbar-test-child").style.getPropertyValue("--scrollbar-thumb");
+      const opacity = Number(value.match(/,\s*([\d.]+)\)$/)?.[1]);
+      return opacity > 0 && opacity < 0.16;
+    });
+    await child.evaluate((element) => { element.scrollLeft += 40; });
+    await page.waitForFunction(() => document.querySelector("#scrollbar-test-child").style.getPropertyValue("--scrollbar-thumb") === "rgba(255, 255, 255, 0.16)");
+    await page.waitForFunction(() => document.querySelector("#scrollbar-test-child").style.getPropertyValue("--scrollbar-thumb") === "");
+    assert.equal(await child.evaluate(thumb), "transparent");
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await child.evaluate((element) => {
+      window.scrollbarChanges = [];
+      new MutationObserver(() => window.scrollbarChanges.push(element.style.getPropertyValue("--scrollbar-thumb")))
+        .observe(element, { attributes: true, attributeFilter: ["style"] });
+      element.scrollTop += 40;
+    });
+    await page.waitForFunction(() => window.scrollbarChanges.includes(""));
+    assert.deepEqual(await page.evaluate(() => window.scrollbarChanges), ["rgba(255, 255, 255, 0.16)", ""]);
+  } finally {
+    await context.close();
+  }
+});
+
 test("library transitions do not introduce horizontal scrolling", async (t) => {
   for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
     await t.test(viewport.name, async () => {

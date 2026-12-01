@@ -31,6 +31,7 @@ import { mountImportDialog, openImport } from "./ui/import-dialog";
 import { mountLibrary } from "./ui/library";
 import { mountMiniPlayer } from "./ui/mini-player";
 import { mountQueue } from "./ui/queue";
+import { mountScrollbars } from "./ui/scrollbars";
 import { mountSeekTime, openSeekTime } from "./ui/seek-time";
 import { createSheetVisibility } from "./ui/sheet-visibility";
 import { mountSettings, openSettings } from "./ui/settings";
@@ -54,6 +55,7 @@ function mount(): void {
   }
   mountIcons();
   mountMotion();
+  mountScrollbars();
   mountMiniPlayer();
   const stopStartup = mountStartup();
   if (device() === "desktop") stopStartup();

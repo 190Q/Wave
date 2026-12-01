@@ -103,10 +103,11 @@ input:disabled {
   outline-offset: 0.125rem;
 }
 
-/* Thin, unobtrusive scrollbars everywhere. */
+/* Thin scrollbars stay transparent until their container scrolls. */
 * {
+  --scrollbar-thumb: transparent;
   scrollbar-width: thin;
-  scrollbar-color: rgb(255 255 255 / 0.16) transparent;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 ::-webkit-scrollbar {
@@ -114,15 +115,12 @@ input:disabled {
   height: 0.5rem;
 }
 
-::-webkit-scrollbar-track {
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgb(255 255 255 / 0.16);
+  background: var(--scrollbar-thumb);
   border-radius: 62rem;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgb(255 255 255 / 0.28);
 }

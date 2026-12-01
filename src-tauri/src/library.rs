@@ -562,7 +562,9 @@ fn reconcile(
             }
             Err(error) => return Err(error),
         };
-        if !audio.try_exists().map_err(|e| format!("could not check {}: {e}", audio.display()))? || !audio.is_file() {
+        if !crate::audio_io::try_exists(&audio).map_err(|e| format!("could not check {}: {e}", audio.display()))?
+            || !crate::audio_io::is_file(&audio)
+        {
             return Ok(None);
         }
         let stamp = identity::stamp_of(&audio)?;
@@ -738,11 +740,11 @@ fn read_row(
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let tagged = if audio.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("ogg")) {
-        lofty::probe::Probe::open(audio)
+        crate::audio_io::probe(audio)
             .and_then(|probe| probe.guess_file_type().map_err(Into::into))
             .and_then(|probe| probe.read())
     } else {
-        lofty::read_from_path(audio)
+        crate::audio_io::read_tags(audio)
     }
     .map_err(|e| format!("could not read {file_name}: {e}"))?;
 
@@ -922,7 +924,7 @@ pub(crate) fn replace_cover(
         .map_err(|e| format!("Could not read the selected image: {e}"))?;
 
     let dir = track_dir(root, &row.id);
-    if !audio_file(root, &row)?.is_file() || !dir.is_dir() {
+    if !crate::audio_io::is_file(&audio_file(root, &row)?) || !dir.is_dir() {
         return Err("That song is no longer in the library.".to_string());
     }
     let previous_stamp = row.cover_path.as_deref()

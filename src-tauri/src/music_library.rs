@@ -7,7 +7,6 @@
 use std::fs::{self, File};
 use std::io::{Seek, SeekFrom};
 use std::ops::Deref;
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::OnceLock;
@@ -30,12 +29,12 @@ static SESSION: OnceLock<String> = OnceLock::new();
 #[derive(Debug)]
 pub struct AudioPath {
     path: PathBuf,
-    file: Option<File>,
+    _registration: Option<crate::audio_io::Registration>,
 }
 
 impl From<PathBuf> for AudioPath {
     fn from(path: PathBuf) -> Self {
-        Self { path, file: None }
+        Self { path, _registration: None }
     }
 }
 
@@ -53,14 +52,6 @@ impl AsRef<Path> for AudioPath {
     }
 }
 
-impl Drop for AudioPath {
-    fn drop(&mut self) {
-        if self.file.is_some() {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
-}
-
 pub fn open_content(root: &Path, uri: &str, name: &str) -> Result<AudioPath, String> {
     let extension = Path::new(name).extension().and_then(|value| value.to_str())
         .filter(|extension| crate::library::AUDIO_EXTENSIONS.iter().any(|known| extension.eq_ignore_ascii_case(known)))
@@ -73,24 +64,26 @@ pub fn open_content(root: &Path, uri: &str, name: &str) -> Result<AudioPath, Str
 }
 
 pub fn open_content_at(uri: &str, path: &Path) -> Result<AudioPath, String> {
-    let app = APP.get().ok_or_else(|| "the phone's music library is not loaded".to_string())?;
-    let mut options = OpenOptions::new();
-    options.read(true);
-    let source = FilePath::from_str(uri).map_err(|e| format!("invalid audio URI: {e}"))?;
-    let mut file = app.fs().open(source, options)
-        .map_err(|e| format!("could not open the original audio: {e}"))?;
+    let mut file = open_source(uri)?;
     if !file.metadata().is_ok_and(|metadata| metadata.is_file())
         || file.seek(SeekFrom::Current(0)).is_err()
     {
         return Err("The selected provider does not offer seekable audio. Choose a local file instead.".to_string());
     }
-    std::os::unix::fs::symlink(format!("/proc/self/fd/{}", file.as_raw_fd()), &path)
-        .map_err(|e| format!("could not open the original audio: {e}"))?;
-    if let Err(error) = File::open(path) {
-        let _ = fs::remove_file(path);
-        return Err(format!("could not access the original audio: {error}"));
-    }
-    Ok(AudioPath { path: path.to_path_buf(), file: Some(file) })
+    let uri = uri.to_string();
+    let registration = crate::audio_io::register(path.to_path_buf(), move || {
+        open_source(&uri).map_err(std::io::Error::other)
+    }).map_err(|e| format!("could not prepare the original audio: {e}"))?;
+    Ok(AudioPath { path: path.to_path_buf(), _registration: Some(registration) })
+}
+
+fn open_source(uri: &str) -> Result<File, String> {
+    let app = APP.get().ok_or_else(|| "the phone's music library is not loaded".to_string())?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    let source = FilePath::from_str(uri).map_err(|e| format!("invalid audio URI: {e}"))?;
+    app.fs().open(source, options)
+        .map_err(|e| format!("could not open the original audio: {e}"))
 }
 
 #[derive(Debug, Deserialize)]

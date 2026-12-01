@@ -258,7 +258,7 @@ fn look_up(root: &Path, catalog: &Catalog, track: &Track) -> Result<Option<Found
 }
 
 fn song_length(path: &Path, duration_ms: u64) -> u64 {
-    let recorded = lofty::read_from_path(path)
+    let recorded = crate::audio_io::read_tags(path)
         .ok()
         .and_then(|tagged| {
             tagged

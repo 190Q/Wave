@@ -39,6 +39,40 @@ internal fun artworkSampleSize(width: Int, height: Int, maxEdge: Int): Int {
   return sample
 }
 
+internal fun artworkSideInset(width: Int, height: Int, pixels: IntArray): Int {
+  val inset = (width - height) / 2
+  if (inset < maxOf(2, width / 20)) return 0
+  val colour = pixels[0]
+  val borderPixels = (width - height) * height
+  val allowedDifferences = borderPixels / 50
+  var differences = 0
+  for (y in 0 until height) {
+    for (x in 0 until width) {
+      if (x in inset until inset + height) continue
+      if (artworkColoursDiffer(pixels[y * width + x], colour) && ++differences > allowedDifferences) {
+        return 0
+      }
+    }
+  }
+  val minimumContent = height * height / 50
+  differences = 0
+  for (y in 0 until height) {
+    for (x in inset until inset + height) {
+      if (artworkColoursDiffer(pixels[y * width + x], colour) && ++differences > minimumContent) {
+        return inset
+      }
+    }
+  }
+  return 0
+}
+
+private fun artworkColoursDiffer(first: Int, second: Int): Boolean {
+  for (shift in 0..24 step 8) {
+    if (kotlin.math.abs((first ushr shift and 0xff) - (second ushr shift and 0xff)) > 10) return true
+  }
+  return false
+}
+
 internal class PlaybackWakeLock(
   private val acquire: () -> Unit,
   private val release: () -> Unit

@@ -1,4 +1,3 @@
-use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "android", target_os = "linux"))]
@@ -243,7 +242,7 @@ fn preflight() -> ResponseBox {
 }
 
 fn file_response(path: &Path, range: Option<&str>, head: bool) -> io::Result<ResponseBox> {
-    let mut file = File::open(path)?;
+    let mut file = crate::audio_io::open(path)?;
     let size = file.metadata()?.len();
     let (start, length, partial) = match byte_range(range, size) {
         Ok(range) => range,
@@ -513,6 +512,22 @@ mod tests {
             StatusCode(416)
         );
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn serves_provider_backed_audio_without_reopening_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("original");
+        let path = dir.path().join("selected.mp3");
+        std::fs::write(&source, b"0123456789").unwrap();
+        let registration = crate::audio_io::register(path.clone(), move || std::fs::File::open(&source)).unwrap();
+
+        let response = file_response(&path, Some("bytes=2-5"), false).unwrap();
+        drop(registration);
+        let mut received = Vec::new();
+        response.into_reader().read_to_end(&mut received).unwrap();
+        assert_eq!(received, b"2345");
+        assert!(file_response(&path, None, false).is_err());
     }
 
     #[test]

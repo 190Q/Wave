@@ -68,7 +68,7 @@ object MediaPlayback {
       val options = BitmapFactory.Options().apply {
         inSampleSize = artworkSampleSize(bounds.outWidth, bounds.outHeight, ARTWORK_MAX_EDGE)
       }
-      BitmapFactory.decodeFile(path, options)
+      BitmapFactory.decodeFile(path, options)?.let(::mediaArtwork)
     }
   }
   private var tile: Bitmap? = null

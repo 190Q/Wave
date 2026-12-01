@@ -425,7 +425,7 @@ fn write_tags_to_file(path: &Path, named: &Named) -> Result<bool, String> {
 
 /// The art already inside the file, if it has any.
 fn embedded(path: &Path) -> Option<Vec<u8>> {
-    let tagged = lofty::read_from_path(path).ok()?;
+    let tagged = crate::audio_io::read_tags(path).ok()?;
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
     tag.pictures().first().map(|picture| picture.data().to_vec())
 }

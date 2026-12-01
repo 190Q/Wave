@@ -581,7 +581,7 @@ fn write_export(mut output: impl Write, list: &WaveList) -> Result<(), String> {
         if stamp.bytes == 0 || stamp.bytes > MAX_AUDIO_BYTES || total > MAX_ARCHIVE_BYTES {
             return Err("Playlist audio must be at most 4 GiB per song and 64 GiB in total.".into());
         }
-        let mut file = fs::File::open(&path).map_err(|e| format!("Could not read the edited audio: {e}"))?;
+        let mut file = crate::audio_io::open(&path).map_err(|e| format!("Could not read the edited audio: {e}"))?;
         let mut header = tar::Header::new_gnu();
         header.set_size(stamp.bytes);
         header.set_mode(0o600);

@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+#[cfg(test)]
 use std::fs;
 use std::path::Path;
 #[cfg(any(target_os = "android", test))]
@@ -191,12 +192,11 @@ pub fn measure(path: &Path) -> Result<Measurement, String> {
 }
 
 fn open_audio(path: &Path) -> Result<Audio, String> {
-    let bytes = fs::metadata(path)
+    let file =
+        crate::audio_io::open(path).map_err(|e| format!("could not open {}: {e}", path.display()))?;
+    let bytes = file.metadata()
         .map_err(|e| format!("could not read {}: {e}", path.display()))?
         .len();
-
-    let file =
-        fs::File::open(path).map_err(|e| format!("could not open {}: {e}", path.display()))?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
 
     // The extension is only a hint; the probe reads the file to be sure.

@@ -76,7 +76,7 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
       val options = BitmapFactory.Options().apply {
         inSampleSize = artworkSampleSize(bounds.outWidth, bounds.outHeight, 256)
       }
-      BitmapFactory.decodeFile(artwork, options)?.let { description.setIconBitmap(it) }
+      BitmapFactory.decodeFile(artwork, options)?.let { description.setIconBitmap(mediaArtwork(it)) }
     }
     result.sendResult(mutableListOf(
       MediaBrowserCompat.MediaItem(description.build(), MediaBrowserCompat.MediaItem.FLAG_PLAYABLE)

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { request } from "node:http";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -23,6 +24,10 @@ test("Android hot reload uses the forwarded development server port", async () =
   assert.equal(config.server.hmr.host, "127.0.0.1");
   assert.equal(config.server.hmr.clientPort, config.server.port);
   assert.equal(config.server.hmr.port, undefined);
+  for (const file of ["tauri.conf.json", "tauri.phone.conf.json"]) {
+    const tauriConfig = JSON.parse(await readFile(new URL(`../src-tauri/${file}`, import.meta.url), "utf8"));
+    assert.equal(Number(new URL(tauriConfig.build.devUrl).port), config.server.port);
+  }
 
   const vite = await createServer({
     ...config,
@@ -36,7 +41,7 @@ test("Android hot reload uses the forwarded development server port", async () =
     await vite.listen();
     const port = vite.httpServer.address().port;
     const client = await vite.transformRequest("/@vite/client");
-    assert.match(client.code, /const hmrPort = 1420;/);
+    assert.match(client.code, new RegExp(`const hmrPort = ${config.server.port};`));
     assert.match(client.code, /"127\.0\.0\.1" \|\| importMetaUrl\.hostname/);
 
     const socket = await new Promise((resolve, reject) => {

@@ -30,7 +30,7 @@ pub fn content_hash(path: &Path) -> Result<String, String> {
 
 pub fn content_hash_with_progress(path: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<String, String> {
     let mut file =
-        fs::File::open(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        crate::audio_io::open(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
     let bytes = file.metadata().map(|metadata| metadata.len()).unwrap_or(0);
     let mut hasher = Hasher::new();
     let mut buffer = vec![0u8; HASH_BUFFER];
@@ -94,7 +94,7 @@ pub fn stamp(metadata: &fs::Metadata) -> Stamp {
 
 pub fn stamp_of(path: &Path) -> Result<Stamp, String> {
     let metadata =
-        fs::metadata(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        crate::audio_io::metadata(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
     Ok(stamp(&metadata))
 }
 

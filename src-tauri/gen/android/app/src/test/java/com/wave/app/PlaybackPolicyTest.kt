@@ -19,6 +19,31 @@ class PlaybackPolicyTest {
   }
 
   @Test
+  fun matchingSideBarsAreRemovedFromMediaArtwork() {
+    val width = 320
+    val height = 180
+    val pixels = IntArray(width * height) { 0xff582512.toInt() }
+    for (y in 0 until height) {
+      for (x in 70 until 250) pixels[y * width + x] = 0xffc08060.toInt()
+    }
+    pixels[0] = 0xff592512.toInt()
+    assertEquals(70, artworkSideInset(width, height, pixels))
+  }
+
+  @Test
+  fun ordinaryOrSolidArtworkIsNotCropped() {
+    val width = 320
+    val height = 180
+    val pixels = IntArray(width * height) { 0xff582512.toInt() }
+    assertEquals(0, artworkSideInset(width, height, pixels))
+    for (y in 0 until height) {
+      for (x in 70 until width) pixels[y * width + x] = 0xffc08060.toInt()
+    }
+    assertEquals(0, artworkSideInset(width, height, pixels))
+    assertEquals(0, artworkSideInset(180, 180, IntArray(180 * 180)))
+  }
+
+  @Test
   fun idlePlaybackStopsOnlyWithoutAnAppOrPlayback() {
     assertFalse(playbackServiceCanStop(true, false, false))
     assertFalse(playbackServiceCanStop(false, true, false))

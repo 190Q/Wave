@@ -882,7 +882,7 @@ fn import_one_with_progress(
     }
     let read_path = staged.as_ref().map_or(source.as_path(), |staged| staged.0.as_path());
     let detected = if extension == "ogg" {
-        lofty::probe::Probe::open(read_path)
+        crate::audio_io::probe(read_path)
             .and_then(|probe| probe.guess_file_type().map_err(Into::into))
             .ok()
             .and_then(|probe| probe.file_type())
@@ -901,7 +901,7 @@ fn import_one_with_progress(
     let known = catalog.find_by_hash(&hash)?;
     if let Some(row) = &known {
         if !row.missing && (!library::is_audio_link(Path::new(&row.rel_path))
-            || library::audio_file(root, row).is_ok_and(|audio| audio.is_file()))
+            || library::audio_file(root, row).is_ok_and(|audio| crate::audio_io::is_file(&audio)))
         {
             return Ok((Placed::Duplicate, row.id.clone()));
         }
@@ -1013,7 +1013,7 @@ fn copy_and_hash_with_progress(
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<String, String> {
     let mut source =
-        fs::File::open(from).map_err(|e| format!("could not read {}: {e}", from.display()))?;
+        crate::audio_io::open(from).map_err(|e| format!("could not read {}: {e}", from.display()))?;
     let bytes = source.metadata().map(|metadata| metadata.len()).unwrap_or(0);
     let mut target = fs::OpenOptions::new().write(true).create_new(true).open(to)
         .map_err(|e| format!("could not write {}: {e}", to.display()))?;
@@ -1085,7 +1085,7 @@ fn reserve_track_dir(
             false
         } else {
             match library::audio_file(root, row) {
-                Ok(audio) => audio.try_exists().map_err(|e| format!("could not check {}: {e}", row.rel_path))?,
+                Ok(audio) => crate::audio_io::try_exists(&audio).map_err(|e| format!("could not check {}: {e}", row.rel_path))?,
                 Err(_) if library::audio_reference(root, row)?.is_some_and(|source| source.starts_with("content://")) => false,
                 Err(error) => return Err(error),
             }
@@ -1258,6 +1258,36 @@ mod tests {
         assert!(lyrics_path(library.path(), &id).is_file());
         assert_eq!(fs::read_dir(library::track_dir(library.path(), &id)).unwrap()
             .filter_map(Result::ok).filter(|entry| library::is_audio_link(&entry.path())).count(), 1);
+    }
+
+    #[test]
+    fn imports_provider_backed_audio_without_reopening_its_path() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("original.wav");
+        let selected = root.path().join("Song.wav");
+        write_test_wave(&source);
+        fs::write(root.path().join("Song.lrc"), "[00:01]words").unwrap();
+        let registration = crate::audio_io::register(selected.clone(), {
+            let source = source.clone();
+            move || fs::File::open(&source)
+        }).unwrap();
+        let catalog = Catalog::in_memory().unwrap();
+        let lyrics = SidecarIndex::build(root.path(), LYRICS_EXTENSIONS);
+        let uri = "content://documents/tree/music/document/song";
+
+        let (placed, id) = import_one_with_progress(
+            root.path(), &catalog, &selected, "Song.wav", (&SidecarIndex::default(), &lyrics), true,
+            ImportMode::Link(Some(uri)), &mut |_, _| {},
+        ).unwrap();
+        assert!(matches!(placed, Placed::Added { lyrics: true, .. }));
+        let row = catalog.track(&id).unwrap().unwrap();
+        assert_eq!(library::audio_reference(root.path(), &row).unwrap().as_deref(), Some(uri));
+        assert_eq!(row.content_hash.as_deref(), Some(identity::content_hash(&source).unwrap().as_str()));
+        assert_eq!(row.bytes, fs::metadata(&source).unwrap().len());
+        assert!(!selected.exists());
+        assert!(crate::audio_io::is_file(&selected));
+        drop(registration);
+        assert!(!crate::audio_io::is_file(&selected));
     }
 
     #[test]

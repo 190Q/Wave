@@ -237,12 +237,17 @@ pub(crate) fn run_source(
     url: &str,
     duplicates: bool,
 ) -> Result<ImportOutcome, String> {
-    let yt = extractor()?;
+    let yt = if service == import_source::Service::Tidal { None } else { Some(extractor()?) };
     import_source::run_phone(app, service.name(), duplicates, |report| {
         import_source::resolve_link(app, service, url, true, report)
     }, |jobs, keep| {
         for job in jobs {
-            keep(Fetched { key: job.key, file: fetch_matching(&yt, job) });
+            let file = if let Some(yt) = &yt {
+                fetch_matching(yt, job)
+            } else {
+                crate::tidal_download::fetch(app, job)
+            };
+            keep(Fetched { key: job.key, file });
             let _ = fs::remove_dir_all(&job.dir);
         }
     })
@@ -434,7 +439,7 @@ fn fetch_video(yt: &PhoneYoutube, job: &Job<'_>, video: &VideoInfo, cover: Optio
     })?;
     download::landed(&path, job.meta)?;
     download::tag(&path, job.meta, cover)?;
-    Ok(download::Downloaded { path, youtube_id: crate::youtube::video_id(&video.id) })
+    Ok(download::Downloaded { path, youtube_id: crate::youtube::video_id(&video.id), tidal_id: None, source: "youtube" })
 }
 
 fn download_error(error: ytdown::Error) -> String {
@@ -477,7 +482,7 @@ fn fetch(yt: &PhoneYoutube, job: &Job<'_>) -> Result<download::Downloaded, Strin
     let cover = job.cover.as_deref().and_then(|path| fs::read(path).ok())
         .or_else(|| download::fetch_cover(job.meta.cover_url.as_deref()));
     download::tag(&path, job.meta, cover)?;
-    Ok(download::Downloaded { path, youtube_id: crate::youtube::video_id(&actual_id) })
+    Ok(download::Downloaded { path, youtube_id: crate::youtube::video_id(&actual_id), tidal_id: None, source: "youtube" })
 }
 
 #[cfg(test)]

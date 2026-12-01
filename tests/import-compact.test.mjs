@@ -4,6 +4,12 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 
 const mocks = {
+  "@tauri-apps/plugin-opener": `
+    export const openUrl = async (url) => {
+      globalThis.__importTest.actions.push(["open-url", url]);
+      if (globalThis.__importTest.openError) throw new Error("Browser unavailable");
+    };
+  `,
   "../lib/device": "export const device = () => globalThis.__importTest.device;",
   "../lib/format": "export const escapeHtml = (value) => value; export const formatTotalDuration = () => '';",
   "../lib/search": "export const scoreItems = () => [];",
@@ -25,6 +31,25 @@ const mocks = {
     export const refreshDeezerStatus = () => {};
     export const refreshSpotifyStatus = () => { context().actions.push("spotify-check"); }, refreshYoutubeStatus = () => {};
     export const refreshTidalStatus = () => { context().actions.push("tidal-check"); };
+    export const refreshTidalAuthStatus = () => {};
+    export const startTidalAuth = async () => {
+      context().actions.push("tidal-auth-start");
+      if (context().startError) throw new Error(context().startError);
+      return "https://example.com/authorise";
+    };
+    export const finishTidalAuth = async (redirect) => {
+      context().actions.push(["tidal-auth-finish", redirect]);
+      if (context().finishError) throw new Error(context().finishError);
+      context().state.tidalAuth = context().finishResult ?? true;
+      context().subscribers.forEach((handler) => handler());
+      return context().state.tidalAuth;
+    };
+    export const signOutTidal = async () => {
+      context().actions.push("tidal-auth-sign-out");
+      if (context().signOutError) throw new Error(context().signOutError);
+      context().state.tidalAuth = false;
+      context().subscribers.forEach((handler) => handler());
+    };
     export const loadImportCredentials = (service) => context().loadCredentials
       ? context().loadCredentials(service)
       : Promise.resolve(context().credentials?.[service] ?? { clientId: "", clientSecret: "", countryCode: "" });
@@ -115,7 +140,10 @@ function setup(device, height, collections = [{ id: "library", name: "Library" }
     device,
     actions: [],
     subscribers: [],
-    state: { collections, recentImports: [], settings: { searchAlgorithm: "substring" } },
+    state: {
+      collections, recentImports: [], settings: { searchAlgorithm: "substring" },
+      tidalAuth: false, tidalAuthChecking: false, tidalAuthError: null,
+    },
   };
   globalThis.__importTest = context;
   const ids = [
@@ -361,7 +389,7 @@ test("desktop import places file selection beside folders and the log in recent 
   const local = sections.find((section) => section.includes("Local import"));
   const recent = sections.find((section) => section.includes("Recent imports"));
   assert.deepEqual(actions(local), ["folder", "files", "wavelist"]);
-  assert.match(local, /Wave playlist to download missing songs/);
+  assert.match(local, /Wave playlist to search YouTube for missing songs/);
   assert.doesNotMatch(local, /Spotify/);
   assert.deepEqual(actions(recent), ["log"]);
   assert.match(hint.textContent, /D:\\Wave\\import\.log/);
@@ -386,7 +414,7 @@ test("the full desktop import panel still offers all fetch sections", () => {
   }
   assert.doesNotMatch(elements["import-body"].innerHTML, /playlists import up to 500 videos/i);
   assert.match(elements["import-body"].innerHTML, /YouTube mixes import up to 50 videos/);
-  assert.match(elements["import-body"].innerHTML, /Spotify links require the credentials below/);
+  assert.match(elements["import-body"].innerHTML, /Spotify and Tidal links also need their own developer credentials/);
   assert.doesNotMatch(elements["import-body"].innerHTML, /need nothing else|without signing in/);
 });
 
@@ -401,7 +429,7 @@ test("Linux phone import dialog follows folder progress", () => {
   assert.equal(dialog.open, true);
   assert.match(elements["import-body"].innerHTML, /id="import-folder-state"/);
   const local = elements["import-body"].innerHTML.match(/<section class="import-section">[\s\S]*?<\/section>/)[0];
-  assert.match(local, /Wave playlist to download missing songs/);
+  assert.match(local, /Wave playlist to search YouTube for missing songs/);
   assert.doesNotMatch(local, /Spotify/);
   assert.equal(status.textContent, "Importing 1 of 50: Book.m4b");
   context.state.folderImport = "Importing 2 of 50: Book 2.m4b (50%)";
@@ -447,14 +475,14 @@ test("pasting a Tidal link repaints its status independently of setup", () => {
     selector === "#import-link-state" ? status : selector === "#import-link-url" ? field : null;
   mountImportDialog();
   elements["import-open"].dispatch("click");
-  assert.match(status.innerHTML, /Spotify has not been checked/);
-  assert.match(status.innerHTML, /Tidal has not been checked/);
+  assert.match(status.innerHTML, /Spotify: Developer credentials have not been checked/);
+  assert.match(status.innerHTML, /Tidal: Developer credentials have not been checked/);
 
   field.value = "https://tidal.com/browse/playlist/example";
   context.service = "tidal";
   elements["import-body"].dispatch("input", { target: field });
-  assert.match(status.innerHTML, /Tidal has not been checked/);
-  assert.doesNotMatch(status.innerHTML, /Spotify has not been checked/);
+  assert.match(status.innerHTML, /Tidal: Developer credentials have not been checked/);
+  assert.doesNotMatch(status.innerHTML, /Spotify: Developer credentials have not been checked/);
   clickImport(elements, "recheck");
   assert.deepEqual(context.actions, ["tidal-check"]);
 });
@@ -464,13 +492,26 @@ test("an empty link shows both service statuses and keeps import progress separa
   const status = { innerHTML: "" };
   context.state.spotify = { configured: true, accepted: true, message: "Spotify is set up." };
   context.state.tidal = { configured: true, accepted: true, message: "Tidal credentials are configured." };
+  context.state.tidalAuth = true;
   elements["import-body"].querySelector = (selector) => selector === "#import-link-state" ? status : null;
   mountImportDialog();
   elements["import-open"].dispatch("click");
   assert.match(status.innerHTML, /Spotify is set up/);
-  assert.match(status.innerHTML, /Tidal credentials are configured/);
+  assert.match(status.innerHTML, /Tidal developer credentials accepted/);
   assert.equal((status.innerHTML.match(/import-dot is-ok/g) ?? []).length, 2);
 
+  context.state.tidalAuth = null;
+  context.subscribers.forEach((handler) => handler());
+  assert.match(status.innerHTML, /subscriber status is not known/);
+  assert.equal((status.innerHTML.match(/import-dot is-ok/g) ?? []).length, 1);
+
+  context.state.tidalAuth = false;
+  context.subscribers.forEach((handler) => handler());
+  assert.match(status.innerHTML, /Tidal subscriber sign-in is needed for audio/);
+  assert.equal((status.innerHTML.match(/import-dot is-ok/g) ?? []).length, 1);
+  assert.equal((status.innerHTML.match(/import-dot is-warn/g) ?? []).length, 1);
+
+  context.state.tidalAuth = true;
   context.state.tidal = { configured: true, accepted: false, message: "Tidal refused the credentials." };
   context.subscribers.forEach((handler) => handler());
   assert.match(status.innerHTML, /Tidal refused the credentials/);
@@ -489,6 +530,144 @@ test("an empty link shows both service statuses and keeps import progress separa
   context.subscribers.forEach((handler) => handler());
   assert.doesNotMatch(status.innerHTML, /Spotify is set up|Tidal: Credentials are missing/);
   assert.equal((status.innerHTML.match(/Import failed/g) ?? []).length, 1);
+});
+
+test("Tidal subscriber sign-in accepts the redirect and handles failures and sign-out", async () => {
+  const { context, elements } = setup("desktop", 800);
+  const status = { textContent: "" };
+  const dot = { className: "" };
+  const start = { hidden: false, disabled: false, textContent: "" };
+  const signOut = { hidden: true, disabled: false };
+  const check = { disabled: false };
+  const form = { hidden: true };
+  const authUrl = { value: "" };
+  const redirect = { value: "" };
+  const finish = { disabled: false };
+  const result = { textContent: "" };
+  elements["import-body"].querySelector = (selector) => ({
+    "[data-tidal-auth-status]": status,
+    "[data-tidal-auth-dot]": dot,
+    '[data-import="tidal-auth-start"]': start,
+    '[data-import="tidal-auth-sign-out"]': signOut,
+    '[data-import="tidal-auth-check"]': check,
+    "[data-tidal-auth-form]": form,
+    "#tidal-auth-url": authUrl,
+    "#tidal-auth-redirect": redirect,
+    '[data-import="tidal-auth-finish"]': finish,
+    "[data-tidal-auth-result]": result,
+  })[selector] ?? null;
+  mountImportDialog();
+  elements["import-open"].dispatch("click");
+  assert.match(status.textContent, /not signed in/);
+
+  context.openError = true;
+  clickImport(elements, "tidal-auth-start");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(authUrl.value, "https://example.com/authorise");
+  assert.equal(form.hidden, false);
+  assert.match(result.textContent, /browser could not be opened/i);
+
+  clickImport(elements, "tidal-auth-finish");
+  assert.match(result.textContent, /Paste the final redirect URL/);
+  redirect.value = "  https://example.com/redirect?code=test  ";
+  context.finishResult = false;
+  clickImport(elements, "tidal-auth-finish");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(result.textContent, /not completed/);
+  assert.match(result.textContent, /Start sign-in again/);
+  assert.equal(form.hidden, true);
+  assert.deepEqual(context.actions.at(-1), ["tidal-auth-finish", "https://example.com/redirect?code=test"]);
+
+  clickImport(elements, "tidal-auth-start");
+  await new Promise((resolve) => setImmediate(resolve));
+  redirect.value = "https://example.com/redirect?code=test";
+  context.finishError = "Invalid redirect.";
+  clickImport(elements, "tidal-auth-finish");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(result.textContent, /Invalid redirect\. Start sign-in again/);
+  assert.equal(form.hidden, true);
+
+  context.finishError = null;
+  context.finishResult = true;
+  clickImport(elements, "tidal-auth-start");
+  await new Promise((resolve) => setImmediate(resolve));
+  redirect.value = "https://example.com/redirect?code=test";
+  clickImport(elements, "tidal-auth-finish");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(status.textContent, /subscriber signed in/);
+  assert.equal(redirect.value, "");
+  assert.equal(form.hidden, true);
+  assert.equal(signOut.hidden, false);
+
+  context.signOutError = "Could not sign out.";
+  clickImport(elements, "tidal-auth-sign-out");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(result.textContent, "Could not sign out.");
+  assert.equal(signOut.hidden, false);
+
+  context.signOutError = null;
+  clickImport(elements, "tidal-auth-sign-out");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(status.textContent, /not signed in/);
+  assert.equal(start.hidden, false);
+});
+
+test("direct YouTube readiness does not depend on Tidal subscriber sign-in", () => {
+  const { context, elements } = setup("desktop", 800);
+  const status = { innerHTML: "" };
+  const field = { value: "https://youtu.be/example" };
+  context.service = "youtube";
+  context.state.youtube = {
+    ytDlp: true, ytDlpSource: "bundled", ffmpeg: true, deno: true,
+    denoSource: "bundled", message: "YouTube tools are ready.",
+  };
+  elements["import-body"].querySelector = (selector) =>
+    selector === "#import-link-state" ? status : selector === "#import-link-url" ? field : null;
+  mountImportDialog();
+  elements["import-open"].dispatch("click");
+  assert.match(status.innerHTML, /YouTube tools are ready/);
+  assert.match(status.innerHTML, /import-dot is-ok/);
+  assert.doesNotMatch(status.innerHTML, /Tidal/);
+});
+
+test("desktop Spotify and Deezer readiness depends on YouTube tools, not Tidal sign-in", () => {
+  const { context, elements } = setup("desktop", 800);
+  const status = { innerHTML: "" };
+  const field = { value: "https://open.spotify.com/track/example" };
+  context.service = "spotify";
+  context.state.spotify = {
+    configured: true, accepted: true, ytDlp: true, ffmpeg: true, deno: false, message: "Deno not found.",
+  };
+  context.state.deezer = {
+    ytDlp: false, ytDlpSource: "", ffmpeg: true, deno: true,
+    denoSource: "bundled", message: "yt-dlp not found.",
+  };
+  elements["import-body"].querySelector = (selector) =>
+    selector === "#import-link-state" ? status : selector === "#import-link-url" ? field : null;
+  mountImportDialog();
+  elements["import-open"].dispatch("click");
+  assert.match(status.innerHTML, /Deno not found/);
+  assert.match(status.innerHTML, /import-dot is-warn/);
+
+  context.state.spotify.deno = true;
+  context.state.spotify.message = "Spotify is set up.";
+  context.subscribers.forEach((handler) => handler());
+  assert.match(status.innerHTML, /import-dot is-ok/);
+  assert.doesNotMatch(status.innerHTML, /Tidal/);
+
+  context.service = "deezer";
+  field.value = "https://www.deezer.com/track/example";
+  context.state.tidalAuth = true;
+  context.subscribers.forEach((handler) => handler());
+  assert.match(status.innerHTML, /yt-dlp not found/);
+  assert.match(status.innerHTML, /import-dot is-warn/);
+
+  context.state.deezer.ytDlp = true;
+  context.state.deezer.message = "Deezer tools are ready.";
+  context.state.tidalAuth = false;
+  context.subscribers.forEach((handler) => handler());
+  assert.match(status.innerHTML, /import-dot is-ok/);
+  assert.doesNotMatch(status.innerHTML, /Tidal/);
 });
 
 test("local imports keep the panel open and display progress, completion, and loudness", () => {

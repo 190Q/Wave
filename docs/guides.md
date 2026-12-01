@@ -11,9 +11,12 @@ playlist** and choose whether to create a playlist or import only its songs.
 A `.wavelist` contains an ordered song list, metadata, available timed
 lyrics and copies of audio edited in Wave. For cut songs it includes the
 original audio and the saved cuts, so they remain reversible. Other audio is
-not included. Wave matches songs already in the destination library and
-searches YouTube for missing audio; downloaded matches may differ from the
-original recordings.
+not included. Wave reuses included audio and songs already in the destination
+library. For missing audio, it uses Tidal for recorded Tidal downloads and
+searches YouTube for the rest; downloaded matches may differ from the original
+recordings. Tidal downloads require a subscriber sign-in on the destination.
+Older entries with both service IDs but no recorded source or Tidal link use
+YouTube.
 Entries that cannot be downloaded remain in the playlist and can be retried
 with **Download**, or their audio can be imported later.
 
@@ -44,7 +47,8 @@ metadata, and names derived only from filenames may not survive the copy.
    folder separately if it contains library-owned audio.
 5. Open **Import → Import Wave playlist**, select each `.wavelist` and choose
    **As a playlist**. Wave restores included edited audio, matches the other
-   songs and searches YouTube for any that are missing.
+   songs and downloads missing Tidal-sourced songs from Tidal and the rest from
+   YouTube. Sign in to Tidal on the phone if needed.
 6. If you exported **Liked Songs**, it is imported as a regular playlist, not
    as likes. Open that playlist, long-press a song and choose **Select all**;
    long-press again and choose **Like** if offered.
@@ -113,14 +117,29 @@ Spotify link imports need your own developer app.
    signing in. Spotify's API allows your own and collaborative playlists but
    does not provide its editorial playlists.
 
-Spotify provides the track information; Wave searches YouTube for matching
-audio. On desktop, the import dialog reports missing download tools and can
-open the download log. To use your own copies instead of bundled tools, set
-`YTDLP_PATH`, `FFMPEG_PATH` or `DENO_PATH` in the same `.env` file.
+Spotify provides track information; Wave searches YouTube for matching audio.
+Explicit YouTube links instead download the specified videos. On desktop, the
+import dialog reports missing YouTube download tools and can open the download
+log. To use your own copies instead of bundled tools, set `YTDLP_PATH`,
+`FFMPEG_PATH` or `DENO_PATH` in the same `.env` file.
 
 ## Tidal setup
 
-Tidal link imports need a Tidal developer app.
+Tidal link imports and retries from those imports use Tidal subscriber audio.
+In **Import**, choose **Sign in to Tidal** and authorise in the browser. Copy
+the final redirect URL from the browser's address bar and paste it into Wave,
+even if the redirect page does not load, then choose **Complete sign-in**. If
+the browser does not open, copy the displayed authorisation URL into it. Use
+**Sign out** in the same section to remove the subscriber sign-in.
+
+Signing in does not verify that a particular track or lossless audio is
+available to the account. Availability depends on subscriber access, matching
+recordings may differ, and songs already in the library can remain lossy when
+reused. Wave playlist imports use this sign-in for missing songs recorded as
+Tidal downloads. Spotify, Deezer, generated playlists and direct YouTube
+imports do not use it.
+
+Tidal links also need a separate Tidal developer app for catalogue metadata.
 Create an app in the [Tidal developer dashboard](https://developer.tidal.com/dashboard),
 then open **Import → Set up Tidal**. Enter the app's Client ID and Client Secret,
 optionally enter a country code and choose **Save and check**. Wave stores
@@ -138,5 +157,5 @@ when omitted. A successful credential check does not verify catalogue or playlis
 access; the app must also have access to Tidal's catalogue and playlist API.
 Track, album and public playlist links are supported where the API makes them
 available to the developer app. Videos and other non-track playlist items are
-skipped. Tidal supplies metadata only: Wave searches YouTube for matching
-audio, which may differ from the original.
+skipped. Developer credential acceptance does not establish subscriber access
+to audio.

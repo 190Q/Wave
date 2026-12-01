@@ -825,6 +825,8 @@ fn read_row(
         updated_at: identity::now_ms(),
         youtube_id: None,
         editor_cuts: None,
+        tidal_id: None,
+        download_source: None,
     })
 }
 

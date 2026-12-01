@@ -350,6 +350,9 @@ fn read_archive(file: impl Read, staging_root: &Path, version: u32) -> Result<Wa
 }
 
 fn track_meta(track: &TrackRow) -> TrackMeta {
+    let source = track.download_source.clone().or_else(|| {
+        (track.tidal_id.is_some() && track.youtube_id.is_none()).then(|| "tidal".to_string())
+    });
     TrackMeta {
         title: track.title.clone(),
         artists: track.artist.clone().into_iter().collect(),
@@ -361,6 +364,11 @@ fn track_meta(track: &TrackRow) -> TrackMeta {
         genres: track.genre.clone().into_iter().collect(),
         duration_ms: Some(track.duration_ms),
         youtube_id: track.youtube_id.clone(),
+        tidal_id: track.tidal_id.clone(),
+        source_url: source.as_deref().filter(|source| *source == "tidal")
+            .and_then(|_| track.tidal_id.as_deref())
+            .and_then(crate::tidal::track_link),
+        download_source: source,
         ..TrackMeta::default()
     }
 }
@@ -618,6 +626,45 @@ fn verify_audio(catalog: &Catalog, row: &TrackRow, hash: &str) -> Result<(), Str
     Ok(())
 }
 
+fn save_audio_sources(catalog: &Catalog, id: &str, meta: &TrackMeta, new_audio: bool) -> Result<(), String> {
+    if let Some(video_id) = meta.youtube_id() {
+        catalog.set_youtube_id(id, &video_id)?;
+    }
+    if let Some(tidal_id) = meta.tidal_id().as_deref().filter(|id|
+        !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        if !new_audio {
+            catalog.preserve_unknown_source(id)?;
+        }
+        catalog.set_tidal_id(id, tidal_id)?;
+    }
+    if new_audio {
+        let source = meta.download_source.as_deref().filter(|source| matches!(*source, "tidal" | "youtube" | "unknown"))
+            .or_else(|| meta.wavelist_uses_tidal().then_some("tidal"))
+            .or_else(|| meta.youtube_id().is_some().then_some("youtube"));
+        if let Some(source) = source {
+            catalog.set_download_source(id, source)?;
+        }
+    }
+    Ok(())
+}
+
+fn fetch_transfer<T>(
+    meta: &TrackMeta,
+    tidal: impl FnOnce() -> Result<T, String>,
+    youtube: impl FnOnce(&TrackMeta) -> Result<T, String>,
+) -> Result<T, String> {
+    if meta.wavelist_uses_tidal() {
+        tidal()
+    } else {
+        let mut meta = meta.clone();
+        if meta.source_url.as_deref().and_then(crate::tidal::track_id_from_link).is_some() {
+            meta.source_url = None;
+        }
+        youtube(&meta)
+    }
+}
+
 fn import_audio(
     catalog: &Catalog,
     list: &WaveList,
@@ -629,6 +676,7 @@ fn import_audio(
     for (position, index) in list.audio.iter().enumerate() {
         let Some(index) = index else { continue };
         if let Some(id) = imported.get(index) {
+            save_audio_sources(catalog, id, &list.tracks[position], false)?;
             ids[position] = Some(id.clone());
             outcome.duplicates += 1;
             continue;
@@ -645,6 +693,7 @@ fn import_audio(
         let song = land(&path).map_err(|e| format!("{}: {e}", import_source::track_label(&list.tracks[position])))?;
         let row = catalog.track(&song.id)?.ok_or("The imported audio is unavailable.")?;
         verify_audio(catalog, &row, &asset.hash)?;
+        save_audio_sources(catalog, &song.id, &list.tracks[position], !song.duplicate)?;
         let existing = catalog.editor_cuts(&song.id)?;
         if existing.is_some() && existing != asset.editor {
             return Err(format!("{}: this audio already exists with different cuts.", import_source::track_label(&list.tracks[position])));
@@ -685,24 +734,22 @@ pub(crate) fn run(
     let list = read(path, &catalog.root().join(library::CONFIG_DIR))?;
     let mut existing = import_source::catalog_index(&catalog)?;
 
-    // The download tools are only needed for the songs the library is missing.
     let wanted = list
         .tracks
         .iter().enumerate()
         .any(|(position, meta)| list.audio.get(position).and_then(Option::as_ref).is_none()
             && import_source::held(&existing, meta).is_none());
-    let tools = if wanted {
-        let bundled = tools::bundled_dir(app);
+    let log = if wanted {
         // A song the library already holds is never downloaded, so an import
         // with nothing left to fetch leaves the last log standing.
-        download_log::begin(app, "wavelist");
-        Some(download::resolve_tools(&read_env(app), bundled.as_deref())?)
+        download_log::begin(app, "wavelist")
     } else {
         None
     };
-    if let Some(log) = tools.as_ref().and_then(|tools| tools.log.as_ref()) {
+    if let Some(log) = &log {
         log.link(&list.name, list.tracks.len());
     }
+    let mut tools: Option<Result<download::Tools, String>> = None;
 
     if !list.audio_assets.is_empty() {
         report.phase("resolving", "Importing edited audio.");
@@ -740,12 +787,23 @@ pub(crate) fn run(
                 continue;
             }
 
-            let file = match download::download(
-                tools.as_ref().ok_or("Download tools are unavailable.")?,
+            let job = download::Job {
+                key: position,
                 meta,
-                &staging.path().join(position.to_string()),
-                None,
-            ) {
+                dir: staging.path().join(position.to_string()),
+                cover: None,
+            };
+            let file = fetch_transfer(meta, || crate::tidal_download::fetch(app, &job), |meta| {
+                let tools = tools.get_or_insert_with(|| {
+                    let bundled = tools::bundled_dir(app);
+                    download::resolve_tools(&read_env(app), bundled.as_deref())
+                });
+                match tools {
+                    Ok(tools) => download::download(tools, meta, &job.dir, None),
+                    Err(error) => Err(error.clone()),
+                }
+            });
+            let file = match file {
                 Ok(file) => file,
                 Err(error) => {
                     report.fail(format!("{label}: {error}"));
@@ -939,17 +997,20 @@ fn import_phone_songs(
     let staging = staging_dir(app)?;
     let mut yt = None;
     let result = import_songs(catalog, &list.tracks, &list.lyrics, existing, embedded, imported, report, |position, meta| {
-        if yt.is_none() {
-            yt = Some(crate::youtube_phone::extractor()?);
-        }
         let job = download::Job {
             key: position,
             meta,
             dir: staging.path().join(position.to_string()),
             cover: None,
         };
-        let result = crate::youtube_phone::fetch_matching(yt.as_ref().unwrap(), &job)
-            .and_then(|file| import::land_download(app, &file));
+        let file = fetch_transfer(meta, || crate::tidal_download::fetch(app, &job), |meta| {
+            if yt.is_none() {
+                yt = Some(crate::youtube_phone::extractor()?);
+            }
+            let youtube_job = download::Job { meta, key: job.key, dir: job.dir.clone(), cover: None };
+            crate::youtube_phone::fetch_matching(yt.as_ref().unwrap(), &youtube_job)
+        });
+        let result = file.and_then(|file| import::land_download(app, &file));
         let _ = fs::remove_dir_all(&job.dir);
         result
     }, |id| import::complete(app, id));
@@ -962,13 +1023,13 @@ fn import_phone_songs(
 
 pub(crate) fn resolve_imported(catalog: &Catalog) -> Result<(), String> {
     let lists = catalog.playlists()?;
-    if !lists.iter().any(|list| list.pending.iter().any(|track| track.source == "wavelist")) {
+    if !lists.iter().any(|list| list.pending.iter().any(|track| track.source == "wavelist" || track.source == "wavelist-tidal")) {
         return Ok(());
     }
     let existing = import_source::catalog_index(catalog)?;
     for list in lists {
         let mut matches = Vec::new();
-        for track in list.pending.iter().filter(|track| track.source == "wavelist") {
+        for track in list.pending.iter().filter(|track| track.source == "wavelist" || track.source == "wavelist-tidal") {
             if let Some(id) = import_source::held(&existing, &track.meta()) {
                 lyrics::restore(catalog, id, track.synced_lyrics.as_deref())?;
                 matches.push((track.id.clone(), id.clone()));
@@ -1052,6 +1113,105 @@ mod tests {
         assert_eq!(list.tracks[0].title, "Song");
         assert_eq!(list.tracks[0].artists, vec!["Artist"]);
         assert_eq!(list.tracks[0].genres, vec!["Rock"]);
+    }
+
+    #[test]
+    fn mixed_sources_survive_export_import_and_retry() {
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(source.path()).unwrap();
+        for id in ["tidal", "youtube", "legacy-tidal", "legacy-dual"] {
+            catalog.upsert_track(&TrackRow {
+                id: id.into(), rel_path: format!("{id}.mp3"), title: id.into(),
+                artist: Some("Artist".into()), ..TrackRow::default()
+            }).unwrap();
+            catalog.set_tidal_id(id, "123").unwrap();
+        }
+        for id in ["tidal", "youtube", "legacy-dual"] {
+            catalog.set_youtube_id(id, "abcdefghijk").unwrap();
+        }
+        catalog.set_download_source("tidal", "tidal").unwrap();
+        catalog.set_download_source("youtube", "youtube").unwrap();
+        let pending = PendingTrack::from_meta(&TrackMeta {
+            title: "waiting".into(), tidal_id: Some("456".into()), ..TrackMeta::default()
+        }, "tidal", "");
+        let entries = vec![
+            "tidal".into(), "youtube".into(), "legacy-tidal".into(),
+            "legacy-dual".into(), pending.id.clone(),
+        ];
+        let id = catalog.create_imported_playlist("Mixed", &entries, &[pending]).unwrap();
+        let exported = playlist_export_list(&catalog, &id).unwrap();
+        let list = read_list(encode_list(&exported).unwrap().as_slice()).unwrap();
+        let routes: Vec<_> = list.tracks.iter().map(TrackMeta::wavelist_uses_tidal).collect();
+        assert_eq!(routes, [true, false, true, false, true]);
+        assert_eq!(list.tracks[0].source_url.as_deref(), Some("https://tidal.com/browse/track/123"));
+        assert_eq!(list.tracks[4].source_url.as_deref(), Some("https://tidal.com/browse/track/456"));
+        assert_eq!(list.tracks[1].download_source.as_deref(), Some("youtube"));
+
+        let (entries, waiting) = playlist_entries(&list, vec![None; list.tracks.len()]);
+        let (_, phone_waiting, _) = imported_entries(
+            &list.tracks, &list.lyrics, &import_source::TrackIndex::default(), &[],
+        );
+        assert_eq!(phone_waiting.iter().map(|track| download::uses_tidal(&track.source)).collect::<Vec<_>>(), routes);
+        let catalog = Catalog::open(destination.path()).unwrap();
+        let id = catalog.create_imported_playlist("Imported", &entries, &waiting).unwrap();
+        drop(catalog);
+        let catalog = Catalog::open(destination.path()).unwrap();
+        let restored = catalog.playlists().unwrap().into_iter().find(|list| list.id == id).unwrap();
+        assert_eq!(restored.entries, entries);
+        assert_eq!(restored.pending.iter().map(|track| download::uses_tidal(&track.source)).collect::<Vec<_>>(), routes);
+        let again = playlist_export_list(&catalog, &id).unwrap();
+        assert_eq!(again.tracks[4].tidal_id.as_deref(), Some("456"));
+        assert_eq!(again.tracks[0].source_url.as_deref(), Some("https://tidal.com/browse/track/123"));
+    }
+
+    #[test]
+    fn transfer_dispatch_keeps_sources_and_never_falls_back() {
+        let tidal: TrackMeta = serde_json::from_value(serde_json::json!({
+            "title": "Tidal", "tidalId": "123", "youtubeId": "abcdefghijk",
+            "sourceUrl": "https://tidal.com/browse/track/123", "downloadSource": "tidal"
+        })).unwrap();
+        assert_eq!(fetch_transfer::<()>(&tidal, || Err("Tidal failed".into()), |_| {
+            panic!("Tidal failures must not fall back to YouTube")
+        }).unwrap_err(), "Tidal failed");
+
+        let youtube = TrackMeta { download_source: Some("youtube".into()), youtube_id: None, ..tidal.clone() };
+        assert_eq!(fetch_transfer(&youtube, || panic!("explicit YouTube source must win"), |meta| {
+            assert!(meta.source_url.is_none());
+            Ok("youtube")
+        }).unwrap(), "youtube");
+        let old_tidal: TrackMeta = serde_json::from_value(serde_json::json!({"tidalId": "123"})).unwrap();
+        let old_both: TrackMeta = serde_json::from_value(serde_json::json!({
+            "tidalId": "123", "youtubeId": "abcdefghijk"
+        })).unwrap();
+        assert!(old_tidal.wavelist_uses_tidal());
+        assert!(!old_both.wavelist_uses_tidal());
+
+        let mut index = import_source::TrackIndex::default();
+        import_source::remember(&mut index, TrackRow {
+            id: "held".into(), title: "Different title".into(), tidal_id: Some("123".into()),
+            ..TrackRow::default()
+        });
+        let url_only = TrackMeta { tidal_id: None, youtube_id: None, ..tidal };
+        assert_eq!(import_source::held(&index, &url_only).map(String::as_str), Some("held"));
+    }
+
+    #[test]
+    fn reused_audio_keeps_unknown_provenance() {
+        let catalog = Catalog::in_memory().unwrap();
+        catalog.upsert_track(&TrackRow {
+            id: "held".into(), rel_path: "held.wav".into(), title: "Held".into(),
+            ..TrackRow::default()
+        }).unwrap();
+        let meta = TrackMeta { tidal_id: Some("123".into()), ..TrackMeta::default() };
+        save_audio_sources(&catalog, "held", &meta, false).unwrap();
+        let row = catalog.track("held").unwrap().unwrap();
+        assert_eq!(row.tidal_id.as_deref(), Some("123"));
+        assert_eq!(row.download_source.as_deref(), Some("unknown"));
+        assert!(!track_meta(&row).wavelist_uses_tidal());
+        catalog.delete_tracks(&["held".into()]).unwrap();
+        assert!(catalog.meta("tidal:held").is_none());
+        assert!(catalog.meta("download-source:held").is_none());
     }
 
     fn tagged_wav(path: &Path, sample: i16) {
@@ -1247,6 +1407,7 @@ mod tests {
         tagged_wav(&audio, 1234);
         let row = library::describe(source.path(), &id, &audio, "Song.wav", None).unwrap();
         original.upsert_track(&row).unwrap();
+        original.set_tidal_id(&id, "123").unwrap();
         fs::write(library::lyrics_path(source.path(), &id), "[00:01]Edited").unwrap();
         assert_eq!(export_list(&original, "Plain".into(), &[id.clone()]).unwrap().version, VERSION);
         let backup = source.path().join(library::CONFIG_DIR).join("audio-backups").join(&id);
@@ -1260,7 +1421,9 @@ mod tests {
         let mut bytes = Vec::new();
         write_export(&mut bytes, &exported).unwrap();
         assert!(bytes.starts_with(AUDIO_MAGIC));
-        let list = read_list(bytes.as_slice()).unwrap();
+        let mut list = read_list(bytes.as_slice()).unwrap();
+        assert_eq!(list.tracks[0].tidal_id.as_deref(), Some("123"));
+        list.tracks[0].tidal_id = None;
         assert_eq!(fs::read(list.audio_paths[0].open().unwrap()).unwrap(), fs::read(&audio).unwrap());
         assert_eq!(list.lyrics_at(0), Some("[00:01]Edited"));
 
@@ -1273,6 +1436,7 @@ mod tests {
         let held_bytes = fs::read(&held_path).unwrap();
         let (ids, imported) = import_audio(&catalog, &list, |path| import::land_at(destination.path(), &catalog, path)).unwrap();
         let restored = ids[0].as_ref().unwrap();
+        assert_eq!(catalog.track(restored).unwrap().unwrap().tidal_id.as_deref(), Some("123"));
         assert_ne!(restored, &held.id);
         assert_eq!(ids[0], ids[1]);
         assert_eq!((imported.songs, imported.duplicates), (1, 1));

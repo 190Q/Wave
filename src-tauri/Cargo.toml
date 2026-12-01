@@ -23,6 +23,7 @@ tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+base64 = "0.23"
 lofty = "0.25.4"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 tauri-plugin-dialog = "2.8.2"
@@ -38,6 +39,14 @@ brotli = "9"
 tar = "0.4"
 tempfile = "3"
 sysinfo = { version = "0.36.1", default-features = false, features = ["system"] }
+tidalrs = { version = "0.6.2", default-features = false }
+tidlers = "0.6.0"
+playdash = "0.1.1"
+rff-core = "=0.9.8"
+rff-format = "=0.9.8"
+rff-format-flac = "=0.9.8"
+rff-format-mp4 = "=0.9.8"
+tauri-plugin-secure-storage = "1.5.0"
 # The local API. Blocking and thread-per-request, which is what the rest of the
 # crate already is: no async runtime is pulled in for it.
 tiny_http = "0.12"
@@ -73,6 +82,7 @@ souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"
 zbus = "5"
 gstreamer = "0.24"
 libc = "0.2"
+keyring = { version = "3", features = ["vendored", "crypto-rust"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 libc = "0.2"
@@ -107,11 +117,13 @@ webpki-root-certs = "1"
 # worker in an apartment of its own.
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
+zeroize = "1"
 windows = { version = "0.62", features = [
   "Win32_Devices_FunctionDiscovery",
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_Media_Audio",
+  "Win32_Security_Cryptography",
   "Win32_System_Com",
   "Win32_System_Console",
   "Win32_System_Threading",
@@ -130,6 +142,7 @@ reqwest12 = { package = "reqwest", version = "0.12", default-features = false }
 [patch.crates-io]
 # Souvlaki 0.9.3 polls its zbus event queue every 10 ms.
 souvlaki = { path = "vendor/souvlaki" }
+tauri-plugin-secure-storage = { path = "vendor/tauri-plugin-secure-storage" }
 
 [profile.dev.package."*"]
 opt-level = 3

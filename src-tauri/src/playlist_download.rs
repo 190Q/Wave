@@ -26,6 +26,7 @@ struct Wanted {
     meta: TrackMeta,
     cover: Option<PathBuf>,
     synced_lyrics: Option<String>,
+    tidal: bool,
 }
 
 pub fn run(
@@ -70,9 +71,13 @@ fn run_inner(
 
     let name = playlist_name(&catalog, playlist_id);
     download_log::begin(app, "playlist");
-    let bundled = tools::bundled_dir(app);
-    let tools = download::resolve_tools(&read_env(app), bundled.as_deref())?;
-    if let Some(log) = &tools.log {
+    let tools = if chosen.iter().any(|track| download::uses_tidal(&track.source)) {
+        None
+    } else {
+        let bundled = tools::bundled_dir(app);
+        Some(download::resolve_tools(&read_env(app), bundled.as_deref())?)
+    };
+    if let Some(log) = download_log::current() {
         log.link(&name, chosen.len());
     }
     let known = import_source::catalog_index(&catalog)?;
@@ -106,6 +111,7 @@ fn run_inner(
                 id: track.id.clone(),
                 cover: track.cover_path.as_deref().map(PathBuf::from),
                 synced_lyrics: track.synced_lyrics.clone(),
+                tidal: download::uses_tidal(&track.source),
                 meta,
             }),
         }
@@ -135,7 +141,7 @@ fn run_inner(
     let mut duplicates = reused.len();
     let mut handled = 0usize;
 
-    download::fetch_all(&tools, &jobs, |fetched| {
+    let keep = |fetched: download::Fetched| {
         let want = &wanted[fetched.key];
         let label = import_source::track_label(&want.meta);
         handled += 1;
@@ -163,7 +169,12 @@ fn run_inner(
         }
 
         report.at(handled, &label);
-    });
+    };
+    if let Some(tools) = &tools {
+        download::fetch_all(tools, &jobs, keep);
+    } else {
+        download::fetch_all_routed(app, &jobs, |key| wanted[key].tidal, keep);
+    }
 
     let outcome = ImportOutcome {
         songs,
@@ -309,10 +320,10 @@ fn run_phone(app: &AppHandle, playlist_id: &str, entry_ids: &[String]) -> Result
     let guard = crate::library_work::Guard::start(app, "Downloading playlist");
     let catalog = app.state::<Catalog>();
     let store = app.state::<Store>();
-    let yt = crate::youtube_phone::extractor()?;
     let staging = staging_dir(app, playlist_id)?;
     let mut report = Reporter::new(app, PROGRESS_EVENT, Output::Events);
     let mut last_update: Option<std::time::Instant> = None;
+    let mut yt = None;
     let result = fill_phone(&catalog, playlist_id, entry_ids, &mut report, |position, track| {
         let meta = track.meta();
         let job = download::Job {
@@ -321,7 +332,15 @@ fn run_phone(app: &AppHandle, playlist_id: &str, entry_ids: &[String]) -> Result
             dir: staging.path().join(position.to_string()),
             cover: track.cover_path.as_deref().map(PathBuf::from),
         };
-        let result = crate::youtube_phone::fetch_matching(&yt, &job)
+        let file = if download::uses_tidal(&track.source) {
+            crate::tidal_download::fetch(app, &job)
+        } else {
+            if yt.is_none() {
+                yt = Some(crate::youtube_phone::extractor()?);
+            }
+            crate::youtube_phone::fetch_matching(yt.as_ref().unwrap(), &job)
+        };
+        let result = file
             .and_then(|file| import::land_download(app, &file));
         let _ = std::fs::remove_dir_all(&job.dir);
         result
@@ -396,6 +415,33 @@ pub async fn download_playlist(
 mod tests {
     use super::*;
 
+    #[test]
+    fn tidal_import_and_transfer_retries_keep_their_source() {
+        let meta = TrackMeta {
+            title: "Song".into(), tidal_id: Some("123".into()),
+            youtube_id: Some("abcdefghijk".into()), ..TrackMeta::default()
+        };
+        let tidal = PendingTrack::from_meta(&meta, "tidal", "");
+        assert!(download::uses_tidal(&tidal.source));
+        assert_eq!(tidal.meta().tidal_id.as_deref(), Some("123"));
+
+        let transfer = PendingTrack::from_meta(&meta, "wavelist", "");
+        assert!(!download::uses_tidal(&transfer.source));
+        assert_eq!(transfer.meta().youtube_id.as_deref(), Some("abcdefghijk"));
+        let without_video = PendingTrack::from_meta(&TrackMeta {
+            youtube_id: None, ..meta.clone()
+        }, "wavelist", "");
+        assert!(download::uses_tidal(&without_video.source));
+        let preferred = PendingTrack::from_meta(&TrackMeta {
+            download_source: Some("tidal".into()), ..meta
+        }, "wavelist", "");
+        assert!(download::uses_tidal(&preferred.source));
+        assert_eq!(preferred.meta().source_url.as_deref(), Some("https://tidal.com/browse/track/123"));
+        for source in ["spotify", "deezer", "youtube", "wavelist"] {
+            assert!(!download::uses_tidal(source));
+        }
+    }
+
     fn pending(title: &str) -> PendingTrack {
         PendingTrack::from_meta(&TrackMeta {
             title: title.to_string(),
@@ -453,6 +499,43 @@ mod tests {
         assert_eq!(result.songs, 1);
         assert_eq!(result.skipped, 0);
         assert_eq!(catalog.playlist_entries(&id).unwrap(), vec!["first", "held", "first", "last"]);
+    }
+
+    #[test]
+    fn phone_retries_mixed_sources_without_changing_failed_entries() {
+        let catalog = Catalog::in_memory().unwrap();
+        let tidal = PendingTrack::from_meta(&TrackMeta {
+            title: "Tidal song".into(), tidal_id: Some("123".into()),
+            download_source: Some("tidal".into()), ..TrackMeta::default()
+        }, "wavelist", "");
+        let youtube = PendingTrack::from_meta(&TrackMeta {
+            title: "YouTube song".into(), youtube_id: Some("abcdefghijk".into()),
+            ..TrackMeta::default()
+        }, "wavelist", "");
+        let entries = vec![tidal.id.clone(), youtube.id.clone()];
+        let id = catalog.create_imported_playlist("Mixed", &entries, &[tidal, youtube]).unwrap();
+        let mut report = Reporter::quiet();
+        let outcome = fill_phone(&catalog, &id, &[], &mut report, |_, track| {
+            if download::uses_tidal(&track.source) {
+                Err("Tidal unavailable".into())
+            } else {
+                assert_eq!(track.meta().youtube_id.as_deref(), Some("abcdefghijk"));
+                Ok(add_song(&catalog, "youtube", &track.title))
+            }
+        }, |_| import::Complete::default(), || {}).unwrap();
+        assert_eq!((outcome.songs, outcome.skipped), (1, 1));
+        assert_eq!(catalog.playlist_entries(&id).unwrap(), vec![entries[0].clone(), "youtube".into()]);
+        let waiting = catalog.pending_tracks(&id).unwrap().remove(0);
+        assert!(download::uses_tidal(&waiting.source));
+        assert_eq!(waiting.meta().tidal_id.as_deref(), Some("123"));
+
+        let mut report = Reporter::quiet();
+        let outcome = fill_phone(&catalog, &id, &[], &mut report, |_, track| {
+            assert!(download::uses_tidal(&track.source));
+            Ok(add_song(&catalog, "tidal", &track.title))
+        }, |_| import::Complete::default(), || {}).unwrap();
+        assert_eq!((outcome.songs, outcome.skipped), (1, 0));
+        assert_eq!(catalog.playlist_entries(&id).unwrap(), ["tidal", "youtube"]);
     }
 
     #[test]

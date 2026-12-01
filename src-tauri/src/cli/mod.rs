@@ -126,6 +126,7 @@ pub fn run(context: tauri::Context, args: &[String]) -> i32 {
     // works from is what the commands below use.
     let app = match tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_secure_storage::init())
         .build(context)
     {
         Ok(app) => app,

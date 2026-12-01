@@ -281,8 +281,16 @@ impl PendingTrack {
             disc_number: meta.disc_number,
             duration_ms: meta.duration_ms,
             synced_lyrics: None,
-            source: source.to_string(),
-            source_id: if source == "wavelist" {
+            source: if source == "wavelist" && meta.wavelist_uses_tidal() {
+                "wavelist-tidal".to_string()
+            } else {
+                source.to_string()
+            },
+            source_id: if source == "tidal" {
+                meta.tidal_id().unwrap_or_else(|| source_id.to_string())
+            } else if source == "wavelist" && meta.wavelist_uses_tidal() {
+                meta.tidal_id().unwrap_or_else(|| source_id.to_string())
+            } else if source == "wavelist" {
                 meta.youtube_id().unwrap_or_else(|| source_id.to_string())
             } else {
                 source_id.to_string()
@@ -306,6 +314,15 @@ impl PendingTrack {
             duration_ms: self.duration_ms,
             youtube_id: (self.source == "wavelist")
                 .then(|| crate::youtube::video_id(&self.source_id)).flatten(),
+            tidal_id: (self.source == "tidal" || self.source == "wavelist-tidal")
+                .then(|| self.source_id.clone()),
+            source_url: (self.source == "tidal" || self.source == "wavelist-tidal")
+                .then(|| crate::tidal::track_link(&self.source_id)).flatten(),
+            download_source: match self.source.as_str() {
+                "tidal" | "wavelist-tidal" => Some("tidal".to_string()),
+                "wavelist" => Some("youtube".to_string()),
+                _ => None,
+            },
             ..TrackMeta::default()
         }
     }

@@ -133,19 +133,30 @@ pub struct Landed {
 }
 
 pub fn land(app: &AppHandle, path: &Path) -> Result<Landed, String> {
-    land_with_source(app, path, None)
+    land_with_source(app, path, None, None, None)
 }
 
 pub fn land_download(app: &AppHandle, file: &crate::download::Downloaded) -> Result<Landed, String> {
-    land_with_source(app, &file.path, file.youtube_id.as_deref())
+    land_with_source(app, &file.path, file.youtube_id.as_deref(), file.tidal_id.as_deref(), Some(file.source))
 }
 
-fn land_with_source(app: &AppHandle, path: &Path, youtube_id: Option<&str>) -> Result<Landed, String> {
+fn land_with_source(app: &AppHandle, path: &Path, youtube_id: Option<&str>, tidal_id: Option<&str>, source: Option<&str>) -> Result<Landed, String> {
     let root = library_root(app)?;
     let catalog = app.state::<Catalog>();
     let landed = land_at(&root, &catalog, path)?;
     if let Some(video_id) = youtube_id {
         catalog.set_youtube_id(&landed.id, video_id)?;
+    }
+    if let Some(tidal_id) = tidal_id {
+        if landed.duplicate {
+            catalog.preserve_unknown_source(&landed.id)?;
+        }
+        catalog.set_tidal_id(&landed.id, tidal_id)?;
+    }
+    if !landed.duplicate {
+        if let Some(source) = source {
+            catalog.set_download_source(&landed.id, source)?;
+        }
     }
 
     if let Some(row) = catalog.track(&landed.id)? {

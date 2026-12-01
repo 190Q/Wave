@@ -8,6 +8,7 @@ import {
   fetchCovers,
   fetchGenres,
   fetchLyrics,
+  finishTidalAuth,
   fixTagsAndCovers,
   getState,
   importFolder,
@@ -24,11 +25,14 @@ import {
   planLink,
   refreshDeezerStatus,
   refreshSpotifyStatus,
+  refreshTidalAuthStatus,
   refreshTidalStatus,
   refreshYoutubeStatus,
   saveImportCredentials,
   serviceOf,
   setNotice,
+  signOutTidal,
+  startTidalAuth,
   subscribe,
   type AppState,
 } from "../lib/state";
@@ -69,13 +73,21 @@ function tidalStateHtml(state: AppState): string {
 
 function tidalStatusHtml(state: AppState): string {
   const status = state.tidal;
-  const ready = status?.configured && status.accepted && (device() === "android" || (status.ytDlp && status.ffmpeg && status.deno));
-  const message = state.tidalChecking ? "Checking the Tidal setup..." : status?.message ?? "Tidal has not been checked yet.";
-  const dot = state.tidalChecking || status == null ? "" : ready ? " is-ok" : " is-warn";
+  const credentialsReady = status?.configured === true && status.accepted;
+  const ready = credentialsReady && state.tidalAuth === true;
+  const message = state.tidalChecking
+    ? "Checking the Tidal developer credentials..."
+    : credentialsReady
+      ? `Tidal developer credentials accepted. ${state.tidalAuthChecking || state.tidalAuth === null
+        ? "Tidal subscriber status is not known yet."
+        : state.tidalAuth ? "Tidal subscriber signed in." : "Tidal subscriber sign-in is needed for audio."}`
+      : serviceMessage("Tidal", status?.message ?? "Developer credentials have not been checked yet.");
+  const dot = state.tidalChecking || status === null || state.tidalAuthChecking || (credentialsReady && state.tidalAuth === null)
+    ? "" : ready ? " is-ok" : " is-warn";
   return `
     <div class="import-status">
       <span class="import-dot${dot}" aria-hidden="true"></span>
-      <span class="import-status-text">${escapeHtml(serviceMessage("Tidal", message))}</span>
+      <span class="import-status-text">${escapeHtml(message)}</span>
     </div>`;
 }
 
@@ -115,6 +127,10 @@ export function mountImportDialog(): void {
   let setupRevision = 0;
   let setupSaved = { clientId: "", clientSecret: "", countryCode: "" };
   let linkOnly = false;
+  let authUrl = "";
+  let authBusy = false;
+  let authMessage = "";
+  let authRevision = 0;
 
   const setOrigin = (): void => {
     const dialogRect = dialog.getBoundingClientRect();
@@ -229,6 +245,42 @@ export function mountImportDialog(): void {
   const linkValue = (): string =>
     body.querySelector<HTMLInputElement>("#import-link-url")?.value ?? "";
 
+  const paintAuth = (): void => {
+    const state = getState();
+    const status = body.querySelector<HTMLElement>("[data-tidal-auth-status]");
+    const dot = body.querySelector<HTMLElement>("[data-tidal-auth-dot]");
+    const start = body.querySelector<HTMLButtonElement>('[data-import="tidal-auth-start"]');
+    const signOut = body.querySelector<HTMLButtonElement>('[data-import="tidal-auth-sign-out"]');
+    const check = body.querySelector<HTMLButtonElement>('[data-import="tidal-auth-check"]');
+    const form = body.querySelector<HTMLElement>("[data-tidal-auth-form]");
+    const url = body.querySelector<HTMLInputElement>("#tidal-auth-url");
+    const finish = body.querySelector<HTMLButtonElement>('[data-import="tidal-auth-finish"]');
+    const result = body.querySelector<HTMLElement>("[data-tidal-auth-result]");
+    if (status) {
+      status.textContent = state.tidalAuthChecking ? "Checking Tidal subscriber sign-in..."
+        : state.tidalAuthError ? `Could not check Tidal subscriber sign-in: ${state.tidalAuthError}`
+        : state.tidalAuth === null ? "Tidal subscriber sign-in has not been checked."
+        : state.tidalAuth ? "Tidal subscriber signed in." : "Tidal subscriber not signed in.";
+    }
+    if (dot) {
+      dot.className = `import-dot${state.tidalAuthChecking || state.tidalAuth === null ? "" : state.tidalAuth ? " is-ok" : " is-warn"}`;
+    }
+    if (start) {
+      start.hidden = state.tidalAuth === true;
+      start.disabled = authBusy;
+      start.textContent = authUrl ? "Start again" : "Sign in to Tidal";
+    }
+    if (signOut) {
+      signOut.hidden = state.tidalAuth !== true;
+      signOut.disabled = authBusy;
+    }
+    if (check) check.disabled = authBusy || state.tidalAuthChecking;
+    if (form) form.hidden = !authUrl || state.tidalAuth === true;
+    if (url && url.value !== authUrl) url.value = authUrl;
+    if (finish) finish.disabled = authBusy;
+    if (result) result.textContent = authMessage;
+  };
+
   const paintLink = (): void => {
     const state = getState();
 
@@ -254,7 +306,10 @@ export function mountImportDialog(): void {
       const path = body.querySelector<HTMLElement>("[data-setup-path]");
       const redirect = body.querySelector<HTMLElement>("[data-setup-redirect]");
       const checking = setupService === "spotify" ? state.spotifyChecking : state.tidalChecking;
-      if (message) message.textContent = checking ? "Checking the setup..." : details?.message ?? "The setup has not been checked yet.";
+      if (message) message.textContent = checking ? "Checking the setup..."
+        : setupService === "tidal" && details?.configured && details.accepted
+          ? "Tidal developer credentials accepted. Catalogue or playlist access is not verified."
+          : details?.message ?? "The setup has not been checked yet.";
       if (path) path.textContent = details?.envPath ?? "";
       if (redirect) redirect.textContent = state.spotify?.redirectUri || "http://127.0.0.1:45678";
     }
@@ -296,6 +351,7 @@ export function mountImportDialog(): void {
     if (genres) {
       genres.innerHTML = state.genresProgress ? progressHtml(state.genresProgress) : "";
     }
+    paintAuth();
   };
 
   /** Puts the log's path in the hint, once the backend has said where it is. */
@@ -427,6 +483,8 @@ export function mountImportDialog(): void {
     anchor = from ?? fallback;
     linkOnly = onlyLink;
     setupService = null;
+    authUrl = "";
+    authMessage = "";
     claimPopup(close);
     closeCombo(true);
     render();
@@ -438,6 +496,7 @@ export function mountImportDialog(): void {
     setOrigin();
     void dialog.offsetWidth;
     dialog.classList.remove("is-closed");
+    void refreshTidalAuthStatus();
   };
 
   const close = (): void => {
@@ -446,6 +505,9 @@ export function mountImportDialog(): void {
     }
     closeCombo(true);
     setupRevision += 1;
+    authRevision += 1;
+    authUrl = "";
+    authMessage = "";
     setupService = null;
     setupSaved = { clientId: "", clientSecret: "", countryCode: "" };
     const setup = body.querySelector<HTMLElement>("#import-setup");
@@ -479,6 +541,62 @@ export function mountImportDialog(): void {
 
   const askWithoutClosing = <T>(ask: () => Promise<T>): Promise<T> =>
     withPopupOpen(dialog, close, ask);
+
+  const runTidalAuth = async (action: "start" | "finish" | "sign-out"): Promise<void> => {
+    if (authBusy) return;
+    const redirect = body.querySelector<HTMLInputElement>("#tidal-auth-redirect");
+    if (action === "finish" && !redirect?.value.trim()) {
+      authMessage = "Paste the final redirect URL from your browser.";
+      paintAuth();
+      return;
+    }
+    const revision = authRevision;
+    authBusy = true;
+    authMessage = "";
+    paintAuth();
+    try {
+      if (action === "start") {
+        const url = await startTidalAuth();
+        if (authRevision !== revision) return;
+        authUrl = url;
+        paintAuth();
+        try {
+          await openUrl(url);
+        } catch {
+          authMessage = "The browser could not be opened. Copy the authorisation URL below into your browser.";
+        }
+      } else if (action === "finish") {
+        const signedIn = await finishTidalAuth(redirect!.value.trim());
+        if (authRevision !== revision) return;
+        if (signedIn) {
+          authUrl = "";
+          redirect!.value = "";
+          authMessage = "Tidal subscriber sign-in complete.";
+        } else {
+          authUrl = "";
+          redirect!.value = "";
+          authMessage = "Tidal sign-in was not completed. Start sign-in again.";
+        }
+      } else {
+        await signOutTidal();
+        if (authRevision !== revision) return;
+        authUrl = "";
+        authMessage = "Signed out of Tidal.";
+      }
+    } catch (error) {
+      if (authRevision === revision) {
+        authMessage = error instanceof Error ? error.message : String(error);
+        if (action === "finish") {
+          authUrl = "";
+          redirect!.value = "";
+          authMessage += " Start sign-in again.";
+        }
+      }
+    } finally {
+      authBusy = false;
+      paintAuth();
+    }
+  };
 
   body.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
@@ -568,6 +686,18 @@ export function mountImportDialog(): void {
       }
       case "save-setup":
         void saveSetup();
+        return;
+      case "tidal-auth-start":
+        void runTidalAuth("start");
+        return;
+      case "tidal-auth-finish":
+        void runTidalAuth("finish");
+        return;
+      case "tidal-auth-sign-out":
+        void runTidalAuth("sign-out");
+        return;
+      case "tidal-auth-check":
+        void refreshTidalAuthStatus();
         return;
       case "toggle-secret": {
         const secret = body.querySelector<HTMLInputElement>("#import-client-secret");
@@ -724,6 +854,12 @@ export function mountImportDialog(): void {
       return;
     }
 
+    if (input.id === "tidal-auth-redirect" && event.key === "Enter") {
+      event.preventDefault();
+      runImportAction("tidal-auth-finish");
+      return;
+    }
+
     if (combo?.input !== input) {
       return;
     }
@@ -805,10 +941,10 @@ function localSection(): string {
 
   const tools = device() === "linuxPhone"
     ? "Playlist downloads use the installed yt-dlp, FFmpeg and Deno."
-    : "Playlist downloads use the yt-dlp, ffmpeg and Deno that ship with Wave.";
+    : "Playlist downloads use the yt-dlp, FFmpeg and Deno that ship with Wave.";
   return section(
     "Local import",
-    `<p class="import-hint">Bring in music files or a folder, or import a Wave playlist to download missing songs. Local audio stays where it is; moving or deleting it makes the song unavailable. Editing tags can change the original. ${tools}</p>
+    `<p class="import-hint">Bring in music files or a folder, or import a Wave playlist to search YouTube for missing songs. Local audio stays where it is; moving or deleting it makes the song unavailable. Editing tags can change the original. ${tools}</p>
     <div class="import-actions">
       <button class="pill" type="button" data-import="folder">Import folder</button>
       <button class="pill" type="button" data-import="files">Import files</button>
@@ -823,13 +959,14 @@ function localSection(): string {
 function linkSection(): string {
   const android = device() === "android";
   const hint = android
-    ? "Paste a Spotify, Tidal or YouTube link. Spotify and Tidal provide track information; Wave searches YouTube for matching audio. YouTube mixes import up to 50 videos and may differ from YouTube."
-    : "Paste a Spotify, Deezer, Tidal or YouTube link: a track, playlist, YouTube mix, or Deezer or Tidal album. YouTube mixes import up to 50 videos and may differ from YouTube. YouTube videos are downloaded directly. Spotify links require the credentials below. Tidal also requires developer credentials.";
+    ? "Paste a Spotify, Tidal or YouTube link."
+    : "Paste a Spotify, Deezer, Tidal or YouTube link: a track, playlist, YouTube mix, or Deezer or Tidal album.";
   const placeholder = "https://open.spotify.com/... or https://www.youtube.com/...";
   const label = android ? "Spotify, Tidal or YouTube link" : "Spotify, Deezer, Tidal or YouTube link";
   return section(
     "Import from a link",
-    `<p class="import-hint">${hint}</p>
+    `<p class="import-hint">${hint} ${android ? "Spotify provides" : "Spotify and Deezer provide"} track information; Wave searches YouTube for matching audio. Tidal links use Tidal subscriber audio. Spotify and Tidal links also need their own developer credentials for metadata. YouTube links download the specified videos directly. YouTube mixes import up to 50 videos and may differ from YouTube.</p>
+    <p class="import-hint">For Tidal imports, lossless availability depends on subscriber access. Songs reused from your library can remain lossy.</p>
     <div class="import-field">
       <input
         class="import-input"
@@ -854,7 +991,28 @@ function linkSection(): string {
       <button class="pill" type="button" data-import="setup-spotify" aria-expanded="false">Set up Spotify</button>
       <button class="pill" type="button" data-import="setup-tidal" aria-expanded="false">Set up Tidal</button>
     </div>
-    <div id="import-setup"></div>`,
+    <div id="import-setup"></div>
+    <div class="import-setup import-auth">
+      <p class="import-hint">Tidal imports and retries need subscriber sign-in, separate from the developer credentials used for Tidal link metadata. Other imports do not need it.</p>
+      <div class="import-status" role="status">
+        <span class="import-dot" data-tidal-auth-dot aria-hidden="true"></span>
+        <span class="import-status-text" data-tidal-auth-status></span>
+      </div>
+      <div class="import-actions import-setup-actions">
+        <button class="pill" type="button" data-import="tidal-auth-start">Sign in to Tidal</button>
+        <button class="pill" type="button" data-import="tidal-auth-sign-out" hidden>Sign out</button>
+        <button class="pill" type="button" data-import="tidal-auth-check">Check sign-in</button>
+      </div>
+      <div data-tidal-auth-form hidden>
+        <p class="import-hint">Sign in and authorise in your browser. Copy the final redirect URL from its address bar, even if the page does not load, and paste it below.</p>
+        <div class="import-credentials">
+          <label>Authorisation URL (copy if the browser did not open)<input class="import-input" id="tidal-auth-url" type="text" readonly spellcheck="false" /></label>
+          <label>Final redirect URL<input class="import-input" id="tidal-auth-redirect" type="text" autocomplete="off" spellcheck="false" /></label>
+        </div>
+        <button class="pill" type="button" data-import="tidal-auth-finish">Complete sign-in</button>
+      </div>
+      <p class="import-hint" data-tidal-auth-result aria-live="polite"></p>
+    </div>`,
   );
 }
 
@@ -868,16 +1026,12 @@ function spotifyStateHtml(state: AppState): string {
 
 function statusHtml(state: AppState): string {
   const status = state.spotify;
-  const ready =
-    status?.configured === true &&
-    status.accepted &&
+  const ready = status?.configured === true && status.accepted &&
     (device() === "android" || (status.ytDlp && status.ffmpeg && status.deno));
-
   const message = state.spotifyChecking
     ? "Checking the Spotify setup..."
-    : status?.message ?? "Spotify has not been checked yet.";
-  const dot = state.spotifyChecking || status == null ? "" : ready ? " is-ok" : " is-warn";
-
+    : status?.message ?? "Developer credentials have not been checked yet.";
+  const dot = state.spotifyChecking || status === null ? "" : ready ? " is-ok" : " is-warn";
   return `
     <div class="import-status">
       <span class="import-dot${dot}" aria-hidden="true"></span>
@@ -892,7 +1046,7 @@ function setupHtml(service: "spotify" | "tidal"): string {
   const prefix = spotify ? "SPOTIFY" : "TIDAL";
   return `
     <div class="import-setup">
-      <p class="import-hint">${name} links require your own developer app.</p>
+      <p class="import-hint">${name} links require your own developer app for metadata.${spotify ? "" : " Tidal subscriber sign-in for audio is separate."}</p>
       <ol class="import-steps">
         <li>Create an app at <code class="import-uri">developer.${service}.com/dashboard</code>.</li>
         ${spotify ? `<li>Add this to that app's Redirect URIs, exactly as written:
@@ -1027,7 +1181,7 @@ function duplicateMessage(plan: ImportPlan): string {
     plan.total === 1 ? "song is" : "songs are"
   } already in your library`;
   const which = plan.examples.length > 0 ? ` (${plan.examples.join(", ")})` : "";
-  return `${what}${which}. Songs that only share a title are imported as their own tracks. Download them again?`;
+  return `${what}${which}. Reused songs keep their existing audio, which may be lossy. Songs that only share a title are imported as their own tracks. Download them again?`;
 }
 
 function failuresHtml(failures: string[]): string {
@@ -1048,7 +1202,7 @@ function failuresHtml(failures: string[]): string {
 /** What the history section says about the log a download writes. */
 function logHint(): string {
   const where = logPath ? ` It is kept at ${logPath}.` : "";
-  return `Every download writes a log, which holds the last import's yt-dlp output. A song that would not download says why there.${where}`;
+  return `The download log holds the last YouTube-based download's yt-dlp output. A song that would not download may say why there.${where}`;
 }
 
 function historySection(): string {

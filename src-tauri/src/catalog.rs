@@ -23,7 +23,9 @@ const TRACK_COLUMNS: &str = "id, rel_path, original_name, bytes, modified_ms, co
      bitrate, sample_rate, has_embedded_art, cover_path, lyrics_path, lufs, peak, \
      loudness_bytes, missing, added_at, updated_at, \
      (SELECT value FROM meta WHERE key = 'youtube:' || tracks.id), \
-     (SELECT value FROM meta WHERE key = 'editor-cuts:' || tracks.id)";
+     (SELECT value FROM meta WHERE key = 'editor-cuts:' || tracks.id), \
+     (SELECT value FROM meta WHERE key = 'tidal:' || tracks.id), \
+     (SELECT value FROM meta WHERE key = 'download-source:' || tracks.id)";
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS tracks (
@@ -226,6 +228,8 @@ pub struct TrackRow {
     pub updated_at: i64,
     pub youtube_id: Option<String>,
     pub editor_cuts: Option<EditorCutRecord>,
+    pub tidal_id: Option<String>,
+    pub download_source: Option<String>,
 }
 
 pub struct Catalog {
@@ -520,6 +524,37 @@ impl Catalog {
              SELECT 'youtube:' || id, ?2 FROM tracks WHERE id = ?1",
             params![id, video_id],
         ).map(|_| ()).map_err(|e| format!("could not save the YouTube source: {e}"))
+    }
+
+    pub fn set_tidal_id(&self, id: &str, tidal_id: &str) -> Result<(), String> {
+        if tidal_id.is_empty() || !tidal_id.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err("Invalid Tidal track ID.".to_string());
+        }
+        self.guard().execute(
+            "INSERT OR IGNORE INTO meta (key, value) \
+             SELECT 'tidal:' || id, ?2 FROM tracks WHERE id = ?1",
+            params![id, tidal_id],
+        ).map(|_| ()).map_err(|e| format!("could not save the Tidal source: {e}"))
+    }
+
+    pub fn set_download_source(&self, id: &str, source: &str) -> Result<(), String> {
+        if !matches!(source, "tidal" | "youtube" | "unknown") {
+            return Err("Invalid download source.".to_string());
+        }
+        self.guard().execute(
+            "INSERT OR IGNORE INTO meta (key, value) \
+             SELECT 'download-source:' || id, ?2 FROM tracks WHERE id = ?1",
+            params![id, source],
+        ).map(|_| ()).map_err(|e| format!("could not save the download source: {e}"))
+    }
+
+    pub fn preserve_unknown_source(&self, id: &str) -> Result<(), String> {
+        self.guard().execute(
+            "INSERT OR IGNORE INTO meta (key, value) \
+             SELECT 'download-source:' || id, 'unknown' FROM tracks WHERE id = ?1 \
+             AND NOT EXISTS (SELECT 1 FROM meta WHERE key IN ('youtube:' || ?1, 'tidal:' || ?1))",
+            params![id],
+        ).map(|_| ()).map_err(|e| format!("could not preserve the download source: {e}"))
     }
 
     pub fn tracks(&self) -> Result<Vec<TrackRow>, String> {
@@ -863,7 +898,7 @@ impl Catalog {
 
         for id in ids {
             transaction
-                .execute("DELETE FROM meta WHERE key IN ('youtube:' || ?1, 'edited-audio:' || ?1, 'editor-cuts:' || ?1, 'loudness-attempt:' || ?1, 'loudness-estimate:' || ?1)", params![id])
+                .execute("DELETE FROM meta WHERE key IN ('youtube:' || ?1, 'tidal:' || ?1, 'download-source:' || ?1, 'edited-audio:' || ?1, 'editor-cuts:' || ?1, 'loudness-attempt:' || ?1, 'loudness-estimate:' || ?1)", params![id])
                 .map_err(|e| format!("could not remove the song details: {e}"))?;
             transaction
                 .execute("DELETE FROM playlist_tracks WHERE track_id = ?1", params![id])
@@ -1018,13 +1053,13 @@ impl Catalog {
         for (pending_id, track_id) in matches {
             let changed = transaction.execute(
                 "UPDATE playlist_tracks SET track_id = ?3 WHERE playlist_id = ?1 AND track_id = ?2 \
-                 AND EXISTS (SELECT 1 FROM pending_tracks WHERE playlist_id = ?1 AND id = ?2 AND source = 'wavelist') \
+                 AND EXISTS (SELECT 1 FROM pending_tracks WHERE playlist_id = ?1 AND id = ?2 AND source IN ('wavelist', 'wavelist-tidal')) \
                  AND EXISTS (SELECT 1 FROM tracks WHERE id = ?3 AND missing = 0)",
                 params![playlist_id, pending_id, track_id],
             ).map_err(|e| format!("could not resolve a playlist entry: {e}"))?;
             if changed > 0 {
                 transaction.execute(
-                    "DELETE FROM pending_tracks WHERE playlist_id = ?1 AND id = ?2 AND source = 'wavelist'",
+                    "DELETE FROM pending_tracks WHERE playlist_id = ?1 AND id = ?2 AND source IN ('wavelist', 'wavelist-tidal')",
                     params![playlist_id, pending_id],
                 ).map_err(|e| format!("could not remove a waiting song: {e}"))?;
             }
@@ -1498,6 +1533,8 @@ fn read_track(row: &Row<'_>) -> rusqlite::Result<TrackRow> {
             .map(|text| serde_json::from_str(&text).map_err(|error|
                 rusqlite::Error::FromSqlConversionFailure(28, rusqlite::types::Type::Text, Box::new(error))))
             .transpose()?,
+        tidal_id: row.get(29)?,
+        download_source: row.get(30)?,
     })
 }
 

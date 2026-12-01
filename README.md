@@ -28,9 +28,9 @@ and colours that follow the artwork.
   a backup in the library.
 - **Sound:** Adjust the equaliser, save or import AutoEq and Equalizer APO
   profiles, and use volume normalisation to make tracks more consistent.
-- **Link imports:** Download YouTube videos, playlists and mixes, or import
-  Spotify and Tidal links by searching YouTube for matching audio. Desktop also
-  supports Deezer links.
+- **Link imports:** Download YouTube videos, playlists and mixes directly,
+  import Spotify links using matching YouTube audio, or import Tidal links
+  using Tidal subscriber audio. Desktop also supports Deezer links.
 - **Wave Swell:** See listening time and top songs, artists, albums and genres.
   Listening history is stored locally and can be disabled or cleared.
 - **Appearance:** Choose an accent colour or follow the current artwork,
@@ -50,8 +50,8 @@ Download the latest release from the [releases page](https://github.com/190Q/Wav
 - **Android:** Download and install `Wave_x.y.z_arm64.apk` on an arm64 device.
 
 macOS is not supported. Normal desktop builds include yt-dlp, FFmpeg and Deno
-for link imports. The smaller `-slim` builds omit them; install the tools
-separately and make them available on `PATH` if you need link imports.
+for YouTube downloads. The smaller `-slim` builds omit them; install the tools
+separately and make them available on `PATH` if you need YouTube downloads.
 
 Alternatively, use the desktop installer scripts:
 
@@ -103,7 +103,7 @@ In **Library**, choose **New playlist**, then **Generate by genre** or
 **Generate from my taste**. Genre mixes use genres in your library; taste-based
 mixes need enough listening history. Wave uses Deezer to find suggestions and
 reuses songs already in your library. Other songs can be downloaded from the
-generated playlist.
+generated playlist by searching YouTube.
 
 ### Importing from a link
 
@@ -112,12 +112,18 @@ and Tidal links are supported on desktop and Android; Deezer links are supported
 on desktop. YouTube mixes import up to 50 videos and may differ from personalised
 mixes on YouTube.
 
-Spotify, Deezer and Tidal provide track information, not audio: Wave searches YouTube
-for matching recordings, which may differ from the originals. Spotify requires
-your own developer app; see [Spotify setup](docs/guides.md#spotify-setup).
-Deezer and Tidal playlists must be public. Tidal also requires your own developer
-app; see [Tidal setup](docs/guides.md#tidal-setup). Non-track playlist items
-are not imported.
+Spotify and Deezer provide track information; Wave searches YouTube for
+matching audio, which may differ from the originals. YouTube links download
+the specified videos directly. Tidal links use Tidal subscriber audio, and
+retries from those imports use Tidal too. Lossless availability depends on
+subscriber access, and reused library songs can remain lossy. Wave playlists
+also use Tidal for missing songs recorded as Tidal downloads.
+
+Sign in through **Import → Sign in to Tidal**, then copy the final browser
+redirect URL back into Wave. Spotify and Tidal links also need their respective
+developer credentials for metadata; see [Spotify setup](docs/guides.md#spotify-setup)
+and [Tidal setup](docs/guides.md#tidal-setup). Deezer and Tidal playlists must
+be public. Non-track playlist items are not imported.
 
 ### Playlists and listening history
 
@@ -125,7 +131,9 @@ To move a playlist, export it on desktop from **Settings → Library → Export
 playlist**, then use **Import → Import Wave playlist** on the destination. A
 `.wavelist` includes song details, timed lyrics and audio edited in Wave,
 including the original audio and saved cuts for cut songs, but not other audio.
-Import your music first to preserve the original recordings.
+Import your music first to preserve the original recordings. For missing songs,
+Wave uses Tidal for recorded Tidal downloads and YouTube for the rest. Tidal
+downloads require a subscriber sign-in on the destination.
 
 Listening history can be exported and imported separately through **Settings →
 Wave Swell**. Importing it replaces the destination's listening record.
@@ -165,8 +173,9 @@ key as the installed app.
 
 ## Troubleshooting
 
-- **A download fails on desktop:** Open the download log in the import dialog.
-  Check that yt-dlp, FFmpeg and Deno are available, especially with a slim build.
+- **A YouTube download fails on desktop:** Open the download log in the import
+  dialog. Check that yt-dlp, FFmpeg and Deno are available, especially with a
+  slim build.
 - **YouTube asks for sign-in:** On desktop, set `YTDLP_COOKIES_FROM_BROWSER`
   or `YTDLP_COOKIES` in the config `.env` and try again. Open the config
   folder from **Import**. Android does not support authenticated YouTube
@@ -185,7 +194,7 @@ key as the installed app.
 ## Development
 
 Wave uses TypeScript and the DOM for its interface, with a Rust and Tauri 2
-backend. You need Node.js 20.19+ or 22.12+, npm and Rust stable 1.87 or newer.
+backend. You need Node.js 20.19+ or 22.12+, npm and Rust stable 1.90 or newer.
 Windows also needs Microsoft C++ Build Tools and WebView2. Linux needs
 WebKitGTK 4.1, GTK 3, OpenSSL and the other [Tauri prerequisites](https://tauri.app/start/prerequisites/).
 Android builds also need the Android SDK and NDK.

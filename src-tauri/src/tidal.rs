@@ -21,7 +21,7 @@ const TOKEN_URL: &str = "https://auth.tidal.com/v1/oauth2/token";
 const TRACK_INCLUDES: &str = "artists,albums,albums.artists,albums.coverArt";
 const BATCH: usize = 20;
 
-fn client() -> Result<&'static reqwest::blocking::Client, String> {
+pub(crate) fn client() -> Result<&'static reqwest::blocking::Client, String> {
     static CLIENT: OnceLock<Result<reqwest::blocking::Client, String>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
@@ -125,6 +125,16 @@ fn reference(input: &str) -> Result<Reference, String> {
         kind,
         id: (*id).to_string(),
     })
+}
+
+pub(crate) fn track_id_from_link(input: &str) -> Option<String> {
+    let reference = reference(input).ok()?;
+    (reference.kind == RefKind::Track).then_some(reference.id)
+}
+
+pub(crate) fn track_link(id: &str) -> Option<String> {
+    let id = id.parse::<u64>().ok().filter(|id| *id > 0)?;
+    Some(format!("https://tidal.com/browse/track/{id}"))
 }
 
 fn country(env: &Env) -> Result<String, String> {
@@ -421,6 +431,7 @@ fn track(
         isrc: text(item, "isrc"),
         duration_ms: item["attributes"]["duration"].as_str().and_then(duration),
         cover_url: album.and_then(|album| album_cover(album, all)),
+        tidal_id: item["id"].as_str().map(str::to_string),
         ..TrackMeta::default()
     })
 }
@@ -612,7 +623,6 @@ pub async fn tidal_status(app: AppHandle) -> Result<TidalStatus, String> {
         let checked = check_setup(&env, |env| token(env).map(|_| ()));
         let accepted = checked.is_ok();
         let message = checked.err()
-            .or_else(|| if cfg!(target_os = "android") { None } else { found.problem() })
             .unwrap_or_else(|| "Tidal accepted the developer credentials.".to_string());
         Ok(TidalStatus {
             env_path: env_path(&app)

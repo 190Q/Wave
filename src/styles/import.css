@@ -8,6 +8,14 @@
   margin-top: 0.6rem;
 }
 
+.import-auth [hidden] {
+  display: none;
+}
+
+.import-auth [data-tidal-auth-form] {
+  margin-top: 0.6rem;
+}
+
 .import-credentials {
   display: flex;
   flex-direction: column;

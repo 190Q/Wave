@@ -32,7 +32,11 @@ pub struct TrackMeta {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub youtube_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub tidal_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download_source: Option<String>,
 }
 
 impl TrackMeta {
@@ -40,6 +44,21 @@ impl TrackMeta {
         self.youtube_id.as_deref()
             .and_then(crate::youtube::video_id)
             .or_else(|| self.source_url.as_deref().and_then(crate::youtube::video_id))
+    }
+
+    pub(crate) fn tidal_id(&self) -> Option<String> {
+        self.source_url.as_deref().and_then(crate::tidal::track_id_from_link)
+            .or_else(|| self.tidal_id.clone())
+    }
+
+    pub(crate) fn wavelist_uses_tidal(&self) -> bool {
+        match self.download_source.as_deref() {
+            Some("tidal") => true,
+            Some(_) => false,
+            None if self.source_url.as_deref().and_then(crate::tidal::track_id_from_link).is_some() => true,
+            None if self.source_url.is_some() => false,
+            None => self.tidal_id.is_some() && self.youtube_id.is_none(),
+        }
     }
 }
 
@@ -111,10 +130,10 @@ fn env_template() -> String {
 # Paste its Client ID and Client Secret below. TIDAL_COUNTRY_CODE selects the
 # catalogue's country and defaults to US if it is left out.
 #
-# Deezer and YouTube need no credentials at all: a Deezer link is read from the
-# public catalogue, and videos from YouTube links are downloaded directly. yt-dlp,
-# ffmpeg and Deno all ship with Wave, so the three paths below are only for
-# pointing at a copy of your own.
+# Deezer metadata uses its public catalogue. Tidal link imports also need a
+# Tidal subscriber sign-in in the Import dialog. Other link imports use
+# YouTube; the desktop yt-dlp, FFmpeg and Deno paths below override the
+# copies supplied with normal Wave builds.
 SPOTIFY_CLIENT_ID=
 SPOTIFY_CLIENT_SECRET=
 TIDAL_CLIENT_ID=

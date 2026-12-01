@@ -380,6 +380,12 @@ const handlers: Record<string, Handler> = {
       ? "Credentials are set for this simulator session, but are not saved or checked."
       : "The simulator has no Tidal credentials.",
   }),
+  tidal_auth_start: () => {
+    throw new Error("Tidal subscriber sign-in is not available in the simulator.");
+  },
+  tidal_auth_finish: () => false,
+  tidal_auth_status: () => false,
+  tidal_auth_sign_out: () => undefined,
   tidal_plan: () => plan(),
   tidal_import: () => importOutcome(["The simulator does not download."]),
   youtube_plan: () => plan(),

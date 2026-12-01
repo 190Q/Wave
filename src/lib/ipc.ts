@@ -346,7 +346,7 @@ export function openSpotifyConfig(): Promise<void> {
 }
 
 /**
- * Opens the log every download writes. It holds the last import's yt-dlp
+ * Opens the download log. It holds the last YouTube-based download's yt-dlp
  * output, which is where a song that would not download says why.
  */
 export function openImportLog(): Promise<void> {
@@ -391,6 +391,22 @@ export function importDeezer(url: string, downloadDuplicates: boolean): Promise<
 
 export function tidalStatus(): Promise<TidalStatus> {
   return invoke("tidal_status");
+}
+
+export function tidalAuthStart(): Promise<string> {
+  return invoke("tidal_auth_start");
+}
+
+export function tidalAuthFinish(redirectUrl: string): Promise<boolean> {
+  return invoke("tidal_auth_finish", { redirectUrl });
+}
+
+export function tidalAuthStatus(): Promise<boolean> {
+  return invoke("tidal_auth_status");
+}
+
+export function tidalAuthSignOut(): Promise<void> {
+  return invoke("tidal_auth_sign_out");
 }
 
 export function tidalPlan(url: string): Promise<ImportPlan> {

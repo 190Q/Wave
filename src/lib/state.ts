@@ -173,11 +173,14 @@ export interface AppState {
   /** What the import dialog shows about the Spotify credentials. */
   spotify: SpotifyStatus | null;
   spotifyChecking: boolean;
-  /** What it shows about Deezer, which needs the tools and nothing else. */
+  /** What it shows about Deezer, which needs the download tools. */
   deezer: DeezerStatus | null;
   deezerChecking: boolean;
   tidal: TidalStatus | null;
   tidalChecking: boolean;
+  tidalAuth: boolean | null;
+  tidalAuthChecking: boolean;
+  tidalAuthError: string | null;
   /** What it shows about a pasted link, which needs the same tools. */
   youtube: YoutubeStatus | null;
   youtubeChecking: boolean;
@@ -371,6 +374,9 @@ const state: AppState = {
   deezerChecking: false,
   tidal: null,
   tidalChecking: false,
+  tidalAuth: null,
+  tidalAuthChecking: false,
+  tidalAuthError: null,
   youtube: null,
   youtubeChecking: false,
   importing: null,
@@ -1914,6 +1920,7 @@ export async function init(): Promise<string | null> {
   }
   void refreshSpotifyStatus();
   void refreshTidalStatus();
+  void refreshTidalAuthStatus();
   if (!isAndroidPlatform) {
     void refreshDeezerStatus();
     void refreshYoutubeStatus();
@@ -2466,6 +2473,49 @@ export async function refreshTidalStatus(): Promise<void> {
     };
   }
   state.tidalChecking = false;
+  emit();
+}
+
+let tidalAuthRequest = 0;
+
+export async function refreshTidalAuthStatus(): Promise<void> {
+  const request = ++tidalAuthRequest;
+  state.tidalAuthChecking = true;
+  state.tidalAuthError = null;
+  emit();
+  try {
+    const signedIn = await ipc.tidalAuthStatus();
+    if (request !== tidalAuthRequest) return;
+    state.tidalAuth = signedIn;
+  } catch (error) {
+    if (request !== tidalAuthRequest) return;
+    state.tidalAuth = null;
+    state.tidalAuthError = describe(error);
+  }
+  state.tidalAuthChecking = false;
+  emit();
+}
+
+export function startTidalAuth(): Promise<string> {
+  return ipc.tidalAuthStart();
+}
+
+export async function finishTidalAuth(redirectUrl: string): Promise<boolean> {
+  const signedIn = await ipc.tidalAuthFinish(redirectUrl);
+  tidalAuthRequest += 1;
+  state.tidalAuth = signedIn;
+  state.tidalAuthChecking = false;
+  state.tidalAuthError = null;
+  emit();
+  return signedIn;
+}
+
+export async function signOutTidal(): Promise<void> {
+  await ipc.tidalAuthSignOut();
+  tidalAuthRequest += 1;
+  state.tidalAuth = false;
+  state.tidalAuthChecking = false;
+  state.tidalAuthError = null;
   emit();
 }
 

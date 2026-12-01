@@ -53,6 +53,10 @@ mod spotify;
 mod spotify_import;
 mod state;
 mod tidal;
+mod tidal_auth;
+mod tidal_download;
+#[cfg(windows)]
+mod tidal_windows_storage;
 mod tools;
 mod transfer;
 mod update;
@@ -332,6 +336,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_notification::init());
+    let builder = builder.plugin(tauri_plugin_secure_storage::init());
 
     #[cfg(target_os = "android")]
     let builder = builder
@@ -429,6 +434,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             show_main_window,
             report_frontend_startup,
+            tidal_auth::tidal_auth_start,
+            tidal_auth::tidal_auth_finish,
+            tidal_auth::tidal_auth_status,
+            tidal_auth::tidal_auth_sign_out,
             diagnostics::diagnostic_status,
             diagnostics::diagnostic_start,
             diagnostics::diagnostic_stop,

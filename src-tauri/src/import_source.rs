@@ -12,7 +12,7 @@ use crate::import::{self, ImportOutcome};
 use crate::playlists;
 use crate::progress::{Output, Reporter};
 use crate::source::{read_env, TrackMeta};
-use crate::state::{PersistedState, Store};
+use crate::state::{PendingTrack, PersistedState, Store};
 use crate::tools;
 
 /// Follows one import, track by track.
@@ -146,11 +146,19 @@ pub fn run(
 ) -> Result<ImportOutcome, String> {
     let mut report = Reporter::new(app, PROGRESS_EVENT, output);
     let outcome = (|| {
-        let bundled = tools::bundled_dir(app);
         let log = download_log::begin(app, source);
-        let tools = download::resolve_tools(&read_env(app), bundled.as_deref())?;
+        let tools = if download::uses_tidal(source) {
+            None
+        } else {
+            let bundled = tools::bundled_dir(app);
+            Some(download::resolve_tools(&read_env(app), bundled.as_deref())?)
+        };
         run_inner(app, source, &mut report, download_duplicates, log.as_deref(), resolve, |jobs, keep| {
-            download::fetch_all(&tools, jobs, keep)
+            if let Some(tools) = &tools {
+                download::fetch_all(tools, jobs, keep)
+            } else {
+                download::fetch_all_routed(app, jobs, |_| true, keep)
+            }
         })
     })();
 
@@ -259,18 +267,31 @@ fn run_inner(
         report.at(handled, &label);
     });
 
-    let chosen: Vec<String> = ids.into_iter().flatten().collect();
-    let playlist = if link.kind == Kind::Collection && !chosen.is_empty() {
-        Some(playlists::write(app, &link.name, &chosen)?)
+    let (playlist, skipped) = if link.kind == Kind::Collection && download::uses_tidal(source) {
+        let (entries, pending) = entries_with_pending(&tracks, ids);
+        let playlist = if entries.is_empty() {
+            None
+        } else {
+            let catalog = app.state::<Catalog>();
+            let name = if link.name.trim().is_empty() { "Imported" } else { link.name.trim() };
+            Some(catalog.create_imported_playlist(name, &entries, &pending)?)
+        };
+        (playlist, pending.len())
     } else {
-        None
+        let chosen: Vec<String> = ids.into_iter().flatten().collect();
+        let playlist = if link.kind == Kind::Collection && !chosen.is_empty() {
+            Some(playlists::write(app, &link.name, &chosen)?)
+        } else {
+            None
+        };
+        (playlist, 0)
     };
 
     let outcome = ImportOutcome {
         songs,
         images,
         lyrics,
-        skipped: 0,
+        skipped,
         duplicates,
         similar,
         playlist,
@@ -296,6 +317,19 @@ fn run_inner(
     Ok(outcome)
 }
 
+fn entries_with_pending(tracks: &[TrackMeta], ids: Vec<Option<String>>) -> (Vec<String>, Vec<PendingTrack>) {
+    let mut pending = Vec::new();
+    let entries = tracks.iter().zip(ids).map(|(meta, id)| {
+        id.unwrap_or_else(|| {
+            let track = PendingTrack::from_meta(meta, "tidal", "");
+            let id = track.id.clone();
+            pending.push(track);
+            id
+        })
+    }).collect();
+    (entries, pending)
+}
+
 fn download_message(todo: usize, duplicates: usize) -> String {
     if duplicates == 0 {
         return format!("Downloading {todo} tracks.");
@@ -307,6 +341,7 @@ fn download_message(todo: usize, duplicates: usize) -> String {
 pub(crate) struct TrackIndex {
     candidates: HashMap<String, Vec<TrackRow>>,
     youtube: HashMap<String, Vec<String>>,
+    tidal: HashMap<String, Vec<String>>,
 }
 
 fn library_index(app: &AppHandle) -> TrackIndex {
@@ -325,6 +360,12 @@ pub(crate) fn catalog_index(catalog: &Catalog) -> Result<TrackIndex, String> {
 }
 
 pub(crate) fn remember(index: &mut TrackIndex, row: TrackRow) {
+    if let Some(tidal_id) = row.tidal_id.as_ref() {
+        let ids = index.tidal.entry(tidal_id.clone()).or_default();
+        if !ids.contains(&row.id) {
+            ids.push(row.id.clone());
+        }
+    }
     if let Some(video_id) = row.youtube_id.as_ref().and_then(|id| crate::youtube::video_id(id)) {
         let ids = index.youtube.entry(video_id).or_default();
         if !ids.contains(&row.id) {
@@ -348,6 +389,10 @@ fn meta_key(meta: &TrackMeta) -> String {
 
 /// The library song this track answers to, if the library holds one.
 pub(crate) fn held<'a>(index: &'a TrackIndex, meta: &TrackMeta) -> Option<&'a String> {
+    let tidal_id = meta.tidal_id();
+    if let Some(id) = tidal_id.as_ref().and_then(|id| index.tidal.get(id)).and_then(|ids| ids.first()) {
+        return Some(id);
+    }
     let youtube_id = meta.youtube_id();
     if let Some(id) = youtube_id.as_ref().and_then(|id| index.youtube.get(id)).and_then(|ids| ids.first()) {
         return Some(id);
@@ -359,6 +404,7 @@ pub(crate) fn held<'a>(index: &'a TrackIndex, meta: &TrackMeta) -> Option<&'a St
     let mut matches = index.candidates.get(&loose_key(&meta.title, &artist))?
         .iter().filter(|row| {
             !matches!((&youtube_id, &row.youtube_id), (Some(wanted), Some(found)) if wanted != found)
+                && !matches!((&tidal_id, &row.tidal_id), (Some(wanted), Some(found)) if wanted != found)
                 && compatible(row, meta)
         });
     let first = matches.next()?;
@@ -702,6 +748,36 @@ mod tests {
         assert!(held(&index, &meta).is_none());
         meta.youtube_id = None;
         assert_eq!(held(&index, &meta).map(String::as_str), Some("one"));
+    }
+
+    #[test]
+    fn matches_the_same_tidal_id_and_rejects_a_different_id() {
+        let mut track = row("one", "Song", "Artist", "Album");
+        track.tidal_id = Some("123".into());
+        let mut index = TrackIndex::default();
+        remember(&mut index, track);
+        let mut meta = TrackMeta {
+            title: "Renamed".into(), tidal_id: Some("123".into()), ..TrackMeta::default()
+        };
+        assert_eq!(held(&index, &meta).map(String::as_str), Some("one"));
+        meta.title = "Song".into();
+        meta.artists = vec!["Artist".into()];
+        meta.album = "Album".into();
+        meta.tidal_id = Some("456".into());
+        assert!(held(&index, &meta).is_none());
+    }
+
+    #[test]
+    fn failed_collection_entries_keep_their_order_and_source() {
+        let track = TrackMeta {
+            title: "Missing".into(), tidal_id: Some("123".into()), ..TrackMeta::default()
+        };
+        let (entries, pending) = entries_with_pending(
+            &[track.clone(), track, TrackMeta::default()],
+            vec![Some("held".into()), None, Some("held".into())],
+        );
+        assert_eq!(entries, ["held", pending[0].id.as_str(), "held"]);
+        assert_eq!(pending[0].meta().tidal_id.as_deref(), Some("123"));
     }
 
     #[test]

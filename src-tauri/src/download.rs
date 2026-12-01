@@ -11,6 +11,7 @@ use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::prelude::{Accessor, AudioFile, TagExt};
 use lofty::tag::{ItemKey, Tag, TagType};
 use serde_json::Value;
+use tauri::AppHandle;
 
 use crate::download_log::{self, Log, Ran};
 use crate::import_source::{fold, track_label};
@@ -134,6 +135,18 @@ pub struct Tools {
     pub browser: Option<String>,
     /// Where every yt-dlp run is written, when an import asked for a log.
     pub log: Option<Arc<Log>>,
+}
+
+pub(crate) fn uses_tidal(source: &str) -> bool {
+    matches!(source, "tidal" | "wavelist-tidal")
+}
+
+pub fn fetch_all(tools: &Tools, jobs: &[Job<'_>], keep: impl FnMut(Fetched)) {
+    in_parallel(jobs.len(), |position| {
+        let job = &jobs[position];
+        let file = download(tools, job.meta, &job.dir, job.cover.as_deref());
+        Fetched { key: job.key, file }
+    }, keep);
 }
 
 impl Tools {
@@ -260,6 +273,8 @@ struct Found {
 pub struct Downloaded {
     pub path: PathBuf,
     pub youtube_id: Option<String>,
+    pub tidal_id: Option<String>,
+    pub source: &'static str,
 }
 
 pub fn download(
@@ -272,7 +287,7 @@ pub fn download(
 
     if target.is_file() {
         if landed(&target, meta).is_ok() {
-            return Ok(Downloaded { path: target, youtube_id: None });
+            return Ok(Downloaded { path: target, youtube_id: None, tidal_id: None, source: "youtube" });
         }
         let _ = fs::remove_file(&target);
     }
@@ -347,16 +362,33 @@ fn in_parallel<T: Send>(total: usize, work: impl Fn(usize) -> T + Sync, mut keep
     });
 }
 
-pub fn fetch_all(tools: &Tools, jobs: &[Job<'_>], keep: impl FnMut(Fetched)) {
-    in_parallel(
-        jobs.len(),
-        |position| {
-            let job = &jobs[position];
-            let file = download(tools, job.meta, &job.dir, job.cover.as_deref());
-            Fetched { key: job.key, file }
-        },
-        keep,
-    );
+pub(crate) fn routed(app: &AppHandle, job: &Job<'_>, tidal: bool) -> Result<Downloaded, String> {
+    if tidal {
+        return crate::tidal_download::fetch(app, job);
+    }
+    #[cfg(target_os = "android")]
+    {
+        let yt = crate::youtube_phone::extractor()?;
+        crate::youtube_phone::fetch_matching(&yt, job)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let bundled = crate::tools::bundled_dir(app);
+        let tools = resolve_tools(&crate::source::read_env(app), bundled.as_deref())?;
+        download(&tools, job.meta, &job.dir, job.cover.as_deref())
+    }
+}
+
+pub(crate) fn fetch_all_routed(
+    app: &AppHandle,
+    jobs: &[Job<'_>],
+    tidal: impl Fn(usize) -> bool + Sync,
+    keep: impl FnMut(Fetched),
+) {
+    in_parallel(jobs.len(), |position| {
+        let job = &jobs[position];
+        Fetched { key: job.key, file: routed(app, job, tidal(job.key)) }
+    }, keep);
 }
 
 fn fetch(tools: &Tools, meta: &TrackMeta, out_dir: &Path, target: &Path) -> Result<Downloaded, String> {
@@ -382,6 +414,8 @@ fn fetch_candidates(
                 Ok(()) => return Ok(Downloaded {
                     path,
                     youtube_id: crate::youtube::video_id(&candidate.id),
+                    tidal_id: None,
+                    source: "youtube",
                 }),
                 Err(error) => {
                     let _ = fs::remove_file(&path);
@@ -1400,7 +1434,9 @@ pub fn fetch_cover(url: Option<&str>) -> Option<Vec<u8>> {
 
 /// Writes audio tags and the cover when one was fetched.
 pub(crate) fn tag(path: &Path, meta: &TrackMeta, cover: Option<Vec<u8>>) -> Result<(), String> {
-    let tag_type = if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("m4a")) {
+    let tag_type = if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("flac")) {
+        TagType::VorbisComments
+    } else if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("m4a")) {
         TagType::Mp4Ilst
     } else {
         TagType::Id3v2

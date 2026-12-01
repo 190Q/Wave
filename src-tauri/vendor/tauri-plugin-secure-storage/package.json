@@ -1,0 +1,35 @@
+{
+  "name": "tauri-plugin-secure-storage",
+  "version": "1.5.0",
+  "author": "ThatzOkay",
+  "description": "Tauri plugin for secure storage using the system's keyring.",
+  "license": "MIT",
+  "type": "module",
+  "types": "./dist-js/index.d.ts",
+  "main": "./dist-js/index.cjs",
+  "module": "./dist-js/index.js",
+  "exports": {
+    "types": "./dist-js/index.d.ts",
+    "import": "./dist-js/index.js",
+    "require": "./dist-js/index.cjs"
+  },
+  "files": [
+    "dist-js",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "rollup -c",
+    "prepublishOnly": "pnpm build",
+    "pretest": "pnpm build"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.11.0",
+    "@tauri-apps/plugin-os": "^2.3.2"
+  },
+  "devDependencies": {
+    "@rollup/plugin-typescript": "^12.3.0",
+    "rollup": "^4.60.3",
+    "tslib": "^2.8.1",
+    "typescript": "^6.0.3"
+  }
+}

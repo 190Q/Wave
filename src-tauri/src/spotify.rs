@@ -589,7 +589,9 @@ fn normalise_item(item: &Value) -> Option<TrackMeta> {
             .and_then(|image| image["url"].as_str())
             .map(str::to_string),
         youtube_id: None,
+        tidal_id: None,
         source_url: None,
+        download_source: None,
     })
 }
 

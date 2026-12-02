@@ -103,6 +103,7 @@ function defaultSettings(): Settings {
     recentColours: [],
     resumeOnLaunch: true,
     resumeCollections: true,
+    audiobookProgressPercentage: false,
     audiobookRewindEnabled: false,
     audiobookRewindSeconds: 30,
     audiobookRewindLongOnly: false,

@@ -331,6 +331,7 @@ const state: AppState = {
     recentColours: [],
     resumeOnLaunch: true,
     resumeCollections: true,
+    audiobookProgressPercentage: false,
     audiobookRewindEnabled: false,
     audiobookRewindSeconds: 30,
     audiobookRewindLongOnly: false,

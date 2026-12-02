@@ -1,4 +1,5 @@
 import { createIcon } from "../assets/icons/index";
+import { mediaTypeOf } from "../lib/analytics";
 import { audiobookRewindMs } from "../lib/audiobook";
 import { device, insets, isTouch } from "../lib/device";
 import { formatDuration } from "../lib/format";
@@ -78,13 +79,14 @@ export function mountDock(visibility?: SheetVisibility): void {
   let paintedPosition = 0;
   let paintedTrack: string | null = null;
   let rewindTimer: number | null = null;
+  let showPercentage = false;
 
   const setProgress = (fraction: number): void => {
     fill.style.transform = `scaleX(${fraction})`;
     edge.style.transform = `translateX(calc(${fraction * 100}% - 0.125rem))`;
   };
 
-  const setTime = (positionMs: number): void => {
+  const setTime = (positionMs: number, durationMs: number): void => {
     const time = formatDuration(positionMs);
     if (timeNow.textContent !== time) {
       timeNow.textContent = time;
@@ -92,6 +94,14 @@ export function mountDock(visibility?: SheetVisibility): void {
     }
     if (timePhone.textContent !== time) {
       timePhone.textContent = time;
+    }
+    const total = showPercentage
+      ? durationMs > 0
+        ? `${(Math.floor(Math.min(Math.max(positionMs / durationMs, 0), 1) * 1000) / 10).toFixed(1)}%`
+        : "--%"
+      : formatDuration(durationMs);
+    if (timeTotal.textContent !== total) {
+      timeTotal.textContent = total;
     }
   };
 
@@ -108,9 +118,10 @@ export function mountDock(visibility?: SheetVisibility): void {
   const previewSeek = (fraction: number): void => {
     scrubFraction = fraction;
     dock.classList.remove("is-rewinding");
-    paintedPosition = fraction * player.snapshot().durationMs;
+    const durationMs = player.snapshot().durationMs;
+    paintedPosition = fraction * durationMs;
     setProgress(fraction);
-    setTime(fraction * player.snapshot().durationMs);
+    setTime(paintedPosition, durationMs);
   };
 
   /** Gives the seek preview up, for a drag that has turned into the sheet. */
@@ -371,7 +382,7 @@ export function mountDock(visibility?: SheetVisibility): void {
     paintedPosition = positionMs;
     const fraction = durationMs > 0 ? Math.min(positionMs / durationMs, 1) : 0;
     setProgress(fraction);
-    setTime(positionMs);
+    setTime(positionMs, durationMs);
   };
 
   let lastPlaying: boolean | null = null;
@@ -387,6 +398,7 @@ export function mountDock(visibility?: SheetVisibility): void {
     const snapshot = player.snapshot();
     const track = currentTrack();
     const idle = !track;
+    showPercentage = !!track && getState().settings.audiobookProgressPercentage && mediaTypeOf(track) === "audiobook";
     timeNow.disabled = idle;
 
     // The handle only leads somewhere while the song has lyrics to show.
@@ -423,14 +435,14 @@ export function mountDock(visibility?: SheetVisibility): void {
       paintVolume(snapshot.volume);
     }
 
-    timeTotal.textContent = formatDuration(snapshot.durationMs);
     position.textContent = track ? `${snapshot.cursor + 1} / ${snapshot.order.length}` : "";
 
     for (const control of [previous, play, next, shuffle, repeat]) {
       control.toggleAttribute("disabled", idle);
     }
 
-    paintProgress(snapshot.positionMs, snapshot.durationMs);
+    if (scrubbing) setTime(paintedPosition, snapshot.durationMs);
+    else paintProgress(snapshot.positionMs, snapshot.durationMs);
   };
 
   player.onProgress(paintProgress);

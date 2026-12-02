@@ -240,6 +240,7 @@ function setup(device = "desktop", androidPlatform = false) {
       settings: {
         shortcutSlots: [], reduceMotion: "system", searchAlgorithm: "substring",
         showTitlebar: null, analyticsEnabled: true, localApiEnabled: false, backgroundPlayback: true,
+        audiobookProgressPercentage: false,
         audiobookRewindEnabled: false, audiobookRewindSeconds: 30,
         audiobookRewindLongOnly: false, audiobookRewindMinMinutes: 120,
       },
@@ -257,6 +258,22 @@ const { mountSettings, openSettings } = await vite.ssrLoadModule("/src/ui/settin
 const { mountConfirm } = await vite.ssrLoadModule("/src/ui/confirm.ts");
 const { claimPopup, releasePopup } = await vite.ssrLoadModule("/src/ui/popups.ts");
 const { setAndroidPlatform } = await vite.ssrLoadModule("\0settings-test:../lib/device");
+
+test("audiobook percentage progress can be toggled independently of rewind", async () => {
+  const { body, context } = setup();
+  mountSettings();
+  openSettings();
+  assert.match(body.innerHTML, /data-toggle="audiobookProgressPercentage"/);
+  const toggle = new Element();
+  toggle.dataset.toggle = "audiobookProgressPercentage";
+  body.dispatch("click", { target: toggle });
+  body.dispatch("click", { target: toggle });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(context.saved, [
+    { audiobookProgressPercentage: true },
+    { audiobookProgressPercentage: false },
+  ]);
+});
 
 test("audiobook rewind settings enforce their dependency and numeric limits", async () => {
   const { body, context } = setup();

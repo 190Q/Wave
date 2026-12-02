@@ -1423,10 +1423,20 @@ test("audiobook settings apply limits and dependent switches", async (t) => {
       try {
         await page.locator("#settings-open").click();
         await page.locator('[data-category="audiobooks"]').click();
+        const percentage = page.locator('[data-toggle="audiobookProgressPercentage"]');
         const rewind = page.locator('[data-toggle="audiobookRewindEnabled"]');
         const longOnly = page.locator('[data-toggle="audiobookRewindLongOnly"]');
         const seconds = page.locator("#audiobook-rewind-seconds");
         const minutes = page.locator("#audiobook-rewind-minutes");
+        await page.evaluate(async () => {
+          const { currentTrack } = await import("/src/lib/state.ts");
+          currentTrack().genre = "Audiobook";
+        });
+        assert.equal(await percentage.getAttribute("aria-checked"), "false");
+        await percentage.click();
+        await page.waitForFunction(() => document.querySelector("#time-total").textContent.endsWith("%"));
+        await percentage.click();
+        await page.waitForFunction(() => !document.querySelector("#time-total").textContent.endsWith("%"));
         assert.equal(await rewind.getAttribute("aria-checked"), "false");
         assert.equal(await longOnly.isDisabled(), true);
         assert.equal(await seconds.isDisabled(), true);

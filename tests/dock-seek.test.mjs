@@ -9,6 +9,7 @@ const { parse } = createRequire(import.meta.resolve("vite"))("postcss");
 
 const mocks = {
   "../assets/icons/index": "export const createIcon = () => ({});",
+  "../lib/analytics": "export const mediaTypeOf = (track) => track.mediaType ?? 'music';",
   "../lib/audiobook": "export const audiobookRewindMs = (_track, _duration, settings) => settings?.audiobookRewindEnabled ? 30000 : 0;",
   "../lib/device": `
     export const device = () => globalThis.__dockTest.kind;
@@ -42,12 +43,13 @@ const context = {
   bounces: [],
   likedTracks: [],
   position: 10000,
+  duration: 120000,
   playing: false,
   reduceMotion: true,
-  state: { lyrics: [{}], likes: new Set(), queueOpen: false, settings: { audiobookRewindEnabled: false } },
+  state: { lyrics: [{}], likes: new Set(), queueOpen: false, settings: { audiobookRewindEnabled: false, audiobookProgressPercentage: false } },
   player: {
     snapshot: () => ({
-      positionMs: context.position, durationMs: 120000, playing: context.playing, shuffle: false,
+      positionMs: context.position, durationMs: context.duration, playing: context.playing, shuffle: false,
       repeat: "off", volume: 70, cursor: 0, order: ["track"], currentId: "track",
     }),
     seekFraction: (fraction) => context.seeks.push(fraction),
@@ -122,9 +124,11 @@ function setup(kind = "android") {
   context.bounces.length = 0;
   context.likedTracks.length = 0;
   context.position = 10000;
+  context.duration = 120000;
   context.playing = false;
   context.reduceMotion = true;
   context.state.settings.audiobookRewindEnabled = false;
+  context.state.settings.audiobookProgressPercentage = false;
   context.state.lyrics = [{}];
   context.focused = true;
 
@@ -201,6 +205,40 @@ const vite = await createServer({
 after(() => vite.close());
 const { mountDock, toggleCurrentLike } = await vite.ssrLoadModule("/src/ui/dock.ts");
 const { createSheetVisibility } = await vite.ssrLoadModule("/src/ui/sheet-visibility.ts");
+
+test("audiobook percentage follows playback and seek previews without changing other tracks", () => {
+  for (const kind of ["desktop", "android", "linuxPhone"]) {
+    const { elements, windowEvents } = setup(kind);
+    context.track.mediaType = "audiobook";
+    context.position = 30000;
+    mountDock();
+    assert.equal(elements["time-total"].textContent, "120000");
+
+    context.state.settings.audiobookProgressPercentage = true;
+    context.change();
+    assert.equal(elements["time-total"].textContent, "25.0%");
+    assert.equal(elements["time-now"].textContent, "30000");
+    context.progress(60000, 120000);
+    assert.equal(elements["time-total"].textContent, "50.0%");
+
+    elements.dock.dispatch("pointerdown", pointer(elements.dock, kind === "desktop" ? 300 : 288, 100));
+    assert.equal(elements["time-total"].textContent, "75.0%");
+    windowEvents.dispatch("pointercancel");
+    assert.equal(elements["time-total"].textContent, "25.0%");
+
+    context.duration = 0;
+    context.change();
+    assert.equal(elements["time-total"].textContent, "--%");
+    context.duration = 120000;
+    context.track.mediaType = "podcast";
+    context.change();
+    assert.equal(elements["time-total"].textContent, "120000");
+    context.track.mediaType = "audiobook";
+    context.state.settings.audiobookProgressPercentage = false;
+    context.change();
+    assert.equal(elements["time-total"].textContent, "120000");
+  }
+});
 
 test("audiobook rewind animates progress and respects reduced motion", () => {
   const { elements, fill } = setup("desktop");

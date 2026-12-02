@@ -163,6 +163,7 @@ pub struct Settings {
     pub recent_colours: Vec<String>,
     pub resume_on_launch: bool,
     pub resume_collections: bool,
+    pub audiobook_progress_percentage: bool,
     pub audiobook_rewind_enabled: bool,
     pub audiobook_rewind_seconds: u32,
     pub audiobook_rewind_long_only: bool,
@@ -216,6 +217,7 @@ impl Default for Settings {
             recent_colours: Vec::new(),
             resume_on_launch: true,
             resume_collections: true,
+            audiobook_progress_percentage: false,
             audiobook_rewind_enabled: false,
             audiobook_rewind_seconds: 30,
             audiobook_rewind_long_only: false,
@@ -1673,6 +1675,18 @@ mod tests {
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert!(!restored.background_playback);
         assert_eq!(restored.volume, 42);
+    }
+
+    #[test]
+    fn audiobook_percentage_progress_defaults_off_and_round_trips() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!old.audiobook_progress_percentage);
+        let enabled = merge_settings(&old, patch(serde_json::json!({
+            "audiobookProgressPercentage": true
+        }))).unwrap();
+        let saved = serde_json::to_string(&enabled).unwrap();
+        let restored: Settings = serde_json::from_str(&saved).unwrap();
+        assert!(restored.audiobook_progress_percentage);
     }
 
     #[test]

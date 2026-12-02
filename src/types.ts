@@ -180,6 +180,7 @@ export interface Settings {
   resumeOnLaunch: boolean;
   /** Remembers the queue, cursor and position for each collection. */
   resumeCollections: boolean;
+  audiobookProgressPercentage: boolean;
   audiobookRewindEnabled: boolean;
   audiobookRewindSeconds: number;
   audiobookRewindLongOnly: boolean;

@@ -67,6 +67,7 @@ const SWITCH_REFRESH_MS = 250;
 type ToggleKey =
   | "resumeOnLaunch"
   | "resumeCollections"
+  | "audiobookProgressPercentage"
   | "audiobookRewindEnabled"
   | "audiobookRewindLongOnly"
   | "backgroundPlayback"
@@ -88,7 +89,7 @@ const MOTION_OPTIONS: { value: ReduceMotionMode; label: string }[] = [
 
 const CATEGORIES = [
   { id: "playback", label: "Playback", hint: "Sound and now playing", icon: "play" },
-  { id: "audiobooks", label: "Audiobooks", hint: "Pause rewind", icon: "library" },
+  { id: "audiobooks", label: "Audiobooks", hint: "Progress and pause rewind", icon: "library" },
   { id: "appearance", label: "Appearance", hint: "Motion", icon: "theme" },
   { id: "window", label: "Window", hint: "Size and position", icon: "maximise", desktopOnly: true },
   { id: "library", label: "Library", hint: "Folder and playlists", icon: "folder" },
@@ -113,6 +114,12 @@ function audiobooksHtml(settings: Settings): string {
   return section(
     "Audiobooks",
     `${toggleRow(
+      "audiobookProgressPercentage",
+      "Percentage progress",
+      "Show the percentage completed instead of the total duration for audiobooks.",
+      settings.audiobookProgressPercentage,
+    )}
+    ${toggleRow(
       "audiobookRewindEnabled",
       "Pause rewind",
       "Move back when an audiobook is paused, so it is easier to pick up the story again. Applies to M4B files and tracks tagged as audiobooks.",

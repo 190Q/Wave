@@ -37,6 +37,7 @@ import { highlightHtml } from "./highlight";
 import { fillIcons } from "./icons";
 import { placePicker, windowFrame } from "./picker";
 import { claimPopup, releasePopup } from "./popups";
+import { paintSwitch } from "./switch";
 
 /** Matches the panel's open and close transition in the stylesheet. */
 const EQ_MODAL_MS = 300;
@@ -1056,8 +1057,6 @@ export function mountEq(): void {
       state.settings.eqPresets.map((preset) => [preset.id, preset.name, preset.source]),
       state.settings.eqActivePresetId,
       state.settings.eqContextRules,
-      state.settings.eqAutoPreamp,
-      state.settings.eqLimiter,
       player.snapshot().sourceName,
       currentTrack()?.album ?? "",
       currentTrack()?.artist ?? "",
@@ -1072,6 +1071,8 @@ export function mountEq(): void {
       side.innerHTML = sideHtml(state);
       fillIcons(side);
     }
+    paintSwitch(side.querySelector("#eq-auto"), state.settings.eqAutoPreamp);
+    paintSwitch(side.querySelector("#eq-limiter"), state.settings.eqLimiter);
     setValue(side, "#eq-preamp", state.settings.eqPreampDb.toFixed(1));
   };
 

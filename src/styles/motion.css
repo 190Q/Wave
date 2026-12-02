@@ -56,7 +56,7 @@
   }
 
   .settings-dialog,
-  .settings-dialog *,
+  .settings-dialog *:not(.switch):not(.switch-knob),
   .confirm-dialog,
   .confirm-dialog *,
   .seek-dialog,
@@ -84,6 +84,8 @@
 :root.is-reduced-motion .dock-fill,
 :root.is-reduced-motion .dock-edge,
 :root.is-reduced-motion .icon-swap > svg,
+:root.is-reduced-motion .switch,
+:root.is-reduced-motion .switch-knob,
 :root.is-reduced-motion .import-secret-toggle .eye-slash,
 :root.is-reduced-motion #settings-open .btn-icon,
 :root.is-reduced-motion .theme-dialog {

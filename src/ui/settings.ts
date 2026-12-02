@@ -56,10 +56,12 @@ import { fillIcons } from "./icons";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { placePicker } from "./picker";
 import { claimPopup, listenForBackdropPress, releasePopup, withPopupOpen } from "./popups";
+import { paintSwitch } from "./switch";
 import { openUpdate } from "./update";
 
 const DIALOG_MS = 220;
 const MOTION_CHOICE_MS = 280;
+const SWITCH_REFRESH_MS = 250;
 
 /** The settings that are plain on/off switches. */
 type ToggleKey =
@@ -181,6 +183,7 @@ export function mountSettings(): void {
   let showingDetail = false;
   let refreshPending = false;
   let motionTimer: number | null = null;
+  let switchTimer: number | null = null;
   let lastBodyScrollTop = body.scrollTop;
 
   let closeTimer: number | null = null;
@@ -378,6 +381,7 @@ export function mountSettings(): void {
     exportPicker.close();
     refreshPending = false;
     const scrollTop = body.scrollTop;
+    const hovered = body.querySelector<HTMLElement>(".switch:hover")?.dataset.toggle;
     const active = document.activeElement as HTMLElement | null;
     const focused = [
       ["toggle", "toggle"], ["motion", "motion"], ["algorithm", "algorithm"], ["slot-open", "slotOpen"],
@@ -400,6 +404,12 @@ export function mountSettings(): void {
       categoryHtml("developer", category, developerHtml(draft, !android && !isAndroidPlatform, diagnosticView())),
       categoryHtml("updates", category, updatesHtml(state, draft)),
     ].join("");
+    if (hovered) {
+      const button = body.querySelector<HTMLElement>(`[data-toggle="${hovered}"]`);
+      button?.classList.add("is-hovered");
+      // Keep the hover colour until the browser updates hit testing.
+      requestAnimationFrame(() => requestAnimationFrame(() => button?.classList.remove("is-hovered")));
+    }
     body.scrollTop = scrollTop;
     lastBodyScrollTop = body.scrollTop;
     if (focused) body.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true });
@@ -412,7 +422,7 @@ export function mountSettings(): void {
       refreshPending = true;
       return;
     }
-    if (motionTimer !== null) {
+    if (motionTimer !== null || switchTimer !== null) {
       refreshPending = true;
       return;
     }
@@ -499,13 +509,28 @@ export function mountSettings(): void {
       } else {
         next[key] = !next[key];
       }
-      paintToggle(toggle, key === "showTitlebar" ? titlebarVisible(next.showTitlebar) : next[key] ?? false);
+      if (switchTimer !== null) window.clearTimeout(switchTimer);
+      switchTimer = window.setTimeout(() => {
+        switchTimer = null;
+        if (refreshPending && dialog.open && !dialog.classList.contains("is-closed")) refresh();
+      }, SWITCH_REFRESH_MS);
+      paintSwitch(toggle, key === "showTitlebar" ? titlebarVisible(next.showTitlebar) : next[key] ?? false);
       if (key === "audiobookRewindEnabled" && !next.audiobookRewindEnabled) {
         saveChange({ audiobookRewindEnabled: false, audiobookRewindLongOnly: false });
       } else {
         saveChange({ [key]: next[key] });
       }
-      if (key === "audiobookRewindEnabled" || key === "audiobookRewindLongOnly") render();
+      if (key === "audiobookRewindEnabled" || key === "audiobookRewindLongOnly") {
+        const longOnly = body.querySelector<HTMLButtonElement>('[data-toggle="audiobookRewindLongOnly"]');
+        const seconds = body.querySelector<HTMLInputElement>("#audiobook-rewind-seconds");
+        const minutes = body.querySelector<HTMLInputElement>("#audiobook-rewind-minutes");
+        if (longOnly) {
+          longOnly.disabled = !draft.audiobookRewindEnabled;
+          paintSwitch(longOnly, draft.audiobookRewindLongOnly);
+        }
+        if (seconds) seconds.disabled = !draft.audiobookRewindEnabled;
+        if (minutes) minutes.disabled = !draft.audiobookRewindEnabled || !draft.audiobookRewindLongOnly;
+      }
       return;
     }
 
@@ -783,11 +808,6 @@ export function mountSettings(): void {
   });
   window.addEventListener("resize", dismissPicker);
   window.addEventListener("resize", () => placeThumb(false));
-}
-
-function paintToggle(button: HTMLElement, on: boolean): void {
-  button.classList.toggle("is-on", on);
-  button.setAttribute("aria-checked", String(on));
 }
 
 /** Moves the highlight within one group of mutually exclusive buttons. */

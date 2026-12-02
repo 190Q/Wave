@@ -588,9 +588,9 @@ test("a failed automatic save restores the persisted setting", async () => {
   toggle.dataset.toggle = "resumeOnLaunch";
   body.dispatch("click", { target: toggle });
   context.notify();
-  assert.match(body.innerHTML, /aria-checked="true" data-toggle="resumeOnLaunch"/);
+  assert.equal(toggle.getAttribute("aria-checked"), "true");
   finish(false);
-  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setTimeout(resolve, 300));
   assert.match(body.innerHTML, /aria-checked="false" data-toggle="resumeOnLaunch"/);
 });
 

@@ -863,10 +863,12 @@ test("equaliser pickers survive unrelated updates and close when rebuilt", async
       const state = await import("/src/lib/state.ts");
       state.setEqAutoPreamp(!state.getState().settings.eqAutoPreamp);
     });
+    assert.equal(await picker.isVisible(), true);
+
+    await page.evaluate(async () => (await import("/src/lib/state.ts")).saveEqPreset("Example"));
     assert.equal(await picker.isHidden(), true);
     assert.equal(await sideDrop.getAttribute("aria-expanded"), "false");
 
-    await page.evaluate(async () => (await import("/src/lib/state.ts")).saveEqPreset("Example"));
     const name = page.locator("#eq-preset-name");
     await name.fill("Ex");
     const names = page.locator("#eq-modal .slot-picker.import-picker");
@@ -1450,6 +1452,128 @@ test("audiobook settings apply limits and dependent switches", async (t) => {
         assert.equal(await longOnly.isDisabled(), true);
         assert.equal(await seconds.isDisabled(), true);
         assert.equal(await minutes.isDisabled(), true);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("turning off a hovered switch does not redraw its highlight", async () => {
+  const { context, page } = await openApp({ ...viewports[0], reducedMotion: "no-preference" });
+  try {
+    await page.locator("#settings-open").click();
+    const toggle = page.locator('[data-toggle="resumeOnLaunch"]');
+    await toggle.hover();
+    await page.waitForTimeout(300);
+    await toggle.evaluate((button) => {
+      window.__switchColours = [];
+      const sample = () => {
+        const current = document.querySelector('[data-toggle="resumeOnLaunch"]');
+        window.__switchColours.push({
+          colour: getComputedStyle(current).backgroundColor,
+          hovered: current.matches(":hover"),
+          transferred: current.classList.contains("is-hovered"),
+          same: current === button,
+        });
+        if (window.__switchColours.length < 45) requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    });
+    await toggle.click();
+    await page.waitForTimeout(750);
+    const samples = await page.evaluate(() => window.__switchColours);
+    const colours = samples.map((sample) => sample.colour);
+    const settled = colours.indexOf("rgba(255, 255, 255, 0.16)");
+    const redrawn = samples.findIndex((sample) => !sample.same);
+    assert.notEqual(settled, -1);
+    assert.notEqual(redrawn, -1);
+    assert.equal(samples[redrawn].colour, "rgba(255, 255, 255, 0.16)");
+    assert.ok(colours.slice(settled).every((colour) => colour === colours[settled]), JSON.stringify(samples));
+    assert.equal(await toggle.getAttribute("aria-checked"), "false");
+    await page.mouse.move(5, 5);
+    await page.waitForTimeout(250);
+    assert.equal(await toggle.evaluate((button) => getComputedStyle(button).backgroundColor), "rgba(255, 255, 255, 0.08)");
+  } finally {
+    await context.close();
+  }
+});
+
+test("switches slide in settings and the equaliser unless motion is reduced", async (t) => {
+  for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, reducedMotion: "no-preference" });
+      const slide = (selector) => page.evaluate(async (target) => {
+        const button = document.querySelector(target);
+        const knob = button.querySelector(".switch-knob");
+        const before = button.getAttribute("aria-checked");
+        const initialPosition = new DOMMatrixReadOnly(getComputedStyle(knob).transform).m41
+          / parseFloat(getComputedStyle(document.documentElement).fontSize);
+        button.click();
+        const animation = knob.getAnimations().find((item) => item.transitionProperty === "transform");
+        if (animation) {
+          animation.pause();
+          animation.currentTime = animation.effect.getTiming().duration / 2;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 75));
+        const position = new DOMMatrixReadOnly(getComputedStyle(knob).transform).m41
+          / parseFloat(getComputedStyle(document.documentElement).fontSize);
+        const moving = animation?.playState === "paused";
+        animation?.play();
+        return {
+          sameButton: button === document.querySelector(target),
+          checked: button.getAttribute("aria-checked"),
+          before,
+          moving,
+          initialPosition,
+          position,
+        };
+      }, selector);
+      const expectSlide = async (selector) => {
+        const result = await slide(selector);
+        assert.equal(result.sameButton, true, selector);
+        assert.notEqual(result.checked, result.before, selector);
+        assert.equal(result.moving, true, selector);
+        assert.ok(result.position > 0 && result.position < 1, `${selector}: ${JSON.stringify(result)}`);
+      };
+      try {
+        await page.locator("#settings-open").click();
+        if (viewport.device !== "desktop") await page.locator('[data-category="playback"]').click();
+        await expectSlide('[data-toggle="resumeOnLaunch"]');
+        await page.waitForTimeout(300);
+        await expectSlide('[data-toggle="resumeOnLaunch"]');
+        await page.waitForTimeout(300);
+        if (viewport.device !== "desktop") await page.locator("#settings-back").click();
+        await page.locator('[data-category="audiobooks"]').click();
+        await expectSlide('[data-toggle="audiobookRewindEnabled"]');
+        assert.equal(await page.locator('[data-toggle="audiobookRewindLongOnly"]').isEnabled(), true);
+        await expectSlide('[data-toggle="audiobookRewindLongOnly"]');
+        assert.equal(await page.locator("#audiobook-rewind-minutes").isEnabled(), true);
+        await page.waitForTimeout(300);
+        await page.locator("#settings-close").click();
+        await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+
+        await invoke(page, "eq", "openEq");
+        await expectSlide("#eq-auto");
+        await expectSlide("#eq-limiter");
+
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({ reduceMotion: "on" }));
+        await page.waitForFunction(() => document.documentElement.classList.contains("is-reduced-motion"));
+        assert.equal(await page.locator("#eq-auto .switch-knob").evaluate((knob) =>
+          getComputedStyle(knob).transitionProperty), "none");
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({ reduceMotion: "off" }));
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.waitForFunction(() => !document.documentElement.classList.contains("is-reduced-motion"));
+        await expectSlide("#eq-auto");
+        await page.locator("#eq-close").click();
+        await page.locator("#eq-modal").waitFor({ state: "hidden" });
+        await page.locator("#settings-open").click();
+        if (viewport.device !== "desktop") await page.locator('[data-category="playback"]').click();
+        await expectSlide('[data-toggle="resumeOnLaunch"]');
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({ reduceMotion: "system" }));
+        await page.waitForFunction(() => document.documentElement.classList.contains("is-reduced-motion"));
+        assert.equal(await page.locator('[data-toggle="resumeOnLaunch"] .switch-knob').evaluate((knob) =>
+          getComputedStyle(knob).transitionProperty), "none");
       } finally {
         await context.close();
       }

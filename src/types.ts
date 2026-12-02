@@ -180,6 +180,10 @@ export interface Settings {
   resumeOnLaunch: boolean;
   /** Remembers the queue, cursor and position for each collection. */
   resumeCollections: boolean;
+  audiobookRewindEnabled: boolean;
+  audiobookRewindSeconds: number;
+  audiobookRewindLongOnly: boolean;
+  audiobookRewindMinMinutes: number;
   /** Allows Android playback and media resumption while Wave is not visible. */
   backgroundPlayback: boolean;
   /** Boosts Android headphone and Bluetooth playback. */

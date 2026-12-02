@@ -1,4 +1,5 @@
 import { createIcon } from "../assets/icons/index";
+import { audiobookRewindMs } from "../lib/audiobook";
 import { device, insets, isTouch } from "../lib/device";
 import { formatDuration } from "../lib/format";
 import { bounce, reduceMotionActive } from "../lib/motion";
@@ -21,6 +22,7 @@ import { mountTouch } from "./touch";
 
 const VOLUME_FILL_MS = 200;
 const FOCUS_CLICK_MS = 200;
+const REWIND_ANIMATION_MS = 550;
 
 let markVolumeStep: (() => void) | null = null;
     
@@ -73,6 +75,9 @@ export function mountDock(visibility?: SheetVisibility): void {
   let scrubbing = false;
   let scrubFraction = 0;
   let catchingUp = false;
+  let paintedPosition = 0;
+  let paintedTrack: string | null = null;
+  let rewindTimer: number | null = null;
 
   const setProgress = (fraction: number): void => {
     fill.style.transform = `scaleX(${fraction})`;
@@ -102,6 +107,8 @@ export function mountDock(visibility?: SheetVisibility): void {
   /** Follows the pointer while the dock is held, without moving the track. */
   const previewSeek = (fraction: number): void => {
     scrubFraction = fraction;
+    dock.classList.remove("is-rewinding");
+    paintedPosition = fraction * player.snapshot().durationMs;
     setProgress(fraction);
     setTime(fraction * player.snapshot().durationMs);
   };
@@ -347,6 +354,21 @@ export function mountDock(visibility?: SheetVisibility): void {
         (!catchingUp && document.documentElement.classList.contains("is-theming")) || scrubbing) {
       return;
     }
+    const snapshot = player.snapshot();
+    if (snapshot.currentId !== paintedTrack) {
+      dock.classList.remove("is-rewinding");
+    } else if (positionMs < paintedPosition - 100 &&
+        audiobookRewindMs(currentTrack(), durationMs, getState().settings) > 0 &&
+        !reduceMotionActive()) {
+      dock.classList.add("is-rewinding");
+      if (rewindTimer !== null) window.clearTimeout(rewindTimer);
+      rewindTimer = window.setTimeout(() => {
+        rewindTimer = null;
+        dock.classList.remove("is-rewinding");
+      }, REWIND_ANIMATION_MS);
+    }
+    paintedTrack = snapshot.currentId;
+    paintedPosition = positionMs;
     const fraction = durationMs > 0 ? Math.min(positionMs / durationMs, 1) : 0;
     setProgress(fraction);
     setTime(positionMs);

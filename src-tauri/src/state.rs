@@ -36,6 +36,14 @@ fn is_hyprland_environment(signature: Option<&str>, desktop: Option<&str>, sessi
         })
 }
 
+fn sanitise_audiobook_settings(settings: &mut Settings) {
+    settings.audiobook_rewind_seconds = settings.audiobook_rewind_seconds.clamp(1, 300);
+    settings.audiobook_rewind_min_minutes = settings.audiobook_rewind_min_minutes.clamp(1, 1440);
+    if !settings.audiobook_rewind_enabled {
+        settings.audiobook_rewind_long_only = false;
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn is_hyprland_session() -> bool {
     is_hyprland_environment(
@@ -155,6 +163,10 @@ pub struct Settings {
     pub recent_colours: Vec<String>,
     pub resume_on_launch: bool,
     pub resume_collections: bool,
+    pub audiobook_rewind_enabled: bool,
+    pub audiobook_rewind_seconds: u32,
+    pub audiobook_rewind_long_only: bool,
+    pub audiobook_rewind_min_minutes: u32,
     pub background_playback: bool,
     #[cfg(target_os = "android")]
     pub headphone_boost: bool,
@@ -204,6 +216,10 @@ impl Default for Settings {
             recent_colours: Vec::new(),
             resume_on_launch: true,
             resume_collections: true,
+            audiobook_rewind_enabled: false,
+            audiobook_rewind_seconds: 30,
+            audiobook_rewind_long_only: false,
+            audiobook_rewind_min_minutes: 120,
             background_playback: true,
             #[cfg(target_os = "android")]
             headphone_boost: true,
@@ -486,6 +502,7 @@ impl Store {
     fn load_at_path(path: &Path, hyprland: bool) -> Result<Self, String> {
         let mut state = read_state_at_path(path)?;
         sanitise_geometries(&mut state);
+        sanitise_audiobook_settings(&mut state.settings);
         if hyprland {
             state.settings.mini_player = false;
         }
@@ -740,8 +757,10 @@ fn merge_settings(current: &Settings, patch: Map<String, Value>) -> Result<Setti
             return Err(SettingsPatchError::Invalid(format!("there is no {name} setting")));
         }
     }
-    serde_json::from_value(merged)
-        .map_err(|error| SettingsPatchError::Invalid(format!("the settings could not be read: {error}")))
+    let mut settings = serde_json::from_value(merged)
+        .map_err(|error| SettingsPatchError::Invalid(format!("the settings could not be read: {error}")))?;
+    sanitise_audiobook_settings(&mut settings);
+    Ok(settings)
 }
 
 fn patch_settings_at_path(
@@ -822,8 +841,9 @@ pub fn patch_settings(
 pub fn set_settings(
     app: AppHandle,
     store: State<'_, Store>,
-    settings: Settings,
+    mut settings: Settings,
 ) -> Result<PersistedState, String> {
+    sanitise_audiobook_settings(&mut settings);
     let _operation = store.settings_operation();
     let path = state_path(&app)?;
     let before = store.snapshot().settings;
@@ -1653,6 +1673,29 @@ mod tests {
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert!(!restored.background_playback);
         assert_eq!(restored.volume, 42);
+    }
+
+    #[test]
+    fn audiobook_rewind_defaults_and_limits_are_preserved() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!old.audiobook_rewind_enabled);
+        assert!(!old.audiobook_rewind_long_only);
+        assert_eq!(old.audiobook_rewind_seconds, 30);
+        assert_eq!(old.audiobook_rewind_min_minutes, 120);
+        let enabled = merge_settings(&old, patch(serde_json::json!({
+            "audiobookRewindEnabled": true,
+            "audiobookRewindLongOnly": true,
+            "audiobookRewindSeconds": 999,
+            "audiobookRewindMinMinutes": 0
+        }))).unwrap();
+        assert_eq!(enabled.audiobook_rewind_seconds, 300);
+        assert_eq!(enabled.audiobook_rewind_min_minutes, 1);
+        let restored: Settings = serde_json::from_value(serde_json::to_value(&enabled).unwrap()).unwrap();
+        assert!(restored.audiobook_rewind_long_only);
+        let disabled = merge_settings(&restored, patch(serde_json::json!({
+            "audiobookRewindEnabled": false
+        }))).unwrap();
+        assert!(!disabled.audiobook_rewind_long_only);
     }
 
     #[test]

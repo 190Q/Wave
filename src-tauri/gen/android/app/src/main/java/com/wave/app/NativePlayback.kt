@@ -48,6 +48,7 @@ internal object NativePlayback {
   private const val EQUALISER = "equaliser"
   private const val BACKGROUND = "background-playback"
   private const val HEADPHONE_BOOST = "headphone-boost"
+  private const val AUDIOBOOK_REWIND = "audiobook-rewind"
   private const val CHECKPOINT_MS = 2000L
 
   private val handler = Handler(Looper.getMainLooper())
@@ -58,6 +59,7 @@ internal object NativePlayback {
   private var equaliserSettings = WaveEqSettings()
   private var headphoneBoostEnabled = true
   private var headphoneBoostActive = false
+  private var audiobookRewind = JSONObject()
   private var audioTrack: AudioTrack? = null
   private var routeListener: AudioRouting.OnRoutingChangedListener? = null
   private var audioTrackGeneration = 0
@@ -133,6 +135,13 @@ internal object NativePlayback {
     context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
       .putBoolean(HEADPHONE_BOOST, enabled).apply()
     updateHeadphoneBoost()
+  }
+
+  fun updateAudiobookRewind(context: Context, message: JSONObject) {
+    initialise(context)
+    audiobookRewind = message.optJSONObject("settings") ?: JSONObject()
+    context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+      .putString(AUDIOBOOK_REWIND, audiobookRewind.toString()).apply()
   }
 
   fun setUiVisible(context: Context, visible: Boolean) {
@@ -214,6 +223,11 @@ internal object NativePlayback {
     val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
     backgroundEnabled = preferences.getBoolean(BACKGROUND, true)
     headphoneBoostEnabled = preferences.getBoolean(HEADPHONE_BOOST, true)
+    audiobookRewind = try {
+      JSONObject(preferences.getString(AUDIOBOOK_REWIND, null) ?: "{}")
+    } catch (_: Exception) {
+      JSONObject()
+    }
     val encoded = preferences.getString(STATE, null)
     saved = try {
       if (encoded == null) JSONObject() else JSONObject(encoded)
@@ -395,11 +409,22 @@ internal object NativePlayback {
     publish()
   }
 
-  fun pause() {
+  fun pause(rewind: Boolean = true) {
+    val wasPlaying = pendingPlay || player?.let {
+      it.playWhenReady && it.playbackState != Player.STATE_ENDED
+    } == true
+    val track = currentTrack()
+    val duration = timeline?.durationMs ?: player?.duration?.takeIf { it > 0 }
+      ?: track?.optLong("durationMs", 0) ?: 0
+    val target = audiobookRewindPosition(
+      rewind && wasPlaying, track?.optString("mediaType"), audiobookRewind.optBoolean("enabled"),
+      audiobookRewind.optInt("seconds", 30), audiobookRewind.optBoolean("longOnly"),
+      audiobookRewind.optInt("minMinutes", 120), duration, editedPosition()
+    )
     pendingPlay = false
     pendingSystemPlay = false
     player?.pause()
-    publish()
+    if (target != null) seek(target) else publish()
   }
 
   fun seek(value: Long) {
@@ -442,7 +467,7 @@ internal object NativePlayback {
       "play" -> play(context, true)
       "pause" -> pause()
       "toggle" -> if (player?.playWhenReady == true) pause() else play(context, true)
-      "stop" -> { pause(); seek(0) }
+      "stop" -> { pause(false); seek(0) }
       "next" -> step(1)
       "previous" -> step(-1)
       "seekTo" -> seek((value ?: 0.0).toLong())
@@ -573,7 +598,7 @@ internal object NativePlayback {
     var cursor = playback.optInt("cursor", 0) + direction
     if (cursor !in 0 until order.length()) {
       if (playback.optString("repeat") != "all") {
-        if (finished) pause()
+        if (finished) pause(false)
         return
       }
       cursor = if (direction > 0) 0 else order.length() - 1
@@ -587,7 +612,7 @@ internal object NativePlayback {
     if (cursor !in 0 until order.length()) return
     val track = trackForId(order.optString(cursor)) ?: return
     if (!File(track.optString("path")).isFile) {
-      pause()
+      pause(false)
       listener?.invoke(JSONObject().put("type", "error"))
       return
     }

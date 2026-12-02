@@ -1,4 +1,5 @@
 import { forgetCaptured, prepareAnalyticsTransfer } from "../lib/analytics";
+import { REWIND_MINUTES_MAX, REWIND_MINUTES_MIN, REWIND_SECONDS_MAX, REWIND_SECONDS_MIN } from "../lib/audiobook";
 import { device, isAndroidPlatform, titlebarVisible } from "../lib/device";
 import {
   changeDiagnostics,
@@ -64,6 +65,8 @@ const MOTION_CHOICE_MS = 280;
 type ToggleKey =
   | "resumeOnLaunch"
   | "resumeCollections"
+  | "audiobookRewindEnabled"
+  | "audiobookRewindLongOnly"
   | "backgroundPlayback"
   | "headphoneBoost"
   | "rememberWindow"
@@ -83,6 +86,7 @@ const MOTION_OPTIONS: { value: ReduceMotionMode; label: string }[] = [
 
 const CATEGORIES = [
   { id: "playback", label: "Playback", hint: "Sound and now playing", icon: "play" },
+  { id: "audiobooks", label: "Audiobooks", hint: "Pause rewind", icon: "library" },
   { id: "appearance", label: "Appearance", hint: "Motion", icon: "theme" },
   { id: "window", label: "Window", hint: "Size and position", icon: "maximise", desktopOnly: true },
   { id: "library", label: "Library", hint: "Folder and playlists", icon: "folder" },
@@ -101,6 +105,45 @@ let openSettingsPanel: (() => void) | null = null;
 /** Opens the settings dialog, the same as pressing its button. */
 export function openSettings(): void {
   openSettingsPanel?.();
+}
+
+function audiobooksHtml(settings: Settings): string {
+  return section(
+    "Audiobooks",
+    `${toggleRow(
+      "audiobookRewindEnabled",
+      "Pause rewind",
+      "Move back when an audiobook is paused, so it is easier to pick up the story again. Applies to M4B files and tracks tagged as audiobooks.",
+      settings.audiobookRewindEnabled,
+    )}
+    <div class="settings-row">
+      <div class="settings-text">
+        <label class="settings-label" for="audiobook-rewind-seconds">Rewind by</label>
+        <span class="settings-hint">Between ${REWIND_SECONDS_MIN} and ${REWIND_SECONDS_MAX} seconds.</span>
+      </div>
+      <div class="settings-number">
+        <input id="audiobook-rewind-seconds" type="number" inputmode="numeric" min="${REWIND_SECONDS_MIN}" max="${REWIND_SECONDS_MAX}" step="1" value="${settings.audiobookRewindSeconds}" data-setting-number="audiobookRewindSeconds"${settings.audiobookRewindEnabled ? "" : " disabled"}>
+        <span>sec</span>
+      </div>
+    </div>
+    ${toggleRow(
+      "audiobookRewindLongOnly",
+      "Long recordings only",
+      "Only rewind audiobooks longer than the chosen duration.",
+      settings.audiobookRewindLongOnly,
+      !settings.audiobookRewindEnabled,
+    )}
+    <div class="settings-row">
+      <div class="settings-text">
+        <label class="settings-label" for="audiobook-rewind-minutes">Minimum length</label>
+        <span class="settings-hint">Between ${REWIND_MINUTES_MIN} and ${REWIND_MINUTES_MAX} minutes.</span>
+      </div>
+      <div class="settings-number">
+        <input id="audiobook-rewind-minutes" type="number" inputmode="numeric" min="${REWIND_MINUTES_MIN}" max="${REWIND_MINUTES_MAX}" step="1" value="${settings.audiobookRewindMinMinutes}" data-setting-number="audiobookRewindMinMinutes"${settings.audiobookRewindEnabled && settings.audiobookRewindLongOnly ? "" : " disabled"}>
+        <span>min</span>
+      </div>
+    </div>`,
+  );
 }
 
 export function mountSettings(): void {
@@ -347,6 +390,7 @@ export function mountSettings(): void {
     body.innerHTML = [
       categoryHtml("playback", category, playbackHtml(draft, android || isAndroidPlatform)
         + nowPlayingHtml(draft, android || isAndroidPlatform)),
+      categoryHtml("audiobooks", category, audiobooksHtml(draft)),
       categoryHtml("appearance", category, appearanceHtml(draft)),
       android ? "" : categoryHtml("window", category, windowHtml(draft)),
       categoryHtml("library", category, libraryHtml(state, selectedExport()?.id ?? "")),
@@ -364,6 +408,10 @@ export function mountSettings(): void {
   };
 
   const refresh = (): void => {
+    if ((document.activeElement as HTMLElement | null)?.dataset.settingNumber) {
+      refreshPending = true;
+      return;
+    }
     if (motionTimer !== null) {
       refreshPending = true;
       return;
@@ -452,7 +500,12 @@ export function mountSettings(): void {
         next[key] = !next[key];
       }
       paintToggle(toggle, key === "showTitlebar" ? titlebarVisible(next.showTitlebar) : next[key] ?? false);
-      saveChange({ [key]: next[key] });
+      if (key === "audiobookRewindEnabled" && !next.audiobookRewindEnabled) {
+        saveChange({ audiobookRewindEnabled: false, audiobookRewindLongOnly: false });
+      } else {
+        saveChange({ [key]: next[key] });
+      }
+      if (key === "audiobookRewindEnabled" || key === "audiobookRewindLongOnly") render();
       return;
     }
 
@@ -509,6 +562,25 @@ export function mountSettings(): void {
     const command = target.closest<HTMLElement>("[data-command]");
     if (command?.dataset.command) {
       void runCommand(command.dataset.command);
+    }
+  });
+
+  body.addEventListener("change", (event) => {
+    const input = event.target as HTMLInputElement;
+    const key = input.dataset.settingNumber;
+    if (key !== "audiobookRewindSeconds" && key !== "audiobookRewindMinMinutes") return;
+    const value = input.value.trim() === "" ? draft[key] : Number(input.value);
+    const min = key === "audiobookRewindSeconds" ? REWIND_SECONDS_MIN : REWIND_MINUTES_MIN;
+    const max = key === "audiobookRewindSeconds" ? REWIND_SECONDS_MAX : REWIND_MINUTES_MAX;
+    const bounded = Number.isFinite(value) ? Math.min(Math.max(Math.round(value), min), max) : draft[key];
+    input.value = String(bounded);
+    saveChange({ [key]: bounded });
+  });
+  body.addEventListener("focusout", (event) => {
+    if ((event.target as HTMLElement).dataset.settingNumber && refreshPending) {
+      window.setTimeout(() => {
+        if (refreshPending && dialog.open && !dialog.classList.contains("is-closed")) refresh();
+      }, 0);
     }
   });
 
@@ -1307,14 +1379,14 @@ function categoryHtml(id: Category, current: Category, inner: string): string {
   return `<div class="settings-category" data-settings-page="${id}"${id === current ? "" : " hidden"}>${inner}</div>`;
 }
 
-function toggleRow(key: ToggleKey, label: string, hint: string, on: boolean): string {
+function toggleRow(key: ToggleKey, label: string, hint: string, on: boolean, disabled = false): string {
   return `
     <div class="settings-row">
       <div class="settings-text">
         <span class="settings-label">${escapeHtml(label)}</span>
         <span class="settings-hint">${escapeHtml(hint)}</span>
       </div>
-      <button class="switch${on ? " is-on" : ""}" type="button" role="switch" aria-checked="${on}" data-toggle="${key}" aria-label="${escapeHtml(label)}">
+      <button class="switch${on ? " is-on" : ""}" type="button" role="switch" aria-checked="${on}" data-toggle="${key}" aria-label="${escapeHtml(label)}"${disabled ? " disabled" : ""}>
         <span class="switch-knob"></span>
       </button>
     </div>`;

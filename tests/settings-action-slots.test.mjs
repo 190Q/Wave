@@ -240,6 +240,8 @@ function setup(device = "desktop", androidPlatform = false) {
       settings: {
         shortcutSlots: [], reduceMotion: "system", searchAlgorithm: "substring",
         showTitlebar: null, analyticsEnabled: true, localApiEnabled: false, backgroundPlayback: true,
+        audiobookRewindEnabled: false, audiobookRewindSeconds: 30,
+        audiobookRewindLongOnly: false, audiobookRewindMinMinutes: 120,
       },
       collections: [], tracks: [], windowSlots: [], scanErrors: [],
       root: "", skipped: 0, scanning: false, analysing: null,
@@ -255,6 +257,36 @@ const { mountSettings, openSettings } = await vite.ssrLoadModule("/src/ui/settin
 const { mountConfirm } = await vite.ssrLoadModule("/src/ui/confirm.ts");
 const { claimPopup, releasePopup } = await vite.ssrLoadModule("/src/ui/popups.ts");
 const { setAndroidPlatform } = await vite.ssrLoadModule("\0settings-test:../lib/device");
+
+test("audiobook rewind settings enforce their dependency and numeric limits", async () => {
+  const { body, context } = setup();
+  mountSettings();
+  openSettings();
+  assert.match(body.innerHTML, /data-settings-page="audiobooks"/);
+  assert.match(body.innerHTML, /value="30" data-setting-number="audiobookRewindSeconds" disabled/);
+  assert.match(body.innerHTML, /value="120" data-setting-number="audiobookRewindMinMinutes" disabled/);
+  const master = new Element();
+  master.dataset.toggle = "audiobookRewindEnabled";
+  const filter = new Element();
+  filter.dataset.toggle = "audiobookRewindLongOnly";
+  body.dispatch("click", { target: master });
+  body.dispatch("click", { target: filter });
+  const seconds = { dataset: { settingNumber: "audiobookRewindSeconds" }, value: "500" };
+  body.dispatch("change", { target: seconds });
+  assert.equal(seconds.value, "300");
+  const minutes = { dataset: { settingNumber: "audiobookRewindMinMinutes" }, value: "0" };
+  body.dispatch("change", { target: minutes });
+  assert.equal(minutes.value, "1");
+  body.dispatch("click", { target: master });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(context.saved, [
+    { audiobookRewindEnabled: true },
+    { audiobookRewindLongOnly: true },
+    { audiobookRewindSeconds: 300 },
+    { audiobookRewindMinMinutes: 1 },
+    { audiobookRewindEnabled: false, audiobookRewindLongOnly: false },
+  ]);
+});
 
 test("listening-record transfers honor cancellation and confirm replacement", async () => {
   const { body, context } = setup();

@@ -13,6 +13,15 @@ internal fun playbackWakeLockNeeded(foreground: Boolean, playing: Boolean): Bool
 internal fun playbackServiceCanStop(uiConnected: Boolean, playing: Boolean, pending: Boolean): Boolean =
   !uiConnected && !playing && !pending
 
+internal fun audiobookRewindPosition(
+  playing: Boolean, mediaType: String?, enabled: Boolean, seconds: Int,
+  longOnly: Boolean, minMinutes: Int, durationMs: Long, positionMs: Long
+): Long? {
+  if (!playing || mediaType != "audiobook" || !enabled ||
+    (longOnly && durationMs <= minMinutes.coerceIn(1, 1440) * 60_000L)) return null
+  return (positionMs - seconds.coerceIn(1, 300) * 1000L).coerceAtLeast(0)
+}
+
 internal const val PLAYBACK_IDLE_TIMEOUT_MS = 10 * 60_000L
 
 internal class PlaybackIdleTimeout(private val delayMs: Long = PLAYBACK_IDLE_TIMEOUT_MS) {

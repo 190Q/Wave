@@ -1414,6 +1414,49 @@ test("redesigned dialogs keep their dimensions while changing views", async (t) 
   }
 });
 
+test("audiobook settings apply limits and dependent switches", async (t) => {
+  for (const viewport of [viewports[0], viewports[3], viewports[5]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        await page.locator("#settings-open").click();
+        await page.locator('[data-category="audiobooks"]').click();
+        const rewind = page.locator('[data-toggle="audiobookRewindEnabled"]');
+        const longOnly = page.locator('[data-toggle="audiobookRewindLongOnly"]');
+        const seconds = page.locator("#audiobook-rewind-seconds");
+        const minutes = page.locator("#audiobook-rewind-minutes");
+        assert.equal(await rewind.getAttribute("aria-checked"), "false");
+        assert.equal(await longOnly.isDisabled(), true);
+        assert.equal(await seconds.isDisabled(), true);
+        assert.equal(await seconds.inputValue(), "30");
+        assert.equal(await minutes.inputValue(), "120");
+
+        await rewind.click();
+        assert.equal(await seconds.isEnabled(), true);
+        assert.equal(await longOnly.isEnabled(), true);
+        assert.equal(await minutes.isDisabled(), true);
+        await seconds.fill("400");
+        await seconds.press("Tab");
+        await page.waitForFunction(async () =>
+          (await import("/src/lib/state.ts")).getState().settings.audiobookRewindSeconds === 300);
+        await longOnly.click();
+        assert.equal(await minutes.isEnabled(), true);
+        await minutes.fill("0");
+        await minutes.press("Tab");
+        await page.waitForFunction(async () =>
+          (await import("/src/lib/state.ts")).getState().settings.audiobookRewindMinMinutes === 1);
+        await rewind.click();
+        assert.equal(await longOnly.getAttribute("aria-checked"), "false");
+        assert.equal(await longOnly.isDisabled(), true);
+        assert.equal(await seconds.isDisabled(), true);
+        assert.equal(await minutes.isDisabled(), true);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("automatic settings saves retain focus and the motion-choice animation", async () => {
   const { context, page } = await openApp(viewports[0]);
   try {

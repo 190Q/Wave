@@ -141,6 +141,10 @@ export class AndroidAudioEngine extends AudioEngine {
     this.stateListeners.add(listener);
   }
 
+  get usesNativePlayer(): boolean {
+    return this.cutPath === null;
+  }
+
   send(message: object): void {
     if ((message as { type?: string }).type === "queue") {
       this.nativeQueue = message;

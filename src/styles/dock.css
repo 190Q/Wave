@@ -44,6 +44,11 @@
   transition: none;
 }
 
+.dock.is-rewinding .dock-fill,
+.dock.is-rewinding .dock-edge {
+  transition: transform 0.55s var(--ease);
+}
+
 .dock.is-catching-up *,
 .dock.is-catching-up {
   transition: none !important;

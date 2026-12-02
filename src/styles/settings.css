@@ -58,6 +58,30 @@
   font-size: 0.85rem;
 }
 
+.settings-number {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.settings-number input {
+  width: 4.5rem;
+  padding: 0.4rem 0.5rem;
+  border: 0.0625rem solid rgb(255 255 255 / 0.12);
+  border-radius: 0.5rem;
+  background: var(--raise);
+  color: var(--text);
+  font: inherit;
+}
+
+.settings-number input:disabled,
+.settings-row .switch:disabled {
+  opacity: 0.45;
+}
+
 .segmented {
   position: relative;
   display: inline-flex;

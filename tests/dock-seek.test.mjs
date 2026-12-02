@@ -9,13 +9,14 @@ const { parse } = createRequire(import.meta.resolve("vite"))("postcss");
 
 const mocks = {
   "../assets/icons/index": "export const createIcon = () => ({});",
+  "../lib/audiobook": "export const audiobookRewindMs = (_track, _duration, settings) => settings?.audiobookRewindEnabled ? 30000 : 0;",
   "../lib/device": `
     export const device = () => globalThis.__dockTest.kind;
     export const isTouch = () => globalThis.__dockTest.touch;
     export const insets = () => ({ bottom: 0 });
   `,
   "../lib/format": "export const formatDuration = (ms) => String(ms);",
-  "../lib/motion": "export const bounce = (element) => globalThis.__dockTest.bounces.push(element); export const reduceMotionActive = () => true; export const subscribeMotion = () => {};",
+  "../lib/motion": "export const bounce = (element) => globalThis.__dockTest.bounces.push(element); export const reduceMotionActive = () => globalThis.__dockTest.reduceMotion; export const subscribeMotion = () => {};",
   "../lib/player": "export const MIN_VOLUME = 0; export const MAX_VOLUME = 100;",
   "../lib/state": `
     export const player = globalThis.__dockTest.player;
@@ -42,11 +43,12 @@ const context = {
   likedTracks: [],
   position: 10000,
   playing: false,
-  state: { lyrics: [{}], likes: new Set(), queueOpen: false },
+  reduceMotion: true,
+  state: { lyrics: [{}], likes: new Set(), queueOpen: false, settings: { audiobookRewindEnabled: false } },
   player: {
     snapshot: () => ({
       positionMs: context.position, durationMs: 120000, playing: context.playing, shuffle: false,
-      repeat: "off", volume: 70, cursor: 0, order: ["track"],
+      repeat: "off", volume: 70, cursor: 0, order: ["track"], currentId: "track",
     }),
     seekFraction: (fraction) => context.seeks.push(fraction),
     toggle: () => { context.toggles += 1; },
@@ -121,6 +123,8 @@ function setup(kind = "android") {
   context.likedTracks.length = 0;
   context.position = 10000;
   context.playing = false;
+  context.reduceMotion = true;
+  context.state.settings.audiobookRewindEnabled = false;
   context.state.lyrics = [{}];
   context.focused = true;
 
@@ -167,6 +171,8 @@ function setup(kind = "android") {
     innerHeight: 800,
     addEventListener: windowEvents.addEventListener.bind(windowEvents),
     cancelAnimationFrame: (id) => frames.delete(id),
+    setTimeout,
+    clearTimeout,
   };
 
   return { elements, controls, stage, windowEvents, fill, edge };
@@ -195,6 +201,25 @@ const vite = await createServer({
 after(() => vite.close());
 const { mountDock, toggleCurrentLike } = await vite.ssrLoadModule("/src/ui/dock.ts");
 const { createSheetVisibility } = await vite.ssrLoadModule("/src/ui/sheet-visibility.ts");
+
+test("audiobook rewind animates progress and respects reduced motion", () => {
+  const { elements, fill } = setup("desktop");
+  context.state.settings.audiobookRewindEnabled = true;
+  context.reduceMotion = false;
+  context.position = 60000;
+  mountDock();
+  context.position = 30000;
+  context.progress(context.position, 120000);
+  assert.equal(elements.dock.classList.contains("is-rewinding"), true);
+  assert.equal(fill.style.transform, "scaleX(0.25)");
+  const reduced = setup("desktop");
+  context.state.settings.audiobookRewindEnabled = true;
+  context.position = 60000;
+  mountDock();
+  context.position = 30000;
+  context.progress(context.position, 120000);
+  assert.equal(reduced.elements.dock.classList.contains("is-rewinding"), false);
+});
 
 function pointer(target, x, y) {
   return { target, clientX: x, clientY: y, pointerId: 1, button: 0 };

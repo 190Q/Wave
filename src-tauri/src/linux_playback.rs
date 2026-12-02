@@ -131,6 +131,7 @@ enum Effect {
     Play,
     PlayAt(u64),
     Pause,
+    PauseAt(u64),
     Stop,
     Seek(u64),
     Volume,
@@ -1061,6 +1062,22 @@ pub(crate) mod runtime {
         }
     }
 
+    fn rewind_pause(queue: &mut Queue, before: &Report, effect: Effect, settings: &crate::state::Settings) -> Effect {
+        if !matches!(effect, Effect::Pause) || !before.playing || !settings.audiobook_rewind_enabled {
+            return effect;
+        }
+        let Some(track) = queue.track() else { return effect };
+        if media_type_for(track) != "audiobook" ||
+            (settings.audiobook_rewind_long_only &&
+                queue.report.duration_ms <= f64::from(settings.audiobook_rewind_min_minutes.clamp(1, 1440)) * 60_000.0)
+        {
+            return effect;
+        }
+        let rewind_ms = f64::from(settings.audiobook_rewind_seconds.clamp(1, 300)) * 1000.0;
+        queue.report.position_ms = (before.position_ms - rewind_ms).max(0.0);
+        Effect::PauseAt(milliseconds(queue.report.position_ms))
+    }
+
     fn history_context(app: &AppHandle, queue: &Queue) -> HistoryContext {
         let state = app.state::<Store>().snapshot();
         let source_kind = queue
@@ -1254,6 +1271,7 @@ pub(crate) mod runtime {
         }
 
         fn sync_locked(&self, app: &AppHandle, sync: Sync) -> Result<Status, String> {
+            let settings = app.state::<Store>().snapshot().settings;
             let (effect, history) = {
                 let mut inner = self.guard();
                 let Inner {
@@ -1267,6 +1285,7 @@ pub(crate) mod runtime {
                 }
                 let before = queue.report.clone();
                 let effect = queue.sync(sync)?;
+                let effect = rewind_pause(queue, &before, effect, &settings);
                 if !queue.active {
                     if let Some(engine) = engine.take() {
                         engine.shutdown();
@@ -1297,6 +1316,7 @@ pub(crate) mod runtime {
         }
 
         fn command_locked(&self, app: &AppHandle, command: Command) -> Result<Report, String> {
+            let settings = app.state::<Store>().snapshot().settings;
             let (effect, history) = {
                 let mut inner = self.guard();
                 let Inner {
@@ -1310,6 +1330,7 @@ pub(crate) mod runtime {
                 }
                 let before = queue.report.clone();
                 let effect = resolve_command(app, queue, &command)?;
+                let effect = rewind_pause(queue, &before, effect, &settings);
                 let reason = if command.action == "stop" {
                     Some("stopped")
                 } else if before.current_id != queue.report.current_id {
@@ -1379,6 +1400,7 @@ pub(crate) mod runtime {
                         | Effect::Play
                         | Effect::PlayAt(_)
                         | Effect::Pause
+                        | Effect::PauseAt(_)
                         | Effect::Stop
                 ) {
                     engine.supersede_fade();
@@ -1406,6 +1428,7 @@ pub(crate) mod runtime {
                         engine.play(queue.level())?
                     }
                     Effect::Pause => engine.pause()?,
+                    Effect::PauseAt(position) => engine.pause_at(Some(position))?,
                     Effect::Stop => engine.stop()?,
                     Effect::Seek(position) => {
                         engine.seek(position, !queue.report.playing)?;
@@ -2087,6 +2110,7 @@ pub(crate) mod runtime {
         current: Option<Slot>,
         wake: Sender<WorkerMessage>,
         fade_epoch: u64,
+        pending_pause_seek: Option<u64>,
     }
 
     impl Engine {
@@ -2099,6 +2123,7 @@ pub(crate) mod runtime {
                 current: None,
                 wake,
                 fade_epoch: 0,
+                pending_pause_seek: None,
             })
         }
 
@@ -2115,6 +2140,7 @@ pub(crate) mod runtime {
             crossfade: bool,
             previous_level: f64,
         ) -> Result<Option<Fade>, String> {
+            self.pending_pause_seek = None;
             let next = Slot::new(track, position_ms, playing, 0.0)?;
             watch_bus(&next.bus, self.wake.clone());
             let old = self.current.replace(next);
@@ -2153,6 +2179,9 @@ pub(crate) mod runtime {
         }
 
         fn play(&mut self, target: f64) -> Result<Option<Fade>, String> {
+            if let Some(position) = self.pending_pause_seek.take() {
+                self.seek(position, false)?;
+            }
             let current = self
                 .current
                 .as_ref()
@@ -2170,15 +2199,20 @@ pub(crate) mod runtime {
         }
 
         fn pause(&mut self) -> Result<Option<Fade>, String> {
+            self.pause_at(None)
+        }
+
+        fn pause_at(&mut self, target: Option<u64>) -> Result<Option<Fade>, String> {
             let current = self
                 .current
                 .as_ref()
                 .ok_or_else(|| "the native queue is empty".to_string())?;
-            let position = current
+            let position = target.unwrap_or_else(|| current
                 .element
                 .query_position::<gst::ClockTime>()
                 .map(|time| time.mseconds())
-                .unwrap_or(0);
+                .unwrap_or(0));
+            self.pending_pause_seek = target;
             let level = current.element.property::<f64>("volume");
             Ok(Some(Fade::single(
                 current.element.clone(),
@@ -2189,6 +2223,7 @@ pub(crate) mod runtime {
         }
 
         fn stop(&mut self) -> Result<Option<Fade>, String> {
+            self.pending_pause_seek = None;
             let current = self
                 .current
                 .as_ref()
@@ -2203,6 +2238,7 @@ pub(crate) mod runtime {
         }
 
         fn seek(&mut self, position_ms: u64, paused: bool) -> Result<(), String> {
+            self.pending_pause_seek = None;
             if paused {
                 self.supersede_fade();
             }
@@ -2496,6 +2532,30 @@ pub(crate) mod runtime {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn audiobook_pause_rewinds_once_and_respects_the_length_filter() {
+            let mut queue = Queue::default();
+            queue.tracks.insert("book".into(), NativeTrack {
+                id: "book".into(), path: "/book.m4b".into(), duration_ms: 7_200_001,
+                ..NativeTrack::default()
+            });
+            queue.report.current_id = Some("book".into());
+            queue.report.duration_ms = 7_200_001.0;
+            queue.report.position_ms = 45_000.0;
+            let before = Report { playing: true, position_ms: 45_000.0, ..queue.report.clone() };
+            let mut settings = crate::state::Settings::default();
+            assert!(matches!(rewind_pause(&mut queue, &before, Effect::Pause, &settings), Effect::Pause));
+            settings.audiobook_rewind_enabled = true;
+            settings.audiobook_rewind_long_only = true;
+            queue.report.duration_ms = 7_200_000.0;
+            assert!(matches!(rewind_pause(&mut queue, &before, Effect::Pause, &settings), Effect::Pause));
+            queue.report.duration_ms = 7_200_001.0;
+            assert!(matches!(rewind_pause(&mut queue, &before, Effect::Pause, &settings), Effect::PauseAt(15_000)));
+            assert_eq!(queue.report.position_ms, 15_000.0);
+            let paused = Report { playing: false, ..before };
+            assert!(matches!(rewind_pause(&mut queue, &paused, Effect::Pause, &settings), Effect::Pause));
+        }
 
         #[test]
         fn gstreamer_bus_wakes_for_queued_and_new_messages() {

@@ -62,6 +62,7 @@ import { nearbyArtwork } from "./artwork-priority";
 import { AndroidAudioEngine, nextForegroundCut, type NativeSnapshot } from "./android-audio";
 import { AudioEngine, trackAudioPath } from "./audio";
 import { mountAudioWatchdog } from "./audio-watchdog";
+import { audiobookRewindMs } from "./audiobook";
 import type { EqProfile } from "./autoeq";
 import { COLLECTION_FILTERS, buildCollections, findCollection, isUnknownCollection, sortAlbumTracks } from "./collections";
 import { FALLBACK_COLOUR, colourFromId, isUsableAccent } from "./colour";
@@ -330,6 +331,10 @@ const state: AppState = {
     recentColours: [],
     resumeOnLaunch: true,
     resumeCollections: true,
+    audiobookRewindEnabled: false,
+    audiobookRewindSeconds: 30,
+    audiobookRewindLongOnly: false,
+    audiobookRewindMinMinutes: 120,
     backgroundPlayback: true,
     headphoneBoost: true,
     reduceMotion: "system",
@@ -623,6 +628,7 @@ let applyingLinuxNativeStatus = false;
 
 let nativeBackgroundPlaybackSent: boolean | undefined;
 let nativeHeadphoneBoostSent: boolean | undefined;
+let nativeAudiobookRewindSent = "";
 
 function syncNativePlaybackSettings(): void {
   if (!nativeAudio) return;
@@ -635,6 +641,17 @@ function syncNativePlaybackSettings(): void {
   if (boost !== nativeHeadphoneBoostSent) {
     nativeHeadphoneBoostSent = boost;
     nativeAudio.send({ type: "headphoneBoost", enabled: boost });
+  }
+  const rewind = {
+    enabled: state.settings.audiobookRewindEnabled,
+    seconds: state.settings.audiobookRewindSeconds,
+    longOnly: state.settings.audiobookRewindLongOnly,
+    minMinutes: state.settings.audiobookRewindMinMinutes,
+  };
+  const key = JSON.stringify(rewind);
+  if (key !== nativeAudiobookRewindSent) {
+    nativeAudiobookRewindSent = key;
+    nativeAudio.send({ type: "audiobookRewind", settings: rewind });
   }
 }
 
@@ -716,7 +733,10 @@ export const player = new Player(engine, (trackId) => {
       gain: trackGain(track),
     }
     : undefined;
-}, (message) => setNotice(`Could not play this song: ${message}`));
+}, (message) => setNotice(`Could not play this song: ${message}`), (trackId, durationMs) => {
+  if (nativeAudio?.usesNativePlayer || linuxNativeAudio?.active || linuxNativeAudio?.pending) return 0;
+  return audiobookRewindMs(state.tracksById.get(trackId), durationMs, state.settings);
+});
 
 eq.onRoutingChange(() => {
   if (eq.canBypass && eq.hasSource(engine.element)) {

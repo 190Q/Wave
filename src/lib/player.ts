@@ -79,6 +79,7 @@ export class Player {
   private playing = false;
   private pendingNativeState: boolean | null = null;
   private resumeAfterInterruption = false;
+  private pauseRewindPosition: number | null = null;
   private shuffle = false;
   private repeat: RepeatMode = "off";
 
@@ -101,6 +102,7 @@ export class Player {
     engine: AudioEngine,
     sourceOf: (trackId: string) => PlayerSource | undefined,
     private readonly sourceError?: (message: string) => void,
+    private readonly rewindOnPause?: (trackId: string, durationMs: number) => number,
   ) {
     this.engine = engine;
     this.sourceOf = sourceOf;
@@ -345,6 +347,8 @@ export class Player {
     if (!this.hasQueue || this.playing) {
       return;
     }
+    this.finishPauseRewind();
+    if (this.pendingNativeState === false && this.engine.isPlaying) this.engine.pause();
     this.resumeAfterInterruption = false;
     this.playing = true;
     this.pendingNativeState = true;
@@ -396,10 +400,13 @@ export class Player {
       return;
     }
     this.sampleListening();
+    const rewind = this.currentId ? this.rewindOnPause?.(this.currentId, this.currentDurationMs) ?? 0 : 0;
+    this.pauseRewindPosition = rewind > 0 ? Math.max(0, this.engine.positionMs - rewind) : null;
     this.playing = false;
     this.pendingNativeState = false;
     if (interrupted) {
       this.cancelInterruptedPlayback();
+      this.finishPauseRewind();
     } else {
       this.startFade(0);
     }
@@ -498,6 +505,8 @@ export class Player {
   }
 
   seek(positionMs: number): void {
+    this.pauseRewindPosition = null;
+    if (!this.playing && this.engine.isPlaying) this.engine.pause();
     this.sampleListening();
     const duration = this.currentDurationMs;
     const limit = duration > 0 ? duration : positionMs;
@@ -682,6 +691,7 @@ export class Player {
 
   private loadCurrent(autoplay: boolean, positionMs = 0): void {
     this.sampleListening();
+    this.pauseRewindPosition = null;
     const id = this.currentId;
     const source = id ? this.sourceOf(id) : undefined;
 
@@ -855,6 +865,14 @@ export class Player {
       this.engine.pause();
       this.emitProgress();
     }
+    if (!this.playing && !this.resumeAfterInterruption) this.finishPauseRewind();
+  }
+
+  private finishPauseRewind(): void {
+    if (this.pauseRewindPosition === null) return;
+    const position = this.pauseRewindPosition;
+    this.pauseRewindPosition = null;
+    this.seek(position);
   }
 
   private followedPosition(now: number): number {

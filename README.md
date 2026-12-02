@@ -160,8 +160,9 @@ On Android, the equaliser shows presets and rules rather than the band editor;
 equaliser and output selection support depends on the device's webview.
 
 On desktop, press `M` for the always-on-top mini player; hold `M` and press
-`1`–`4` to place it in a corner. Press `Space` to play or pause, `O` to search
-and `I` to open Import. Shortcuts are ignored while typing in a text field.
+`1`–`4` to place it in a corner. The mini player is unavailable on Hyprland.
+Press `Space` to play or pause, `O` to search and `I` to open Import. Shortcuts
+are ignored while typing in a text field.
 
 ### Updates
 

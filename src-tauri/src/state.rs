@@ -28,6 +28,28 @@ const MIN_WIDTH: u32 = 485;
 const MIN_HEIGHT: u32 = 240;
 const DEFAULT_MINI_CORNER: u8 = 4;
 
+#[cfg(any(target_os = "linux", test))]
+fn is_hyprland_environment(signature: Option<&str>, desktop: Option<&str>, session: Option<&str>) -> bool {
+    signature.is_some_and(|value| !value.is_empty())
+        || [desktop, session].into_iter().flatten().any(|value| {
+            value.split(':').any(|part| part.trim().eq_ignore_ascii_case("hyprland"))
+        })
+}
+
+#[cfg(target_os = "linux")]
+fn is_hyprland_session() -> bool {
+    is_hyprland_environment(
+        std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok().as_deref(),
+        std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
+        std::env::var("XDG_SESSION_DESKTOP").ok().as_deref(),
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_hyprland_session() -> bool {
+    false
+}
+
 static MIN_FRAME: OnceLock<(u32, u32)> = OnceLock::new();
 pub const SETTINGS_EVENT: &str = "settings-changed";
 pub const STATE_CHANGED_EVENT: &str = "state-changed";
@@ -458,12 +480,15 @@ pub struct Store {
 impl Store {
     pub fn load<R: Runtime>(app: &AppHandle<R>) -> Result<Self, String> {
         note_min_frame(app);
-        Self::load_at_path(&initial_state_path(app)?)
+        Self::load_at_path(&initial_state_path(app)?, is_hyprland_session())
     }
 
-    fn load_at_path(path: &Path) -> Result<Self, String> {
+    fn load_at_path(path: &Path, hyprland: bool) -> Result<Self, String> {
         let mut state = read_state_at_path(path)?;
         sanitise_geometries(&mut state);
+        if hyprland {
+            state.settings.mini_player = false;
+        }
         Ok(Self {
             inner: Mutex::new(state),
             settings_operation: Mutex::new(()),
@@ -749,12 +774,22 @@ pub(crate) fn patch_settings_with(
     Ok(committed)
 }
 
+fn validate_mini_player(settings: &Settings, hyprland: bool) -> Result<(), SettingsPatchError> {
+    if hyprland && settings.mini_player {
+        return Err(SettingsPatchError::Invalid(
+            "the mini player is unavailable on Hyprland".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 fn save_settings_with_api(
     app: &AppHandle,
     before: &Settings,
     after: &Settings,
     save: impl FnOnce() -> Result<(Settings, PersistedState), SettingsPatchError>,
 ) -> Result<(Settings, PersistedState), SettingsPatchError> {
+    validate_mini_player(after, is_hyprland_session())?;
     #[cfg(not(target_os = "android"))]
     let started = !before.local_api_enabled && after.local_api_enabled;
     #[cfg(not(target_os = "android"))]
@@ -1494,7 +1529,7 @@ mod tests {
         write_state(&installed_path, &installed).unwrap();
         let original = fs::read(&installed_path).unwrap();
 
-        let dev = Store::load_at_path(&installed_path).unwrap();
+        let dev = Store::load_at_path(&installed_path, false).unwrap();
         let loaded = dev.snapshot();
         assert_eq!(loaded.settings.volume, 42);
         assert_eq!(loaded.settings.theme, "installed");
@@ -1509,13 +1544,13 @@ mod tests {
             state.settings.volume = 10;
         }).unwrap();
         assert_eq!(fs::read(&installed_path).unwrap(), original);
-        assert_eq!(Store::load_at_path(&dev_path).unwrap().snapshot().likes, vec!["first", "dev-only"]);
+        assert_eq!(Store::load_at_path(&dev_path, false).unwrap().snapshot().likes, vec!["first", "dev-only"]);
 
         let mut updated = installed;
         updated.likes.push("installed-later".into());
         updated.session.playback.position_ms = 4321;
         write_state(&installed_path, &updated).unwrap();
-        let restarted = Store::load_at_path(&installed_path).unwrap().snapshot();
+        let restarted = Store::load_at_path(&installed_path, false).unwrap().snapshot();
         assert_eq!(restarted.likes, vec!["first", "installed-later"]);
         assert_eq!(restarted.settings.volume, 42);
         assert_eq!(restarted.session.playback.position_ms, 4321);
@@ -2018,6 +2053,34 @@ mod tests {
         assert!(!frame_overlap_is_visible(340, 45, 340, 92));
         assert!(frame_overlap_is_visible(120, 120, 900, 655));
         assert!(!frame_overlap_is_visible(119, 120, 900, 655));
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn hyprland_disables_mini_player_without_losing_the_normal_frame() {
+        assert!(is_hyprland_environment(Some("instance"), None, None));
+        assert!(is_hyprland_environment(None, Some("wlroots:Hyprland"), None));
+        assert!(is_hyprland_environment(None, None, Some("hyprland")));
+        assert!(!is_hyprland_environment(Some(""), Some("GNOME"), Some("gnome")));
+
+        let dir = scratch();
+        let path = dir.join(STATE_FILE);
+        let normal = frame(900, 655, false);
+        let state = PersistedState {
+            settings: Settings { mini_player: true, ..Settings::default() },
+            window: Some(normal.clone()),
+            ..PersistedState::default()
+        };
+        write_state(&path, &state).unwrap();
+
+        let hyprland = Store::load_at_path(&path, true).unwrap().snapshot();
+        assert!(!hyprland.settings.mini_player);
+        assert_eq!(hyprland.window, Some(normal));
+        assert!(Store::load_at_path(&path, false).unwrap().snapshot().settings.mini_player);
+        assert!(validate_mini_player(&state.settings, true).unwrap_err().to_string().contains("Hyprland"));
+        assert!(validate_mini_player(&state.settings, false).is_ok());
+        assert!(validate_mini_player(&hyprland.settings, true).is_ok());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(desktop)]

@@ -430,6 +430,23 @@ test("a failed newer setting restores the last successful value", async () => {
   assert.equal(backend.settings.miniPlayer, true);
 });
 
+test("an unavailable mini player leaves the normal view open and explains why", async () => {
+  let start = writes.length;
+  const reset = app.updateSettings({ miniPlayer: false });
+  await tick();
+  completeWrite(start);
+  await reset;
+
+  start = writes.length;
+  const toggle = app.toggleMiniPlayer();
+  await tick();
+  assert.equal(writes[start].patch.miniPlayer, true);
+  writes[start].reject("the mini player is unavailable on Hyprland");
+  await toggle;
+  assert.equal(app.getState().settings.miniPlayer, false);
+  assert.match(app.getState().notice, /mini player is unavailable on Hyprland/);
+});
+
 test("a failed old EQ save cannot overwrite a newer in-flight edit", async () => {
   const start = writes.length;
   app.setEqPreampDb(7);

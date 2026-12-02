@@ -248,11 +248,94 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
 }
 
 /* The library is the whole screen. */
+:is([data-device="android"], [data-device="linuxPhone"]) .stage {
+  overflow: clip;
+}
+
 :is([data-device="android"], [data-device="linuxPhone"]) .sheet {
   width: 100%;
   border-right: 0;
   padding: calc(1.25rem + var(--inset-top)) calc(1rem + var(--inset-right))
     calc(1.25rem + var(--inset-bottom)) calc(1rem + var(--inset-left));
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .sheet-back {
+  order: 0;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  background: none;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .sheet-back .settings-back-arrow,
+:is([data-device="android"], [data-device="linuxPhone"]) .sheet-add-icon {
+  display: inline-flex;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .sheet-back-label,
+:is([data-device="android"], [data-device="linuxPhone"]) .sheet-add-label {
+  display: none;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) :is(.sheet-search, .confirm-input) {
+  min-height: 2.85rem;
+  border-radius: 0.8rem;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) #new-playlist {
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) #new-playlist svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .chips {
+  flex-wrap: nowrap;
+  gap: 1.25rem;
+  overflow-x: auto;
+  border-bottom: 0.0625rem solid rgb(255 255 255 / 0.1);
+  scrollbar-width: none;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .chips .pill {
+  flex: none;
+  min-height: 0;
+  padding: 0.7rem 0;
+  border-radius: 0;
+  border-bottom: 0.125rem solid transparent;
+  background: none;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .chips .pill.is-on {
+  border-color: var(--muted);
+  border-color: color-mix(in srgb, var(--accent), white 45%);
+  color: var(--text);
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) #sheet-sort {
+  min-height: 0;
+  padding: 0.5rem 0;
+  background: none;
+  color: var(--muted);
+  color: color-mix(in srgb, var(--accent), white 45%);
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .sheet-foot {
+  display: block;
+  margin: 0 -1rem;
+  padding: 0.75rem 1rem 0;
+  overflow-wrap: anywhere;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .sheet.is-detail .sheet-foot {
+  display: none;
 }
 
 :is([data-device="android"], [data-device="linuxPhone"]) :is(.settings-body, .import-body) {

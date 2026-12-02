@@ -11,6 +11,7 @@ export interface ConfirmOptions {
   danger?: boolean;
   /** Keep dismissal distinct from choosing the secondary action. */
   dismissibleChoice?: boolean;
+  input?: { label: string; value: string };
 }
 
 /** Set while the dialog is mounted, so the question can be put to the user. */
@@ -26,12 +27,19 @@ export function choiceDialog(options: ConfirmOptions): Promise<boolean | null> {
   return ask?.({ ...options, dismissibleChoice: true }) ?? Promise.resolve(null);
 }
 
+export async function promptDialog(title: string, label: string, confirmLabel: string): Promise<string | null> {
+  const input = { label, value: "" };
+  const accepted = await ask?.({ title, message: "", confirmLabel, input });
+  return accepted ? input.value : null;
+}
+
 export function mountConfirm(): void {
   const dialog = element<HTMLDialogElement>("confirm-dialog");
   const title = element("confirm-title");
   const message = element("confirm-message");
   const cancel = element<HTMLButtonElement>("confirm-cancel");
   const accept = element<HTMLButtonElement>("confirm-accept");
+  const input = element<HTMLInputElement>("confirm-input");
 
   if (!dialog || !title || !message || !cancel || !accept) {
     return;
@@ -41,6 +49,7 @@ export function mountConfirm(): void {
   let settle: ((answer: boolean | null) => void) | null = null;
   let dismissibleChoice = false;
   let closeTimer: number | null = null;
+  let prompt: ConfirmOptions["input"];
 
   const openDialog = (): void => {
     if (closeTimer !== null) {
@@ -76,7 +85,23 @@ export function mountConfirm(): void {
   const dismissed = (): void => closeDialog(dismissibleChoice ? null : false);
 
   cancel.addEventListener("click", () => closeDialog(false));
-  accept.addEventListener("click", () => closeDialog(true));
+  accept.addEventListener("click", () => {
+    if (prompt && input) {
+      const value = input.value.trim();
+      if (!value) {
+        input.focus();
+        return;
+      }
+      prompt.value = value;
+    }
+    closeDialog(true);
+  });
+  input?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      accept.click();
+    }
+  });
   dialog.addEventListener("keydown", (event) => event.stopPropagation());
 
   // Escape and a click on the backdrop both mean no.
@@ -91,15 +116,24 @@ export function mountConfirm(): void {
       // A question already on screen is turned down rather than left hanging.
       settle?.(null);
       dismissibleChoice = options.dismissibleChoice === true;
+      prompt = options.input;
 
       title.textContent = options.title;
       message.textContent = options.message;
+      message.hidden = !options.message;
+      if (input) {
+        input.hidden = !prompt;
+        input.value = prompt?.value ?? "";
+        input.placeholder = prompt?.label ?? "";
+        input.setAttribute("aria-label", prompt?.label ?? "");
+      }
       accept.textContent = options.confirmLabel;
       cancel.textContent = options.cancelLabel ?? "Cancel";
       accept.classList.toggle("pill-danger", options.danger === true);
       settle = resolve;
 
       openDialog();
+      if (prompt) input?.focus();
     });
 }
 

@@ -45,11 +45,28 @@
 }
 
 .sheet-head h2 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
   font-size: 1.1rem;
   font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-back {
+  order: 2;
+  width: auto;
+  padding: 0.4rem 0.85rem;
+}
+
+.sheet-back .settings-back-arrow,
+.sheet-add-icon {
+  display: none;
 }
 
 .sheet-head-actions {
+  order: 3;
   display: flex;
   gap: 0.4rem;
 }
@@ -70,6 +87,11 @@
   align-items: center;
   font-size: 0.78rem;
   color: var(--muted);
+}
+
+.confirm-input {
+  width: 100%;
+  margin: 0.5rem 0;
 }
 
 .sheet-list {

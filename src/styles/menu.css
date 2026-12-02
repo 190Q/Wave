@@ -10,6 +10,51 @@
   box-shadow: 0 0.75rem 2.5rem rgb(0 0 0 / 0.7);
 }
 
+.menu-item-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.6rem;
+  background: var(--raise);
+}
+
+.menu-item-icon svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.menu-title {
+  display: none;
+}
+
+.menu.is-phone-sheet .menu-title {
+  display: block;
+  padding: 0.75rem 0.85rem 0.25rem;
+  font-weight: 700;
+}
+
+.menu.is-phone-sheet .menu-item.is-active {
+  color: var(--text);
+}
+
+.menu.is-phone-sheet.is-picker .menu-item::before {
+  content: "";
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 0.125rem solid var(--muted);
+  border-radius: 50%;
+}
+
+.menu.is-phone-sheet.is-picker .menu-item.is-active::before {
+  border-color: var(--muted);
+  border-color: color-mix(in srgb, var(--accent), white 45%);
+  background: radial-gradient(var(--muted) 0 40%, transparent 45%);
+  background: radial-gradient(color-mix(in srgb, var(--accent), white 45%) 0 40%, transparent 45%);
+}
+
 .menu-scrim {
   position: fixed;
   inset: 0;
@@ -29,6 +74,9 @@
 }
 
 .menu.is-phone-sheet .menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
   min-height: 3.5rem;
   padding: 0.75rem 0.85rem;
   font-size: 0.95rem;

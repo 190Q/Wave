@@ -1,3 +1,4 @@
+import { iconMarkup, type IconName } from "../assets/icons/index";
 import { device, insets, isTouch, ZERO_INSETS } from "../lib/device";
 import { escapeHtml } from "../lib/format";
 import { claimPopup, listenForPress, releasePopup } from "./popups";
@@ -5,6 +6,7 @@ import { claimPopup, listenForPress, releasePopup } from "./popups";
 export interface MenuItem {
   label: string;
   action: () => void;
+  icon?: IconName;
   /** Rendered in the warning colour, for destructive entries. */
   danger?: boolean;
   disabled?: boolean;
@@ -27,7 +29,7 @@ export function openMenu(
   anchor: HTMLElement,
   items: MenuItem[],
   at?: MenuPoint,
-  options?: { fitViewport?: boolean; onClose?: () => void },
+  options?: { fitViewport?: boolean; onClose?: () => void; phoneSheet?: boolean; title?: string; picker?: boolean },
 ): void {
   closeMenu();
 
@@ -40,7 +42,8 @@ export function openMenu(
   const menu = document.createElement("div");
   menu.className = "menu";
   menu.setAttribute("role", "menu");
-  menu.innerHTML = items
+  const phoneSheet = device() !== "desktop" && (options?.phoneSheet === true || !anchor.closest("#sheet"));
+  menu.innerHTML = (options?.title ? `<p class="menu-title">${escapeHtml(options.title)}</p>` : "") + items
     .map((item, index) => {
       const classes = ["menu-item"];
       if (item.danger) {
@@ -49,7 +52,9 @@ export function openMenu(
       if (item.active) {
         classes.push("is-active");
       }
-      return `<button type="button" role="menuitem" class="${classes.join(" ")}" data-index="${index}"${item.disabled ? " disabled" : ""}>${escapeHtml(item.label)}</button>`;
+      const picker = phoneSheet && options?.picker;
+      const icon = phoneSheet && item.icon ? `<span class="menu-item-icon" aria-hidden="true">${iconMarkup(item.icon)}</span>` : "";
+      return `<button type="button" role="${picker ? "menuitemradio" : "menuitem"}" class="${classes.join(" ")}" data-index="${index}"${picker ? ` aria-checked="${item.active === true}"` : ""}${item.disabled ? " disabled" : ""}>${icon}${escapeHtml(item.label)}</button>`;
     })
     .join("");
 
@@ -64,13 +69,14 @@ export function openMenu(
   });
 
   document.body.appendChild(menu);
-  const phoneSheet = device() !== "desktop" && !anchor.closest("#sheet");
   if (!phoneSheet) {
     position(menu, anchor, at, options?.fitViewport === true);
   } else {
     menu.classList.add("is-phone-sheet");
+    if (options?.picker) menu.classList.add("is-picker");
     scrim = document.createElement("div");
     scrim.className = "menu-scrim";
+    listenForPress(scrim, () => closeMenu());
     document.body.appendChild(scrim);
   }
 

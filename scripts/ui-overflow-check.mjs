@@ -122,16 +122,23 @@ test("library opens from the left as a desktop sidebar or full-screen phone pane
         assert.ok(Math.abs(opened.top + opened.scrollTop - opened.stageTop) < 1);
         assert.ok(Math.abs(opened.bottom + opened.scrollTop - opened.stageBottom) < 1);
         assert.equal(opened.width, viewport.device === "desktop" ? Math.min(26 * opened.rem, opened.stageWidth) : opened.stageWidth);
-        assert.equal(await page.locator("#new-playlist").textContent(), "New playlist");
-        assert.equal(await page.locator("#new-playlist").getAttribute("class"), "pill");
-        assert.equal(await page.locator("#sheet-back").textContent(), "Back");
-        assert.equal(await page.locator("#chips").evaluate((chips) => getComputedStyle(chips).flexWrap), "wrap");
+        assert.equal(await page.locator("#new-playlist").getAttribute("aria-label"), "New playlist");
+        assert.equal(await page.locator("#sheet-back").getAttribute("aria-label"), "Back to library");
+        assert.equal(await page.locator("#chips").evaluate((chips) => getComputedStyle(chips).flexWrap),
+          viewport.device === "desktop" ? "wrap" : "nowrap");
+        assert.equal(await page.locator("#new-playlist .sheet-add-icon").isVisible(), viewport.device !== "desktop");
+        assert.equal(await page.locator("#sheet-add-folder").count(), viewport.device === "desktop" ? 1 : 0);
 
         await page.locator("#new-playlist").scrollIntoViewIfNeeded();
         await page.waitForTimeout(150);
         await page.locator("#new-playlist").evaluate((button) => button.click());
-        assert.equal(await page.getByRole("menuitem", { name: "Empty playlist" }).count(), 1);
-        assert.equal(await page.locator(".menu.is-phone-sheet").count(), 0);
+        if (viewport.device !== "desktop") {
+          assert.equal(await page.locator(".menu.is-phone-sheet").count(), 1);
+          await page.getByRole("menuitem", { name: "Generate playlist" }).click();
+        }
+        assert.equal(await page.getByRole("menuitem", { name: /Generate from my taste/ }).count(), 1);
+        assert.equal(await page.getByRole("menuitem", { name: "Empty playlist" }).count(), viewport.device === "desktop" ? 1 : 0);
+        assert.equal(await page.locator(".menu.is-phone-sheet").count(), viewport.device === "desktop" ? 0 : 1);
         await page.keyboard.press("Escape");
         assert.equal(await page.locator(".menu").count(), 0);
 
@@ -147,6 +154,208 @@ test("library opens from the left as a desktop sidebar or full-screen phone pane
         await finishTransition();
         const closedAgain = await bounds();
         assert.ok(Math.abs(closedAgain.right + closedAgain.scrollLeft - closedAgain.stageLeft) < 1);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("phone library uses redesigned actions and creates playlists in a sheet", async (t) => {
+  for (const viewport of [viewports[2], viewports[3], viewports[4], viewports[5]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: true });
+      try {
+        await page.locator("#library-open").click();
+        assert.equal(await page.locator("#sheet-sort").evaluate((button) => getComputedStyle(button).backgroundColor), "rgba(0, 0, 0, 0)");
+        assert.equal(await page.locator('[data-filter="all"]').evaluate((button) => getComputedStyle(button).borderRadius), "0px");
+        assert.equal(await page.locator("#folders").isVisible(), true);
+        assert.match(await page.locator("#folders").innerText(), /tracks? in the library/);
+        await page.locator("#sheet-sort").click();
+        assert.equal(await page.locator(".menu.is-phone-sheet .menu-title").innerText(), "Sort by");
+        await page.mouse.click(5, 5);
+        assert.equal(await page.locator(".menu").count(), 0);
+        assert.equal(await page.locator("#sheet").evaluate((sheet) => sheet.classList.contains("is-open")), true);
+        await page.locator("#sheet-sort").click();
+        assert.equal(await page.getByRole("menuitemradio", { name: "A to Z" }).getAttribute("aria-checked"), "true");
+        await page.getByRole("menuitemradio", { name: "Most songs" }).click();
+        assert.equal(await page.locator("#sheet-sort-label").innerText(), "Most songs");
+        await page.locator("#new-playlist").click();
+        await page.getByRole("menuitem", { name: "New playlist" }).click();
+        await page.locator("#confirm-accept").click();
+        assert.equal(await page.locator("#confirm-dialog").isVisible(), true);
+        await page.locator("#confirm-input").fill("Phone playlist");
+        await page.locator("#confirm-accept").click();
+        await page.waitForFunction(async () =>
+          (await import("/src/lib/state.ts")).getState().collections.some((item) => item.name === "Phone playlist"));
+        await page.locator('[data-collection="all"]').click();
+        assert.equal(await page.locator("#sheet-title").innerText(), "All songs");
+        assert.equal(await page.locator("#sheet-back .settings-back-arrow").isVisible(), true);
+        assert.equal(await page.locator("#folders").isVisible(), false);
+        await page.locator("#sheet-back").click();
+        assert.equal(await page.locator("#sheet-title").innerText(), "Library");
+        assert.equal(await page.locator("#folders").isVisible(), true);
+        await page.locator("#new-playlist").click();
+        await page.getByRole("menuitem", { name: "Import music" }).click();
+        assert.equal(await page.locator("#import-nav").isVisible(), true);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("phone library actions stay within safe areas in portrait and landscape", async (t) => {
+  for (const viewport of [viewports[3], { ...viewports[3], name: "Android landscape", width: 640, height: 320 }]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        const safe = { top: 24, right: 18, bottom: 16, left: 12 };
+        await page.evaluate(async (insets) => (await import("/src/lib/device.ts")).applyInsets(insets), safe);
+        const withinSafeArea = async (selector) => {
+          const rect = await page.locator(selector).boundingBox();
+          assert.ok(rect);
+          const bounds = `${selector}: ${JSON.stringify(rect)}`;
+          assert.ok(rect.x >= safe.left && rect.y >= safe.top, bounds);
+          assert.ok(rect.x + rect.width <= viewport.width - safe.right, bounds);
+          assert.ok(rect.y + rect.height <= viewport.height - safe.bottom, bounds);
+        };
+        await page.locator("#library-open").click();
+        await page.locator("#sheet").evaluate(
+          (sheet) => Promise.all(sheet.getAnimations().map((animation) => animation.finished)),
+        );
+        await withinSafeArea("#new-playlist");
+        await page.locator("#sheet-sort").click();
+        await withinSafeArea(".menu-item:first-of-type");
+        await page.keyboard.press("Escape");
+        await page.locator("#new-playlist").click();
+        await page.getByRole("menuitem", { name: "New playlist" }).click();
+        await withinSafeArea("#confirm-input");
+        await withinSafeArea("#confirm-accept");
+        await page.locator("#confirm-cancel").click();
+        await page.locator("#confirm-dialog").waitFor({ state: "hidden" });
+        await page.locator("#new-playlist").click();
+        await page.getByRole("menuitem", { name: "Import music" }).click();
+        await page.locator("#import-nav").waitFor({ state: "visible" });
+        await page.locator("#import-dialog").evaluate(
+          (dialog) => Promise.all(dialog.getAnimations().map((animation) => animation.finished)),
+        );
+        await withinSafeArea("#import-close");
+        await selectImportSection(page, "link");
+        await withinSafeArea("#import-link-url");
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("phone import overview stays visible without tabs or expandable history", async (t) => {
+  for (const viewport of [viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: true });
+      try {
+        await page.evaluate(() => {
+          const internals = window.__TAURI_INTERNALS__;
+          const invoke = internals.invoke;
+          window.__logOpened = false;
+          internals.invoke = (command, ...args) => {
+            if (command === "open_import_log") {
+              window.__logOpened = true;
+              return Promise.resolve();
+            }
+            return invoke(command, ...args);
+          };
+        });
+        await page.locator("#import-open").click();
+        const overview = page.locator("#import-phone-overview");
+        assert.equal(await overview.isVisible(), true);
+        assert.equal(await overview.locator("details").count(), 0);
+        assert.match(await overview.innerText(), /About permissions and playlists/i);
+        assert.match(await overview.innerText(), /Wave playlists match songs in your library/);
+        assert.match(await overview.innerText(), /Recent imports/i);
+        assert.match(await page.locator("#import-history").innerText(), /Late Night Drive/);
+        assert.equal(await page.locator("#import-history").count(), 1);
+        assert.equal(await page.locator("#import-dialog [role=tablist]").count(), 0);
+
+        await page.evaluate(async () => {
+          const state = await import("/src/lib/state.ts");
+          state.getState().recentImports = [];
+          state.setNotice("History cleared");
+        });
+        assert.match(await page.locator("#import-history").innerText(), /Nothing imported yet/);
+        if (viewport.device === "linuxPhone") {
+          await page.locator('#import-phone-overview [data-import="log"]').click();
+          assert.equal(await page.evaluate(() => window.__logOpened), true);
+        }
+
+        for (const section of ["local", "link", "tools"]) {
+          await selectImportSection(page, section);
+          assert.equal(await page.locator(`#import-panel-${section}`).isVisible(), true);
+          assert.equal(await page.locator("#import-nav").isVisible(), false);
+          assert.equal(await page.locator("#import-dialog [role=tablist]").count(), 0);
+          if (section === "link") {
+            await page.locator('[data-import="phone-tidal"]').click();
+            assert.equal(await page.locator("#import-phone-tidal").isVisible(), true);
+            assert.equal(await page.locator("#import-dialog [role=tablist]").count(), 0);
+            await page.locator("#import-back").click();
+            await page.evaluate(async () => {
+              const state = await import("/src/lib/state.ts");
+              state.getState().recentImports = [{ source: "files", name: "New <song>", detail: "1 song" }];
+              state.setNotice("History updated");
+            });
+          }
+          await page.locator("#import-back").click();
+          assert.equal(await overview.isVisible(), true);
+        }
+        assert.match(await page.locator("#import-history").innerText(), /New <song>/);
+        assert.equal(await page.locator("#import-history b").count(), 0);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("phone import tools apply all actions to the selected collection", async (t) => {
+  for (const viewport of [viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: true });
+      try {
+        const collection = await page.evaluate(async () => {
+          const { getState } = await import("/src/lib/state.ts");
+          return getState().collections.find((item) => item.id !== "all" && item.trackIds.length > 0);
+        });
+        assert.ok(collection);
+        await page.evaluate(() => {
+          const internals = window.__TAURI_INTERNALS__;
+          const invoke = internals.invoke;
+          window.__fetchCalls = [];
+          internals.invoke = (command, ...args) => {
+            if (["fetch_lyrics", "fetch_covers", "fetch_genres"].includes(command)) {
+              window.__fetchCalls.push({ command, trackIds: args[0].trackIds });
+              return new Promise(() => {});
+            }
+            return invoke(command, ...args);
+          };
+        });
+        await page.locator("#import-open").click();
+        assert.equal(await page.locator("#import-nav").isVisible(), true);
+        await selectImportSection(page, "tools");
+        const combo = page.locator('[data-combo="tools"]');
+        await combo.fill(collection.name);
+        await page.locator(`[data-picker-set="${collection.id}"]`).click();
+        for (const action of ["lyrics", "covers", "genres"]) {
+          await page.locator(`[data-import="${action}"]`).click();
+        }
+        await page.waitForFunction(() => window.__fetchCalls.length === 3);
+        const calls = await page.evaluate(() => window.__fetchCalls);
+        assert.deepEqual(calls.map((call) => call.command), ["fetch_lyrics", "fetch_covers", "fetch_genres"]);
+        for (const call of calls) assert.deepEqual(call.trackIds, collection.trackIds);
+        await page.locator("#import-back").click();
+        assert.equal(await page.locator("#import-nav").isVisible(), true);
+        await selectImportSection(page, "tools");
+        assert.equal(await combo.inputValue(), collection.name);
       } finally {
         await context.close();
       }
@@ -334,10 +543,16 @@ test("library transitions remain horizontal and dialog tabs move vertically", as
         await page.locator("#settings-dialog").waitFor({ state: "hidden" });
 
         await page.locator("#import-open").click();
-        const tab = (name) => viewport.device === "desktop"
-          ? `.import-nav [data-import-tab="${name}"]` : `#import-tab-${name}`;
-        assert.equal((await transition(tab("link"), '[data-import-panel="link"]')).start, "translateY(1.75rem)");
-        assert.equal((await transition(tab("local"), '[data-import-panel="local"]')).start, "translateY(-1.75rem)");
+        const tab = (name) => `.import-nav [data-import-tab="${name}"]`;
+        if (viewport.device !== "desktop") {
+          assert.equal((await transition('.import-nav [data-import-tab="local"]', '[data-import-panel="local"]')).start, "translateX(1.75rem)");
+          assert.equal((await transition("#import-back", "#import-nav")).start, "translateX(-1.75rem)");
+          assert.equal((await transition(tab("link"), '[data-import-panel="link"]')).start, "translateX(1.75rem)");
+          assert.equal((await transition("#import-back", "#import-nav")).start, "translateX(-1.75rem)");
+        } else {
+          assert.equal((await transition(tab("link"), '[data-import-panel="link"]')).start, "translateY(1.75rem)");
+          assert.equal((await transition(tab("local"), '[data-import-panel="local"]')).start, "translateY(-1.75rem)");
+        }
         await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({ reduceMotion: "on" }));
         await page.waitForFunction(() => document.documentElement.classList.contains("is-reduced-motion"));
         assert.equal((await transition(tab("link"), '[data-import-panel="link"]')).count, 0);
@@ -909,8 +1124,12 @@ async function openPanel(page, button, dialog, toggle) {
 }
 
 async function selectImportSection(page, section) {
-  const tab = page.locator(`[data-import-tab="${section}"]:visible`).first();
-  if (await tab.count()) await tab.click();
+  const tab = page.locator(`#import-nav [data-import-tab="${section}"]`);
+  for (let i = 0; i < 3 && !await tab.isVisible(); i += 1) {
+    if (!await page.locator("#import-back").isVisible()) return;
+    await page.locator("#import-back").click();
+  }
+  if (await tab.isVisible()) await tab.click();
 }
 
 async function scrollTo(page, selector) {
@@ -947,11 +1166,14 @@ test("phone navigation keeps changes and supports swipe back", async (t) => {
         const toggle = page.locator('[data-toggle="resumeOnLaunch"]');
         const original = await toggle.getAttribute("aria-checked");
         await toggle.click();
+        await page.waitForFunction(async (checked) =>
+          (await import("/src/lib/state.ts")).getState().settings.resumeOnLaunch === (checked !== "true"), original);
         await page.setViewportSize({ width: 640, height: 320 });
         await page.waitForTimeout(100);
         assert.equal(await page.locator("#settings-dialog").evaluate((dialog) => dialog.open && !dialog.classList.contains("is-closed")), true);
         assert.notEqual(await toggle.getAttribute("aria-checked"), original);
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         await swipe(session, page, "#settings-body", "right");
         assert.equal(await page.locator("#settings-categories").isVisible(), true);
         await page.locator('[data-category="playback"]').click();
@@ -970,8 +1192,13 @@ test("phone navigation keeps changes and supports swipe back", async (t) => {
         await page.locator("#import-dialog").evaluate(
           (dialog) => Promise.all(dialog.getAnimations().map((animation) => animation.finished)),
         );
+        assert.equal(await page.locator("#import-nav").isVisible(), true);
+        await page.locator('.import-nav [data-import-tab="local"]').click();
         await swipe(session, page, "#import-body", "left");
-        assert.equal(await page.locator("#import-tab-link").getAttribute("aria-selected"), "true");
+        assert.equal(await page.locator("#import-panel-local").isVisible(), true);
+        await swipe(session, page, "#import-body", "right");
+        assert.equal(await page.locator("#import-nav").isVisible(), true);
+        await selectImportSection(page, "link");
         const link = page.locator("#import-link-url");
         await link.fill("https://youtu.be/example");
         await page.setViewportSize({ width: 640, height: 320 });
@@ -979,13 +1206,20 @@ test("phone navigation keeps changes and supports swipe back", async (t) => {
         assert.equal(await page.locator("#import-dialog").evaluate((dialog) => dialog.open && !dialog.classList.contains("is-closed")), true);
         assert.equal(await link.inputValue(), "https://youtu.be/example");
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
-        await swipe(session, page, "#import-body", "left");
-        assert.equal(await page.locator("#import-tab-tools").getAttribute("aria-selected"), "true");
-        await swipe(session, page, "#import-body", "right");
-        assert.equal(await link.inputValue(), "https://youtu.be/example");
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await swipe(session, page, "#import-panel-link details:first-of-type > summary", "left");
+        assert.equal(await page.locator("#import-panel-link").isVisible(), true);
         await swipe(session, page, "#import-link-url", "right");
-        assert.equal(await page.locator("#import-tab-link").getAttribute("aria-selected"), "true");
+        assert.equal(await page.locator("#import-panel-link").isVisible(), true);
+        await swipe(session, page, "#import-panel-link details:first-of-type > summary", "right");
+        assert.equal(await page.locator("#import-nav").isVisible(), true);
+        await selectImportSection(page, "tools");
+        await swipe(session, page, "#import-panel-tools .import-group:first-of-type", "right");
+        assert.equal(await page.locator("#import-nav").isVisible(), true);
+        await selectImportSection(page, "link");
+        assert.equal(await link.inputValue(), "https://youtu.be/example");
         const body = page.locator("#import-body");
+        await page.locator("#import-panel-link").evaluate((panel) => { panel.style.minHeight = "900px"; });
         await body.evaluate((element) => { element.scrollTop = 0; });
         const rect = await body.boundingBox();
         const x = rect.x + rect.width / 2;
@@ -1219,6 +1453,7 @@ test("import shows both service statuses before a link is entered", async (t) =>
         if (panel !== "#import-dialog") await page.locator('[data-import="link-panel"]').click();
         await selectImportSection(page, "link");
         const status = page.locator("#import-link-state");
+        await page.waitForFunction(() => document.querySelector("#import-link-state")?.textContent.includes("Spotify: Credentials are set"));
         assert.match(await status.innerText(), /Spotify: Credentials are set/);
         assert.match(await status.innerText(), /Tidal: Credentials are set/);
         await check(page, "#import-dialog");
@@ -1248,7 +1483,12 @@ test("service setup remains editable during status updates on desktop and phones
         }
         await selectImportSection(page, "link");
         for (const service of ["spotify", "tidal"]) {
-          await page.locator(`[data-import="setup-${service}"]`).click();
+          if (viewport.device === "desktop") {
+            await page.locator(`[data-import="setup-${service}"]`).click();
+          } else {
+            await page.locator(`[data-import="phone-${service}"]`).click();
+            if (service === "tidal") await page.locator('[data-import="setup-tidal"]').click();
+          }
           const id = page.locator("#import-client-id");
           const secret = page.locator("#import-client-secret");
           await id.fill("example-id");
@@ -1263,8 +1503,14 @@ test("service setup remains editable during status updates on desktop and phones
           await page.waitForFunction(() => document.querySelector("[data-setup-result]")?.textContent.includes("Credentials saved"));
           assert.equal(await id.inputValue(), "example-id");
           assert.equal(await secret.inputValue(), "example-secret");
-          await page.locator(`[data-import="setup-${service}"]`).click();
-          await page.locator(`[data-import="setup-${service}"]`).click();
+          if (viewport.device === "desktop") {
+            await page.locator(`[data-import="setup-${service}"]`).click();
+            await page.locator(`[data-import="setup-${service}"]`).click();
+          } else {
+            await page.locator("#import-back").click();
+            if (service === "tidal") await page.locator('[data-import="setup-tidal"]').click();
+            else await page.locator('[data-import="phone-spotify"]').click();
+          }
           await page.waitForFunction(() => document.querySelector("#import-client-id")?.value === "example-id");
           assert.equal(await secret.inputValue(), "example-secret");
           assert.equal(await secret.getAttribute("type"), "password");
@@ -1289,7 +1535,55 @@ test("service setup remains editable during status updates on desktop and phones
           await toggle.press("Enter");
           assert.equal(await secret.getAttribute("type"), "password");
           assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+          if (viewport.device !== "desktop") {
+            await page.locator("#import-back").click();
+            if (service === "tidal") await page.locator("#import-back").click();
+          }
         }
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("phone Tidal sign-in survives navigation and accepts the redirect", async (t) => {
+  for (const viewport of [viewports[3], viewports[5]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        await page.evaluate(() => {
+          const internals = window.__TAURI_INTERNALS__;
+          const invoke = internals.invoke;
+          let signedIn = false;
+          internals.invoke = (command, ...args) => {
+            if (command === "tidal_auth_start") return Promise.resolve("https://example.com/authorise");
+            if (command === "tidal_auth_status") return Promise.resolve(signedIn);
+            if (command === "tidal_auth_finish") {
+              window.__tidalRedirect = args[0].redirectUrl;
+              signedIn = true;
+              return Promise.resolve(true);
+            }
+            if (command === "tidal_auth_sign_out") {
+              signedIn = false;
+              return Promise.resolve();
+            }
+            return invoke(command, ...args);
+          };
+        });
+        await page.locator("#import-open").click();
+        await selectImportSection(page, "link");
+        await page.locator('[data-import="phone-tidal"]').click();
+        await page.locator('[data-import="tidal-auth-start"]').click();
+        await page.locator("#tidal-auth-redirect").fill("https://example.com/redirect?code=test");
+        await page.locator("#import-back").click();
+        await page.locator('[data-import="phone-tidal"]').click();
+        assert.equal(await page.locator("#tidal-auth-redirect").inputValue(), "https://example.com/redirect?code=test");
+        await page.locator('[data-import="tidal-auth-finish"]').click();
+        await page.waitForFunction(() => document.querySelector("[data-tidal-auth-status]")?.textContent.includes("subscriber signed in"));
+        assert.equal(await page.evaluate(() => window.__tidalRedirect), "https://example.com/redirect?code=test");
+        await page.locator('[data-import="tidal-auth-sign-out"]').click();
+        await page.waitForFunction(() => document.querySelector("[data-tidal-auth-status]")?.textContent.includes("not signed in"));
       } finally {
         await context.close();
       }
@@ -1439,7 +1733,8 @@ const cases = [
           await check(page, "#import-dialog");
         }
         await hint.evaluate((element) => { element.style.overflowWrap = "normal"; });
-        assert.ok((await overflow(page, "#import-dialog")).some((entry) => entry.element === "#import-body"));
+        const scroller = viewport.device === "desktop" ? "#import-body" : "#import-nav";
+        assert.ok((await overflow(page, "#import-dialog")).some((entry) => entry.element === scroller));
         await hint.evaluate((element) => { element.style.removeProperty("overflow-wrap"); });
         await check(page, "#import-dialog");
       }

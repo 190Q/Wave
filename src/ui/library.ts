@@ -61,7 +61,7 @@ import type {
 } from "../types";
 import { closeAddToPlaylist, openAddToPlaylist } from "./add-to-playlist";
 import { collectionCoverHtml, plainCoverStyle } from "./artwork";
-import { confirmDialog } from "./confirm";
+import { confirmDialog, promptDialog } from "./confirm";
 import { hydrateCovers } from "./covers";
 import { fillIcons } from "./icons";
 import { highlightHtml } from "./highlight";
@@ -113,6 +113,7 @@ export function mountLibrary(): void {
   const folders = element("folders");
   const back = element<HTMLButtonElement>("sheet-back");
   const newPlaylist = element("new-playlist");
+  const title = element("sheet-title");
 
   if (!sheet || !list || !listRows || !listPane || !count || !chips || !filterInput || !sortButton || !sortLabel || !folders || !back) {
     return;
@@ -388,11 +389,26 @@ export function mountLibrary(): void {
   });
 
   newPlaylist?.addEventListener("click", () => {
-    openNewPlaylistMenu(newPlaylist, () => {
+    const createEmpty = (): void => {
+      if (device() !== "desktop") {
+        void promptDialog("New playlist", "Playlist name", "Create").then((name) => {
+          if (name) void createPlaylist(name);
+        });
+        return;
+      }
       creating = true;
       renaming = null;
       render();
-    });
+    };
+    if (device() === "desktop") {
+      openNewPlaylistMenu(newPlaylist, createEmpty);
+    } else {
+      openMenu(newPlaylist, [
+        { label: "New playlist", icon: "library", action: createEmpty },
+        { label: "Generate playlist", icon: "swell", action: () => openNewPlaylistMenu(newPlaylist, createEmpty, false) },
+        { label: "Import music", icon: "import", action: () => openImport(newPlaylist) },
+      ], undefined, { phoneSheet: true, title: "Add" });
+    }
   });
 
   filterInput.addEventListener("input", () => {
@@ -435,7 +451,7 @@ export function mountLibrary(): void {
         active: current === "recent",
         action: () => setSort("recent"),
       },
-    ]);
+    ], undefined, { phoneSheet: true, title: "Sort by", picker: true });
   });
 
   chips.addEventListener("click", (event) => {
@@ -727,7 +743,7 @@ export function mountLibrary(): void {
     if (
       sheet.contains(target) ||
       target.closest(
-        ".menu, .results, .theme-dialog, .settings-dialog, .import-dialog, .confirm-dialog, .track-editor-dialog, .song-editor-modal, .seek-dialog, .add-to",
+        ".menu, .menu-scrim, .results, .theme-dialog, .settings-dialog, .import-dialog, .confirm-dialog, .track-editor-dialog, .song-editor-modal, .seek-dialog, .add-to",
       )
     ) {
       return;
@@ -840,6 +856,11 @@ export function mountLibrary(): void {
     sheet.classList.toggle("is-detail", openCollectionId !== null);
     sheet.classList.toggle("is-recap", openCollectionId === SWELL_ID);
     back.hidden = openCollectionId === null;
+    if (title) {
+      title.textContent = device() !== "desktop" && openCollectionId
+        ? openCollectionId === SWELL_ID ? SWELL_NAME : collectionById(openCollectionId)?.name ?? "Library"
+        : "Library";
+    }
     if (newPlaylist) {
       newPlaylist.hidden = openCollectionId !== null;
     }
@@ -1627,6 +1648,13 @@ function renderLibrary(state: AppState): string {
     .map((error) => `<li class="folder-error">${escapeHtml(error)}</li>`)
     .join("");
 
+  if (device() !== "desktop") {
+    const summary = [notes.join(". "), state.root].filter(Boolean).join(" - ");
+    return `<p class="folders-note">${escapeHtml(summary)}</p>
+      ${errors ? `<ul class="folder-list">${errors}</ul>` : ""}
+      ${state.generateProgress ? progressHtml(state.generateProgress) : ""}`;
+  }
+
   return `
     <div class="folders-head">
       <span>Library</span>
@@ -1734,7 +1762,7 @@ export function openTrackMenu(
 }
 
 /** The menu the New playlist button opens. */
-function openNewPlaylistMenu(anchor: HTMLElement, onEmpty: () => void): void {
+function openNewPlaylistMenu(anchor: HTMLElement, onEmpty: () => void, includeEmpty = true): void {
   const state = getState();
   const recommend = state.recommend;
   const genres = playlistGenres(state.collections);
@@ -1750,7 +1778,7 @@ function openNewPlaylistMenu(anchor: HTMLElement, onEmpty: () => void): void {
     : { label: "Generate from my taste (reading your listening)", disabled: true };
 
   openMenu(anchor, [
-    { label: "Empty playlist", action: onEmpty },
+    ...(includeEmpty ? [{ label: "Empty playlist", action: onEmpty }] : []),
     {
       ...taste,
       action: () => void generatePlaylist("taste", null),
@@ -1760,7 +1788,7 @@ function openNewPlaylistMenu(anchor: HTMLElement, onEmpty: () => void): void {
       disabled: genres.length === 0,
       action: () => openGenreMenu(anchor, genres),
     },
-  ]);
+  ], undefined, { phoneSheet: true, title: includeEmpty ? "New playlist" : "Generate playlist" });
 }
 
 /** The genre list hangs off the same button the menu did. */
@@ -1768,6 +1796,8 @@ function openGenreMenu(anchor: HTMLElement, genres: string[]): void {
   openMenu(
     anchor,
     genres.map((genre) => ({ label: genre, action: () => void generatePlaylist("genre", genre) })),
+    undefined,
+    { phoneSheet: true, title: "Choose a genre" },
   );
 }
 

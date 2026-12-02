@@ -416,8 +416,11 @@ const handlers: Record<string, Handler> = {
   import_analytics: () => undefined,
   export_analytics: () => undefined,
 
-  check_update: () => (updateAvailable ? offeredUpdate() : null),
-  update_status: () => (updateAvailable ? offeredUpdate() : null),
+  check_update: () => {
+    persisted.update = updateAvailable ? offeredUpdate() : null;
+    return structuredClone(persisted.update);
+  },
+  update_status: () => structuredClone(persisted.update),
   install_update: () => true,
 
   "plugin:app|version": () => "0.2.0",

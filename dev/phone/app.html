@@ -31,10 +31,14 @@
 
       <aside class="sheet" id="sheet" aria-label="Library">
         <div class="sheet-head">
-          <h2>Library</h2>
+          <button class="pill icon-only sheet-back" id="sheet-back" type="button" aria-label="Back to library" hidden>
+            <span class="settings-back-arrow" aria-hidden="true"></span><span class="sheet-back-label">Back</span>
+          </button>
+          <h2 id="sheet-title">Library</h2>
           <div class="sheet-head-actions">
-            <button class="pill" id="sheet-back" type="button" hidden>Back</button>
-            <button class="pill" id="new-playlist" type="button">New playlist</button>
+            <button class="pill" id="new-playlist" type="button" aria-label="New playlist">
+              <span class="btn-icon sheet-add-icon" data-icon="add" aria-hidden="true"></span><span class="sheet-add-label">New playlist</span>
+            </button>
             <button class="pill icon-only" id="sheet-close" type="button" aria-label="Close library">
               <span class="btn-icon" data-icon="close"></span>
             </button>
@@ -344,6 +348,9 @@
 
       <dialog class="import-dialog tabbed-dialog" id="import-dialog" aria-labelledby="import-title">
         <div class="import-head tabbed-head">
+          <button class="pill icon-only settings-back" id="import-back" type="button" aria-label="Back to import categories" hidden>
+            <span class="settings-back-arrow" aria-hidden="true"></span>
+          </button>
           <h2 class="tabbed-title" id="import-title">Import</h2>
           <h2 class="import-section-heading tabbed-current" id="import-section-heading"></h2>
           <button class="pill icon-only" id="import-close" type="button" aria-label="Close">
@@ -356,23 +363,22 @@
             <button class="import-nav-item tabbed-nav-item" type="button" data-import-tab="local" aria-controls="import-panel-local" aria-label="Local" title="Local">
               <span class="btn-icon tabbed-nav-icon" data-icon="folder"></span>
               <span class="tabbed-nav-text"><span class="tabbed-nav-label" data-import-local-label>Local</span><span class="tabbed-nav-hint">Files, folders and playlists</span></span>
+              <span class="settings-category-chevron" aria-hidden="true"></span>
             </button>
             <button class="import-nav-item tabbed-nav-item" type="button" data-import-tab="link" aria-controls="import-panel-link" aria-label="Link" title="Link">
               <span class="btn-icon tabbed-nav-icon" data-icon="import"></span>
               <span class="tabbed-nav-text"><span class="tabbed-nav-label">Link</span><span class="tabbed-nav-hint">Import from a service</span></span>
+              <span class="settings-category-chevron" aria-hidden="true"></span>
             </button>
             <button class="import-nav-item tabbed-nav-item" type="button" data-import-tab="tools" aria-controls="import-panel-tools" aria-label="Tools" title="Tools">
               <span class="btn-icon tabbed-nav-icon" data-icon="settings"></span>
               <span class="tabbed-nav-text"><span class="tabbed-nav-label">Tools</span><span class="tabbed-nav-hint">Lyrics, covers and genres</span></span>
+              <span class="settings-category-chevron" aria-hidden="true"></span>
             </button>
+            <div class="import-phone-overview" id="import-phone-overview"></div>
           </nav>
 
           <div class="import-content">
-            <div class="import-tabs" id="import-tabs" role="tablist" aria-label="Import sections">
-              <button class="import-tab" id="import-tab-local" type="button" role="tab" data-import-tab="local" aria-controls="import-panel-local" data-import-local-label>Local</button>
-              <button class="import-tab" id="import-tab-link" type="button" role="tab" data-import-tab="link" aria-controls="import-panel-link">Link</button>
-              <button class="import-tab" id="import-tab-tools" type="button" role="tab" data-import-tab="tools" aria-controls="import-panel-tools">Tools</button>
-            </div>
             <div class="import-body tabbed-body" id="import-body"></div>
           </div>
         </div>
@@ -428,6 +434,7 @@
         <div class="confirm-panel">
           <h2 class="confirm-title" id="confirm-title"></h2>
           <p class="confirm-message" id="confirm-message"></p>
+          <input class="search confirm-input" id="confirm-input" type="text" autocomplete="off" hidden />
 
           <div class="confirm-actions">
             <button class="pill" id="confirm-cancel" type="button">Cancel</button>

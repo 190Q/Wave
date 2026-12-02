@@ -426,17 +426,19 @@ test("the full desktop import panel still offers all fetch sections", () => {
   assert.doesNotMatch(elements["import-body"].innerHTML, /need nothing else|without signing in/);
 });
 
-test("phone swipes keep link and credential fields mounted between tabs", async () => {
-  const { context, elements } = setup("android", 800);
+test("phone back navigation keeps link and credential fields mounted", async () => {
+  const { context, elements, dialog } = setup("android", 800);
   const names = ["local", "link", "tools"];
   const panels = Object.fromEntries(names.map((name) => [name, { hidden: true }]));
   const nav = elements["import-nav"] = new Element();
-  const tabs = elements["import-tabs"] = new Element();
+  const back = elements["import-back"] = new Element();
+  back.focus = () => {};
   elements["import-section-heading"] = new Element();
-  for (const root of [nav, tabs]) {
-    const buttons = names.map((name) => Object.assign(new Element(), { dataset: { importTab: name } }));
-    root.querySelectorAll = (selector) => selector === "[data-import-tab]" ? buttons : [];
-  }
+  const buttons = names.map((name) => Object.assign(new Element(), { dataset: { importTab: name } }));
+  nav.querySelectorAll = (selector) => selector === "[data-import-tab]" ? buttons : [];
+  const select = (name) => nav.dispatch("click", {
+    target: { closest: () => buttons.find((button) => button.dataset.importTab === name) },
+  });
   const body = elements["import-body"];
   const field = { value: "" };
   const guide = { innerHTML: "" };
@@ -469,27 +471,34 @@ test("phone swipes keep link and credential fields mounted between tabs", async 
 
   mountImportDialog();
   elements["import-open"].dispatch("click");
+  assert.equal(dialog.classList.contains("is-detail"), false);
+  select("local");
   assert.equal(panels.local.hidden, false);
   assert.equal(panels.link.hidden, true);
   body.scrollTop = 120;
   context.swipe("left");
-  assert.equal(panels.link.hidden, false);
-  assert.equal(panels.local.hidden, true);
+  assert.equal(panels.local.hidden, false);
+  context.swipe("right");
+  assert.equal(dialog.classList.contains("is-detail"), false);
+  select("link");
   field.value = "https://youtu.be/example";
   clickImport(elements, "setup-spotify");
   await Promise.resolve();
   secret.value = "unsaved-secret";
   body.scrollTop = 83;
 
-  context.swipe("left");
+  context.swipe("right");
+  select("tools");
   assert.equal(panels.tools.hidden, false);
   context.swipe("right");
+  select("link");
   assert.equal(panels.link.hidden, false);
   assert.equal(body.scrollTop, 83);
   assert.equal(field.value, "https://youtu.be/example");
   assert.equal(secret.value, "unsaved-secret");
   assert.equal(renders, 1);
   context.swipe("right");
+  select("local");
   assert.equal(panels.local.hidden, false);
   assert.equal(body.scrollTop, 120);
 });

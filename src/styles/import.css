@@ -2,6 +2,170 @@
   width: min(48rem, 94vw);
 }
 
+:is([data-device="android"], [data-device="linuxPhone"]) .import-nav {
+  flex: 1;
+  width: auto;
+  padding: 0 1.25rem 1.25rem;
+  border: 0;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .import-nav-item {
+  min-height: 3.75rem;
+  height: 3.75rem;
+  padding: 0.6rem 0.85rem;
+  background: rgb(255 255 255 / 0.04);
+}
+
+.import-phone-overview {
+  min-width: 0;
+  margin-top: 1rem;
+}
+
+.import-phone-overview:empty {
+  display: none;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) :is(.import-nav-item, .import-row) .settings-category-chevron {
+  display: block;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .import-dialog:not(.is-detail):not(.is-link-only) .import-content,
+:is([data-device="android"], [data-device="linuxPhone"]) .import-dialog.is-detail .import-nav {
+  display: none;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .import-section {
+  padding: 0.25rem 0 1rem;
+  border: 0;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .import-title:not(:first-child) {
+  margin-top: 1.25rem;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .import-dialog.is-service #import-panel-link > .import-section > .import-title {
+  display: none;
+}
+
+.import-group {
+  overflow: hidden;
+  border-radius: 0.9rem;
+  background: rgb(255 255 255 / 0.04);
+}
+
+.import-row {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  width: 100%;
+  min-height: 3.5rem;
+  padding: 0.6rem 0.85rem;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.import-row + .import-row {
+  border-top: 0.0625rem solid rgb(255 255 255 / 0.1);
+}
+
+.import-row:hover {
+  background: var(--raise);
+}
+
+.import-row-icon {
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.6rem;
+  background: var(--raise);
+}
+
+.import-row-icon svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.import-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.import-row-label {
+  font-size: 0.95rem;
+}
+
+.import-row-hint {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.import-more {
+  margin: 0.25rem 0;
+}
+
+.import-more summary,
+.import-text-action {
+  padding: 0.45rem 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  color: color-mix(in srgb, var(--accent), white 45%);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.import-more summary {
+  list-style: none;
+}
+
+.import-more summary::-webkit-details-marker {
+  display: none;
+}
+
+.import-link-form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) :is(.import-input, .import-combo) {
+  width: 100%;
+  min-height: 2.85rem;
+  padding: 0.6rem 1rem;
+  border-radius: 0.8rem;
+  background: rgb(0 0 0 / 0.25);
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .import-secret-field .import-input {
+  padding-right: 2.75rem;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .import-primary {
+  justify-content: center;
+  width: 100%;
+  min-height: 2.85rem;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .import-setup .import-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .import-setup .import-actions .pill,
+:is([data-device="android"], [data-device="linuxPhone"]) .import-auth [data-tidal-auth-form] > .pill {
+  justify-content: flex-start;
+  min-height: 2.75rem;
+  border-radius: 0.6rem;
+  background: var(--raise);
+}
+
 .import-dialog.is-link-only .tabbed-title {
   flex: 1;
 }
@@ -14,41 +178,9 @@
   min-height: 0;
 }
 
-.import-tabs,
 .import-nav[hidden],
-.import-tabs[hidden],
 .import-panel[hidden] {
   display: none;
-}
-
-:is([data-device="android"], [data-device="linuxPhone"]) .import-nav {
-  display: none;
-}
-
-:is([data-device="android"], [data-device="linuxPhone"]) .import-tabs:not([hidden]) {
-  display: flex;
-  flex: none;
-  margin: 0 1.25rem 0.75rem;
-  padding: 0.2rem;
-  border-radius: 0.7rem;
-  background: var(--raise);
-}
-
-.import-tab {
-  flex: 1;
-  min-width: 0;
-  padding: 0.55rem 0.25rem;
-  border: 0;
-  border-radius: 0.5rem;
-  background: transparent;
-  color: var(--muted);
-  font-size: 0.8rem;
-}
-
-.import-tab[aria-selected="true"] {
-  background: var(--raise-strong);
-  color: var(--text);
-  font-weight: 700;
 }
 
 .import-setup-actions {

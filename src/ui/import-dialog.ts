@@ -106,8 +106,10 @@ export function mountImportDialog(): void {
   const dropToggle = element("import-toggle");
   const dropList = element("import-drop-list");
   const nav = element("import-nav");
-  const tabs = element("import-tabs");
+  const overview = element("import-phone-overview");
   const heading = element("import-section-heading");
+  const title = element("import-title");
+  const backButton = element<HTMLButtonElement>("import-back");
 
   if (!dialog || !fallback || !closeButton || !body || !dropToggle || !dropList) {
     return;
@@ -134,6 +136,8 @@ export function mountImportDialog(): void {
   let setupSaved = { clientId: "", clientSecret: "", countryCode: "" };
   let linkOnly = false;
   let selectedTab: ImportTab = "local";
+  let showingDetail = false;
+  let phoneService: "spotify" | "tidal" | "tidal-credentials" | null = null;
   const scrollPositions = new Map<ImportTab, number>();
   let authUrl = "";
   let authBusy = false;
@@ -146,6 +150,25 @@ export function mountImportDialog(): void {
     const x = rect.left + rect.width / 2 - dialogRect.left;
     const y = rect.top + rect.height / 2 - dialogRect.top;
     dialog.style.transformOrigin = `${x}px ${y}px`;
+  };
+
+  const backToCategories = (): void => {
+    if (device() === "desktop") return;
+    closeCombo();
+    if (phoneService) {
+      phoneService = phoneService === "tidal-credentials" ? "tidal" : null;
+      paintNavigation();
+      animateNavigation(body, -1);
+      return;
+    }
+    if (!showingDetail || linkOnly) return;
+    scrollPositions.set(selectedTab, body.scrollTop);
+    showingDetail = false;
+    paintNavigation();
+    if (nav) {
+      animateNavigation(nav, -1);
+      nav.querySelector<HTMLElement>(`[data-import-tab="${selectedTab}"]`)?.focus({ preventScroll: true });
+    }
   };
 
   const renderSetup = (): void => {
@@ -245,9 +268,12 @@ export function mountImportDialog(): void {
   };
 
   const render = (): void => {
+    if (overview) {
+      overview.innerHTML = !linkOnly && device() !== "desktop" ? phoneOverview() : "";
+    }
     body.innerHTML = linkOnly
-      ? linkSection()
-      : sectionsHtml(getState(), picked, !!nav && !!tabs);
+      ? device() === "desktop" ? linkSection() : phoneLinkSection()
+      : sectionsHtml(getState(), picked, !!nav);
     fillIcons(body);
     paintNavigation();
     paintLink();
@@ -325,7 +351,8 @@ export function mountImportDialog(): void {
       if (redirect) redirect.textContent = state.spotify?.redirectUri || "http://127.0.0.1:45678";
     }
 
-    const history = body.querySelector<HTMLElement>("#import-history");
+    const history = body.querySelector<HTMLElement>("#import-history")
+      ?? overview?.querySelector<HTMLElement>("#import-history");
     if (history) {
       history.innerHTML = historyHtml(state);
     }
@@ -367,7 +394,8 @@ export function mountImportDialog(): void {
 
   /** Puts the log's path in the hint, once the backend has said where it is. */
   const paintLogPath = (): void => {
-    const hint = body.querySelector<HTMLElement>("#import-log-hint");
+    const hint = body.querySelector<HTMLElement>("#import-log-hint")
+      ?? overview?.querySelector<HTMLElement>("#import-log-hint");
     if (hint) {
       hint.textContent = logHint();
     }
@@ -468,6 +496,9 @@ export function mountImportDialog(): void {
       return;
     }
     picked.set(open.key, collection.id);
+    if (open.key === "tools") {
+      for (const key of ["lyrics", "covers", "genres"]) picked.set(key, collection.id);
+    }
     open.input.value = collection.name;
     closeCombo(true);
   };
@@ -485,21 +516,30 @@ export function mountImportDialog(): void {
   const paintNavigation = (): void => {
     const localLabel = device() === "android" ? "This phone" : "Local";
     const labels: Record<ImportTab, string> = { local: localLabel, link: "Link", tools: "Tools" };
+    const phone = device() !== "desktop";
     if (heading) heading.textContent = labels[selectedTab];
+    if (title) title.textContent = phoneService === "spotify" ? "Spotify credentials"
+      : phoneService === "tidal" ? "Tidal"
+      : phoneService === "tidal-credentials" ? "Tidal credentials"
+      : phone && showingDetail && !linkOnly ? labels[selectedTab] : "Import";
+    if (backButton) backButton.hidden = !phone || (!phoneService && (!showingDetail || linkOnly));
+    dialog.classList.toggle("is-detail", phone && showingDetail);
     dialog.classList.toggle("is-link-only", linkOnly);
+    dialog.classList.toggle("is-service", phoneService !== null);
     if (nav) nav.hidden = linkOnly;
-    if (tabs) tabs.hidden = linkOnly;
-    for (const root of [nav, tabs]) {
-      if (!root) continue;
-      root.querySelectorAll<HTMLElement>("[data-import-local-label]").forEach((label) => {
+    const linkMain = body.querySelector<HTMLElement>("#import-phone-link");
+    const tidal = body.querySelector<HTMLElement>("#import-phone-tidal");
+    const setup = body.querySelector<HTMLElement>("#import-setup");
+    if (linkMain) linkMain.hidden = phoneService !== null;
+    if (tidal) tidal.hidden = phoneService !== "tidal";
+    if (linkMain && setup) setup.hidden = phoneService !== "spotify" && phoneService !== "tidal-credentials";
+    if (nav) {
+      nav.querySelectorAll<HTMLElement>("[data-import-local-label]").forEach((label) => {
         label.textContent = localLabel;
       });
-      root.querySelectorAll<HTMLButtonElement>("[data-import-tab]").forEach((button) => {
-        const selected = button.dataset.importTab === selectedTab;
-        if (root === tabs) {
-          button.setAttribute("aria-selected", String(selected));
-          button.tabIndex = selected ? 0 : -1;
-        } else if (selected) {
+      nav.querySelector<HTMLButtonElement>('[data-import-tab="local"]')?.setAttribute("aria-label", localLabel);
+      nav.querySelectorAll<HTMLButtonElement>("[data-import-tab]").forEach((button) => {
+        if (!phone && button.dataset.importTab === selectedTab) {
           button.setAttribute("aria-current", "page");
         } else {
           button.removeAttribute("aria-current");
@@ -513,15 +553,22 @@ export function mountImportDialog(): void {
   };
 
   const selectTab = (next: ImportTab): void => {
-    if (linkOnly || next === selectedTab) return;
+    if (linkOnly || (next === selectedTab && showingDetail)) return;
     closeCombo();
     scrollPositions.set(selectedTab, body.scrollTop);
     const direction = IMPORT_TABS.indexOf(next) > IMPORT_TABS.indexOf(selectedTab) ? 1 : -1;
+    const entering = !showingDetail;
     selectedTab = next;
+    showingDetail = true;
+    phoneService = null;
     paintNavigation();
+    if (next === "link" && getState().spotify === null && !getState().spotifyChecking) {
+      void refreshSpotifyStatus();
+    }
     body.scrollTop = scrollPositions.get(next) ?? 0;
     const panel = body.querySelector<HTMLElement>(`[data-import-panel="${next}"]`);
-    if (panel) animateNavigation(panel, direction, "vertical");
+    if (panel) animateNavigation(panel, entering ? 1 : direction, entering ? "horizontal" : "vertical");
+    if (device() !== "desktop") backButton?.focus({ preventScroll: true });
   };
 
   const tabClick = (event: MouseEvent): void => {
@@ -530,24 +577,9 @@ export function mountImportDialog(): void {
     if (tab && IMPORT_TABS.includes(tab)) selectTab(tab);
   };
   nav?.addEventListener("click", tabClick);
-  tabs?.addEventListener("click", tabClick);
-  tabs?.addEventListener("keydown", (event) => {
-    const index = IMPORT_TABS.indexOf(selectedTab);
-    const next = event.key === "ArrowRight" ? IMPORT_TABS[(index + 1) % IMPORT_TABS.length]
-      : event.key === "ArrowLeft" ? IMPORT_TABS[(index + IMPORT_TABS.length - 1) % IMPORT_TABS.length]
-      : event.key === "Home" ? IMPORT_TABS[0]
-      : event.key === "End" ? IMPORT_TABS[IMPORT_TABS.length - 1]
-      : null;
-    if (!next) return;
-    event.preventDefault();
-    selectTab(next);
-    tabs.querySelector<HTMLButtonElement>(`[data-import-tab="${next}"]`)?.focus();
-  });
   onHorizontalSwipe(dialog, (direction) => {
-    const index = IMPORT_TABS.indexOf(selectedTab) + (direction === "left" ? 1 : -1);
-    const next = IMPORT_TABS[index];
-    if (next) selectTab(next);
-  }, () => device() !== "desktop" && dialog.open && !dialog.classList.contains("is-closed") && !linkOnly && !!nav && !!tabs);
+    if (direction === "right") backToCategories();
+  }, () => device() !== "desktop" && showingDetail && dialog.open && !dialog.classList.contains("is-closed") && (!linkOnly || phoneService !== null) && !!nav);
 
   const open = (from?: HTMLElement, onlyLink = false): void => {
     // Already up: reopening would only replay the pop.
@@ -561,6 +593,8 @@ export function mountImportDialog(): void {
     anchor = from ?? fallback;
     linkOnly = onlyLink;
     selectedTab = onlyLink ? "link" : "local";
+    showingDetail = device() === "desktop" || onlyLink || !backButton;
+    phoneService = null;
     scrollPositions.clear();
     setupService = null;
     authUrl = "";
@@ -576,6 +610,9 @@ export function mountImportDialog(): void {
     setOrigin();
     void dialog.offsetWidth;
     dialog.classList.remove("is-closed");
+    if (onlyLink && getState().spotify === null && !getState().spotifyChecking) {
+      void refreshSpotifyStatus();
+    }
     void refreshTidalAuthStatus();
   };
 
@@ -616,8 +653,15 @@ export function mountImportDialog(): void {
     },
   });
 
-  openPanel = panel.toggle;
+  openPanel = (from) => {
+    if (from && device() !== "desktop" && from.closest("#sheet")) {
+      open(from);
+    } else {
+      panel.toggle(from);
+    }
+  };
   closeButton.addEventListener("click", close);
+  backButton?.addEventListener("click", backToCategories);
 
   const askWithoutClosing = <T>(ask: () => Promise<T>): Promise<T> =>
     withPopupOpen(dialog, close, ask);
@@ -752,9 +796,35 @@ export function mountImportDialog(): void {
         }
         return;
       }
+      case "phone-spotify":
+        runImportAction("setup-spotify");
+        return;
+      case "phone-tidal":
+        phoneService = "tidal";
+        paintNavigation();
+        body.scrollTop = 0;
+        animateNavigation(body, 1);
+        return;
       case "setup-spotify":
       case "setup-tidal": {
         const service = action === "setup-spotify" ? "spotify" : "tidal";
+        if (device() !== "desktop" && backButton && body.querySelector("#import-phone-link")) {
+          const changed = setupService !== service;
+          if (changed) {
+            setupRevision += 1;
+            setupService = service;
+            setupSaved = { clientId: "", clientSecret: "", countryCode: "" };
+            renderSetup();
+            void loadSetup(service, setupRevision);
+            if (service === "spotify") void refreshSpotifyStatus();
+            else void refreshTidalStatus();
+          }
+          phoneService = service === "spotify" ? "spotify" : "tidal-credentials";
+          paintNavigation();
+          body.scrollTop = 0;
+          animateNavigation(body, 1);
+          return;
+        }
         setupRevision += 1;
         setupService = setupService === service ? null : service;
         setupSaved = { clientId: "", clientSecret: "", countryCode: "" };
@@ -849,6 +919,11 @@ export function mountImportDialog(): void {
         return;
     }
   };
+
+  overview?.addEventListener("click", (event) => {
+    const action = (event.target as HTMLElement).closest<HTMLElement>("[data-import]")?.dataset.import;
+    if (action) runImportAction(action);
+  });
 
   /** The compact list runs the same actions as the panel, one row each. */
   dropList.addEventListener("click", (event) => {
@@ -978,6 +1053,10 @@ export function mountImportDialog(): void {
       closeCombo();
       return;
     }
+    if (device() !== "desktop" && (phoneService !== null || (showingDetail && !linkOnly))) {
+      backToCategories();
+      return;
+    }
     close();
   });
 
@@ -993,6 +1072,13 @@ export function mountImportDialog(): void {
 }
 
 function sectionsHtml(state: AppState, picked: Map<string, string>, navigable: boolean): string {
+  if (navigable && device() !== "desktop") {
+    return [
+      importPanel("local", phoneLocalSection()),
+      importPanel("link", phoneLinkSection()),
+      importPanel("tools", phoneToolsSection(state, picked)),
+    ].join("");
+  }
   const local = `${localSection()}${historySection()}`;
   const link = linkSection();
   const tools = FETCH_SECTIONS.map((spec) => fetchSection(spec, state, picked)).join("");
@@ -1005,7 +1091,85 @@ function sectionsHtml(state: AppState, picked: Map<string, string>, navigable: b
 }
 
 function importPanel(tab: ImportTab, content: string): string {
-  return `<div class="import-panel" id="import-panel-${tab}" role="tabpanel" aria-labelledby="import-tab-${tab}" data-import-panel="${tab}"${tab === "local" ? "" : " hidden"}>${content}</div>`;
+  return `<div class="import-panel" id="import-panel-${tab}" data-import-panel="${tab}"${tab === "local" ? "" : " hidden"}>${content}</div>`;
+}
+
+function importRow(action: string, icon: IconName, label: string, hint: string): string {
+  return `<button class="import-row" type="button" data-import="${action}">
+    <span class="btn-icon import-row-icon" data-icon="${icon}"></span>
+    <span class="import-row-text"><span class="import-row-label">${escapeHtml(label)}</span><span class="import-row-hint">${escapeHtml(hint)}</span></span>
+    <span class="settings-category-chevron" aria-hidden="true"></span>
+  </button>`;
+}
+
+function phoneOverview(): string {
+  const android = device() === "android";
+  return section("About permissions and playlists", `
+    <p class="import-hint">${android
+      ? "Keep the audio accessible and grant Wave permission to read it. Wave playlists match songs in your library and search YouTube for missing audio."
+      : "Keep the audio accessible. Editing tags can change the original. Wave playlists match songs in your library and search YouTube for missing audio."}</p>`)
+    + historySection(true);
+}
+
+function phoneLocalSection(): string {
+  const android = device() === "android";
+  return section(android ? "Add music" : "Add local music", `
+    <div class="import-group">
+      ${importRow("files", "import", "Import files", "Pick songs from storage")}
+      ${importRow(android ? "phone-folder" : "folder", "folder", "Import folder", "Add a whole folder at once")}
+      ${android ? importRow("phone", "library", "Scan this phone", "Find music automatically") : ""}
+      ${importRow("wavelist", "library", "Import Wave playlist", "Open a .wavelist file")}
+    </div>
+    <p class="import-hint">Your original audio stays where it is.</p>
+    <div id="import-folder-state" class="import-hint" aria-live="polite"></div>
+    <div id="import-loudness-state" class="import-hint" aria-live="polite"></div>
+    <div id="import-transfer-state" aria-live="polite"></div>`);
+}
+
+function phoneLinkSection(): string {
+  const android = device() === "android";
+  const services = android ? "Spotify, Tidal or YouTube" : "Spotify, Deezer, Tidal or YouTube";
+  return section("Import from a link", `
+    <div id="import-phone-link">
+    <div class="import-link-form">
+      <input class="import-input" id="import-link-url" type="text" placeholder="Paste a ${services} link" aria-label="${services} link" spellcheck="false" autocomplete="off" />
+      <button class="pill import-primary" type="button" data-import="link">Import from link</button>
+    </div>
+    <div id="import-link-state"></div>
+    <details class="import-more"><summary>How link imports work</summary>
+      <p class="import-hint">${android ? "Spotify provides" : "Spotify and Deezer provide"} track information; Wave searches YouTube for matching audio. Tidal links use subscriber audio and require developer credentials for metadata. Lossless availability depends on subscriber access. YouTube links download the specified videos directly; mixes import up to 50 videos.</p>
+    </details>
+    <h3 class="import-title">Services</h3>
+    <div class="import-group">
+      ${importRow("phone-spotify", "library", "Spotify", "Track information")}
+      ${importRow("phone-tidal", "library", "Tidal", "Subscriber audio and link metadata")}
+    </div>
+    </div>
+    <div id="import-phone-tidal" hidden>
+      <h3 class="import-title">Metadata</h3>
+      <div class="import-group">${importRow("setup-tidal", "settings", "Developer credentials", "Used for link metadata")}</div>
+      <h3 class="import-title">Subscriber audio</h3>
+      ${tidalAuthHtml()}
+    </div>
+    <div id="import-setup" hidden></div>`);
+}
+
+function phoneToolsSection(state: AppState, picked: Map<string, string>): string {
+  const chosen = chosenCollection(state, "tools", picked);
+  return section("Apply to", `
+    <input class="import-combo" type="text" value="${escapeHtml(chosen?.name ?? "")}" data-combo="tools" placeholder="Collection name" aria-label="Collection for missing data" autocomplete="off" spellcheck="false" />
+    <h3 class="import-title">Fetch missing data</h3>
+    <div class="import-group">
+      ${importRow("lyrics", "lyrics", "Fetch lyrics", "Timed lyrics are saved beside songs")}
+      ${importRow("covers", "covers", "Fetch covers", "Only for songs without cover art")}
+      ${importRow("genres", "library", "Fetch genres", "Written into editable audio files")}
+    </div>
+    <div id="import-lyrics-state"></div>
+    <div id="import-covers-state"></div>
+    <div id="import-genres-state"></div>
+    ${device() === "android" ? `<h3 class="import-title">Whole library</h3><div class="import-group">
+      ${importRow("fix", "settings", "Fix tags and covers", "Repair missing or broken metadata")}
+    </div>` : ""}`);
 }
 
 function localSection(): string {
@@ -1079,7 +1243,12 @@ function linkSection(): string {
       <button class="pill" type="button" data-import="setup-tidal" aria-expanded="false">Set up Tidal</button>
     </div>
     <div id="import-setup"></div>
-    <div class="import-setup import-auth">
+    ${tidalAuthHtml()}`,
+  );
+}
+
+function tidalAuthHtml(): string {
+  return `<div class="import-setup import-auth">
       <p class="import-hint">Tidal imports and retries need subscriber sign-in, separate from the developer credentials used for Tidal link metadata. Other imports do not need it.</p>
       <div class="import-status" role="status">
         <span class="import-dot" data-tidal-auth-dot aria-hidden="true"></span>
@@ -1099,8 +1268,7 @@ function linkSection(): string {
         <button class="pill" type="button" data-import="tidal-auth-finish">Complete sign-in</button>
       </div>
       <p class="import-hint" data-tidal-auth-result aria-live="polite"></p>
-    </div>`,
-  );
+    </div>`;
 }
 
 /** The status line, the setup steps, and whatever the import is doing. */
@@ -1292,11 +1460,11 @@ function logHint(): string {
   return `The download log holds the last YouTube-based download's yt-dlp output. A song that would not download may say why there.${where}`;
 }
 
-function historySection(): string {
+function historySection(phone = false): string {
   return section("Recent imports", `<ul class="import-history" id="import-history"></ul>
     ${device() === "android" ? "" : `
       <p class="import-hint import-log-hint" id="import-log-hint">${escapeHtml(logHint())}</p>
-      <button class="pill" type="button" data-import="log">Open the download log</button>`}`);
+      <button class="${phone ? "import-text-action" : "pill"}" type="button" data-import="log">Open the download log</button>`}`);
 }
 
 function historyHtml(state: AppState): string {

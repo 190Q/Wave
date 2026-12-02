@@ -562,12 +562,19 @@ fn reconcile(
             }
             Err(error) => return Err(error),
         };
-        if !crate::audio_io::try_exists(&audio).map_err(|e| format!("could not check {}: {e}", audio.display()))?
-            || !crate::audio_io::is_file(&audio)
-        {
+        #[cfg(target_os = "android")]
+        let metadata = audio.metadata();
+        #[cfg(not(target_os = "android"))]
+        let metadata = crate::audio_io::metadata(&audio);
+        let metadata = match metadata {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("could not check {}: {error}", audio.display())),
+        };
+        if !metadata.is_file() {
             return Ok(None);
         }
-        let stamp = identity::stamp_of(&audio)?;
+        let stamp = identity::stamp(&metadata);
         if !reread && known.is_some_and(|row| row.rel_path == rel_path
             && row.bytes == stamp.bytes && row.modified_ms == stamp.modified_ms)
         {
@@ -1244,6 +1251,26 @@ pub fn scan_library(
     summary
 }
 
+#[cfg(target_os = "android")]
+#[tauri::command(async)]
+pub fn cached_library(
+    app: AppHandle,
+    store: State<'_, Store>,
+    catalog: State<'_, Catalog>,
+) -> Result<ScanSummary, String> {
+    let root = library_root(&app)?;
+    let tracks = all_tracks(&app, &catalog)?;
+    crate::playlists::refresh(&app, &store)?;
+    Ok(ScanSummary {
+        total: tracks.len(),
+        changed: tracks,
+        removed: Vec::new(),
+        root: root.to_string_lossy().into_owned(),
+        skipped: 0,
+        errors: Vec::new(),
+    })
+}
+
 #[tauri::command(async)]
 pub fn reread_tags(
     app: AppHandle,
@@ -1625,6 +1652,20 @@ mod tests {
         }).unwrap()).unwrap();
         let row = describe_link(&root, &original.id, &link, &audio, "Song.wav", None).unwrap();
         catalog.upsert_track(&row).unwrap();
+
+        let unchanged = sweep_root(&root, &catalog, false, false);
+        assert!(unchanged.errors.is_empty(), "{:?}", unchanged.errors);
+        assert!(unchanged.changed.is_empty());
+        let missing_audio = root.join("temporarily-missing.wav");
+        fs::rename(&audio, &missing_audio).unwrap();
+        let missing = sweep_root(&root, &catalog, false, false);
+        assert!(missing.errors.is_empty(), "{:?}", missing.errors);
+        assert_eq!(missing.removed, vec![row.id.clone()]);
+        fs::rename(&missing_audio, &audio).unwrap();
+        let restored = sweep_root(&root, &catalog, false, false);
+        assert!(restored.errors.is_empty(), "{:?}", restored.errors);
+        assert_eq!(restored.changed.len(), 1);
+        assert_eq!(restored.changed[0].id, row.id);
 
         let scan = sweep_root(&root, &catalog, true, true);
         assert!(scan.errors.is_empty(), "{:?}", scan.errors);

@@ -476,6 +476,8 @@ pub fn run() {
             update::update_status,
             update::install_update,
             library::scan_library,
+            #[cfg(target_os = "android")]
+            library::cached_library,
             library::reread_tags,
             library::edit_track,
             library::cleanup_track_edit,

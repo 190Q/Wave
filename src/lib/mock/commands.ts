@@ -342,6 +342,7 @@ const handlers: Record<string, Handler> = {
   },
 
   scan_library: () => scanSummary(),
+  cached_library: () => scanSummary(),
 
   // Left null, so the panels that read it take their own "could not be read" path.
   library_info: () => null,

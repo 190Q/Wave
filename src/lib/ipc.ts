@@ -292,6 +292,10 @@ export function scanLibrary(full: boolean): Promise<ScanSummary> {
   return invoke("scan_library", { full });
 }
 
+export function cachedLibrary(): Promise<ScanSummary> {
+  return invoke("cached_library");
+}
+
 /** Reads every song's tags again, which is what fills in an older library. */
 export function rereadTags(): Promise<ScanSummary> {
   return invoke("reread_tags");

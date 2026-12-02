@@ -274,41 +274,46 @@ export class Player {
     this.emitProgress();
   }
 
-  restore(playback: Playback, native?: { playing: boolean }): void {
+  restore(playback: Playback, native?: { playing: boolean }, preserveCurrent = false): void {
     const order = playback.order.length > 0 ? playback.order : playback.sourceOrder;
     if (order.length === 0) {
       return;
     }
 
+    const cursor = Math.min(Math.max(playback.cursor, 0), order.length - 1);
+    const keepCurrent = preserveCurrent && this.loadedId !== null &&
+      this.loadedId === this.currentId && this.loadedId === order[cursor];
     for (const listener of this.queueListeners) listener();
     this.sourceId = playback.sourceId;
     this.sourceName = playback.sourceName;
     this.sourceOrder = [...playback.sourceOrder];
     this.order = [...order];
-    this.cursor = Math.min(Math.max(playback.cursor, 0), order.length - 1);
+    this.cursor = cursor;
     this.shuffle = playback.shuffle;
     this.repeat = playback.repeat === "all" ? "all" : "off";
     this.muted = playback.muted;
     this.sampleListening();
-    this.playing = native?.playing ?? false;
-    this.pendingNativeState = null;
-    this.resumeAfterInterruption = false;
-    this.stopFade();
-    const error = this.currentId ? this.sourceOf(this.currentId)?.audioCutError : null;
-    if (native && error != null) {
-      this.loadedId = null;
-      this.playing = false;
-      this.level = 0;
-      this.engine.unload();
-      this.sourceError?.(error);
-    } else if (native) {
-      this.loadedId = this.currentId;
-      this.level = this.targetLevel();
-      this.startClock();
-    } else {
-      this.level = 0;
-      this.applyLevel();
-      this.loadCurrent(false, Math.max(playback.positionMs, 0));
+    if (!keepCurrent) {
+      this.playing = native?.playing ?? false;
+      this.pendingNativeState = null;
+      this.resumeAfterInterruption = false;
+      this.stopFade();
+      const error = this.currentId ? this.sourceOf(this.currentId)?.audioCutError : null;
+      if (native && error != null) {
+        this.loadedId = null;
+        this.playing = false;
+        this.level = 0;
+        this.engine.unload();
+        this.sourceError?.(error);
+      } else if (native) {
+        this.loadedId = this.currentId;
+        this.level = this.targetLevel();
+        this.startClock();
+      } else {
+        this.level = 0;
+        this.applyLevel();
+        this.loadCurrent(false, Math.max(playback.positionMs, 0));
+      }
     }
     this.orderRevision += 1;
     this.emitChange();

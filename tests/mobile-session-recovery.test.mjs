@@ -85,11 +85,32 @@ const tracks = ["a", "b", "c"].map((id) => ({
 let backend;
 let scannedTracks = tracks;
 let scanErrors = [];
+let cachedTracks = null;
+let scanGate = null;
+let scanCalls = 0;
+let scanFull = false;
+let failCachedApply = false;
+let rejectNextState = false;
 const writes = [];
 globalThis.__recoveryIpc = new Proxy({
-  loadState: async () => clone(backend),
+  loadState: async () => {
+    if (rejectNextState) {
+      rejectNextState = false;
+      throw new Error("State unavailable");
+    }
+    return clone(backend);
+  },
   audioStreamBase: async () => "http://127.0.0.1:1234",
-  scanLibrary: async () => ({ changed: clone(scannedTracks), removed: [], root: "", skipped: 0, errors: [...scanErrors] }),
+  cachedLibrary: async () => {
+    if (!cachedTracks) throw new Error("Catalogue unavailable");
+    rejectNextState = failCachedApply;
+    return { changed: clone(cachedTracks), removed: [], root: "", skipped: 0, errors: [] };
+  },
+  scanLibrary: async (full) => {
+    scanCalls += 1;
+    scanFull = full;
+    return scanGate ?? { changed: clone(scannedTracks), removed: [], root: "", skipped: 0, errors: [...scanErrors] };
+  },
   libraryInfo: async () => ({ tracks: scannedTracks.length }),
   analyticsPlayCounts: async () => ({}),
   saveSession: async (session) => {
@@ -277,6 +298,110 @@ test("backgrounding captures the current position without stopping future checkp
   assert.ok([...intervals.values()].some((entry) => entry.delay === 2000));
 });
 
+test("Android opens the cached library before a scan and preserves a new queue during reconciliation", async () => {
+  values.clear();
+  cachedTracks = tracks;
+  let finishScan;
+  scanGate = new Promise((resolve) => { finishScan = resolve; });
+  try {
+    const before = scanCalls;
+    const app = await boot(session(45, 1, 42000));
+    assert.equal(app.getState().ready, true);
+    assert.equal(app.getState().scanning, false);
+    assert.equal(app.player.currentId, "b");
+    assert.equal(scanCalls, before);
+
+    app.reconcileAfterStartup();
+    app.reconcileAfterStartup();
+    assert.equal(scanCalls, before + 1);
+    assert.equal(app.getState().scanning, true);
+    app.player.setQueue("new", "New queue", ["a", "c"], "c");
+    finishScan({ changed: [], removed: ["a"], root: "", skipped: 0, errors: [] });
+    while (app.getState().scanning) await tick();
+
+    assert.equal(app.player.currentId, "c");
+    assert.deepEqual(app.player.snapshot().order, ["c"]);
+    assert.equal(app.getState().tracksById.has("a"), false);
+  } finally {
+    cachedTracks = null;
+    scanGate = null;
+  }
+});
+
+test("a cached catalogue missing the saved song keeps its queue through a failed scan", async () => {
+  values.clear();
+  cachedTracks = tracks.filter((track) => track.id !== "b");
+  let finishScan;
+  scanGate = new Promise((resolve) => { finishScan = resolve; });
+  try {
+    const saved = session(48, 1, 42000);
+    const app = await boot(saved);
+    assert.equal(app.player.currentId, null);
+    doc.hidden = true;
+    doc.dispatch("visibilitychange");
+    assert.deepEqual(readSessionRecovery(storage).playback, saved.playback);
+
+    app.reconcileAfterStartup();
+    finishScan({ changed: [], removed: [], root: "", skipped: 0, errors: ["Library unavailable"] });
+    while (app.getState().scanning) await tick();
+    assert.equal(app.player.currentId, null);
+    assert.deepEqual(readSessionRecovery(storage).playback, saved.playback);
+    scanGate = null;
+    await app.rescan(true);
+    assert.equal(app.player.currentId, "b");
+    assert.equal(app.player.positionMs, 42000);
+    assert.deepEqual(app.player.snapshot().order, ["c", "b", "a"]);
+  } finally {
+    cachedTracks = null;
+    scanGate = null;
+  }
+});
+
+test("pending recovery preserves the selected occurrence of a repeated song", async () => {
+  values.clear();
+  cachedTracks = tracks.filter((track) => track.id !== "c");
+  let finishScan;
+  scanGate = new Promise((resolve) => { finishScan = resolve; });
+  try {
+    const saved = session(49, 2, 42000);
+    saved.playback.order = ["a", "b", "a", "c"];
+    saved.playback.sourceOrder = [...saved.playback.order];
+    const app = await boot(saved);
+    assert.equal(app.player.snapshot().cursor, 2);
+    app.reconcileAfterStartup();
+    app.player.seek(43000);
+    app.player.play();
+    const playingAudio = audio.at(-1);
+    assert.equal(readSessionRecovery(storage).playback.cursor, 2);
+
+    finishScan({ changed: clone(tracks), removed: [], root: "", skipped: 0, errors: [] });
+    while (app.getState().scanning) await tick();
+    assert.equal(app.player.snapshot().cursor, 2);
+    assertPosition(app.player.positionMs, 43000);
+    assert.equal(app.player.snapshot().playing, true);
+    assert.equal(audio.at(-1), playingAudio);
+  } finally {
+    cachedTracks = null;
+    scanGate = null;
+  }
+});
+
+test("a partially applied cached catalogue falls back to a full scan", async () => {
+  values.clear();
+  cachedTracks = tracks;
+  failCachedApply = true;
+  try {
+    const app = await boot(session(49, 1, 1000));
+    assert.equal(scanFull, true);
+    assert.equal(app.getState().ready, true);
+    assert.equal(app.player.currentId, "b");
+  } finally {
+    cachedTracks = null;
+    failCachedApply = false;
+    rejectNextState = false;
+  }
+});
+
 test("an incomplete scan cannot erase the saved queue and a later scan restores it", async () => {
   values.clear();
   scannedTracks = tracks.filter((track) => track.id !== "b");
@@ -405,6 +530,36 @@ const playlists = [
   { id: "first", name: "First", kind: "custom", entries: ["a", "b"], trackIds: ["a", "b"], pending: [], createdAt: 0 },
   { id: "second", name: "Second", kind: "custom", entries: ["b", "c"], trackIds: ["b", "c"], pending: [], createdAt: 0 },
 ];
+
+test("playlist recovery retains uncached songs while the startup scan is pending", async () => {
+  values.clear();
+  cachedTracks = tracks.filter((track) => track.id !== "c");
+  let finishScan;
+  scanGate = new Promise((resolve) => { finishScan = resolve; });
+  try {
+    const saved = session(100, 0, 0);
+    saved.collectionPlayback = {
+      first: {
+        sourceId: "first", sourceName: "First", sourceOrder: ["a", "b", "c"],
+        order: ["c", "b", "a"], cursor: 1, positionMs: 42000,
+        shuffle: true, repeat: "off", muted: false,
+      },
+    };
+    const app = await boot(saved, false, {}, playlists);
+    app.playCollection("first");
+    assert.deepEqual(app.player.snapshot().order, ["b", "a"]);
+    assert.deepEqual(readSessionRecovery(storage).collectionPlayback.first.order, ["c", "b", "a"]);
+
+    app.reconcileAfterStartup();
+    finishScan({ changed: clone(tracks), removed: [], root: "", skipped: 0, errors: [] });
+    while (app.getState().scanning) await tick();
+    assert.deepEqual(app.player.snapshot().order, ["c", "b", "a"]);
+    assert.equal(app.player.currentId, "b");
+  } finally {
+    cachedTracks = null;
+    scanGate = null;
+  }
+});
 
 function assertPosition(actual, expected) {
   assert.ok(actual >= expected && actual < expected + 100, `Expected ${expected}ms, got ${actual}ms`);

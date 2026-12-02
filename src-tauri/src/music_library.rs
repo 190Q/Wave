@@ -30,11 +30,21 @@ static SESSION: OnceLock<String> = OnceLock::new();
 pub struct AudioPath {
     path: PathBuf,
     _registration: Option<crate::audio_io::Registration>,
+    metadata: Option<fs::Metadata>,
 }
 
 impl From<PathBuf> for AudioPath {
     fn from(path: PathBuf) -> Self {
-        Self { path, _registration: None }
+        Self { path, _registration: None, metadata: None }
+    }
+}
+
+impl AudioPath {
+    pub fn metadata(&self) -> std::io::Result<fs::Metadata> {
+        match &self.metadata {
+            Some(metadata) => Ok(metadata.clone()),
+            None => crate::audio_io::metadata(&self.path),
+        }
     }
 }
 
@@ -65,16 +75,15 @@ pub fn open_content(root: &Path, uri: &str, name: &str) -> Result<AudioPath, Str
 
 pub fn open_content_at(uri: &str, path: &Path) -> Result<AudioPath, String> {
     let mut file = open_source(uri)?;
-    if !file.metadata().is_ok_and(|metadata| metadata.is_file())
-        || file.seek(SeekFrom::Current(0)).is_err()
-    {
+    let metadata = file.metadata().ok().filter(|metadata| metadata.is_file());
+    if metadata.is_none() || file.seek(SeekFrom::Current(0)).is_err() {
         return Err("The selected provider does not offer seekable audio. Choose a local file instead.".to_string());
     }
     let uri = uri.to_string();
     let registration = crate::audio_io::register(path.to_path_buf(), move || {
         open_source(&uri).map_err(std::io::Error::other)
     }).map_err(|e| format!("could not prepare the original audio: {e}"))?;
-    Ok(AudioPath { path: path.to_path_buf(), _registration: Some(registration) })
+    Ok(AudioPath { path: path.to_path_buf(), _registration: Some(registration), metadata })
 }
 
 fn open_source(uri: &str) -> Result<File, String> {

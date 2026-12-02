@@ -11,6 +11,7 @@ import {
   getState,
   init,
   player,
+  reconcileAfterStartup,
   setNotice,
   stepTrack,
   subscribe,
@@ -89,6 +90,7 @@ function revealWhenReady(stopStartup: () => void): void {
       stopStartup();
       document.documentElement.classList.remove("is-starting");
       void showMainWindow();
+      window.setTimeout(reconcileAfterStartup, 0);
     });
 }
 

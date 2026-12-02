@@ -1823,6 +1823,14 @@ function scheduleEmit(): void {
   }, 150);
 }
 
+let startupScanPending = false;
+
+export function reconcileAfterStartup(): void {
+  if (!startupScanPending) return;
+  startupScanPending = false;
+  void rescan();
+}
+
 export async function init(): Promise<string | null> {
   watchSettings();
   watchSources();
@@ -1865,7 +1873,16 @@ export async function init(): Promise<string | null> {
     const nativeLive = nativeSnapshot?.live === true || linuxNativeStatus?.active === true;
     const deferQueueRepair = (state.settings.resumeOnLaunch || nativeLive) &&
       (resumable?.order.length ?? 0) > 0;
-    await rescan(false, deferQueueRepair);
+    let cached = false;
+    if (isAndroidPlatform) {
+      try {
+        await applyScan(await ipc.cachedLibrary(), true, undefined, true);
+        cached = true;
+      } catch {
+        // A full scan can recover a catalogue that could not be read.
+      }
+    }
+    if (!cached) await rescan(isAndroidPlatform, deferQueueRepair);
     if (state.settings.resumeOnLaunch || nativeLive) {
       const native = nativeSnapshot?.available ? nativeSnapshot : null;
       const nativeCurrentId = linuxNativeStatus?.active
@@ -1882,7 +1899,7 @@ export async function init(): Promise<string | null> {
         ? { ...resumable, cursor: index, positionMs: nativePositionMs }
         : resumable;
       const currentId = playback?.order[playback.cursor];
-      const incomplete = playback && state.scanErrors.length > 0 &&
+      const incomplete = playback && (cached || state.scanErrors.length > 0) &&
         [...playback.order, ...playback.sourceOrder].some((id) => !state.tracksById.has(id));
       if (incomplete) {
         if (currentId && state.tracksById.has(currentId)) {
@@ -1913,6 +1930,7 @@ export async function init(): Promise<string | null> {
       syncLinuxNativePlayback();
     }
     applyEqualiser();
+    startupScanPending = cached;
   } catch (error) {
     startupError = describe(error);
     state.notice = startupError;
@@ -2056,9 +2074,14 @@ async function applyScan(
     const playback = currentSession().playback;
     pendingPlayback = undefined;
     pendingQueueRevision = null;
-    restorePlayback(playback);
+    restorePlayback(playback, null, true);
     if (snapshot.playing && snapshot.currentId === player.currentId) {
       player.play();
+    }
+  }
+  if (!pendingPlayback) {
+    for (const id of summary.removed) {
+      while (player.snapshot().order.includes(id)) player.removeFromQueue(id);
     }
   }
   if (!deferQueueRepair && !pendingPlayback) {
@@ -3059,7 +3082,8 @@ export function playCollection(id: string): void {
   const playback = collection && saved ? {
     ...saved, sourceId: id, sourceName: collection.name, repeat: snapshot.repeat, muted: snapshot.muted,
   } : undefined;
-  const incomplete = playback && state.scanErrors.length > 0 &&
+  const incomplete = playback && (state.scanErrors.length > 0 ||
+    (isAndroidPlatform && (startupScanPending || state.scanning))) &&
     [...playback.order, ...playback.sourceOrder].some((trackId) => !state.tracksById.has(trackId));
   const currentId = playback?.order[playback.cursor];
   if (incomplete && currentId && !state.tracksById.has(currentId)) {
@@ -4070,7 +4094,9 @@ let pendingPlayback: Playback | undefined;
 let pendingQueueRevision: number | null = null;
 let collectionPlayback: Record<string, Playback> = {};
 
-function restorePlayback(playback: Playback | undefined, native: { playing: boolean } | null = null): boolean {
+function restorePlayback(
+  playback: Playback | undefined, native: { playing: boolean } | null = null, preserveCurrent = false,
+): boolean {
   if (!playback || playback.order.length === 0) {
     return false;
   }
@@ -4091,7 +4117,7 @@ function restorePlayback(playback: Playback | undefined, native: { playing: bool
     sourceOrder,
     cursor: Math.max(index, 0),
     positionMs: index < 0 ? 0 : playback.positionMs,
-  }, native && index >= 0 ? { playing: native.playing } : undefined);
+  }, native && index >= 0 ? { playing: native.playing } : undefined, preserveCurrent);
   return true;
 }
 
@@ -4215,9 +4241,12 @@ async function autosave(): Promise<void> {
 
 function currentPlayback(): Playback {
   const snapshot = player.snapshot();
-  const pendingCursor = snapshot.currentId && pendingPlayback
-    ? pendingPlayback.order.indexOf(snapshot.currentId)
-    : -1;
+  let pendingCursor = -1;
+  if (snapshot.currentId && pendingPlayback) {
+    let occurrence = snapshot.order.slice(0, snapshot.cursor + 1)
+      .filter((id) => id === snapshot.currentId).length;
+    pendingCursor = pendingPlayback.order.findIndex((id) => id === snapshot.currentId && --occurrence === 0);
+  }
   return pendingPlayback && (!snapshot.currentId || pendingCursor >= 0) ? {
     ...pendingPlayback,
     ...(pendingCursor >= 0 ? {

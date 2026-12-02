@@ -14,6 +14,7 @@ for script in flatpak-build.sh flatpak-runtime-test.sh musl-build.sh musl-runtim
   sh -n "$root/scripts/$script"
 done
 sh -n "$root/install.sh"
+sh "$root/tests/linux-installer.test.sh"
 python3 - "$root/scripts/test-mpris.py" "$root/scripts/check-webkit-paths.py" "$root/scripts/wave-webkit.py" "$root/scripts/click-accessible.py" <<'PY'
 import ast
 import pathlib

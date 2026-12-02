@@ -59,6 +59,29 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+package_family() {
+  if [ -r /etc/os-release ]; then
+    distro="$(. /etc/os-release; printf '%s %s' "${ID:-}" "${ID_LIKE:-}")"
+    for name in $distro; do
+      case "$name" in
+        debian|ubuntu) say deb; return ;;
+        fedora|rhel|centos|rocky|almalinux|suse|opensuse*) say rpm; return ;;
+      esac
+    done
+  fi
+  if command -v apt-get >/dev/null 2>&1; then
+    say deb
+  elif command -v dnf >/dev/null 2>&1 || command -v zypper >/dev/null 2>&1; then
+    say rpm
+  elif command -v dpkg >/dev/null 2>&1; then
+    say deb
+  elif command -v rpm >/dev/null 2>&1; then
+    say rpm
+  fi
+}
+
+FAMILY="$(package_family)"
+
 remove_appimage() {
   rm -f "$PREFIX/bin/wave"
   if [ -f "$PREFIX/share/wave/musl-install" ]; then
@@ -75,6 +98,9 @@ remove_appimage() {
 if [ "$UNINSTALL" -eq 1 ]; then
   if [ -f "$PREFIX/share/wave/musl-install" ]; then
     remove_appimage
+  elif [ "$FAMILY" = rpm ] && command -v rpm >/dev/null 2>&1 && rpm -q "$PKG" >/dev/null 2>&1; then
+    sudo dnf remove -y "$PKG" 2>/dev/null || sudo rpm -e "$PKG"
+    say "Removed the Wave package."
   elif command -v dpkg >/dev/null 2>&1 && dpkg -s "$PKG" >/dev/null 2>&1; then
     sudo apt-get remove -y "$PKG" 2>/dev/null || sudo dpkg -r "$PKG"
     say "Removed the Wave package."
@@ -307,7 +333,7 @@ if [ "$MUSL" -eq 1 ]; then
     desktop_entry wave wave-bin Wave
   fi
   local_installed
-elif [ -n "$deb" ] && command -v dpkg >/dev/null 2>&1; then
+elif [ "$FAMILY" = deb ] && [ -n "$deb" ] && command -v dpkg >/dev/null 2>&1; then
   fetch "$deb" "$TMP/wave.deb"
   say "Installing the package (this needs sudo)"
   if command -v apt-get >/dev/null 2>&1; then
@@ -316,7 +342,17 @@ elif [ -n "$deb" ] && command -v dpkg >/dev/null 2>&1; then
     sudo dpkg -i "$TMP/wave.deb" || die "dpkg could not install the package"
   fi
   say "Wave $VERSION installed. Launch it with: wave"
-elif [ -n "$rpm" ] && command -v rpm >/dev/null 2>&1; then
+elif [ "$FAMILY" = rpm ] && [ -n "$rpm" ] && command -v rpm >/dev/null 2>&1; then
+  if command -v dpkg-query >/dev/null 2>&1; then
+    deb_status="$(dpkg-query -W -f='${db:Status-Status}' "$PKG" 2>/dev/null || true)"
+    case "$deb_status" in
+      installed|unpacked|half-installed|half-configured|triggers-awaited|triggers-pending)
+        if rpm -q "$PKG" >/dev/null 2>&1; then
+          die "Wave is registered with both dpkg and rpm; run 'sudo dpkg --remove wave', then reinstall the RPM to restore any removed files"
+        fi
+        die "a Debian Wave package is already registered; run 'sudo dpkg --remove wave' before installing the RPM, then run this installer again" ;;
+    esac
+  fi
   fetch "$rpm" "$TMP/wave.rpm"
   say "Installing the package (this needs sudo)"
   if command -v dnf >/dev/null 2>&1; then

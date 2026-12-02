@@ -125,6 +125,7 @@ export function setDevice(next: DeviceKind): void {
 
 /** Settles the kind and the insets, and follows the insets afterwards. */
 export function initDevice(): void {
+  document.documentElement.dataset.webkitGtk = String(isWebKitGtk && !isAndroidPlatform);
   setDevice(asked() ?? detected());
   window.addEventListener(INSETS_EVENT, () => applyInsets());
 }

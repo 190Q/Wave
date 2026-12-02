@@ -47,10 +47,10 @@ async function openApp(viewport) {
     viewport: { width: viewport.width, height: viewport.height },
     deviceScaleFactor: viewport.deviceScaleFactor ?? 1,
     hasTouch: viewport.hasTouch ?? false,
-    reducedMotion: "reduce",
-    userAgent: viewport.device === "android"
+    reducedMotion: viewport.reducedMotion ?? "reduce",
+    userAgent: viewport.userAgent ?? (viewport.device === "android"
       ? "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36"
-      : undefined,
+      : undefined),
   });
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
@@ -74,6 +74,80 @@ async function openApp(viewport) {
   });
   return { context, page };
 }
+
+test("Linux desktop modal backdrops fade without full-window opacity or blur", async (t) => {
+  const linuxWebKit = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15";
+  for (const variant of [
+    { name: "Linux desktop", device: "desktop", userAgent: linuxWebKit, workaround: true },
+    { name: "Linux phone", device: "linuxPhone", userAgent: linuxWebKit, workaround: false },
+    { name: "Android", device: "android", workaround: false },
+    { name: "Windows desktop", device: "desktop", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36", workaround: false },
+  ]) {
+    await t.test(variant.name, async () => {
+      const { context, page } = await openApp({ ...viewports[0], ...variant, reducedMotion: "no-preference" });
+      try {
+        await page.locator("#settings-open").click();
+        await page.locator("#settings-dialog[open]").waitFor();
+        await page.waitForTimeout(300);
+        const backdrop = () => page.locator("#settings-dialog").evaluate((dialog) => {
+          const style = getComputedStyle(dialog, "::backdrop");
+          return { opacity: style.opacity, colour: style.backgroundColor, filter: style.backdropFilter, transition: style.transitionProperty };
+        });
+        const opened = await backdrop();
+        assert.equal(opened.transition, variant.workaround ? "background-color" : "opacity");
+        assert.equal(opened.filter, variant.workaround ? "none" : "blur(4px)");
+        assert.equal(opened.opacity, "1");
+        assert.equal(opened.colour, "rgba(0, 0, 0, 0.6)");
+
+        await page.locator("#settings-dialog").evaluate((dialog) => dialog.classList.add("is-closed"));
+        await page.waitForTimeout(300);
+        const closed = await backdrop();
+        assert.equal(closed.opacity, variant.workaround ? "1" : "0");
+        assert.equal(closed.colour, variant.workaround ? "rgba(0, 0, 0, 0)" : opened.colour);
+        await page.locator("#settings-dialog").evaluate((dialog) => dialog.classList.remove("is-closed"));
+        await page.locator("#settings-close").evaluate((button) => button.click());
+        await page.waitForFunction(() => !document.querySelector("#settings-dialog").open);
+
+        await page.locator("#search-open").click();
+        await page.locator("#search").waitFor({ state: "visible" });
+        await page.waitForTimeout(300);
+        const search = await page.locator("#search-modal").evaluate((modal) => {
+          const style = getComputedStyle(modal);
+          return { opacity: style.opacity, colour: style.backgroundColor, filter: style.backdropFilter, transition: style.transitionProperty };
+        });
+        assert.equal(search.opacity, "1");
+        assert.equal(search.filter, variant.workaround ? "none" : "blur(4px)");
+        assert.equal(search.transition, variant.workaround ? "background-color" : "opacity");
+        await page.locator("#search-modal").evaluate((modal) => modal.classList.add("is-closed"));
+        await page.waitForTimeout(300);
+        const closedSearch = await page.locator("#search-modal").evaluate((modal) => {
+          const style = getComputedStyle(modal);
+          return { opacity: style.opacity, colour: style.backgroundColor };
+        });
+        assert.equal(closedSearch.opacity, variant.workaround ? "1" : "0");
+        assert.equal(closedSearch.colour, variant.workaround ? "rgba(0, 0, 0, 0)" : search.colour);
+        await page.locator("#search-modal").evaluate((modal) => modal.classList.remove("is-closed"));
+        await page.keyboard.press("Escape");
+        if (variant.workaround) {
+          assert.equal(await page.locator("#search-modal").evaluate((modal) => getComputedStyle(modal).opacity), "1");
+        }
+        await page.waitForFunction(() => document.querySelector("#search-modal").hidden);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+
+  await t.test("Linux desktop honours reduced motion", async () => {
+    const { context, page } = await openApp({ ...viewports[0], userAgent: linuxWebKit });
+    try {
+      await page.locator("#search-open").click();
+      assert.equal(await page.locator("#search-modal").evaluate((modal) => getComputedStyle(modal).transitionProperty), "none");
+    } finally {
+      await context.close();
+    }
+  });
+});
 
 async function overflow(page, selector) {
   return page.locator(selector).evaluate((root) => {

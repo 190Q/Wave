@@ -52,6 +52,19 @@
   opacity: 0;
 }
 
+/* WebKitGTK can flash the window when an animated backdrop is composited. */
+:root[data-webkit-gtk="true"][data-device="desktop"] dialog::backdrop {
+  opacity: 1;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transition: background-color 0.22s ease;
+}
+
+:root[data-webkit-gtk="true"][data-device="desktop"] dialog.is-closed::backdrop {
+  opacity: 1;
+  background-color: transparent;
+}
+
 .is-measuring {
   display: block !important;
   position: absolute;

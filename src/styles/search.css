@@ -181,6 +181,17 @@
   opacity: 0;
 }
 
+:where(:root[data-webkit-gtk="true"][data-device="desktop"]) .search-modal {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transition: background-color 0.22s ease;
+}
+
+:where(:root[data-webkit-gtk="true"][data-device="desktop"]) .search-modal.is-closed {
+  opacity: 1;
+  background-color: transparent;
+}
+
 .search-modal.is-closed .search-modal-panel {
   transform: scale(0.12);
   opacity: 0;

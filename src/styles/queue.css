@@ -62,7 +62,8 @@
   transition: transform 0.45s var(--ease), opacity 0.45s ease, filter 0.45s ease;
 }
 
-.carousel.is-dragging .card {
+.carousel.is-dragging .card,
+.carousel.is-positioning .card {
   will-change: transform;
 }
 

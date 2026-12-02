@@ -246,10 +246,10 @@ function setup(kind = "android", observeSize = false, visibility, idleUnloaded =
 const { mountQueue } = await vite.ssrLoadModule("/src/ui/queue.ts");
 const { createSheetVisibility } = await vite.ssrLoadModule("/src/ui/sheet-visibility.ts");
 
-function runFrame(frames) {
+function runFrame(frames, time = performance.now()) {
   const [id, callback] = frames.entries().next().value;
   frames.delete(id);
-  callback();
+  callback(time);
 }
 
 test("Linux phone drag frames update positions without repeating artwork work", () => {
@@ -346,26 +346,28 @@ test("a Linux phone drag ignores other pointers and cancellation uses the last p
   assert.equal(carousel.hasPointerCapture(1), false);
 });
 
-test("Linux phone dragging wraps a looping queue without turning the swipe into a tap", () => {
-  const { carousel, live, frames } = setup("linuxPhone");
-  context.snapshot.repeat = "all";
-  context.change();
-  while (frames.size > 0) runFrame(frames);
+test("phone dragging wraps a looping queue without turning the swipe into a tap", () => {
+  for (const kind of ["linuxPhone", "android"]) {
+    const { carousel, live, frames } = setup(kind);
+    context.snapshot.repeat = "all";
+    context.change();
+    while (frames.size > 0) runFrame(frames);
 
-  const previous = live.children.find((card) => card.dataset.slot === "-1");
-  carousel.dispatch("pointerdown", { target: previous, clientX: 100 });
-  carousel.dispatch("pointermove", { clientX: 244 });
-  runFrame(frames);
-  assert.equal(previous.dataset.offset, "0");
-  carousel.dispatch("pointerup", { clientX: 244 });
-  carousel.dispatch("click", { target: previous });
-  assert.deepEqual(context.moves, ["first-29"]);
-  assert.deepEqual(context.plays, []);
+    const previous = live.children.find((card) => card.dataset.slot === "-1");
+    carousel.dispatch("pointerdown", { target: previous, clientX: 100 });
+    carousel.dispatch("pointermove", { clientX: 244 });
+    runFrame(frames);
+    assert.equal(previous.dataset.offset, "0");
+    carousel.dispatch("pointerup", { clientX: 244 });
+    carousel.dispatch("click", { target: previous });
+    assert.deepEqual(context.moves, ["first-29"]);
+    assert.deepEqual(context.plays, []);
 
-  carousel.dispatch("pointerdown", { target: previous, clientX: 100 });
-  carousel.dispatch("pointerup", { clientX: 100 });
-  carousel.dispatch("click", { target: previous });
-  assert.deepEqual(context.plays, ["first-29"]);
+    carousel.dispatch("pointerdown", { target: previous, clientX: 100 });
+    carousel.dispatch("pointerup", { clientX: 100 });
+    carousel.dispatch("click", { target: previous });
+    assert.deepEqual(context.plays, ["first-29"]);
+  }
 });
 
 test("Android and desktop drag frames reuse positioning until artwork enters view", () => {
@@ -384,6 +386,86 @@ test("Android and desktop drag frames reuse positioning until artwork enters vie
     assert.ok(context.pruneRuns > pruneRuns);
     assert.equal(sixth.dataset.artwork, "url-first-6");
   }
+});
+
+test("Android swipes keep card shading and position continuous when interrupted", () => {
+  const { carousel, live, frames } = setup("android");
+  const first = live.children.find((card) => card.dataset.slot === "0");
+  const second = live.children.find((card) => card.dataset.slot === "1");
+
+  carousel.dispatch("pointerdown", { clientX: 200 });
+  carousel.dispatch("pointermove", { clientX: 170 });
+  runFrame(frames);
+  assert.match(first.style.filter, /^brightness\(0\.88/);
+
+  carousel.dispatch("pointermove", { clientX: 118 });
+  runFrame(frames);
+  const released = Number(second.dataset.offset);
+  carousel.dispatch("pointerup", { clientX: 118 });
+  assert.deepEqual(context.moves, ["first-1"]);
+  assert.equal(Number(second.dataset.offset), released);
+  assert.equal(carousel.classList.contains("is-positioning"), true);
+
+  runFrame(frames, performance.now() + 100);
+  const settling = Number(second.dataset.offset);
+  assert.ok(settling < released && settling > 0);
+
+  carousel.dispatch("pointerdown", { clientX: 118 });
+  assert.equal(carousel.classList.contains("is-positioning"), false);
+  carousel.dispatch("pointermove", { clientX: 108 });
+  runFrame(frames);
+  assert.ok(Math.abs(Number(second.dataset.offset) - (settling - 10 / 144)) < 0.0001);
+  const dragged = second.dataset.offset;
+  context.render();
+  assert.equal(second.dataset.offset, dragged);
+});
+
+test("Android does not animate cards entering or leaving during a long swipe", () => {
+  const { carousel, live, frames } = setup("android");
+  carousel.dispatch("pointerdown", { clientX: 900 });
+  carousel.dispatch("pointermove", { clientX: 468 });
+  runFrame(frames);
+  assert.ok(live.children.some((card) => card.dataset.slot === "11"));
+  assert.ok(live.children.every((card) => !card.classList.contains("is-entering")));
+  assert.equal(frames.size, 0);
+
+  carousel.dispatch("pointermove", { clientX: -396 });
+  runFrame(frames);
+  assert.equal(live.children.some((card) => card.dataset.slot === "0"), false);
+  assert.ok(live.children.every((card) => !card.classList.contains("is-leaving")));
+  assert.equal(frames.size, 0);
+});
+
+test("Android stacking follows the visible position during track changes", () => {
+  const { live, frames } = setup("android");
+  const first = live.children.find((card) => card.dataset.slot === "0");
+  const second = live.children.find((card) => card.dataset.slot === "1");
+  context.snapshot.cursor = 1;
+  context.snapshot.currentId = "first-1";
+  context.change();
+  assert.ok(Number(first.style.zIndex) > Number(second.style.zIndex));
+
+  runFrame(frames, performance.now() + 80);
+  assert.ok(Number(first.style.zIndex) > Number(second.style.zIndex));
+  runFrame(frames, performance.now() + 150);
+  assert.ok(Number(second.style.zIndex) > Number(first.style.zIndex));
+
+  context.reducedMotion = true;
+  context.motionChanged();
+  assert.equal(frames.size, 0);
+  assert.equal(second.dataset.offset, "0");
+});
+
+test("an Android swipe past the queue edge does not restart the current track", () => {
+  const { carousel, live, frames } = setup("android");
+  carousel.dispatch("pointerdown", { clientX: 100 });
+  carousel.dispatch("pointermove", { clientX: 300 });
+  runFrame(frames);
+  assert.ok(Number(live.children[0].dataset.offset) > 0);
+  carousel.dispatch("pointerup", { clientX: 300 });
+  assert.deepEqual(context.moves, []);
+  runFrame(frames, performance.now() + 500);
+  assert.equal(live.children[0].dataset.offset, "0");
 });
 
 test("an unchanged hidden queue stops transitions without rendering again on reveal", () => {

@@ -94,11 +94,16 @@ export function mountQueue(visibility?: SheetVisibility): void {
   const rootStyles = getComputedStyle(document.documentElement);
   const remPx = parseFloat(rootStyles.fontSize) || 16;
   const spacingRem = parseFloat(rootStyles.getPropertyValue("--card-spacing")) || SPACING_REM;
+  const android = device() === "android";
   let dragging = false;
   let dragPointerId: number | null = null;
   let dragStartX = 0;
+  let dragBase = 0;
   let dragRem = 0;
   let suppressClick = false;
+  let paintedCenter = Number.NaN;
+  let positionTarget = Number.NaN;
+  let positionFrame: number | null = null;
 
   /** The pointer position the next frame will use. */
   let dragX = 0;
@@ -161,6 +166,15 @@ export function mountQueue(visibility?: SheetVisibility): void {
   const isReshuffle = (order: readonly string[]): boolean =>
     order.length > 0 && order.length === renderedIds.size && order.every((id) => renderedIds.has(id));
 
+  const stopPosition = (): void => {
+    if (positionFrame !== null) {
+      window.cancelAnimationFrame(positionFrame);
+      positionFrame = null;
+    }
+    carousel.classList.remove("is-positioning");
+    positionTarget = Number.NaN;
+  };
+
   const recentre = (centre: number): void => {
     const shift = centre - centerSlot;
     if (shift === 0) {
@@ -177,6 +191,11 @@ export function mountQueue(visibility?: SheetVisibility): void {
     cards.clear();
     for (const [slot, card] of moved) {
       cards.set(slot, card);
+    }
+    if (android && Number.isFinite(paintedCenter)) {
+      stopPosition();
+      paintedCenter += shift;
+      if (dragging) dragBase += shift;
     }
     centerSlot = centre;
   };
@@ -438,6 +457,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
     if (total === 0) {
       return;
     }
+    if (android) paintedCenter = virtualCenter;
 
     const leftSlot = Math.floor(virtualCenter);
     const rightCloser = virtualCenter - leftSlot > 0.5;
@@ -488,7 +508,77 @@ export function mountQueue(visibility?: SheetVisibility): void {
 
       card.classList.toggle("is-current", offset === 0);
       card.classList.toggle("is-past", offset < 0);
+      if (android) {
+        const shade = Math.min(Math.max(-offset, 0), 1);
+        card.style.filter = shade > 0 && shade < 1
+          ? `brightness(${1 - shade * 0.55}) saturate(${1 - shade * 0.3})`
+          : "";
+      }
     }
+  };
+
+  const newlyVisible = (centre: number): boolean => {
+    for (const slot of cards.keys()) {
+      if (Math.abs(slot - artworkCenter) > VISIBLE_RANGE &&
+          Math.abs(slot - centre) <= VISIBLE_RANGE) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const position = (total: number, centre: number, animate: boolean): void => {
+    if (!android) {
+      place(total, centre, animate);
+      return;
+    }
+    if (total === 0) {
+      stopPosition();
+      paintedCenter = Number.NaN;
+      return;
+    }
+    if (!animate || noAnimation() || !Number.isFinite(paintedCenter) ||
+        Math.abs(centre - paintedCenter) > VISIBLE_RANGE) {
+      stopPosition();
+      place(total, centre, false);
+      return;
+    }
+    if (positionFrame !== null && positionTarget === centre) {
+      place(total, paintedCenter, false);
+      return;
+    }
+    stopPosition();
+    if (paintedCenter === centre) {
+      place(total, centre, false);
+      return;
+    }
+
+    const from = paintedCenter;
+    const startedAt = performance.now();
+    const duration = bouncing ? 420 : rapid ? 160 : 450;
+    const spring = bouncing;
+    positionTarget = centre;
+    place(total, from, false);
+    carousel.classList.add("is-positioning");
+
+    const step = (now: number): void => {
+      const progress = Math.min(Math.max((now - startedAt) / duration, 0), 1);
+      const remaining = 1 - progress;
+      const eased = spring
+        ? 1 - 2.70158 * remaining ** 3 + 1.70158 * remaining ** 2
+        : 1 - remaining ** 3;
+      place(total, from + (centre - from) * eased, false);
+      if (progress < 1) {
+        positionFrame = requestAnimationFrame(step);
+        if (newlyVisible(paintedCenter)) render();
+      } else {
+        positionFrame = null;
+        carousel.classList.remove("is-positioning");
+        positionTarget = Number.NaN;
+        if (newlyVisible(paintedCenter)) render();
+      }
+    };
+    positionFrame = requestAnimationFrame(step);
   };
 
   const flushEntering = (): void => {
@@ -606,20 +696,22 @@ export function mountQueue(visibility?: SheetVisibility): void {
     const total = snapshot.order.length;
     const looping = snapshot.repeat !== "off";
 
-    const virtual = centerSlot - dragRem / spacingRem;
+    const virtual = (android ? dragBase : centerSlot) - dragRem / spacingRem;
     bouncing = !looping && total > 1 && (virtual < 0 || virtual > total - 1);
 
-    const steps = Math.round(-dragRem / spacingRem);
     suppressClick = Math.abs(dragRem) > 4 / remPx;
+    const target = android && suppressClick
+      ? Math.round(virtual)
+      : centerSlot + Math.round(-dragRem / spacingRem);
     dragRem = 0;
 
-    if (steps !== 0 && total > 0) {
+    if (target !== centerSlot && total > 0) {
       const targetSlot = looping
-        ? centerSlot + steps
-        : Math.min(Math.max(centerSlot + steps, 0), total - 1);
+        ? target
+        : Math.min(Math.max(target, 0), total - 1);
       const index = indexAt(targetSlot, total, looping);
       const trackId = snapshot.order[index];
-      if (trackId) {
+      if (trackId && targetSlot !== centerSlot) {
         // Move the strip first, so the render `moveTo` triggers is a no-op.
         centerSlot = targetSlot;
         lastCursor = index;
@@ -641,16 +733,8 @@ export function mountQueue(visibility?: SheetVisibility): void {
     const snapshot = player.snapshot();
     const total = snapshot.order.length;
     const looping = snapshot.repeat !== "off";
-    const rawCenter = centerSlot - dragRem / spacingRem;
+    const rawCenter = (android ? dragBase : centerSlot) - dragRem / spacingRem;
     const virtualCenter = looping ? rawCenter : resist(rawCenter, total, false);
-    let newlyVisible = false;
-    for (const slot of cards.keys()) {
-      if (Math.abs(slot - artworkCenter) > VISIBLE_RANGE &&
-          Math.abs(slot - virtualCenter) <= VISIBLE_RANGE) {
-        newlyVisible = true;
-        break;
-      }
-    }
     if (
       (!visibility || visibility.visible("stack")) &&
       snapshot.queueRevision === cachedRevision &&
@@ -658,7 +742,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
       snapshot.travel === lastTravel &&
       looping === renderedLooping &&
       washFrame === null &&
-      !newlyVisible &&
+      !newlyVisible(virtualCenter) &&
       Math.abs(Math.round(virtualCenter) - windowCenter) <= REBUILD_MARGIN
     ) {
       place(total, virtualCenter, false);
@@ -685,6 +769,8 @@ export function mountQueue(visibility?: SheetVisibility): void {
     dragPointerId = event.pointerId;
     dragStartX = event.clientX;
     dragX = event.clientX;
+    dragBase = android && Number.isFinite(paintedCenter) ? paintedCenter : centerSlot;
+    if (android) stopPosition();
     dragRem = 0;
     suppressClick = false;
     carousel.setPointerCapture(event.pointerId);
@@ -925,7 +1011,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
       lastTravel = snapshot.travel;
     }
 
-    const rawCenter = centerSlot - dragRem / spacingRem;
+    const rawCenter = (android && dragging ? dragBase : centerSlot) - dragRem / spacingRem;
     const virtualCenter = looping ? rawCenter : resist(rawCenter, total, false);
     const materialCenter = Math.round(virtualCenter);
 
@@ -937,7 +1023,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
 
     if (!(Math.abs(materialCenter - windowCenter) <= REBUILD_MARGIN)) {
       windowCenter = materialCenter;
-      const phoneDrag = dragging && device() === "linuxPhone";
+      const phoneDrag = dragging && device() !== "desktop";
       syncWindow(
         snapshot.order,
         total,
@@ -949,9 +1035,9 @@ export function mountQueue(visibility?: SheetVisibility): void {
     }
 
     carousel.classList.toggle("is-empty", total === 0);
-    place(total, virtualCenter, !dragging);
+    position(total, virtualCenter, !dragging);
     syncCards(snapshot.order, total, looping);
-    artworkCenter = virtualCenter;
+    artworkCenter = android && Number.isFinite(paintedCenter) ? paintedCenter : virtualCenter;
 
     if (total > 0) {
       const window = new Set<string>();
@@ -1009,6 +1095,10 @@ export function mountQueue(visibility?: SheetVisibility): void {
   });
   subscribe(render);
   const settleAnimations = (): void => {
+    if (android && positionFrame !== null) {
+      stopPosition();
+      place(player.snapshot().order.length, centerSlot, false);
+    }
     for (const [card, pending] of pendingCovers) {
       cancelPendingCover(card);
       const body = card.querySelector<HTMLElement>(".card-body");

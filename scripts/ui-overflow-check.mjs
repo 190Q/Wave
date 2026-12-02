@@ -46,6 +46,7 @@ async function openApp(viewport) {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
     deviceScaleFactor: viewport.deviceScaleFactor ?? 1,
+    hasTouch: viewport.hasTouch ?? false,
     reducedMotion: "reduce",
     userAgent: viewport.device === "android"
       ? "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36"
@@ -76,7 +77,7 @@ async function openApp(viewport) {
 
 async function overflow(page, selector) {
   return page.locator(selector).evaluate((root) => {
-    const allowed = ".crates, .song-editor-viewport";
+    const allowed = ".crates, .song-editor-viewport, #chips";
     return [root, ...root.querySelectorAll("*")]
       .filter((element) => {
         if (!(element instanceof HTMLElement) || element.matches(allowed)) return false;
@@ -92,6 +93,104 @@ async function overflow(page, selector) {
       }));
   });
 }
+
+test("library opens from the left as a desktop sidebar or full-screen phone panel", async (t) => {
+  for (const viewport of [viewports[0], { ...viewports[0], name: "desktop narrow", width: 480 }, viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: viewport.device !== "desktop" });
+      const bounds = () => page.locator("#sheet").evaluate((sheet) => {
+        const { left, right, top, bottom, width, height } = sheet.getBoundingClientRect();
+        const stage = document.querySelector("#stage").getBoundingClientRect();
+        const scroller = document.querySelector("#stage");
+        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+        return { left, right, top, bottom, width, height, stageLeft: stage.left, stageTop: stage.top,
+          stageBottom: stage.bottom, stageWidth: stage.width, scrollLeft: scroller.scrollLeft,
+          scrollTop: scroller.scrollTop, rem };
+      });
+      const finishTransition = () => page.locator("#sheet").evaluate(
+        (sheet) => Promise.all(sheet.getAnimations().map((animation) => animation.finished)),
+      );
+      try {
+        const closed = await bounds();
+        assert.ok(Math.abs(closed.right + closed.scrollLeft - closed.stageLeft) < 1);
+        if (viewport.device === "desktop") await page.locator("#library-open").click();
+        else await page.locator("#library-open").tap();
+        await page.locator("#sheet.is-open").waitFor({ state: "visible" });
+        await finishTransition();
+        const opened = await bounds();
+        assert.ok(Math.abs(opened.left + opened.scrollLeft - opened.stageLeft) < 1);
+        assert.ok(Math.abs(opened.top + opened.scrollTop - opened.stageTop) < 1);
+        assert.ok(Math.abs(opened.bottom + opened.scrollTop - opened.stageBottom) < 1);
+        assert.equal(opened.width, viewport.device === "desktop" ? Math.min(26 * opened.rem, opened.stageWidth) : opened.stageWidth);
+        assert.equal(await page.locator("#new-playlist").textContent(), "New playlist");
+        assert.equal(await page.locator("#new-playlist").getAttribute("class"), "pill");
+        assert.equal(await page.locator("#sheet-back").textContent(), "Back");
+        assert.equal(await page.locator("#chips").evaluate((chips) => getComputedStyle(chips).flexWrap), "wrap");
+
+        await page.locator("#new-playlist").scrollIntoViewIfNeeded();
+        await page.waitForTimeout(150);
+        await page.locator("#new-playlist").evaluate((button) => button.click());
+        assert.equal(await page.getByRole("menuitem", { name: "Empty playlist" }).count(), 1);
+        assert.equal(await page.locator(".menu.is-phone-sheet").count(), 0);
+        await page.keyboard.press("Escape");
+        assert.equal(await page.locator(".menu").count(), 0);
+
+        await invoke(page, "library", "openSwell");
+        await finishTransition();
+        const recap = await bounds();
+        assert.equal(recap.width, viewport.device === "desktop" ? Math.min(34 * recap.rem, recap.stageWidth) : recap.stageWidth);
+        assert.equal(recap.height, opened.height);
+        await page.locator("#sheet-back").click();
+        await finishTransition();
+        assert.equal((await bounds()).width, opened.width);
+        await page.evaluate(() => document.querySelector("#sheet-close").click());
+        await finishTransition();
+        const closedAgain = await bounds();
+        assert.ok(Math.abs(closedAgain.right + closedAgain.scrollLeft - closedAgain.stageLeft) < 1);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("library deletion keeps the phone confirmation sheet", async (t) => {
+  for (const viewport of [viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: true });
+      try {
+        await page.locator("#library-open").click();
+        await page.locator('[data-collection="all"]').click();
+        const row = page.locator("#library-pane [data-track]").first();
+        await row.waitFor({ state: "visible" });
+        const id = await row.getAttribute("data-track");
+        await row.evaluate((element) => element.dispatchEvent(
+          new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 150, clientY: 300 }),
+        ));
+        assert.equal(await page.locator(".menu.is-phone-sheet").count(), 0);
+        await page.getByRole("menuitem", { name: "Delete song" }).click();
+        await page.locator("#confirm-dialog").waitFor({ state: "visible" });
+        assert.equal(await page.locator("#confirm-title").textContent(), "Delete song");
+        const bottom = await page.locator(".confirm-panel").evaluate((panel) => panel.getBoundingClientRect().bottom);
+        assert.ok(Math.abs(bottom - viewport.height) < 1);
+        await page.locator("#confirm-cancel").click();
+        await page.locator("#confirm-dialog").waitFor({ state: "hidden" });
+        assert.equal(await page.locator("#sheet").evaluate((sheet) => sheet.classList.contains("is-open")), true);
+        assert.equal(await page.evaluate(async (trackId) =>
+          (await import("/src/lib/state.ts")).getState().tracksById.has(trackId), id), true);
+        await page.evaluate(() => document.querySelector("#sheet-close").click());
+        await page.evaluate(async () => {
+          const { openMenu } = await import("/src/ui/menu.ts");
+          openMenu(document.querySelector("#search-open"), [{ label: "Test", action() {} }]);
+        });
+        assert.equal(await page.locator(".menu.is-phone-sheet").isVisible(), true);
+        await page.keyboard.press("Escape");
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
 
 test("scrollbars appear while scrolling and fade independently", async () => {
   const { context, page } = await openApp(viewports[0]);
@@ -195,6 +294,84 @@ test("library transitions do not introduce horizontal scrolling", async (t) => {
           return list.scrollTop;
         });
         assert.ok(scrollTop > 0, "The collection can still scroll vertically");
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("library transitions remain horizontal and dialog tabs move vertically", async (t) => {
+  for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      const transition = (trigger, panel) => page.evaluate(({ trigger, panel }) => {
+        document.querySelector(trigger).click();
+        const animations = document.querySelector(panel).getAnimations();
+        const animation = animations.at(-1);
+        const start = animation?.effect.getKeyframes()[0].transform ?? null;
+        animation?.finish();
+        return { start, count: animations.length };
+      }, { trigger, panel });
+      try {
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+        await page.locator("#library-open").click();
+        assert.equal((await transition('[data-filter="playlists"]', "#library-rows")).start, "translateX(1.75rem)");
+        assert.equal((await transition('[data-filter="all"]', "#library-rows")).start, "translateX(-1.75rem)");
+        assert.equal((await transition('[data-collection="all"]', "#library-pane")).start, "translateX(1.75rem)");
+        assert.equal((await transition("#sheet-back", "#library-rows")).start, "translateX(-1.75rem)");
+        await page.locator("#sheet-close").click();
+
+        await page.locator("#settings-open").click();
+        if (viewport.device === "desktop") {
+          assert.equal((await transition('[data-category="appearance"]', "#settings-body")).start, "translateY(1.75rem)");
+          assert.equal((await transition('[data-category="playback"]', "#settings-body")).start, "translateY(-1.75rem)");
+        } else {
+          assert.equal((await transition('[data-category="playback"]', "#settings-body")).start, "translateX(1.75rem)");
+          assert.equal((await transition("#settings-back", "#settings-categories")).start, "translateX(-1.75rem)");
+        }
+        await page.locator("#settings-close").click();
+        await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+
+        await page.locator("#import-open").click();
+        const tab = (name) => viewport.device === "desktop"
+          ? `.import-nav [data-import-tab="${name}"]` : `#import-tab-${name}`;
+        assert.equal((await transition(tab("link"), '[data-import-panel="link"]')).start, "translateY(1.75rem)");
+        assert.equal((await transition(tab("local"), '[data-import-panel="local"]')).start, "translateY(-1.75rem)");
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({ reduceMotion: "on" }));
+        await page.waitForFunction(() => document.documentElement.classList.contains("is-reduced-motion"));
+        assert.equal((await transition(tab("link"), '[data-import-panel="link"]')).count, 0);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("import and settings sidebar tabs share dimensions at desktop widths", async (t) => {
+  for (const width of [1200, 640, 480]) {
+    await t.test(`${width}px`, async () => {
+      const { context, page } = await openApp({ ...viewports[0], width });
+      const dimensions = (nav, button) => page.evaluate(({ nav, button }) => {
+        const sidebar = document.querySelector(nav);
+        const item = document.querySelector(button);
+        const icon = item.querySelector(".tabbed-nav-icon");
+        return {
+          sidebar: sidebar.offsetWidth,
+          width: item.offsetWidth,
+          height: item.offsetHeight,
+          iconWidth: icon.offsetWidth,
+          iconHeight: icon.offsetHeight,
+        };
+      }, { nav, button });
+      try {
+        await invoke(page, "settings", "openSettings");
+        const settings = await dimensions("#settings-categories", ".settings-category-button");
+        await page.locator("#settings-close").click();
+        await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+        await invoke(page, "import-dialog", "openImport");
+        const importing = await dimensions("#import-nav", ".import-nav-item");
+        assert.deepEqual(importing, settings);
       } finally {
         await context.close();
       }
@@ -731,6 +908,11 @@ async function openPanel(page, button, dialog, toggle) {
   return await page.locator(dialog).evaluate((element) => element.open) ? dialog : toggle;
 }
 
+async function selectImportSection(page, section) {
+  const tab = page.locator(`[data-import-tab="${section}"]:visible`).first();
+  if (await tab.count()) await tab.click();
+}
+
 async function scrollTo(page, selector) {
   await page.waitForFunction((target) => {
     const element = document.querySelector(target);
@@ -740,6 +922,278 @@ async function scrollTo(page, selector) {
   }, selector);
   await page.waitForTimeout(150);
 }
+
+async function swipe(session, page, selector, direction) {
+  const rect = await page.locator(selector).boundingBox();
+  assert.ok(rect, `Missing swipe target ${selector}`);
+  const y = rect.y + Math.min(rect.height / 2, 30);
+  const left = rect.x + rect.width * 0.2;
+  const right = rect.x + rect.width * 0.8;
+  const from = direction === "left" ? right : left;
+  const to = direction === "left" ? left : right;
+  await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from, y }] });
+  await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: to, y }] });
+  await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+test("phone navigation keeps changes and supports swipe back", async (t) => {
+  for (const viewport of [viewports[3], viewports[5]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: true });
+      const session = await context.newCDPSession(page);
+      try {
+        await page.locator("#settings-open").click();
+        await page.locator('[data-category="playback"]').click();
+        const toggle = page.locator('[data-toggle="resumeOnLaunch"]');
+        const original = await toggle.getAttribute("aria-checked");
+        await toggle.click();
+        await page.setViewportSize({ width: 640, height: 320 });
+        await page.waitForTimeout(100);
+        assert.equal(await page.locator("#settings-dialog").evaluate((dialog) => dialog.open && !dialog.classList.contains("is-closed")), true);
+        assert.notEqual(await toggle.getAttribute("aria-checked"), original);
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        await swipe(session, page, "#settings-body", "right");
+        assert.equal(await page.locator("#settings-categories").isVisible(), true);
+        await page.locator('[data-category="playback"]').click();
+        assert.notEqual(await toggle.getAttribute("aria-checked"), original);
+        await page.waitForFunction(async (checked) =>
+          (await import("/src/lib/state.ts")).getState().settings.resumeOnLaunch === (checked !== "true"), original);
+        await page.locator("#settings-close").click();
+        await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+        await page.locator("#settings-open").click();
+        await page.locator('[data-category="playback"]').click();
+        assert.notEqual(await toggle.getAttribute("aria-checked"), original);
+        await page.locator("#settings-close").click();
+        await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+
+        await page.locator("#import-open").click();
+        await page.locator("#import-dialog").evaluate(
+          (dialog) => Promise.all(dialog.getAnimations().map((animation) => animation.finished)),
+        );
+        await swipe(session, page, "#import-body", "left");
+        assert.equal(await page.locator("#import-tab-link").getAttribute("aria-selected"), "true");
+        const link = page.locator("#import-link-url");
+        await link.fill("https://youtu.be/example");
+        await page.setViewportSize({ width: 640, height: 320 });
+        await page.waitForTimeout(100);
+        assert.equal(await page.locator("#import-dialog").evaluate((dialog) => dialog.open && !dialog.classList.contains("is-closed")), true);
+        assert.equal(await link.inputValue(), "https://youtu.be/example");
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        await swipe(session, page, "#import-body", "left");
+        assert.equal(await page.locator("#import-tab-tools").getAttribute("aria-selected"), "true");
+        await swipe(session, page, "#import-body", "right");
+        assert.equal(await link.inputValue(), "https://youtu.be/example");
+        await swipe(session, page, "#import-link-url", "right");
+        assert.equal(await page.locator("#import-tab-link").getAttribute("aria-selected"), "true");
+        const body = page.locator("#import-body");
+        await body.evaluate((element) => { element.scrollTop = 0; });
+        const rect = await body.boundingBox();
+        const x = rect.x + rect.width / 2;
+        await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: rect.y + rect.height * 0.8 }] });
+        await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: rect.y + rect.height * 0.3 }] });
+        await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await page.waitForFunction(() => document.querySelector("#import-body").scrollTop > 0);
+      } finally {
+        await session.detach();
+        await context.close();
+      }
+    });
+  }
+});
+
+test("redesigned dialogs keep their dimensions while changing views", async (t) => {
+  for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      const dimensions = (selector) => page.locator(selector).evaluate((element) => ({
+        width: element.offsetWidth, height: element.offsetHeight,
+      }));
+      try {
+        await page.locator("#settings-open").click();
+        const settings = await dimensions("#settings-dialog");
+        assert.equal(await page.locator("#settings-save, .settings-foot").count(), 0);
+        await page.locator('[data-category="appearance"]').click();
+        assert.deepEqual(await dimensions("#settings-dialog"), settings);
+        if (viewport.device !== "desktop") await page.locator("#settings-back").click();
+        if (await page.locator('[data-category="shortcuts"]').count()) {
+          await page.locator('[data-category="shortcuts"]').click();
+        }
+        assert.deepEqual(await dimensions("#settings-dialog"), settings);
+        await page.locator("#settings-close").click();
+        await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+
+        await page.locator("#import-open").click();
+        const importing = await dimensions("#import-dialog");
+        for (const section of ["link", "tools", "local"]) {
+          await selectImportSection(page, section);
+          assert.deepEqual(await dimensions("#import-dialog"), importing);
+        }
+        await page.locator("#import-dialog").evaluate((dialog) => dialog.classList.add("is-link-only"));
+        assert.deepEqual(await dimensions("#import-dialog"), importing);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("automatic settings saves retain focus and the motion-choice animation", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.locator("#settings-open").click();
+    await page.locator('[data-category="appearance"]').click();
+    const choice = page.locator('[data-motion="off"]');
+    await choice.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(async () =>
+      (await import("/src/lib/state.ts")).getState().settings.reduceMotion === "off");
+    assert.equal(await choice.evaluate((button) => document.activeElement === button), true);
+    assert.ok(await page.locator(".segmented-thumb").evaluate((thumb) =>
+      thumb.getAnimations().some((animation) => animation.playState === "running")));
+    await page.waitForTimeout(350);
+    assert.equal(await choice.evaluate((button) => document.activeElement === button), true);
+  } finally {
+    await context.close();
+  }
+});
+
+test("rapid automatic saves survive reopening and restore the last successful value on failure", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    await page.evaluate(() => {
+      const internals = window.__TAURI_INTERNALS__;
+      const invoke = internals.invoke;
+      window.__settingsWrites = [];
+      internals.invoke = (command, ...args) => {
+        if (command !== "patch_settings" || !("resumeOnLaunch" in args[0].patch)) {
+          return invoke(command, ...args);
+        }
+        return new Promise((resolve, reject) => {
+          window.__settingsWrites.push({
+            succeed: () => invoke(command, ...args).then(resolve, reject),
+            fail: () => reject(new Error("Settings unavailable")),
+          });
+        });
+      };
+    });
+    await page.locator("#settings-open").click();
+    const toggle = page.locator('[data-toggle="resumeOnLaunch"]');
+    const original = await toggle.getAttribute("aria-checked");
+    await toggle.click();
+    await page.waitForFunction(() => window.__settingsWrites.length === 1);
+    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-checked"), original);
+    await page.locator("#settings-close").click();
+    await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+    await page.locator("#settings-open").click();
+    assert.equal(await toggle.getAttribute("aria-checked"), original);
+    await page.evaluate(() => window.__settingsWrites[0].succeed());
+    await page.waitForFunction(() => window.__settingsWrites.length === 2);
+    assert.equal(await toggle.getAttribute("aria-checked"), original);
+    await page.evaluate(() => window.__settingsWrites[1].fail());
+    await page.waitForFunction((checked) =>
+      document.querySelector('[data-toggle="resumeOnLaunch"]').getAttribute("aria-checked") !== checked, original);
+    assert.match(await page.locator("#status").textContent(), /Settings unavailable/);
+    assert.equal(await page.evaluate(async (checked) =>
+      (await import("/src/lib/state.ts")).getState().settings.resumeOnLaunch !== (checked === "true"), original), true);
+  } finally {
+    await context.close();
+  }
+});
+
+test("phone notices stay below overlays and above the playback bar", async (t) => {
+  for (const viewport of [viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).setNotice("Test notice"));
+        const position = await page.locator("#status").evaluate((status) => {
+          const notice = status.getBoundingClientRect();
+          const topbar = document.querySelector(".topbar").getBoundingClientRect();
+          const dock = document.querySelector("#dock").getBoundingClientRect();
+          return { top: notice.top, bottom: notice.bottom, topbarBottom: topbar.bottom, dockTop: dock.top };
+        });
+        assert.ok(Math.abs(position.top - position.topbarBottom - 8) < 1);
+        assert.ok(position.bottom < position.dockTop);
+        const expectOverlayAboveNotice = async (selector) => {
+          await page.evaluate(async (overlay) =>
+            (await import("/src/lib/state.ts")).setNotice(`Test notice ${overlay}`), selector);
+          const result = await page.locator("#status").evaluate((status, overlay) => {
+            const rect = status.getBoundingClientRect();
+            const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+            return { parent: status.parentElement.id, covered: !!hit?.closest(overlay) };
+          }, selector);
+          assert.equal(result.parent, "stage");
+          assert.equal(result.covered, true, `${selector} should cover the notice`);
+        };
+
+        await page.locator("#library-open").click();
+        await page.locator("#sheet").evaluate(
+          (sheet) => Promise.all(sheet.getAnimations().map((animation) => animation.finished)),
+        );
+        await expectOverlayAboveNotice("#sheet");
+        await page.locator("#sheet-close").click();
+        await page.locator("#sheet").evaluate(
+          (sheet) => Promise.all(sheet.getAnimations().map((animation) => animation.finished)),
+        );
+
+        await page.evaluate(async () => {
+          const { openMenu } = await import("/src/ui/menu.ts");
+          openMenu(document.querySelector("#search-open"), [{ label: "Test", action() {} }]);
+        });
+        await expectOverlayAboveNotice(".menu-scrim");
+        await page.keyboard.press("Escape");
+
+        await page.locator("#search-open").click();
+        await expectOverlayAboveNotice("#search-modal");
+        await page.keyboard.press("Escape");
+        await page.locator("#search-modal").waitFor({ state: "hidden" });
+
+        await invoke(page, "eq", "openEq");
+        await expectOverlayAboveNotice("#eq-modal");
+        await page.locator("#eq-close").click();
+        await page.locator("#eq-modal").waitFor({ state: "hidden" });
+
+        await page.evaluate(() => {
+          const internals = window.__TAURI_INTERNALS__;
+          const invoke = internals.invoke;
+          internals.invoke = (command, ...args) => command === "youtube_plan"
+            ? Promise.resolve({ name: "Example", total: 2, duplicates: 1, examples: ["Song"] })
+            : invoke(command, ...args);
+        });
+        await page.locator("#import-open").click();
+        await expectOverlayAboveNotice("#import-dialog");
+        await selectImportSection(page, "link");
+        await page.locator("#import-link-url").fill("https://youtu.be/example");
+        await page.locator('[data-import="link"]').click();
+        await page.locator("#confirm-dialog").waitFor({ state: "visible" });
+        assert.equal(await page.locator("#import-dialog").evaluate((dialog) => dialog.open), true);
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).setNotice("Test notice"));
+        await expectOverlayAboveNotice("#confirm-dialog");
+        await page.mouse.click(5, 5);
+        await page.locator("#confirm-dialog").waitFor({ state: "hidden" });
+        await expectOverlayAboveNotice("#import-dialog");
+        assert.equal(await page.locator("#import-dialog").evaluate((dialog) => dialog.open), true);
+        await page.locator("#import-close").click();
+        await page.locator("#import-dialog").waitFor({ state: "hidden" });
+        assert.equal(await page.locator("#status").evaluate((status) => status.parentElement.id), "stage");
+        await page.locator("#settings-open").click();
+        await expectOverlayAboveNotice("#settings-dialog");
+        await page.locator('[data-category="appearance"]').click();
+        await page.locator("#settings-close").click();
+        await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+        assert.equal(await page.locator("#status").evaluate((status) => status.parentElement.id), "stage");
+        assert.equal(await page.locator("#status").evaluate((status) => {
+          const rect = status.getBoundingClientRect();
+          return document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === status;
+        }), true);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
 
 test("import shows both service statuses before a link is entered", async (t) => {
   for (const viewport of [viewports[0], viewports[3]]) {
@@ -763,6 +1217,7 @@ test("import shows both service statuses before a link is entered", async (t) =>
         });
         const panel = await openPanel(page, "#import-open", "#import-dialog", "#import-toggle");
         if (panel !== "#import-dialog") await page.locator('[data-import="link-panel"]').click();
+        await selectImportSection(page, "link");
         const status = page.locator("#import-link-state");
         assert.match(await status.innerText(), /Spotify: Credentials are set/);
         assert.match(await status.innerText(), /Tidal: Credentials are set/);
@@ -791,6 +1246,7 @@ test("service setup remains editable during status updates on desktop and phones
         if (panel !== "#import-dialog") {
           await page.locator('[data-import="link-panel"]').click();
         }
+        await selectImportSection(page, "link");
         for (const service of ["spotify", "tidal"]) {
           await page.locator(`[data-import="setup-${service}"]`).click();
           const id = page.locator("#import-client-id");
@@ -847,6 +1303,7 @@ test("client secret eye line animates unless motion is reduced", async () => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.waitForFunction(() => !document.documentElement.classList.contains("is-reduced-motion"));
     await page.locator("#import-open").click();
+    await selectImportSection(page, "link");
     await page.locator('[data-import="setup-spotify"]').click();
     const toggle = page.locator('[data-import="toggle-secret"]');
     const slash = toggle.locator(".eye-slash");
@@ -951,12 +1408,15 @@ const cases = [
       const panel = await openPanel(page, "#settings-open", "#settings-dialog", "#settings-toggle");
       await check(page, panel);
       if (panel === "#settings-dialog") {
+        await page.locator('[data-category="library"]').click();
         const exportField = page.locator("[data-export-collection]");
         await scrollTo(page, "[data-export-collection]");
         await exportField.focus();
         await check(page, "#settings-body .import-picker");
         const slot = page.locator("[data-slot-open]").first();
         if (viewport.device !== "android") {
+          if (viewport.device !== "desktop") await page.locator("#settings-back").click();
+          await page.locator('[data-category="shortcuts"]').click();
           await scrollTo(page, "[data-slot-open]");
           await slot.click();
           await check(page, "#settings-body .slot-picker");
@@ -984,6 +1444,7 @@ const cases = [
         await check(page, "#import-dialog");
       }
       if (panel === "#import-dialog") {
+        await selectImportSection(page, "tools");
         const combo = page.locator("[data-combo]").first();
         await scrollTo(page, "[data-combo]");
         await combo.focus();

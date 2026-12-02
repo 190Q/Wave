@@ -24,6 +24,7 @@ const vite = await createServer({
     load(id) {
       if (id === "\0menu-viewport-test:device") {
         return `
+          export const device = () => "desktop";
           export const isTouch = () => globalThis.__menuViewportTest.touch;
           export const insets = () => globalThis.__menuViewportTest.safe;
           export const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };

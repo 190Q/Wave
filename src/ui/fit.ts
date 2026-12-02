@@ -3,13 +3,13 @@ const EDGE_REM = 1;
 
 /**
  * The window height a panel needs before it is worth opening as a modal at all,
- * in rem: the height the panels cap themselves at (34rem, in their
+ * in rem: the height the panels cap themselves at (38rem, in their
  * stylesheets), plus the edge they keep off the window.
  *
  * It is the one threshold the three panels share, so they turn over into their
  * compact drops together rather than each at its own size.
  */
-const MIN_PANEL_REM = 36;
+const MIN_PANEL_REM = 40;
 
 /**
  * True when a dialog can open as a modal rather than giving way to its compact

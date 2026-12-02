@@ -1,48 +1,27 @@
 .settings-dialog {
-  width: min(34rem, 94vw);
-  padding: 0;
-  max-height: min(calc(100vh - 2rem), 34rem);
+  width: min(52rem, 94vw);
 }
 
-.settings-dialog,
-.settings-dialog * {
-  user-select: none;
-}
-
-.settings-dialog input,
-.settings-dialog textarea {
-  user-select: text;
-}
-
-.settings-dialog[open] {
-  display: flex;
-  flex-direction: column;
-}
-
-.settings-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0 1.25rem;
-}
-
-.settings-foot {
-  display: flex;
-  justify-content: flex-end;
+.settings-back {
   flex: none;
-  gap: 0.5rem;
-  padding: 0.85rem 1.25rem 1.25rem;
-  border-top: 0.0625rem solid rgb(255 255 255 / 0.08);
-  min-height: 4.1rem;
+  background: none;
 }
 
-.settings-title {
-  margin-bottom: 0.4rem;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+.settings-back-arrow,
+.settings-category-chevron {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-right: 0.12rem solid currentColor;
+  border-bottom: 0.12rem solid currentColor;
+  transform: rotate(135deg);
+}
+
+.settings-category-chevron {
+  display: none;
+  flex: none;
+  margin-right: 0.2rem;
   color: var(--muted);
+  transform: rotate(-45deg);
 }
 
 .settings-row {
@@ -50,7 +29,17 @@
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 0.45rem 0;
+  padding: 0.75rem 0.85rem;
+  border-radius: 0.7rem;
+  background: rgb(255 255 255 / 0.04);
+}
+
+.settings-row + .settings-row {
+  margin-top: 0.125rem;
+}
+
+.settings-row.is-motion {
+  flex-wrap: wrap;
 }
 
 .settings-row.is-stacked {
@@ -60,18 +49,13 @@
 }
 
 .settings-text {
+  flex: 1;
   min-width: 0;
 }
 
 .settings-label {
   display: block;
   font-size: 0.85rem;
-}
-
-.settings-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
 }
 
 .segmented {
@@ -267,6 +251,29 @@
   overflow-wrap: anywhere;
 }
 
+:is([data-device="android"], [data-device="linuxPhone"]) .settings-categories {
+  flex: 1;
+  width: auto;
+  padding: 0 1.25rem 1.25rem;
+  border: 0;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .settings-category-button {
+  min-height: 3.75rem;
+  height: 3.75rem;
+  padding: 0.6rem 0.85rem;
+  background: rgb(255 255 255 / 0.04);
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .settings-category-chevron {
+  display: block;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .settings-dialog:not(.is-detail) .settings-body,
+:is([data-device="android"], [data-device="linuxPhone"]) .settings-dialog.is-detail .settings-categories {
+  display: none;
+}
+
 .keybind-group + .keybind-group {
   margin-top: 0.75rem;
 }
@@ -287,8 +294,9 @@
 
 .keybind-keys {
   flex: none;
-  width: 8.5rem;
+  width: min(8.5rem, 42%);
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .keybind-action {

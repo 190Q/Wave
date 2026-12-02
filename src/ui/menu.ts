@@ -1,4 +1,4 @@
-import { insets, isTouch, ZERO_INSETS } from "../lib/device";
+import { device, insets, isTouch, ZERO_INSETS } from "../lib/device";
 import { escapeHtml } from "../lib/format";
 import { claimPopup, listenForPress, releasePopup } from "./popups";
 
@@ -19,6 +19,7 @@ export interface MenuPoint {
 }
 
 let open: HTMLElement | null = null;
+let scrim: HTMLElement | null = null;
 let dismiss: (() => void) | null = null;
 let onClose: (() => void) | null = null;
 
@@ -63,7 +64,15 @@ export function openMenu(
   });
 
   document.body.appendChild(menu);
-  position(menu, anchor, at, options?.fitViewport === true);
+  const phoneSheet = device() !== "desktop" && !anchor.closest("#sheet");
+  if (!phoneSheet) {
+    position(menu, anchor, at, options?.fitViewport === true);
+  } else {
+    menu.classList.add("is-phone-sheet");
+    scrim = document.createElement("div");
+    scrim.className = "menu-scrim";
+    document.body.appendChild(scrim);
+  }
 
   const onOutsidePress = (event: Event) => {
     if (!event.defaultPrevented && !menu.contains(event.target as Node)) {
@@ -113,7 +122,7 @@ export function openMenu(
   const onMove = () => closeMenu();
 
   const onScroll = (event: Event) => {
-    if (!menu.contains(event.target as Node)) {
+    if (!phoneSheet && !menu.contains(event.target as Node)) {
       closeMenu();
     }
   };
@@ -143,6 +152,8 @@ export function closeMenu(): void {
   dismiss = null;
   open?.remove();
   open = null;
+  scrim?.remove();
+  scrim = null;
   releasePopup(closeMenu);
   const closed = onClose;
   onClose = null;

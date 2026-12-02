@@ -302,18 +302,21 @@
         <div class="theme-list" id="theme-list"></div>
       </dialog>
 
-      <dialog class="settings-dialog" id="settings-dialog">
-        <div class="settings-head">
-          <h2>Settings</h2>
+      <dialog class="settings-dialog tabbed-dialog" id="settings-dialog" aria-labelledby="settings-heading">
+        <div class="settings-head tabbed-head">
+          <button class="pill icon-only settings-back" id="settings-back" type="button" aria-label="Back to settings categories" hidden>
+            <span class="settings-back-arrow" aria-hidden="true"></span>
+          </button>
+          <h2 class="tabbed-title" id="settings-heading">Settings</h2>
+          <span class="settings-current tabbed-current" id="settings-current"></span>
           <button class="pill icon-only" id="settings-close" type="button" aria-label="Close">
             <span class="btn-icon" data-icon="close"></span>
           </button>
         </div>
 
-        <div class="settings-body" id="settings-body"></div>
-
-        <div class="settings-foot">
-          <button class="pill pill-strong" id="settings-save" type="button" hidden>Save</button>
+        <div class="settings-layout tabbed-layout">
+          <nav class="settings-categories tabbed-nav" id="settings-categories" aria-label="Settings categories"></nav>
+          <div class="settings-body tabbed-body" id="settings-body"></div>
         </div>
       </dialog>
 
@@ -339,15 +342,40 @@
         </div>
       </div>
 
-      <dialog class="import-dialog" id="import-dialog" aria-labelledby="import-title">
-        <div class="import-head">
-          <h2 id="import-title">Import</h2>
+      <dialog class="import-dialog tabbed-dialog" id="import-dialog" aria-labelledby="import-title">
+        <div class="import-head tabbed-head">
+          <h2 class="tabbed-title" id="import-title">Import</h2>
+          <h2 class="import-section-heading tabbed-current" id="import-section-heading"></h2>
           <button class="pill icon-only" id="import-close" type="button" aria-label="Close">
             <span class="btn-icon" data-icon="close"></span>
           </button>
         </div>
 
-        <div class="import-body" id="import-body"></div>
+        <div class="import-layout tabbed-layout">
+          <nav class="import-nav tabbed-nav" id="import-nav" aria-label="Import sections">
+            <button class="import-nav-item tabbed-nav-item" type="button" data-import-tab="local" aria-controls="import-panel-local" aria-label="Local" title="Local">
+              <span class="btn-icon tabbed-nav-icon" data-icon="folder"></span>
+              <span class="tabbed-nav-text"><span class="tabbed-nav-label" data-import-local-label>Local</span><span class="tabbed-nav-hint">Files, folders and playlists</span></span>
+            </button>
+            <button class="import-nav-item tabbed-nav-item" type="button" data-import-tab="link" aria-controls="import-panel-link" aria-label="Link" title="Link">
+              <span class="btn-icon tabbed-nav-icon" data-icon="import"></span>
+              <span class="tabbed-nav-text"><span class="tabbed-nav-label">Link</span><span class="tabbed-nav-hint">Import from a service</span></span>
+            </button>
+            <button class="import-nav-item tabbed-nav-item" type="button" data-import-tab="tools" aria-controls="import-panel-tools" aria-label="Tools" title="Tools">
+              <span class="btn-icon tabbed-nav-icon" data-icon="settings"></span>
+              <span class="tabbed-nav-text"><span class="tabbed-nav-label">Tools</span><span class="tabbed-nav-hint">Lyrics, covers and genres</span></span>
+            </button>
+          </nav>
+
+          <div class="import-content">
+            <div class="import-tabs" id="import-tabs" role="tablist" aria-label="Import sections">
+              <button class="import-tab" id="import-tab-local" type="button" role="tab" data-import-tab="local" aria-controls="import-panel-local" data-import-local-label>Local</button>
+              <button class="import-tab" id="import-tab-link" type="button" role="tab" data-import-tab="link" aria-controls="import-panel-link">Link</button>
+              <button class="import-tab" id="import-tab-tools" type="button" role="tab" data-import-tab="tools" aria-controls="import-panel-tools">Tools</button>
+            </div>
+            <div class="import-body tabbed-body" id="import-body"></div>
+          </div>
+        </div>
       </dialog>
 
       <dialog class="track-editor-dialog" id="track-editor-dialog" aria-labelledby="track-editor-title">
@@ -397,12 +425,14 @@
         aria-labelledby="confirm-title"
         aria-describedby="confirm-message"
       >
-        <h2 class="confirm-title" id="confirm-title"></h2>
-        <p class="confirm-message" id="confirm-message"></p>
+        <div class="confirm-panel">
+          <h2 class="confirm-title" id="confirm-title"></h2>
+          <p class="confirm-message" id="confirm-message"></p>
 
-        <div class="confirm-actions">
-          <button class="pill" id="confirm-cancel" type="button">Cancel</button>
-          <button class="pill pill-danger" id="confirm-accept" type="button"></button>
+          <div class="confirm-actions">
+            <button class="pill" id="confirm-cancel" type="button">Cancel</button>
+            <button class="pill pill-danger" id="confirm-accept" type="button"></button>
+          </div>
         </div>
       </dialog>
 

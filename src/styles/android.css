@@ -46,6 +46,7 @@
 }
 
 html:is([data-device="android"], [data-device="linuxPhone"]) {
+  overscroll-behavior-x: none;
   --card-size: min(74vw, calc((100vh - 17rem) / 1.29), 20rem);
   --card-height: calc(var(--card-size) * 1.29);
   --carousel-space: var(--card-height);
@@ -254,11 +255,8 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
     calc(1.25rem + var(--inset-bottom)) calc(1rem + var(--inset-left));
 }
 
-[data-device="linuxPhone"] .confirm-dialog {
-  inset: var(--inset-top) var(--inset-right) var(--inset-bottom) var(--inset-left);
-  max-width: max(0px, calc(100vw - var(--inset-left) - var(--inset-right) - 2rem));
-  max-height: max(0px, calc(100vh - var(--inset-top) - var(--inset-bottom) - 2rem));
-  overflow-y: auto;
+:is([data-device="android"], [data-device="linuxPhone"]) :is(.settings-body, .import-body) {
+  touch-action: pan-y pinch-zoom;
 }
 
 :is([data-device="android"], [data-device="linuxPhone"]) .seek-dialog {
@@ -305,7 +303,6 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
   overflow-y: auto;
 }
 
-[data-device="android"] .confirm-dialog,
 [data-device="android"] .track-editor-dialog,
 [data-device="android"] .update-dialog {
   max-height: calc(100vh - var(--inset-top) - var(--inset-bottom) - 2rem);
@@ -315,13 +312,77 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
   max-height: min(34rem, calc(100vh - var(--inset-top) - var(--inset-bottom) - 2rem));
 }
 
-[data-device="android"] .confirm-dialog {
-  overflow-y: auto;
-}
-
 [data-device="android"] .add-to {
   max-width: calc(100vw - var(--inset-left) - var(--inset-right) - 1rem);
   max-height: min(24rem, calc(100vh - var(--inset-top) - var(--inset-bottom) - 1rem));
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .confirm-dialog {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .confirm-dialog[open] {
+  display: flex;
+  align-items: flex-end;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .confirm-dialog.is-closed {
+  opacity: 1;
+  transform: none;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .confirm-panel {
+  width: 100%;
+  max-height: calc(100% - var(--inset-top) - 1rem);
+  overflow-y: auto;
+  padding: 1rem calc(1rem + var(--inset-right)) calc(1rem + var(--inset-bottom))
+    calc(1rem + var(--inset-left));
+  border-radius: 1.1rem 1.1rem 0 0;
+  background: #26262e;
+  transform-origin: bottom center;
+  transition: transform 0.22s var(--ease), opacity 0.2s ease;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .confirm-dialog.is-closed .confirm-panel {
+  opacity: 0;
+  transform: scale(0.12);
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .confirm-dialog .confirm-actions {
+  flex-direction: column-reverse;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .confirm-dialog .confirm-actions .pill {
+  justify-content: center;
+  width: 100%;
+  min-height: 2.85rem;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) #confirm-accept:not(.pill-danger) {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is([data-device="android"], [data-device="linuxPhone"]) .confirm-panel {
+    transition: none;
+  }
+}
+
+:root.is-reduced-motion:is([data-device="android"], [data-device="linuxPhone"]) .confirm-panel {
+  transition: none;
 }
 
 :is([data-device="android"], [data-device="linuxPhone"]) .eq-panel {
@@ -350,15 +411,23 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
   overflow-y: auto;
 }
 
-/* Floating notices sit under the top bar rather than at a fixed offset. */
-:is([data-device="android"], [data-device="linuxPhone"]) .status,
+/* The update notice stays below the top bar. */
 :is([data-device="android"], [data-device="linuxPhone"]) .update-toast {
   top: calc(var(--phone-topbar, 4.5rem) + 0.5rem);
 }
 
 :is([data-device="android"], [data-device="linuxPhone"]) .status {
-  left: calc((100% + var(--inset-left) - var(--inset-right)) / 2);
-  max-width: min(28rem, calc(100% - 2rem - var(--inset-left) - var(--inset-right)));
+  position: fixed;
+  top: calc(var(--phone-topbar, 4.5rem) + 0.5rem);
+  right: calc(1rem + var(--inset-right));
+  bottom: auto;
+  left: calc(1rem + var(--inset-left));
+  width: auto;
+  max-width: none;
+  padding: 0.75rem 1rem;
+  border: 0;
+  background: #34343f;
+  transform: none;
 }
 
 :is([data-device="android"], [data-device="linuxPhone"]) .search-modal {
@@ -453,7 +522,7 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
   min-height: 2.5rem;
 }
 
-[data-touch="true"] .menu {
+[data-touch="true"] .menu:not(.is-phone-sheet) {
   max-width: calc(100vw - 1rem);
 }
 

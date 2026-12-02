@@ -54,6 +54,7 @@ const mocks = {
     export const subscribe = (listener) => { context().notify = listener; };
     export const updateSettings = async (patch) => {
       context().saved.push(patch);
+      if (context().saveHandler) return context().saveHandler(patch);
       context().state.settings = { ...context().state.settings, ...patch };
       return true;
     };
@@ -80,6 +81,7 @@ const mocks = {
   `,
   "./eq": "export const openEq = () => {};",
   "./icons": "export const fillIcons = () => {};",
+  "./modal-navigation": "export const onHorizontalSwipe = () => () => {}; export const animateNavigation = () => {};",
   "./picker": `
     export const placePicker = (picker, anchor) => {
       globalThis.__settingsTest.placements.push({ picker, anchor });
@@ -199,7 +201,6 @@ function setup(device = "desktop", androidPlatform = false) {
     "settings-dialog": dialog,
     "settings-open": new Element(),
     "settings-close": new Element(),
-    "settings-save": new Element(),
     "settings-body": body,
     "settings-toggle": new Element(),
     "settings-drop-list": new Element(),
@@ -247,7 +248,7 @@ function setup(device = "desktop", androidPlatform = false) {
     },
   };
   globalThis.__settingsTest = context;
-  return { body, dialog, context, elements, save: elements["settings-save"] };
+  return { body, dialog, context, elements };
 }
 
 const { mountSettings, openSettings } = await vite.ssrLoadModule("/src/ui/settings.ts");
@@ -319,9 +320,9 @@ test("diagnostic controls reflect active, retained and automatically stopped rec
   }
 });
 
-test("deleting a CPU diagnostic keeps settings and its unsaved changes open", async () => {
+test("deleting a CPU diagnostic keeps settings and its saved changes open", async () => {
   for (const device of ["desktop", "android", "linuxPhone"]) {
-    const { body, dialog, context, elements, save } = setup(device, device === "android");
+    const { body, dialog, context, elements } = setup(device, device === "android");
     context.realDialogs = true;
     context.diagnostics.status.available = true;
     const timers = new Map();
@@ -366,9 +367,6 @@ test("deleting a CPU diagnostic keeps settings and its unsaved changes open", as
     assert.equal(body.scrollTop, 450);
     assert.match(body.innerHTML, /Recording is inactive/);
     assert.match(body.innerHTML, /data-command="diagnostic-delete" disabled/);
-    assert.equal(save.hidden, false);
-    save.dispatch("click");
-    await Promise.resolve();
     assert.deepEqual(context.saved, [{ resumeOnLaunch: true }]);
 
     const otherPopup = () => {};
@@ -448,19 +446,16 @@ test("background playback is an Android-only setting and saves both choices", as
     if (visible) assert.match(body.innerHTML, /aria-checked="true" data-toggle="backgroundPlayback"/);
   }
 
-  const { body, context, save } = setup("android", true);
+  const { body, context } = setup("android", true);
   mountSettings();
   openSettings();
   const toggle = new Element();
   toggle.dataset.toggle = "backgroundPlayback";
   body.dispatch("click", { target: toggle });
   assert.equal(toggle.getAttribute("aria-checked"), "false");
-  assert.deepEqual(context.saved, []);
-  save.dispatch("click");
   await Promise.resolve();
   assert.deepEqual(context.saved, [{ backgroundPlayback: false }]);
   body.dispatch("click", { target: toggle });
-  save.dispatch("click");
   await Promise.resolve();
   assert.deepEqual(context.saved[1], { backgroundPlayback: true });
 });
@@ -479,13 +474,12 @@ test("headphone boost is Android-only and can be switched off", async () => {
     if (visible) assert.match(body.innerHTML, /aria-checked="true" data-toggle="headphoneBoost"/);
   }
 
-  const { body, context, save } = setup("android", true);
+  const { body, context } = setup("android", true);
   mountSettings();
   openSettings();
   const toggle = new Element();
   toggle.dataset.toggle = "headphoneBoost";
   body.dispatch("click", { target: toggle });
-  save.dispatch("click");
   await Promise.resolve();
   assert.deepEqual(context.saved, [{ headphoneBoost: false }]);
 });
@@ -510,25 +504,62 @@ test("the local API developer setting is hidden on Android and off by default", 
   }
 });
 
-test("saving the local API toggle persists only the changed setting", async () => {
-  const { body, context, save } = setup();
+test("the local API toggle automatically persists only the changed setting", async () => {
+  const { body, context } = setup();
   mountSettings();
   openSettings();
   const toggle = new Element();
   toggle.dataset.toggle = "localApiEnabled";
   body.dispatch("click", { target: toggle });
   assert.equal(toggle.getAttribute("aria-checked"), "true");
-  assert.equal(save.hidden, false);
-  assert.deepEqual(context.saved, []);
-  save.dispatch("click");
   await Promise.resolve();
   assert.deepEqual(context.saved, [{ localApiEnabled: true }]);
-  assert.equal(save.hidden, true);
 
   body.dispatch("click", { target: toggle });
-  save.dispatch("click");
   await Promise.resolve();
   assert.deepEqual(context.saved[1], { localApiEnabled: false });
+});
+
+test("pending changes survive rapid toggles, refreshes and reopening", async () => {
+  const { body, context, elements } = setup();
+  context.state.settings.resumeOnLaunch = false;
+  const writes = [];
+  context.saveHandler = () => new Promise((resolve) => writes.push(resolve));
+  mountSettings();
+  openSettings();
+  const toggle = new Element();
+  toggle.dataset.toggle = "resumeOnLaunch";
+  body.dispatch("click", { target: toggle });
+  body.dispatch("click", { target: toggle });
+  assert.deepEqual(context.saved, [{ resumeOnLaunch: true }, { resumeOnLaunch: false }]);
+  context.notify();
+  assert.match(body.innerHTML, /aria-checked="false" data-toggle="resumeOnLaunch"/);
+  elements["settings-close"].dispatch("click");
+  openSettings();
+  assert.match(body.innerHTML, /aria-checked="false" data-toggle="resumeOnLaunch"/);
+  writes[0](true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(body.innerHTML, /aria-checked="false" data-toggle="resumeOnLaunch"/);
+  writes[1](true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(body.innerHTML, /aria-checked="false" data-toggle="resumeOnLaunch"/);
+});
+
+test("a failed automatic save restores the persisted setting", async () => {
+  const { body, context } = setup();
+  context.state.settings.resumeOnLaunch = false;
+  let finish;
+  context.saveHandler = () => new Promise((resolve) => { finish = resolve; });
+  mountSettings();
+  openSettings();
+  const toggle = new Element();
+  toggle.dataset.toggle = "resumeOnLaunch";
+  body.dispatch("click", { target: toggle });
+  context.notify();
+  assert.match(body.innerHTML, /aria-checked="true" data-toggle="resumeOnLaunch"/);
+  finish(false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(body.innerHTML, /aria-checked="false" data-toggle="resumeOnLaunch"/);
 });
 
 test("checking updates stays in settings until an available update is selected", async () => {
@@ -593,8 +624,8 @@ test("slot menus stay open without rebuilding or scrolling the settings body", (
   assert.match(body.innerHTML, /3 non-audio files skipped/);
 });
 
-test("selecting and saving a slot keeps the scroll position and captures snap slots", async () => {
-  const { body, context, save } = setup();
+test("selecting a slot saves it, keeps the scroll position and captures snap slots", async () => {
+  const { body, context } = setup();
   mountSettings();
   openSettings();
   body.scrollTop = 1100;
@@ -609,13 +640,9 @@ test("selecting and saving a slot keeps the scroll position and captures snap sl
   assert.equal(body.picker, null);
   assert.equal(document.activeElement, body.slots[8]);
   assert.match(body.innerHTML, /Snap to saved window size/);
-  assert.equal(save.hidden, false);
-
-  save.dispatch("click");
   await Promise.resolve();
   assert.equal(context.saved[0].shortcutSlots[8], "snap-window-size");
   assert.equal(body.scrollTop, 1100);
-  assert.equal(save.hidden, true);
 });
 
 test("switching slots and scrolling dismiss the current picker", () => {

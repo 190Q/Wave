@@ -50,12 +50,15 @@ import { createPanel } from "./drop";
 import { confirmDialog } from "./confirm";
 import { mountCollectionPicker } from "./collection-picker";
 import { openEq } from "./eq";
+import { dialogFits } from "./fit";
 import { fillIcons } from "./icons";
+import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { placePicker } from "./picker";
 import { claimPopup, listenForBackdropPress, releasePopup, withPopupOpen } from "./popups";
 import { openUpdate } from "./update";
 
 const DIALOG_MS = 220;
+const MOTION_CHOICE_MS = 280;
 
 /** The settings that are plain on/off switches. */
 type ToggleKey =
@@ -78,6 +81,20 @@ const MOTION_OPTIONS: { value: ReduceMotionMode; label: string }[] = [
   { value: "off", label: "Full" },
 ];
 
+const CATEGORIES = [
+  { id: "playback", label: "Playback", hint: "Sound and now playing", icon: "play" },
+  { id: "appearance", label: "Appearance", hint: "Motion", icon: "theme" },
+  { id: "window", label: "Window", hint: "Size and position", icon: "maximise", desktopOnly: true },
+  { id: "library", label: "Library", hint: "Folder and playlists", icon: "folder" },
+  { id: "swell", label: "Wave Swell", hint: "Listening record", icon: "swell" },
+  { id: "search", label: "Search", hint: "Matching algorithm", icon: "search" },
+  { id: "shortcuts", label: "Shortcuts", hint: "Action slots and keybinds", icon: "eq", desktopOnly: true },
+  { id: "developer", label: "Developer", hint: "API and diagnostics", icon: "settings" },
+  { id: "updates", label: "Updates", hint: "Version and update checks", icon: "repeat" },
+] as const;
+
+type Category = (typeof CATEGORIES)[number]["id"];
+
 /** Set while the settings panel is mounted, so a shortcut can open it. */
 let openSettingsPanel: (() => void) | null = null;
 
@@ -90,23 +107,37 @@ export function mountSettings(): void {
   const dialog = element<HTMLDialogElement>("settings-dialog");
   const trigger = element("settings-open");
   const closeButton = element("settings-close");
-  const saveButton = element<HTMLButtonElement>("settings-save");
   const body = element("settings-body");
+  const categories = element("settings-categories");
+  const backButton = element<HTMLButtonElement>("settings-back");
+  const heading = element("settings-heading");
+  const currentHeading = element("settings-current");
   const dropToggle = element("settings-toggle");
   const dropList = element("settings-drop-list");
 
-  if (!dialog || !trigger || !closeButton || !saveButton || !body || !dropToggle || !dropList) {
+  if (!dialog || !trigger || !closeButton || !body || !dropToggle || !dropList) {
     return;
   }
 
   const android = device() === "android";
 
-  /** What the panel is editing. Committed only on Save, discarded otherwise. */
   let draft: Settings = { ...getState().settings };
+  const pending = new Map<keyof Settings, { version: number; value: Settings[keyof Settings] }>();
+  let saveVersion = 0;
+
+  const syncDraft = (): void => {
+    draft = {
+      ...getState().settings,
+      ...Object.fromEntries([...pending].map(([key, entry]) => [key, entry.value])),
+    };
+  };
 
   /** Which slot's action list is expanded, if any. */
   let openSlot: number | null = null;
+  let category: Category = "playback";
+  let showingDetail = false;
   let refreshPending = false;
+  let motionTimer: number | null = null;
   let lastBodyScrollTop = body.scrollTop;
 
   let closeTimer: number | null = null;
@@ -134,7 +165,7 @@ export function mountSettings(): void {
   };
 
   const openDialog = (): void => {
-    // Already up: reopening would discard the draft and replay the pop.
+    // Already up: reopening would only replay the pop.
     if (dialog.open && !dialog.classList.contains("is-closed")) {
       return;
     }
@@ -142,10 +173,13 @@ export function mountSettings(): void {
       window.clearTimeout(closeTimer);
       closeTimer = null;
     }
-    // Every open starts from what is actually stored.
-    draft = { ...getState().settings };
+    syncDraft();
     openSlot = null;
+    category = "playback";
+    showingDetail = device() === "desktop";
     body.scrollTop = 0;
+    renderCategories();
+    paintNavigation();
     render();
     claimPopup(closeDialog);
     // Start collapsed, then let the stylesheet play it in.
@@ -186,6 +220,7 @@ export function mountSettings(): void {
     face: trigger,
     show: openDialog,
     hide: closeDialog,
+    fits: () => device() === "linuxPhone" || (device() === "android" && dialog.open) || dialogFits(dialog, body),
     render: () => {
       dropList.innerHTML = dropRowsHtml(getState().root);
       fillIcons(dropList);
@@ -228,36 +263,111 @@ export function mountSettings(): void {
     placeSlotPicker();
   };
 
+  const renderCategories = (): void => {
+    if (!categories) return;
+    categories.innerHTML = CATEGORIES
+      .filter((item) => !("desktopOnly" in item) || !android)
+      .map((item) => `
+        <button class="settings-category-button tabbed-nav-item" type="button" data-category="${item.id}" aria-label="${item.label}" title="${item.label}">
+          <span class="settings-category-icon btn-icon tabbed-nav-icon" data-icon="${item.icon}"></span>
+          <span class="settings-category-text tabbed-nav-text">
+            <span class="settings-category-label tabbed-nav-label">${item.label}</span>
+            <span class="settings-category-hint tabbed-nav-hint">${item.hint}</span>
+          </span>
+          <span class="settings-category-chevron" aria-hidden="true"></span>
+        </button>`)
+      .join("");
+    fillIcons(categories);
+  };
+
+  const paintNavigation = (): void => {
+    const phone = device() !== "desktop";
+    const item = CATEGORIES.find((entry) => entry.id === category);
+    dialog.classList.toggle("is-detail", phone && showingDetail);
+    if (heading) heading.textContent = phone && showingDetail ? item?.label ?? "Settings" : "Settings";
+    if (currentHeading) currentHeading.textContent = item?.label ?? "";
+    if (backButton) backButton.hidden = !phone || !showingDetail;
+    for (const button of categories?.querySelectorAll<HTMLElement>("[data-category]") ?? []) {
+      const selected = button.dataset.category === category && !phone;
+      button.classList.toggle("is-on", selected);
+      if (selected) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    }
+  };
+
+  const openCategory = (next: Category): void => {
+    if (!CATEGORIES.some((item) => item.id === next && (!("desktopOnly" in item) || !android))) {
+      return;
+    }
+    const changed = next !== category;
+    const direction = CATEGORIES.findIndex((item) => item.id === next)
+      > CATEGORIES.findIndex((item) => item.id === category) ? 1 : -1;
+    exportPicker.close();
+    setOpenSlot(null);
+    category = next;
+    showingDetail = true;
+    body.scrollTop = 0;
+    paintNavigation();
+    render();
+    if (device() !== "desktop") {
+      animateNavigation(body, 1);
+      backButton?.focus({ preventScroll: true });
+    } else if (changed) {
+      animateNavigation(body, direction, "vertical");
+    }
+  };
+
+  const backToCategories = (): void => {
+    if (device() === "desktop" || !showingDetail) return;
+    exportPicker.close();
+    setOpenSlot(null);
+    showingDetail = false;
+    body.scrollTop = 0;
+    paintNavigation();
+    if (refreshPending) render();
+    if (categories) {
+      animateNavigation(categories, -1);
+      categories.querySelector<HTMLElement>(`[data-category="${category}"]`)?.focus({ preventScroll: true });
+    }
+  };
+
   const render = (): void => {
     exportPicker.close();
     refreshPending = false;
     const scrollTop = body.scrollTop;
-    const focusedSlot = (document.activeElement as HTMLElement | null)
-      ?.closest<HTMLElement>("[data-slot-open]")?.dataset.slotOpen;
+    const active = document.activeElement as HTMLElement | null;
+    const focused = [
+      ["toggle", "toggle"], ["motion", "motion"], ["algorithm", "algorithm"], ["slot-open", "slotOpen"],
+    ].map(([attribute, key]) => {
+      const value = active?.closest<HTMLElement>(`[data-${attribute}]`)?.dataset[key];
+      return value === undefined ? null : `[data-${attribute}="${value}"]`;
+    })
+      .find((selector) => selector !== null);
     const state = getState();
     body.innerHTML = [
-      playbackHtml(draft, android || isAndroidPlatform),
-      nowPlayingHtml(draft, android || isAndroidPlatform),
-      appearanceHtml(draft),
-      android ? "" : windowHtml(draft),
-      libraryHtml(state, selectedExport()?.id ?? ""),
-      analyticsHtml(draft, listeningStats, listeningSwell),
-      searchHtml(draft),
-      android ? "" : shortcutsHtml(draft, state.windowSlots, openSlot),
-      developerHtml(draft, !android && !isAndroidPlatform, diagnosticView()),
-      updatesHtml(state, draft),
+      categoryHtml("playback", category, playbackHtml(draft, android || isAndroidPlatform)
+        + nowPlayingHtml(draft, android || isAndroidPlatform)),
+      categoryHtml("appearance", category, appearanceHtml(draft)),
+      android ? "" : categoryHtml("window", category, windowHtml(draft)),
+      categoryHtml("library", category, libraryHtml(state, selectedExport()?.id ?? "")),
+      categoryHtml("swell", category, analyticsHtml(draft, listeningStats, listeningSwell)),
+      categoryHtml("search", category, searchHtml(draft)),
+      android ? "" : categoryHtml("shortcuts", category, shortcutsHtml(draft, state.windowSlots, openSlot)),
+      categoryHtml("developer", category, developerHtml(draft, !android && !isAndroidPlatform, diagnosticView())),
+      categoryHtml("updates", category, updatesHtml(state, draft)),
     ].join("");
     body.scrollTop = scrollTop;
     lastBodyScrollTop = body.scrollTop;
-    if (focusedSlot !== undefined) {
-      body.querySelector<HTMLElement>(`[data-slot-open="${focusedSlot}"]`)?.focus({ preventScroll: true });
-    }
+    if (focused) body.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true });
     placeSlotPicker();
     placeThumb(false);
-    paintSave();
   };
 
   const refresh = (): void => {
+    if (motionTimer !== null) {
+      refreshPending = true;
+      return;
+    }
     if (exportPicker.isOpen) {
       return;
     }
@@ -287,13 +397,20 @@ export function mountSettings(): void {
     }
   };
 
-  /** Only what the draft actually changes, so nothing else is written back. */
-  const pendingPatch = (): Partial<Settings> =>
-    changedSettings(getState().settings, draft);
-
-  /** There is only something to save while the draft differs from storage. */
-  const paintSave = (): void => {
-    saveButton.hidden = Object.keys(pendingPatch()).length === 0;
+  const saveChange = (change: Partial<Settings>): void => {
+    const patch = changedSettings(draft, { ...draft, ...change });
+    const keys = Object.keys(patch) as (keyof Settings)[];
+    if (keys.length === 0) return;
+    const version = ++saveVersion;
+    draft = { ...draft, ...patch };
+    for (const key of keys) pending.set(key, { version, value: patch[key] });
+    void updateSettings(patch).then(() => {
+      for (const key of keys) {
+        if (pending.get(key)?.version === version) pending.delete(key);
+      }
+      syncDraft();
+      if (dialog.open && !dialog.classList.contains("is-closed")) refresh();
+    });
   };
 
   /** Slides the highlight under the chosen segment, rather than jumping. */
@@ -334,26 +451,29 @@ export function mountSettings(): void {
       } else {
         next[key] = !next[key];
       }
-      draft = next;
       paintToggle(toggle, key === "showTitlebar" ? titlebarVisible(next.showTitlebar) : next[key] ?? false);
-      paintSave();
+      saveChange({ [key]: next[key] });
       return;
     }
 
     const motion = target.closest<HTMLElement>("[data-motion]");
     if (motion?.dataset.motion) {
-      draft = { ...draft, reduceMotion: motion.dataset.motion as ReduceMotionMode };
+      if (motion.dataset.motion === draft.reduceMotion) return;
+      if (motionTimer !== null) window.clearTimeout(motionTimer);
+      motionTimer = window.setTimeout(() => {
+        motionTimer = null;
+        if (refreshPending && dialog.open && !dialog.classList.contains("is-closed")) refresh();
+      }, MOTION_CHOICE_MS);
       paintChoice(motion, ".segmented", "[data-motion]");
       placeThumb(true);
-      paintSave();
+      saveChange({ reduceMotion: motion.dataset.motion as ReduceMotionMode });
       return;
     }
 
     const algorithm = target.closest<HTMLElement>("[data-algorithm]");
     if (algorithm?.dataset.algorithm) {
-      draft = { ...draft, searchAlgorithm: algorithm.dataset.algorithm as SearchAlgorithm };
       paintChoice(algorithm, ".choices", "[data-algorithm]");
-      paintSave();
+      saveChange({ searchAlgorithm: algorithm.dataset.algorithm as SearchAlgorithm });
       return;
     }
 
@@ -376,11 +496,11 @@ export function mountSettings(): void {
         slots.push("");
       }
       slots[index] = action;
-      draft = { ...draft, shortcutSlots: slots.slice(0, SLOT_COUNT) };
       setOpenSlot(null);
       if (action.startsWith("snap-window")) {
         void captureWindowSlot(index);
       }
+      saveChange({ shortcutSlots: slots.slice(0, SLOT_COUNT) });
       render();
       body.querySelector<HTMLElement>(`[data-slot-open="${index}"]`)?.focus({ preventScroll: true });
       return;
@@ -392,7 +512,6 @@ export function mountSettings(): void {
     }
   });
 
-  /** The commands act at once; only the values wait for Save. */
   const runCommand = async (command: string): Promise<void> => {
     switch (command) {
       case "export-playlist": {
@@ -525,21 +644,15 @@ export function mountSettings(): void {
 
   openSettingsPanel = panel.toggle;
   closeButton.addEventListener("click", closeDialog);
-
-  saveButton.addEventListener("click", () => {
-    const patch = pendingPatch();
-    if (Object.keys(patch).length === 0) {
-      return;
-    }
-    void updateSettings(patch).then((saved) => {
-      if (!saved) {
-        return;
-      }
-      setNotice("Settings saved.");
-      draft = { ...getState().settings };
-      render();
-    });
+  backButton?.addEventListener("click", backToCategories);
+  categories?.addEventListener("click", (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLElement>("[data-category]");
+    if (button?.dataset.category) openCategory(button.dataset.category as Category);
   });
+  onHorizontalSwipe(dialog, (direction) => {
+    if (direction === "right") backToCategories();
+  }, () => device() !== "desktop" && dialog.open && !dialog.classList.contains("is-closed")
+    && showingDetail && !exportPicker.isOpen && openSlot === null);
 
   listenForBackdropPress(dialog, () => {
     if (device() === "desktop") {
@@ -563,18 +676,18 @@ export function mountSettings(): void {
       body.querySelector<HTMLElement>(`[data-slot-open="${index}"]`)?.focus({ preventScroll: true });
       return;
     }
+    if (device() !== "desktop" && showingDetail) {
+      backToCategories();
+      return;
+    }
     closeDialog();
   });
 
-  // A scan, a notice or a shortcut can land while the panel is open, so keep it
-  // in step. An edited draft is left alone until it has been saved.
   subscribe(() => {
     if (!dialog.open || dialog.classList.contains("is-closed")) {
       return;
     }
-    if (Object.keys(pendingPatch()).length === 0) {
-      draft = { ...getState().settings };
-    }
+    syncDraft();
     refresh();
   });
 
@@ -613,6 +726,7 @@ function paintChoice(button: HTMLElement, container: string, selector: string): 
   }
   for (const sibling of group.querySelectorAll<HTMLElement>(selector)) {
     sibling.classList.toggle("is-on", sibling === button);
+    sibling.setAttribute("aria-pressed", String(sibling === button));
   }
 }
 
@@ -698,17 +812,17 @@ function nowPlayingHtml(settings: Settings, android: boolean): string {
 function appearanceHtml(settings: Settings): string {
   const segments = MOTION_OPTIONS.map(
     (option) => `
-      <button class="segment${settings.reduceMotion === option.value ? " is-on" : ""}" type="button" data-motion="${option.value}">${escapeHtml(option.label)}</button>`,
+      <button class="segment${settings.reduceMotion === option.value ? " is-on" : ""}" type="button" data-motion="${option.value}" aria-pressed="${settings.reduceMotion === option.value}">${escapeHtml(option.label)}</button>`,
   ).join("");
 
   return section(
     "Appearance",
-    `<div class="settings-row">
+    `<div class="settings-row is-motion">
       <div class="settings-text">
         <span class="settings-label">Reduce motion</span>
-        <span class="settings-hint">Overrides the system setting. The theme sweep and the queue wash are the two effects people notice most.</span>
+        <span class="settings-hint">System follows the device preference. Reduce limits motion. Full uses full motion where available. The theme sweep and queue wash are the two effects people notice most.</span>
       </div>
-      <div class="segmented">
+      <div class="segmented" role="group" aria-label="Reduce motion">
         <span class="segmented-thumb" aria-hidden="true"></span>
         ${segments}
       </div>
@@ -1035,7 +1149,7 @@ function developerHtml(settings: Settings, supportsLocalApi: boolean, view: Diag
 function searchHtml(settings: Settings): string {
   const choices = SEARCH_ALGORITHMS.map(
     (algorithm) => `
-      <button class="choice${settings.searchAlgorithm === algorithm.id ? " is-on" : ""}" type="button" data-algorithm="${algorithm.id}">
+      <button class="choice${settings.searchAlgorithm === algorithm.id ? " is-on" : ""}" type="button" data-algorithm="${algorithm.id}" aria-pressed="${settings.searchAlgorithm === algorithm.id}">
         <span class="choice-mark" aria-hidden="true"></span>
         <span class="choice-text">
           <span class="settings-label">${escapeHtml(algorithm.label)}</span>
@@ -1046,7 +1160,7 @@ function searchHtml(settings: Settings): string {
 
   return section(
     "Search",
-    `<p class="settings-hint">Used by every search field, including the library filter.</p><div class="choices">${choices}</div>`,
+    `<p class="settings-hint">Used by every search field, including the library filter.</p><div class="choices" role="group" aria-label="Search algorithm">${choices}</div>`,
   );
 }
 
@@ -1114,7 +1228,7 @@ function shortcutsHtml(
       ${slots}
     </div>
     <div class="settings-row is-stacked">
-      <span class="settings-label">Keybinds</span>
+      <span class="settings-label">Keyboard shortcuts</span>
       ${reference}
     </div>`,
   );
@@ -1139,7 +1253,7 @@ function snapNote(assigned: string, frame: WindowGeometry | null): string {
   return `<p class="settings-hint">${what}</p>`;
 }
 
-/** The compact list: the settings that act at once, rather than waiting for Save. */
+/** The commands available from the compact list. */
 function dropRowsHtml(root: string | null): string {
   const folder = `<button
       class="drop-item"
@@ -1187,6 +1301,10 @@ function section(title: string, inner: string): string {
     <h3 class="settings-title">${escapeHtml(title)}</h3>
     ${inner}
   </section>`;
+}
+
+function categoryHtml(id: Category, current: Category, inner: string): string {
+  return `<div class="settings-category" data-settings-page="${id}"${id === current ? "" : " hidden"}>${inner}</div>`;
 }
 
 function toggleRow(key: ToggleKey, label: string, hint: string, on: boolean): string {

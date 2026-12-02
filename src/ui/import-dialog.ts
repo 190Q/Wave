@@ -47,10 +47,13 @@ import { createPanel } from "./drop";
 import { dialogFits } from "./fit";
 import { highlightHtml } from "./highlight";
 import { fillIcons } from "./icons";
+import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { placePicker, windowFrame } from "./picker";
 import { claimPopup, listenForBackdropPress, releasePopup, withPopupOpen } from "./popups";
 
 const DIALOG_MS = 220;
+const IMPORT_TABS = ["local", "link", "tools"] as const;
+type ImportTab = typeof IMPORT_TABS[number];
 
 /** How many collections a selector offers at once. */
 const PROPOSAL_LIMIT = 5;
@@ -102,6 +105,9 @@ export function mountImportDialog(): void {
   const body = element("import-body");
   const dropToggle = element("import-toggle");
   const dropList = element("import-drop-list");
+  const nav = element("import-nav");
+  const tabs = element("import-tabs");
+  const heading = element("import-section-heading");
 
   if (!dialog || !fallback || !closeButton || !body || !dropToggle || !dropList) {
     return;
@@ -127,6 +133,8 @@ export function mountImportDialog(): void {
   let setupRevision = 0;
   let setupSaved = { clientId: "", clientSecret: "", countryCode: "" };
   let linkOnly = false;
+  let selectedTab: ImportTab = "local";
+  const scrollPositions = new Map<ImportTab, number>();
   let authUrl = "";
   let authBusy = false;
   let authMessage = "";
@@ -237,8 +245,11 @@ export function mountImportDialog(): void {
   };
 
   const render = (): void => {
-    body.innerHTML = linkOnly ? linkSection() : sectionsHtml(getState(), picked);
+    body.innerHTML = linkOnly
+      ? linkSection()
+      : sectionsHtml(getState(), picked, !!nav && !!tabs);
     fillIcons(body);
+    paintNavigation();
     paintLink();
   };
 
@@ -471,6 +482,73 @@ export function mountImportDialog(): void {
     paintActive();
   };
 
+  const paintNavigation = (): void => {
+    const localLabel = device() === "android" ? "This phone" : "Local";
+    const labels: Record<ImportTab, string> = { local: localLabel, link: "Link", tools: "Tools" };
+    if (heading) heading.textContent = labels[selectedTab];
+    dialog.classList.toggle("is-link-only", linkOnly);
+    if (nav) nav.hidden = linkOnly;
+    if (tabs) tabs.hidden = linkOnly;
+    for (const root of [nav, tabs]) {
+      if (!root) continue;
+      root.querySelectorAll<HTMLElement>("[data-import-local-label]").forEach((label) => {
+        label.textContent = localLabel;
+      });
+      root.querySelectorAll<HTMLButtonElement>("[data-import-tab]").forEach((button) => {
+        const selected = button.dataset.importTab === selectedTab;
+        if (root === tabs) {
+          button.setAttribute("aria-selected", String(selected));
+          button.tabIndex = selected ? 0 : -1;
+        } else if (selected) {
+          button.setAttribute("aria-current", "page");
+        } else {
+          button.removeAttribute("aria-current");
+        }
+      });
+    }
+    for (const tab of IMPORT_TABS) {
+      const panel = body.querySelector<HTMLElement>(`[data-import-panel="${tab}"]`);
+      if (panel) panel.hidden = tab !== selectedTab;
+    }
+  };
+
+  const selectTab = (next: ImportTab): void => {
+    if (linkOnly || next === selectedTab) return;
+    closeCombo();
+    scrollPositions.set(selectedTab, body.scrollTop);
+    const direction = IMPORT_TABS.indexOf(next) > IMPORT_TABS.indexOf(selectedTab) ? 1 : -1;
+    selectedTab = next;
+    paintNavigation();
+    body.scrollTop = scrollPositions.get(next) ?? 0;
+    const panel = body.querySelector<HTMLElement>(`[data-import-panel="${next}"]`);
+    if (panel) animateNavigation(panel, direction, "vertical");
+  };
+
+  const tabClick = (event: MouseEvent): void => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-import-tab]");
+    const tab = button?.dataset.importTab as ImportTab | undefined;
+    if (tab && IMPORT_TABS.includes(tab)) selectTab(tab);
+  };
+  nav?.addEventListener("click", tabClick);
+  tabs?.addEventListener("click", tabClick);
+  tabs?.addEventListener("keydown", (event) => {
+    const index = IMPORT_TABS.indexOf(selectedTab);
+    const next = event.key === "ArrowRight" ? IMPORT_TABS[(index + 1) % IMPORT_TABS.length]
+      : event.key === "ArrowLeft" ? IMPORT_TABS[(index + IMPORT_TABS.length - 1) % IMPORT_TABS.length]
+      : event.key === "Home" ? IMPORT_TABS[0]
+      : event.key === "End" ? IMPORT_TABS[IMPORT_TABS.length - 1]
+      : null;
+    if (!next) return;
+    event.preventDefault();
+    selectTab(next);
+    tabs.querySelector<HTMLButtonElement>(`[data-import-tab="${next}"]`)?.focus();
+  });
+  onHorizontalSwipe(dialog, (direction) => {
+    const index = IMPORT_TABS.indexOf(selectedTab) + (direction === "left" ? 1 : -1);
+    const next = IMPORT_TABS[index];
+    if (next) selectTab(next);
+  }, () => device() !== "desktop" && dialog.open && !dialog.classList.contains("is-closed") && !linkOnly && !!nav && !!tabs);
+
   const open = (from?: HTMLElement, onlyLink = false): void => {
     // Already up: reopening would only replay the pop.
     if (dialog.open && !dialog.classList.contains("is-closed")) {
@@ -482,6 +560,8 @@ export function mountImportDialog(): void {
     }
     anchor = from ?? fallback;
     linkOnly = onlyLink;
+    selectedTab = onlyLink ? "link" : "local";
+    scrollPositions.clear();
     setupService = null;
     authUrl = "";
     authMessage = "";
@@ -912,13 +992,20 @@ export function mountImportDialog(): void {
   });
 }
 
-function sectionsHtml(state: AppState, picked: Map<string, string>): string {
+function sectionsHtml(state: AppState, picked: Map<string, string>, navigable: boolean): string {
+  const local = `${localSection()}${historySection()}`;
+  const link = linkSection();
+  const tools = FETCH_SECTIONS.map((spec) => fetchSection(spec, state, picked)).join("");
+  if (!navigable) return `${local}${link}${tools}`;
   return [
-    localSection(),
-    linkSection(),
-    historySection(),
-    ...FETCH_SECTIONS.map((spec) => fetchSection(spec, state, picked)),
+    importPanel("local", local),
+    importPanel("link", link),
+    importPanel("tools", tools),
   ].join("");
+}
+
+function importPanel(tab: ImportTab, content: string): string {
+  return `<div class="import-panel" id="import-panel-${tab}" role="tabpanel" aria-labelledby="import-tab-${tab}" data-import-panel="${tab}"${tab === "local" ? "" : " hidden"}>${content}</div>`;
 }
 
 function localSection(): string {

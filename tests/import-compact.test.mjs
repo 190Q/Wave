@@ -67,6 +67,13 @@ const mocks = {
   `,
   "./highlight": "export const highlightHtml = (value) => value;",
   "./icons": "export const fillIcons = () => {};",
+  "./modal-navigation": `
+    export const onHorizontalSwipe = (root, handler, enabled) => {
+      globalThis.__importTest.swipe = (direction) => { if (enabled()) handler(direction); };
+      return () => {};
+    };
+    export const animateNavigation = () => {};
+  `,
   "./picker": "export const placePicker = () => {}; export const windowFrame = () => {};",
 };
 
@@ -128,6 +135,7 @@ class Element extends Events {
     this.offsetWidth = 100;
   }
   setAttribute(name, value) { this[name] = value; }
+  removeAttribute(name) { delete this[name]; }
   contains(node) { return node === this; }
   querySelector() { return null; }
   getBoundingClientRect() {
@@ -416,6 +424,74 @@ test("the full desktop import panel still offers all fetch sections", () => {
   assert.match(elements["import-body"].innerHTML, /YouTube mixes import up to 50 videos/);
   assert.match(elements["import-body"].innerHTML, /Spotify and Tidal links also need their own developer credentials/);
   assert.doesNotMatch(elements["import-body"].innerHTML, /need nothing else|without signing in/);
+});
+
+test("phone swipes keep link and credential fields mounted between tabs", async () => {
+  const { context, elements } = setup("android", 800);
+  const names = ["local", "link", "tools"];
+  const panels = Object.fromEntries(names.map((name) => [name, { hidden: true }]));
+  const nav = elements["import-nav"] = new Element();
+  const tabs = elements["import-tabs"] = new Element();
+  elements["import-section-heading"] = new Element();
+  for (const root of [nav, tabs]) {
+    const buttons = names.map((name) => Object.assign(new Element(), { dataset: { importTab: name } }));
+    root.querySelectorAll = (selector) => selector === "[data-import-tab]" ? buttons : [];
+  }
+  const body = elements["import-body"];
+  const field = { value: "" };
+  const guide = { innerHTML: "" };
+  const id = { value: "", disabled: false };
+  const secret = { value: "", disabled: false };
+  const result = { textContent: "" };
+  const button = { disabled: false };
+  let markup = "";
+  let renders = 0;
+  Object.defineProperty(body, "innerHTML", {
+    get: () => markup,
+    set(value) {
+      markup = value;
+      renders += 1;
+      field.value = "";
+      secret.value = "";
+    },
+  });
+  body.querySelector = (selector) => ({
+    '[data-import-panel="local"]': panels.local,
+    '[data-import-panel="link"]': panels.link,
+    '[data-import-panel="tools"]': panels.tools,
+    "#import-link-url": field,
+    "#import-setup": guide,
+    "#import-client-id": id,
+    "#import-client-secret": secret,
+    "[data-setup-result]": result,
+    '[data-import="save-setup"]': button,
+  })[selector] ?? null;
+
+  mountImportDialog();
+  elements["import-open"].dispatch("click");
+  assert.equal(panels.local.hidden, false);
+  assert.equal(panels.link.hidden, true);
+  body.scrollTop = 120;
+  context.swipe("left");
+  assert.equal(panels.link.hidden, false);
+  assert.equal(panels.local.hidden, true);
+  field.value = "https://youtu.be/example";
+  clickImport(elements, "setup-spotify");
+  await Promise.resolve();
+  secret.value = "unsaved-secret";
+  body.scrollTop = 83;
+
+  context.swipe("left");
+  assert.equal(panels.tools.hidden, false);
+  context.swipe("right");
+  assert.equal(panels.link.hidden, false);
+  assert.equal(body.scrollTop, 83);
+  assert.equal(field.value, "https://youtu.be/example");
+  assert.equal(secret.value, "unsaved-secret");
+  assert.equal(renders, 1);
+  context.swipe("right");
+  assert.equal(panels.local.hidden, false);
+  assert.equal(body.scrollTop, 120);
 });
 
 test("Linux phone import dialog follows folder progress", () => {

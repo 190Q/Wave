@@ -19,10 +19,11 @@ globalThis.Audio = class {
 };
 globalThis.document = {
   documentElement: { dataset: {}, style: { setProperty() {} } },
-  body: { appendChild(element) { menu = element; } },
+  body: { appendChild(element) { if (element.className === "menu") menu = element; } },
   createElement() {
     return {
       style: {},
+      classList: { add() {} },
       offsetWidth: 180,
       offsetHeight: 200,
       setAttribute() {},
@@ -77,7 +78,7 @@ const { setDevice } = await vite.ssrLoadModule("/src/lib/device.ts");
 const { ensureColour, getState, player, replaceTrackCover } = await vite.ssrLoadModule("/src/lib/state.ts");
 const { openTrackMenu } = await vite.ssrLoadModule("/src/ui/library.ts");
 const { closeMenu } = await vite.ssrLoadModule("/src/ui/menu.ts");
-const row = { getBoundingClientRect: () => ({ top: 50, right: 100, bottom: 80 }) };
+const row = { closest: () => null, getBoundingClientRect: () => ({ top: 50, right: 100, bottom: 80 }) };
 getState().tracksById.set("song", { id: "song", title: "Song" });
 
 for (const device of ["desktop", "android", "linuxPhone"]) {

@@ -124,33 +124,6 @@
   background: var(--accent-ink);
 }
 
-.settings-head,
-.import-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex: none;
-  padding: 1.25rem 1.25rem 0.75rem;
-}
-
-.settings-head h2,
-.import-head h2 {
-  font-size: 1.05rem;
-  font-weight: 700;
-}
-
-.settings-section,
-.import-section {
-  padding: 0.9rem 0;
-  border-top: 0.0625rem solid rgb(255 255 255 / 0.08);
-}
-
-.settings-section:first-child,
-.import-section:first-child {
-  padding-top: 0.25rem;
-  border-top: 0;
-}
-
 .fullscreen-modal,
 .eq-modal {
   position: fixed;

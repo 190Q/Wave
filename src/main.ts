@@ -98,6 +98,8 @@ function mountStatus(): void {
     return;
   }
 
+  status.setAttribute("role", "status");
+
   let shown: string | null = null;
   let timer: number | null = null;
 

@@ -48,20 +48,27 @@ test("phone panels use the full-screen layout without including confirmations", 
   }
 });
 
-test("Linux phone confirmations stay compact and within the safe screen area", async () => {
+test("phone confirmations use a bottom sheet within the safe screen area", async () => {
   const css = parse(await readFile(new URL("../src/styles/android.css", import.meta.url), "utf8"));
+  const prefix = ':is([data-device="android"], [data-device="linuxPhone"])';
   const rule = css.nodes.find((node) =>
-    node.type === "rule" && node.selectors.includes('[data-device="linuxPhone"] .confirm-dialog'),
+    node.type === "rule" && node.selectors.includes(`${prefix} .confirm-dialog`),
   );
   assert.ok(rule);
-  assert.deepEqual(rule.selectors, ['[data-device="linuxPhone"] .confirm-dialog']);
   const declarations = Object.fromEntries(rule.nodes.map((node) => [node.prop, node.value]));
-  assert.equal(declarations.inset, "var(--inset-top) var(--inset-right) var(--inset-bottom) var(--inset-left)");
-  assert.match(declarations["max-width"], /var\(--inset-left\).*var\(--inset-right\)/);
-  assert.match(declarations["max-height"], /var\(--inset-top\).*var\(--inset-bottom\)/);
-  assert.equal(declarations["overflow-y"], "auto");
-  assert.equal(declarations.width, undefined);
-  assert.equal(declarations.height, undefined);
+  assert.equal(declarations.inset, "0");
+  assert.equal(declarations.width, "100%");
+  assert.equal(declarations.height, "100%");
+  const panel = css.nodes.find((node) =>
+    node.type === "rule" && node.selectors.includes(`${prefix} .confirm-panel`),
+  );
+  assert.ok(panel);
+  const panelDeclarations = Object.fromEntries(panel.nodes.map((node) => [node.prop, node.value]));
+  assert.match(panelDeclarations["max-height"], /var\(--inset-top\)/);
+  assert.equal(panelDeclarations["overflow-y"], "auto");
+  for (const edge of ["right", "bottom", "left"]) {
+    assert.ok(panelDeclarations.padding.includes(`var(--inset-${edge})`));
+  }
 });
 
 test("phone search and equaliser overlays respect the safe area", async () => {
@@ -108,13 +115,17 @@ test("phone equalisers show the scrollable side panel instead of the graph and b
   assert.equal(narrowBody?.nodes.find((node) => node.prop === "overflow-y")?.value, "auto");
 });
 
-test("phone notices sit below the topbar instead of covering popup buttons", async () => {
+test("phone notices stay below the topbar and use the normal stacking layer", async () => {
   const css = parse(await readFile(new URL("../src/styles/android.css", import.meta.url), "utf8"));
   const prefix = ':is([data-device="android"], [data-device="linuxPhone"])';
-  const rule = css.nodes.find((node) =>
+  const status = css.nodes.find((node) =>
     node.type === "rule" && node.selectors.includes(`${prefix} .status`),
   );
-  assert.ok(rule);
-  assert.ok(rule.selectors.includes(`${prefix} .update-toast`));
-  assert.equal(rule.nodes.find((node) => node.prop === "top")?.value, "calc(var(--phone-topbar, 4.5rem) + 0.5rem)");
+  assert.equal(status?.nodes.find((node) => node.prop === "top")?.value, "calc(var(--phone-topbar, 4.5rem) + 0.5rem)");
+  assert.equal(status?.nodes.find((node) => node.prop === "bottom")?.value, "auto");
+  assert.equal(status?.nodes.find((node) => node.prop === "z-index"), undefined);
+  const update = css.nodes.find((node) =>
+    node.type === "rule" && node.selectors.includes(`${prefix} .update-toast`),
+  );
+  assert.equal(update?.nodes.find((node) => node.prop === "top")?.value, "calc(var(--phone-topbar, 4.5rem) + 0.5rem)");
 });

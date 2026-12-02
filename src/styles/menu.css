@@ -10,6 +10,47 @@
   box-shadow: 0 0.75rem 2.5rem rgb(0 0 0 / 0.7);
 }
 
+.menu-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 899;
+  background: rgb(0 0 0 / 0.55);
+}
+
+.menu.is-phone-sheet {
+  inset: auto 0 0;
+  width: 100%;
+  max-height: calc(100vh - var(--inset-top) - 1rem);
+  padding: 0.5rem calc(0.75rem + var(--inset-right)) calc(1rem + var(--inset-bottom))
+    calc(0.75rem + var(--inset-left));
+  border-radius: 1.1rem 1.1rem 0 0;
+  background: #26262e;
+  animation: menu-sheet-in 0.22s var(--ease);
+}
+
+.menu.is-phone-sheet .menu-item {
+  min-height: 3.5rem;
+  padding: 0.75rem 0.85rem;
+  font-size: 0.95rem;
+}
+
+@keyframes menu-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(1rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu.is-phone-sheet {
+    animation: none;
+  }
+}
+
+:root.is-reduced-motion .menu.is-phone-sheet {
+  animation: none;
+}
+
 .menu-item {
   display: block;
   width: 100%;

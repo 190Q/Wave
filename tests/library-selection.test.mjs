@@ -42,6 +42,7 @@ const mocks = {
       globalThis.__librarySelectionTest.menu = { anchor, items, at, options };
     };
   `,
+  "./modal-navigation": "export const animateNavigation = () => {}, onHorizontalSwipe = () => {};",
   "./track-editor": "export const openTrackEditor = () => {};",
   "./seek-time": "export const openSeekTime = () => {};",
   "./song-editor": "export const openSongEditor = (id) => globalThis.__librarySelectionTest.edited.push(id);",

@@ -1,7 +1,7 @@
 import { COLLECTION_FILTERS, filterCollections, isPinned, playlistGenres } from "../lib/collections";
 import { device, isTouch } from "../lib/device";
 import { escapeHtml, formatDuration, formatTotalDuration, plural, songCount } from "../lib/format";
-import { bounce, reduceMotionActive } from "../lib/motion";
+import { bounce } from "../lib/motion";
 import {
   collectionById,
   createPlaylist,
@@ -67,13 +67,10 @@ import { fillIcons } from "./icons";
 import { highlightHtml } from "./highlight";
 import { openImport } from "./import-dialog";
 import { openMenu, type MenuItem, type MenuPoint } from "./menu";
+import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { openSeekTime } from "./seek-time";
 import { openTrackEditor } from "./track-editor";
 import { WindowedList } from "./windowed";
-
-const SWIPE_TRAVEL = 1.75;
-const SWIPE_MS = 260;
-const SWIPE_EASE = "cubic-bezier(0.22, 0.8, 0.28, 1)";
 
 /** What the sort button calls each order. */
 const SORT_LABELS: Record<CollectionSort, string> = {
@@ -382,11 +379,15 @@ export function mountLibrary(): void {
   };
 
   element("sheet-close")?.addEventListener("click", () => toggleLibrary(false));
-  back.addEventListener("click", () => {
+  const backToLibrary = (): void => {
     openCollectionId = null;
     resetSelection();
     render();
-  });
+  };
+  back.addEventListener("click", backToLibrary);
+  onHorizontalSwipe(sheet, (direction) => {
+    if (direction === "right") backToLibrary();
+  }, () => getState().libraryOpen && openCollectionId !== null);
 
   newPlaylist?.addEventListener("click", () => {
     const createEmpty = (): void => {
@@ -964,7 +965,7 @@ export function mountLibrary(): void {
     }
 
     if (swipe !== 0) {
-      swipePanel(openCollectionId ? listPane : listRows, swipe);
+      animateNavigation(openCollectionId ? listPane : listRows, swipe);
     }
   };
 
@@ -1014,20 +1015,6 @@ function swipeDirection(from: string, to: string): 1 | -1 | 0 {
   const before = COLLECTION_FILTERS.indexOf(fromFilter as CollectionFilter);
   const after = COLLECTION_FILTERS.indexOf(toFilter as CollectionFilter);
   return after === before ? 0 : after > before ? 1 : -1;
-}
-
-function swipePanel(root: HTMLElement, direction: 1 | -1): void {
-  if (reduceMotionActive()) {
-    return;
-  }
-
-  root.animate(
-    [
-      { transform: `translateX(${direction * SWIPE_TRAVEL}rem)`, opacity: 0 },
-      { transform: "none", opacity: 1 },
-    ],
-    { duration: SWIPE_MS, easing: SWIPE_EASE },
-  );
 }
 
 /** The ids the detail pane draws, in the order it draws them. */

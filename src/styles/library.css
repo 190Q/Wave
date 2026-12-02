@@ -31,6 +31,10 @@
   width: 34rem;
 }
 
+.sheet.is-detail {
+  touch-action: pan-y pinch-zoom;
+}
+
 .sheet.is-detail .chips,
 .sheet.is-detail .sheet-tools,
 .sheet.is-detail .sheet-search {

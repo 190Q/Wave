@@ -1229,6 +1229,75 @@ async function swipe(session, page, selector, direction) {
   await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 }
 
+test("library swipes back from collection and Wave Swell details", async (t) => {
+  for (const viewport of [
+    { ...viewports[2], reducedMotion: "no-preference" },
+    { ...viewports[4], reducedMotion: "no-preference" },
+    { ...viewports[2], name: "Android with reduced motion", reducedMotion: "reduce" },
+    { ...viewports[0], name: "touchscreen desktop", reducedMotion: "no-preference" },
+  ]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: true });
+      const session = await context.newCDPSession(page);
+      try {
+        await page.locator("#library-open").click();
+        await page.locator("#sheet.is-open").waitFor();
+        await page.locator("#sheet").evaluate(
+          (sheet) => Promise.all(sheet.getAnimations().map((animation) => animation.finished)),
+        );
+        await page.locator("#library-rows").evaluate((rows) => {
+          const animate = rows.animate;
+          window.librarySwipeFrames = [];
+          rows.animate = function (frames, options) {
+            window.librarySwipeFrames.push(frames);
+            return animate.call(this, frames, options);
+          };
+        });
+
+        await swipe(session, page, "#library", "right");
+        assert.equal(await page.locator("#sheet").evaluate((sheet) => sheet.classList.contains("is-open")), true);
+        assert.equal(await page.locator("#sheet-back").isVisible(), false);
+
+        for (const id of ["all", "pl-focus", "swell"]) {
+          if (id === "pl-focus") await page.locator('[data-filter="playlists"]').click();
+          if (id === "swell") await page.locator('[data-filter="all"]').click();
+          await page.locator(`[data-collection="${id}"]`).click();
+          assert.equal(await page.locator("#sheet-back").isVisible(), true);
+
+          if (id === "all") {
+            const rect = await page.locator("#library").boundingBox();
+            const x = rect.x + rect.width / 2;
+            await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: rect.y + rect.height * 0.8 }] });
+            await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: rect.y + rect.height * 0.3 }] });
+            await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+            await page.waitForFunction(() => document.querySelector("#library").scrollTop > 0);
+            assert.equal(await page.locator("#sheet-back").isVisible(), true);
+          }
+
+          await swipe(session, page, "#library", "left");
+          assert.equal(await page.locator("#sheet-back").isVisible(), true);
+
+          await page.evaluate(() => { window.librarySwipeFrames = []; });
+          await swipe(session, page, "#library", "right");
+          assert.equal(await page.locator("#sheet-back").isVisible(), false);
+          assert.equal(await page.locator("#sheet").evaluate((sheet) => sheet.classList.contains("is-open")), true);
+          const frames = await page.evaluate(() => window.librarySwipeFrames);
+          if (viewport.reducedMotion === "reduce") {
+            assert.equal(frames.length, 0);
+          } else {
+            assert.equal(frames.length, 1);
+            assert.equal(frames[0][0].transform, "translateX(-1.75rem)");
+            assert.equal(frames[0][1].transform, "none");
+          }
+        }
+      } finally {
+        await session.detach();
+        await context.close();
+      }
+    });
+  }
+});
+
 test("phone navigation keeps changes and supports swipe back", async (t) => {
   for (const viewport of [viewports[3], viewports[5]]) {
     await t.test(viewport.name, async () => {

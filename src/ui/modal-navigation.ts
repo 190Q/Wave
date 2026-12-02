@@ -1,4 +1,3 @@
-import { device } from "../lib/device";
 import { reduceMotionActive } from "../lib/motion";
 
 const SWIPE_DISTANCE = 55;
@@ -15,7 +14,7 @@ export function onHorizontalSwipe(
 
   const onStart = (event: TouchEvent): void => {
     start = null;
-    if (device() === "desktop" || !enabled() || event.touches.length !== 1) return;
+    if (!enabled() || event.touches.length !== 1) return;
     const target = event.target;
     if (!(target instanceof Element) || target.closest("input, textarea, select, [contenteditable], [role='slider'], [data-no-swipe]")) return;
     if (hasHorizontalScroll(target, root)) return;

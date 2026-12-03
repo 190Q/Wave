@@ -23,7 +23,7 @@ globalThis.document = {
   createElement() {
     return {
       style: {},
-      classList: { add() {} },
+      classList: { add() {}, remove() {} },
       offsetWidth: 180,
       offsetHeight: 200,
       setAttribute() {},

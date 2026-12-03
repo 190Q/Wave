@@ -62,6 +62,7 @@ export function mountConfirm(): void {
     if (!dialog.open) {
       dialog.showModal();
     }
+    dialog.scrollTop = 0;
     void dialog.offsetWidth;
     dialog.classList.remove("is-closed");
   };
@@ -133,7 +134,7 @@ export function mountConfirm(): void {
       settle = resolve;
 
       openDialog();
-      if (prompt) input?.focus();
+      if (prompt) input?.focus({ preventScroll: true });
     });
 }
 

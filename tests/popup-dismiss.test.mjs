@@ -196,8 +196,11 @@ for (const type of ["pointerdown", "touchstart", "click"]) {
     document.emit(type, menu);
     assert.equal(menu.removed, false);
     document.emit(type, new Element());
-    assert.equal(menu.removed, true);
+    assert.equal(menu.classList.contains("is-closed"), true);
+    assert.equal(menu.inert, true);
     assert.equal(document.listeners.get(type)?.size, 0);
+    window.flush(220);
+    assert.equal(menu.removed, true);
   });
 
   test(`outside ${type} dismisses compact drops without closing for an inside press`, () => {
@@ -285,6 +288,38 @@ test("a suppressed long-press click does not dismiss its menu", () => {
   document.emit("click", new Element(), { defaultPrevented: true });
   assert.equal(menu.removed, false);
   closeMenu();
+});
+
+test("a closing phone sheet does not remove its replacement", () => {
+  const { document, window } = setup();
+  const anchor = new Element();
+  openMenu(anchor, [{ label: "First", action() {} }]);
+  const first = document.body.children[0];
+  const firstScrim = document.body.children[1];
+  openMenu(anchor, [{ label: "Second", action() {} }]);
+  const second = document.body.children[2];
+  const secondScrim = document.body.children[3];
+  assert.equal(first.classList.contains("is-closed"), true);
+  assert.equal(firstScrim.classList.contains("is-closed"), true);
+  assert.equal(second.classList.contains("is-closed"), false);
+  window.flush(220);
+  assert.equal(first.removed, true);
+  assert.equal(firstScrim.removed, true);
+  assert.equal(second.removed, false);
+  assert.equal(secondScrim.removed, false);
+  closeMenu();
+  window.flush(220);
+});
+
+test("a phone sheet without animations is removed immediately", () => {
+  const { document } = setup();
+  openMenu(new Element(), [{ label: "Action", action() {} }]);
+  const menu = document.body.children[0];
+  const scrim = document.body.children[1];
+  menu.getAnimations = () => [];
+  closeMenu();
+  assert.equal(menu.removed, true);
+  assert.equal(scrim.removed, true);
 });
 
 test("closing a compact drop before its deferred listener runs leaves no listener behind", () => {

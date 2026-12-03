@@ -69,6 +69,11 @@ test("phone confirmations use a bottom sheet within the safe screen area", async
   for (const edge of ["right", "bottom", "left"]) {
     assert.ok(panelDeclarations.padding.includes(`var(--inset-${edge})`));
   }
+  assert.match(panelDeclarations.transition, /transform/);
+  const closed = css.nodes.find((node) =>
+    node.type === "rule" && node.selectors.includes(`${prefix} .confirm-dialog.is-closed .confirm-panel`),
+  );
+  assert.equal(closed?.nodes.find((node) => node.prop === "transform")?.value, "translateY(100%)");
 });
 
 test("phone search and equaliser overlays respect the safe area", async () => {

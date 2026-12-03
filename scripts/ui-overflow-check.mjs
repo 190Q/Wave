@@ -168,6 +168,79 @@ async function overflow(page, selector) {
   });
 }
 
+test("phone bottom sheets slide in and out and respect reduced motion", async (t) => {
+  for (const viewport of [viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, reducedMotion: "no-preference" });
+      try {
+        await page.waitForFunction(() => !document.documentElement.classList.contains("is-starting"));
+        const transitions = await page.evaluate(async () => {
+          const { openMenu, closeMenu } = await import("/src/ui/menu.ts");
+          const { confirmDialog, promptDialog } = await import("/src/ui/confirm.ts");
+          const measure = (element) => {
+            const animation = element.getAnimations().find((item) => item.transitionProperty === "transform");
+            if (!animation) return null;
+            animation.pause();
+            animation.currentTime = 0;
+            const from = element.getBoundingClientRect().top;
+            animation.currentTime = animation.effect.getTiming().duration;
+            const to = element.getBoundingClientRect().top;
+            animation.finish();
+            return { from, to };
+          };
+          openMenu(document.querySelector("#search-open"), [{ label: "Test", action() {} }]);
+          const menu = document.querySelector(".menu.is-phone-sheet");
+          const menuIn = measure(menu);
+          closeMenu();
+          const menuOut = measure(menu);
+          const inert = menu.inert;
+
+          void confirmDialog({ title: "Test", message: "Test", confirmLabel: "Confirm" });
+          const panel = document.querySelector(".confirm-panel");
+          const confirmIn = measure(panel);
+          document.querySelector("#confirm-cancel").click();
+          const confirmOut = measure(panel);
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          void promptDialog("Test", "Name", "Confirm");
+          const promptIn = measure(panel);
+          const promptFocused = document.activeElement.id === "confirm-input";
+          document.querySelector("#confirm-cancel").click();
+          const promptOut = measure(panel);
+          return { menuIn, menuOut, confirmIn, confirmOut, promptIn, promptOut, promptFocused, inert, height: innerHeight };
+        });
+        for (const name of ["menuIn", "confirmIn", "promptIn"]) {
+          assert.ok(transitions[name], `${name} is missing: ${JSON.stringify(transitions)}`);
+          assert.ok(Math.abs(transitions[name].from - transitions.height) < 1, `${name}: ${JSON.stringify(transitions[name])}`);
+          assert.ok(transitions[name].to < transitions.height);
+        }
+        for (const name of ["menuOut", "confirmOut", "promptOut"]) {
+          assert.ok(transitions[name], `${name} is missing`);
+          assert.ok(transitions[name].from < transitions.height);
+          assert.ok(Math.abs(transitions[name].to - transitions.height) < 1, `${name}: ${JSON.stringify(transitions[name])}`);
+        }
+        assert.equal(transitions.inert, true);
+        assert.equal(transitions.promptFocused, true);
+        await page.locator("#confirm-dialog").waitFor({ state: "hidden" });
+
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({ reduceMotion: "on" }));
+        await page.waitForFunction(() => document.documentElement.classList.contains("is-reduced-motion"));
+        const reduced = await page.evaluate(async () => {
+          const { openMenu, closeMenu } = await import("/src/ui/menu.ts");
+          openMenu(document.querySelector("#search-open"), [{ label: "Test", action() {} }]);
+          const menu = document.querySelector(".menu.is-phone-sheet");
+          const menuTransition = getComputedStyle(menu).transitionProperty;
+          const panelTransition = getComputedStyle(document.querySelector(".confirm-panel")).transitionProperty;
+          closeMenu();
+          return { menuTransition, panelTransition, removed: !menu.isConnected };
+        });
+        assert.deepEqual(reduced, { menuTransition: "none", panelTransition: "none", removed: true });
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("library opens from the left as a desktop sidebar or full-screen phone panel", async (t) => {
   for (const viewport of [viewports[0], { ...viewports[0], name: "desktop narrow", width: 480 }, viewports[2], viewports[4]]) {
     await t.test(viewport.name, async () => {

@@ -3,6 +3,8 @@ import { device, insets, isTouch, ZERO_INSETS } from "../lib/device";
 import { escapeHtml } from "../lib/format";
 import { claimPopup, listenForPress, releasePopup } from "./popups";
 
+const MENU_SHEET_MS = 220;
+
 export interface MenuItem {
   label: string;
   action: () => void;
@@ -72,12 +74,16 @@ export function openMenu(
   if (!phoneSheet) {
     position(menu, anchor, at, options?.fitViewport === true);
   } else {
-    menu.classList.add("is-phone-sheet");
+    menu.classList.add("is-phone-sheet", "is-closed");
     if (options?.picker) menu.classList.add("is-picker");
     scrim = document.createElement("div");
     scrim.className = "menu-scrim";
+    scrim.classList.add("is-closed");
     listenForPress(scrim, () => closeMenu());
     document.body.appendChild(scrim);
+    void menu.offsetWidth;
+    menu.classList.remove("is-closed");
+    scrim.classList.remove("is-closed");
   }
 
   const onOutsidePress = (event: Event) => {
@@ -156,10 +162,27 @@ export function openMenu(
 export function closeMenu(): void {
   dismiss?.();
   dismiss = null;
-  open?.remove();
+  const closingMenu = open;
+  const closingScrim = scrim;
   open = null;
-  scrim?.remove();
   scrim = null;
+  if (closingMenu && closingScrim) {
+    closingMenu.inert = true;
+    closingMenu.classList.add("is-closed");
+    closingScrim.classList.add("is-closed");
+    const remove = (): void => {
+      closingMenu.remove();
+      closingScrim.remove();
+    };
+    if (closingMenu.getAnimations?.().length === 0) {
+      remove();
+    } else {
+      window.setTimeout(remove, MENU_SHEET_MS);
+    }
+  } else {
+    closingMenu?.remove();
+    closingScrim?.remove();
+  }
   releasePopup(closeMenu);
   const closed = onClose;
   onClose = null;

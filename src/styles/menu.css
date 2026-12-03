@@ -60,6 +60,12 @@
   inset: 0;
   z-index: 899;
   background: rgb(0 0 0 / 0.55);
+  transition: opacity 0.22s ease;
+}
+
+.menu-scrim.is-closed {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .menu.is-phone-sheet {
@@ -70,7 +76,13 @@
     calc(0.75rem + var(--inset-left));
   border-radius: 1.1rem 1.1rem 0 0;
   background: #26262e;
-  animation: menu-sheet-in 0.22s var(--ease);
+  transform: translateY(0);
+  transition: transform 0.22s var(--ease);
+}
+
+.menu.is-phone-sheet.is-closed {
+  pointer-events: none;
+  transform: translateY(100%);
 }
 
 .menu.is-phone-sheet .menu-item {
@@ -82,21 +94,16 @@
   font-size: 0.95rem;
 }
 
-@keyframes menu-sheet-in {
-  from {
-    opacity: 0;
-    transform: translateY(1rem);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .menu.is-phone-sheet {
-    animation: none;
+  .menu.is-phone-sheet,
+  .menu-scrim {
+    transition: none;
   }
 }
 
-:root.is-reduced-motion .menu.is-phone-sheet {
-  animation: none;
+:root.is-reduced-motion .menu.is-phone-sheet,
+:root.is-reduced-motion .menu-scrim {
+  transition: none;
 }
 
 .menu-item {

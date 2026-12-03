@@ -18,7 +18,7 @@ const DEFAULT_IDENTIFICATION: IdentificationSettings = {
 export function audiobookExtensions(value: string): string[] {
   return [...new Set(value.split(/[\s,;]+/)
     .map((extension) => extension.replace(/^\.+/, "").toLowerCase())
-    .filter((extension) => /^[a-z0-9]+$/.test(extension)))];
+    .filter((extension) => extension.length > 0 && !/[.,;<>:"/\\|?*\s\p{Cc}]/u.test(extension)))];
 }
 
 export function mediaTypeOf(track: Track, settings: IdentificationSettings = DEFAULT_IDENTIFICATION): MediaType {

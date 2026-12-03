@@ -91,6 +91,7 @@ export class Player {
 
   private fade: { from: number; to: number; startedAt: number; durationMs: number } | null = null;
   private fadeFrame: number | null = null;
+  private progressFrame: number | null = null;
 
   private readonly changeListeners = new Set<ChangeListener>();
   private readonly progressListeners = new Set<ProgressListener>();
@@ -169,8 +170,10 @@ export class Player {
 
   onProgress(listener: ProgressListener): () => void {
     this.progressListeners.add(listener);
+    this.syncProgressClock();
     return () => {
       this.progressListeners.delete(listener);
+      this.syncProgressClock();
     };
   }
 
@@ -840,8 +843,10 @@ export class Player {
         this.emitProgress();
         this.startClock();
       }
+      this.syncProgressClock();
       return;
     }
+    this.syncProgressClock();
     this.sampleListening();
     const to = this.fade?.to ?? this.targetLevel();
     this.stopFade();
@@ -896,7 +901,24 @@ export class Player {
     this.resetListeningClock();
   }
 
+  private syncProgressClock(): void {
+    if (this.playing && this.currentId && uiActive() && this.progressListeners.size > 0) {
+      if (this.progressFrame === null) this.progressFrame = requestAnimationFrame(this.stepProgress);
+    } else if (this.progressFrame !== null) {
+      window.cancelAnimationFrame(this.progressFrame);
+      this.progressFrame = null;
+    }
+  }
+
+  private readonly stepProgress = (): void => {
+    this.progressFrame = null;
+    if (!this.playing || !this.currentId || !uiActive()) return;
+    this.notifyProgress();
+    this.syncProgressClock();
+  };
+
   private emitChange(change: PlayerChange = "state"): void {
+    this.syncProgressClock();
     const snapshot = this.snapshot();
     for (const listener of this.changeListeners) {
       listener(snapshot, change);
@@ -905,9 +927,14 @@ export class Player {
 
   private emitProgress(): void {
     this.sampleListening();
+    this.notifyProgress();
+  }
+
+  private notifyProgress(): void {
     const duration = this.currentDurationMs;
+    const position = this.positionMs;
     for (const listener of this.progressListeners) {
-      listener(this.positionMs, duration);
+      listener(position, duration);
     }
   }
 }

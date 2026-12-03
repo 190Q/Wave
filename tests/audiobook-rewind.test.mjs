@@ -48,7 +48,7 @@ test("rewind follows the configured audiobook classification", () => {
 });
 
 test("identification combines extension, genre and optional minimum length rules", () => {
-  assert.deepEqual(audiobookExtensions(" .M4B, mp3; MP3 m4a, bad/path"), ["m4b", "mp3", "m4a"]);
+  assert.deepEqual(audiobookExtensions(" .M4B, mp3; MP3 m4a, custom~audio, bad/path"), ["m4b", "mp3", "m4a", "custom~audio"]);
   const configured = { ...settings, audiobookExtensions: ["m4b", "mp3"], audiobookIdentifyByGenre: false };
   assert.equal(mediaTypeOf({ ...book, relativePath: "chapter.MP3" }, configured), "audiobook");
   assert.equal(mediaTypeOf({ ...book, relativePath: "chapter.flac", genre: "Audiobook" }, configured), "music");

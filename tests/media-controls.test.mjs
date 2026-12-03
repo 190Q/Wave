@@ -669,8 +669,8 @@ test("visual progress parks while hidden without losing listening time", (t) => 
   let listened = 0;
   let progress = 0;
   player.onListening((elapsed) => { listened += elapsed; });
-  player.onProgress((position) => { progress = position; });
-  assert.equal(context.frames.size, 0);
+  const stopProgress = player.onProgress((position) => { progress = position; });
+  assert.equal(context.frames.size, 1);
 
   now = 5000;
   engine.element.currentTime = 5;
@@ -691,7 +691,7 @@ test("visual progress parks while hidden without losing listening time", (t) => 
   document.dispatch("visibilitychange");
   assert.equal(listened, 15000);
   assert.equal(progress, 15000);
-  assert.equal(context.frames.size, 0);
+  assert.equal(context.frames.size, 1);
 
   document.hidden = true;
   document.dispatch("visibilitychange");
@@ -703,6 +703,8 @@ test("visual progress parks while hidden without losing listening time", (t) => 
   assert.equal(context.frames.size, 0);
   document.hidden = false;
   document.dispatch("visibilitychange");
+  assert.equal(context.frames.size, 1);
+  stopProgress();
   assert.equal(context.frames.size, 0);
 });
 

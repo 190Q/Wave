@@ -79,6 +79,9 @@ const mocks = {
   "./collection-picker": `
     export const mountCollectionPicker = () => ({ close() {}, isOpen: false });
   `,
+  "./suggestion-picker": `
+    export const mountSuggestionPicker = () => ({ close() {}, isOpen: false });
+  `,
   "./eq": "export const openEq = () => {};",
   "./icons": "export const fillIcons = () => {};",
   "./modal-navigation": "export const onHorizontalSwipe = () => () => {}; export const animateNavigation = () => {};",

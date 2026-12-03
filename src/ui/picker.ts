@@ -34,6 +34,7 @@ export function placePicker(
   trigger: HTMLElement,
   frame: Frame,
   preferred: PickerSide = "below",
+  maxHeight = Infinity,
 ): void {
   const rect = trigger.getBoundingClientRect();
   const width = trigger.offsetWidth;
@@ -47,7 +48,7 @@ export function placePicker(
     above = !above;
   }
 
-  picker.style.maxHeight = `${Math.max(MIN_ROOM, above ? roomAbove : roomBelow)}px`;
+  picker.style.maxHeight = `${Math.min(maxHeight, Math.max(MIN_ROOM, above ? roomAbove : roomBelow))}px`;
   const height = picker.offsetHeight;
 
   const top = above

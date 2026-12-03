@@ -41,8 +41,11 @@ fn sanitise_audiobook_settings(settings: &mut Settings) {
     settings.audiobook_min_minutes = settings.audiobook_min_minutes.clamp(1, 1440);
     let mut seen = HashSet::new();
     settings.audiobook_extensions = settings.audiobook_extensions.iter()
-        .map(|value| value.trim().trim_start_matches('.').to_ascii_lowercase())
-        .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+        .map(|value| value.trim().trim_start_matches('.').to_lowercase())
+        .filter(|value| !value.is_empty() && value.chars().all(|ch| {
+            !ch.is_control() && !ch.is_whitespace()
+                && !matches!(ch, '.' | ',' | ';' | '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '\u{feff}')
+        }))
         .filter(|value| seen.insert(value.clone()))
         .collect();
 }
@@ -1721,14 +1724,14 @@ mod tests {
             "audiobookRewindSeconds": 999,
             "audiobookMinMinutes": 0,
             "audiobookIdentifyByLength": true,
-            "audiobookExtensions": [".M4B", "mp3", "MP3", "bad/path"]
+            "audiobookExtensions": [".M4B", "mp3", "MP3", "CUSTOM~AUDIO", "bad/path"]
         }))).unwrap();
         assert_eq!(enabled.audiobook_rewind_seconds, 300);
         assert_eq!(enabled.audiobook_min_minutes, 1);
-        assert_eq!(enabled.audiobook_extensions, ["m4b", "mp3"]);
+        assert_eq!(enabled.audiobook_extensions, ["m4b", "mp3", "custom~audio"]);
         let restored: Settings = serde_json::from_value(serde_json::to_value(&enabled).unwrap()).unwrap();
         assert!(restored.audiobook_identify_by_length);
-        assert_eq!(restored.audiobook_extensions, ["m4b", "mp3"]);
+        assert_eq!(restored.audiobook_extensions, ["m4b", "mp3", "custom~audio"]);
     }
 
     #[test]

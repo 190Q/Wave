@@ -1775,6 +1775,137 @@ test("audiobook identification and playback settings work across layouts", async
   }
 });
 
+test("audiobook extension suggestions support multiple and custom values", async (t) => {
+  for (const viewport of [viewports[0], viewports[3], viewports[5]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: viewport.device !== "desktop" });
+      try {
+        await page.locator("#settings-open").click();
+        await page.locator('[data-category="audiobooks"]').click();
+        const extensions = page.locator("#audiobook-extensions");
+        const picker = page.locator("#settings-body .import-picker");
+        await page.evaluate(async () => {
+          window.__extensionSettings = (await import("/src/lib/state.ts")).getState;
+        });
+        await extensions.fill("m4b, ");
+        assert.equal(await extensions.getAttribute("aria-expanded"), "true");
+        assert.ok(await picker.locator('[role="option"]').count() > 80);
+        const rows = await picker.evaluate((element) => {
+          const options = [...element.querySelectorAll('[role="option"]')];
+          return {
+            scrollable: element.scrollHeight > element.clientHeight,
+            sizes: [options[0], options.at(-1)].map((option) => {
+              const style = getComputedStyle(option);
+              return {
+                height: option.getBoundingClientRect().height,
+                content: option.querySelector(".slot-option-name").getBoundingClientRect().height
+                  + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
+              };
+            }),
+          };
+        });
+        assert.equal(rows.scrollable, true);
+        for (const row of rows.sizes) {
+          assert.ok(row.height >= row.content - 1, "Suggestion text should not be clipped");
+        }
+        await check(page, "#settings-dialog");
+        if (viewport.device !== "desktop") {
+          const session = await context.newCDPSession(page);
+          try {
+            const rect = await picker.boundingBox();
+            const x = rect.x + rect.width / 2;
+            await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: rect.y + rect.height * 0.8 }] });
+            await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: rect.y + rect.height * 0.2 }] });
+            await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+            await page.waitForFunction(() => document.querySelector("#settings-body .import-picker")?.scrollTop > 0);
+            assert.equal(await extensions.inputValue(), "m4b, ");
+            await page.waitForTimeout(500);
+          } finally {
+            await session.detach();
+          }
+        }
+
+        await extensions.fill("m4b, .mp");
+        const mp3 = picker.getByRole("option", { name: ".mp3", exact: true });
+        if (viewport.device === "desktop") await mp3.click();
+        else await mp3.tap();
+        await page.waitForFunction(() =>
+          window.__extensionSettings().settings.audiobookExtensions.join(",") === "m4b,mp3"
+          && document.querySelector("#audiobook-extensions")?.value === "m4b, mp3");
+        assert.equal(await extensions.inputValue(), "m4b, mp3");
+
+        await extensions.fill("m4b, mp3, fl");
+        await extensions.press("ArrowDown");
+        assert.ok(await extensions.getAttribute("aria-activedescendant"));
+        await extensions.press("Enter");
+        await page.waitForFunction(() =>
+          window.__extensionSettings().settings.audiobookExtensions.join(",") === "m4b,mp3,flac");
+
+        await extensions.fill("m4b, mp3, flac, mp");
+        await extensions.press("Enter");
+        await page.waitForFunction(() =>
+          window.__extensionSettings().settings.audiobookExtensions.join(",") === "m4b,mp3,flac,mp");
+
+        await extensions.fill("m4b, mp3, flac, custom-audio");
+        assert.match(await picker.textContent(), /No suggestions/);
+        await extensions.press("Enter");
+        await page.waitForFunction(() =>
+          window.__extensionSettings().settings.audiobookExtensions.join(",") === "m4b,mp3,flac,custom-audio");
+
+        await extensions.fill("m4b, wa, mp3, custom-audio");
+        await extensions.evaluate((input) => {
+          input.setSelectionRange(7, 7);
+          input.dispatchEvent(new Event("select", { bubbles: true }));
+        });
+        await picker.getByRole("option", { name: ".wav", exact: true }).click();
+        await page.waitForFunction(() =>
+          window.__extensionSettings().settings.audiobookExtensions.join(",") === "m4b,wav,mp3,custom-audio");
+
+        await extensions.fill("m4b, wav, mp3, custom-audio, myformat");
+        await extensions.press("Tab");
+        await page.waitForFunction(() =>
+          window.__extensionSettings().settings.audiobookExtensions.at(-1) === "myformat");
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("export collection suggestions keep their keyboard and restore behaviour", async (t) => {
+  for (const viewport of [viewports[0], viewports[3]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: viewport.device !== "desktop" });
+      try {
+        await page.locator("#settings-open").click();
+        await page.locator('[data-category="library"]').click();
+        const field = page.locator("[data-export-collection]");
+        await field.focus();
+        const first = await field.getAttribute("aria-activedescendant");
+        await field.press("Tab");
+        assert.notEqual(await field.getAttribute("aria-activedescendant"), first);
+        await field.fill("Focus");
+        await field.press("Enter");
+        assert.equal(await field.inputValue(), "Focus");
+        assert.equal(await field.getAttribute("aria-expanded"), "false");
+        await field.click();
+        await field.fill("not a collection");
+        await field.press("Escape");
+        assert.equal(await field.inputValue(), "Focus");
+        assert.equal(await field.getAttribute("aria-expanded"), "false");
+        if (viewport.device !== "desktop") {
+          await field.click();
+          await field.fill("Late Night Drive");
+          await page.getByRole("option", { name: /Late Night Drive/ }).tap();
+          assert.equal(await field.inputValue(), "Late Night Drive");
+        }
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("turning off a hovered switch does not redraw its highlight", async () => {
   const { context, page } = await openApp({ ...viewports[0], reducedMotion: "no-preference" });
   try {

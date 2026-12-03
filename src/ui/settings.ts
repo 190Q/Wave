@@ -1,4 +1,5 @@
 import { forgetCaptured, prepareAnalyticsTransfer } from "../lib/analytics";
+import { AUDIO_EXTENSION_SUGGESTIONS } from "../lib/audio-extensions";
 import { AUDIOBOOK_MINUTES_MAX, AUDIOBOOK_MINUTES_MIN, audiobookExtensions } from "../lib/audiobook-identification";
 import { REWIND_SECONDS_MAX, REWIND_SECONDS_MIN } from "../lib/audiobook";
 import { device, isAndroidPlatform, titlebarVisible } from "../lib/device";
@@ -54,9 +55,11 @@ import { mountCollectionPicker } from "./collection-picker";
 import { openEq } from "./eq";
 import { dialogFits } from "./fit";
 import { fillIcons } from "./icons";
+import { highlightHtml } from "./highlight";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { placePicker } from "./picker";
 import { claimPopup, listenForBackdropPress, releasePopup, withPopupOpen } from "./popups";
+import { mountSuggestionPicker } from "./suggestion-picker";
 import { paintSwitch } from "./switch";
 import { openUpdate } from "./update";
 
@@ -125,9 +128,10 @@ function audiobooksHtml(settings: Settings): string {
     )}
     <div class="settings-row is-stacked">
       <label class="settings-label" for="audiobook-extensions">File extensions</label>
-      <span class="settings-hint">Separate extensions with commas, for example m4b, mp3. Every matching file is treated as an audiobook. Leave empty to disable this rule.</span>
+      <span class="settings-hint">Separate extensions with commas; type or choose each one. You can also type your own. Every matching file is treated as an audiobook; leave empty to disable this rule. Suggestions do not add support for importing other formats.</span>
       <input class="import-input" id="audiobook-extensions" type="text" data-setting-extensions
         value="${escapeHtml(settings.audiobookExtensions.join(", "))}" placeholder="m4b, mp3"
+        role="combobox" aria-autocomplete="list" aria-expanded="false"
         autocomplete="off" autocapitalize="none" spellcheck="false">
     </div>
     ${toggleRow(
@@ -276,6 +280,7 @@ export function mountSettings(): void {
 
   const closeDialog = (): void => {
     exportPicker.close();
+    extensionPicker.close();
     if (!dialog.open || dialog.classList.contains("is-closed")) {
       return;
     }
@@ -304,14 +309,6 @@ export function mountSettings(): void {
       fillIcons(dropList);
     },
   });
-  body.addEventListener("keydown", (event) => {
-    const input = event.target as HTMLInputElement;
-    if (event.key === "Enter" && input.dataset.settingExtensions !== undefined) {
-      event.preventDefault();
-      input.blur();
-    }
-  });
-
   const placeSlotPicker = (): void => {
     if (openSlot === null) {
       return;
@@ -388,6 +385,7 @@ export function mountSettings(): void {
     const direction = CATEGORIES.findIndex((item) => item.id === next)
       > CATEGORIES.findIndex((item) => item.id === category) ? 1 : -1;
     exportPicker.close();
+    extensionPicker.close();
     setOpenSlot(null);
     category = next;
     showingDetail = true;
@@ -405,6 +403,7 @@ export function mountSettings(): void {
   const backToCategories = (): void => {
     if (device() === "desktop" || !showingDetail) return;
     exportPicker.close();
+    extensionPicker.close();
     setOpenSlot(null);
     showingDetail = false;
     body.scrollTop = 0;
@@ -418,6 +417,7 @@ export function mountSettings(): void {
 
   const render = (): void => {
     exportPicker.close();
+    extensionPicker.close();
     refreshPending = false;
     const scrollTop = body.scrollTop;
     const hovered = body.querySelector<HTMLElement>(".switch:hover")?.dataset.toggle;
@@ -510,6 +510,35 @@ export function mountSettings(): void {
       if (dialog.open && !dialog.classList.contains("is-closed")) refresh();
     });
   };
+
+  const extensionPicker = mountSuggestionPicker(body, "[data-setting-extensions]", {
+    query: (input) => {
+      const { start, end } = extensionToken(input);
+      return input.value.slice(start, end).replace(/^\.+/, "").toLowerCase();
+    },
+    proposals: (input, query) => {
+      const { start, end } = extensionToken(input);
+      const used = new Set(audiobookExtensions(`${input.value.slice(0, start)},${input.value.slice(end)}`));
+      return AUDIO_EXTENSION_SUGGESTIONS.filter((extension) => !used.has(extension) && extension.includes(query));
+    },
+    option: (extension, query) =>
+      `<span class="slot-option-name">.${highlightHtml(extension, query, "substring")}</span>`,
+    choose: (extension, input) => {
+      const { start, end } = extensionToken(input);
+      input.setRangeText(extension, start, end, "end");
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    },
+    empty: "No suggestions. You can still use your own extension.",
+    followCaret: true,
+    maxHeight: 240,
+  });
+  body.addEventListener("keydown", (event) => {
+    const input = event.target as HTMLInputElement;
+    if (event.key === "Enter" && !event.defaultPrevented && input.dataset.settingExtensions !== undefined) {
+      event.preventDefault();
+      input.blur();
+    }
+  });
 
   /** Slides the highlight under the chosen segment, rather than jumping. */
   const placeThumb = (animate: boolean): void => {
@@ -789,7 +818,7 @@ export function mountSettings(): void {
   onHorizontalSwipe(dialog, (direction) => {
     if (direction === "right") backToCategories();
   }, () => device() !== "desktop" && dialog.open && !dialog.classList.contains("is-closed")
-    && showingDetail && !exportPicker.isOpen && openSlot === null);
+    && showingDetail && !exportPicker.isOpen && !extensionPicker.isOpen && openSlot === null);
 
   listenForBackdropPress(dialog, () => {
     if (device() === "desktop") {
@@ -802,6 +831,10 @@ export function mountSettings(): void {
     event.preventDefault();
     if (exportPicker.isOpen) {
       exportPicker.close();
+      return;
+    }
+    if (extensionPicker.isOpen) {
+      extensionPicker.close();
       return;
     }
     if (openSlot !== null) {
@@ -848,6 +881,15 @@ export function mountSettings(): void {
   });
   window.addEventListener("resize", dismissPicker);
   window.addEventListener("resize", () => placeThumb(false));
+}
+
+function extensionToken(input: HTMLInputElement): { start: number; end: number } {
+  const value = input.value;
+  let start = input.selectionStart ?? value.length;
+  let end = input.selectionEnd ?? start;
+  while (start > 0 && !/[\s,;]/.test(value[start - 1])) start -= 1;
+  while (end < value.length && !/[\s,;]/.test(value[end])) end += 1;
+  return { start, end };
 }
 
 /** Moves the highlight within one group of mutually exclusive buttons. */
@@ -1080,7 +1122,7 @@ function libraryHtml(state: AppState, exportId: string): string {
         <input class="import-combo" type="text" data-export-collection
           value="${escapeHtml(collection?.name ?? "")}"
           placeholder="Collection name" aria-label="Collection to export"
-          aria-expanded="false" autocomplete="off" spellcheck="false" />
+          role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" spellcheck="false" />
         <button class="pill" type="button" data-command="export-playlist"${collection?.entries.length ? "" : " disabled"}>Export</button>
       </div>
     </div>`,

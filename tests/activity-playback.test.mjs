@@ -106,7 +106,7 @@ test("starting a queue with playback loads the selected track only once", () => 
   player.finishTransitions();
 });
 
-test("playback progress follows media events, pauses visual updates in the background, and catches up", () => {
+test("playback progress pauses visual updates in the background and catches up", () => {
   const engine = new AudioEngine();
   const player = new Player(engine, () => ({ path: "http://127.0.0.1:1234/song", durationMs: 120000, gain: 1 }));
   const progress = [];
@@ -116,16 +116,17 @@ test("playback progress follows media events, pauses visual updates in the backg
   player.setQueue("queue", "Queue", ["song"]);
   player.play();
   player.finishTransitions();
-  assert.equal(frames.size, 0);
+  assert.equal(frames.size, 1);
 
   now = 1000;
   engine.element.currentTime = 1;
   engine.element.dispatch("timeupdate");
   assert.equal(progress.at(-1), 1000);
   assert.equal(heard.at(-1), 1000);
-  assert.equal(frames.size, 0);
+  assert.equal(frames.size, 1);
 
   activity.setBackground(true);
+  assert.equal(frames.size, 0);
   const count = progress.length;
   now = 2000;
   engine.element.currentTime = 2;
@@ -140,7 +141,7 @@ test("playback progress follows media events, pauses visual updates in the backg
   assert.equal(progress.length, count);
   activity.setScreenBlanked(false);
   assert.equal(progress.at(-1), 2000);
-  assert.equal(frames.size, 0);
+  assert.equal(frames.size, 1);
 
   player.seek(45000);
   assert.equal(progress.at(-1), 45000);

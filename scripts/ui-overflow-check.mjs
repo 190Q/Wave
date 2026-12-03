@@ -75,6 +75,77 @@ async function openApp(viewport) {
   return { context, page };
 }
 
+test("Android collection sweep keeps old covers until new artwork is ready", async () => {
+  const { context, page } = await openApp({ ...viewports[2], reducedMotion: "no-preference" });
+  try {
+    await page.locator("html:not(.is-starting)").waitFor({ state: "attached" });
+    const result = await page.evaluate(async () => {
+      const { artworkUrlFor, getState, player } = await import("/src/lib/state.ts");
+      const tracks = getState().tracks.filter((track) =>
+        track.artworkPath && !artworkUrlFor(track, "idle")).slice(-3);
+      const paths = new Set(tracks.map((track) => track.artworkPath));
+      const internals = window.__TAURI_INTERNALS__;
+      const invoke = internals.invoke;
+      const waiting = [];
+      let holding = true;
+      internals.invoke = (command, ...args) => {
+        if (holding && command === "artwork_bytes" && paths.has(args[0]?.path)) {
+          return new Promise((resolve) => waiting.push(() => resolve(invoke(command, ...args))));
+        }
+        return invoke(command, ...args);
+      };
+      window.releaseTestArtwork = () => {
+        holding = false;
+        waiting.splice(0).forEach((release) => release());
+      };
+      const old = document.querySelector(".carousel-live .card.is-current")?.dataset.trackId;
+      player.setQueue("sweep-test", "Sweep test", tracks.map((track) => track.id), undefined, false);
+      return { old, next: tracks[0]?.id, count: tracks.length };
+    });
+    assert.equal(result.count, 3);
+    assert.ok(result.old);
+    assert.notEqual(result.old, result.next);
+    assert.equal(await page.locator(".carousel-live .card.is-current").getAttribute("data-track-id"), result.old);
+    assert.equal(await page.locator(".carousel-wash .card").count(), 0);
+
+    await page.evaluate(() => window.releaseTestArtwork());
+    await page.waitForFunction(() => document.querySelector(".carousel-wash").getAnimations().length > 0);
+    const transition = await page.evaluate(() => {
+      const live = document.querySelector(".carousel-live");
+      const wash = document.querySelector(".carousel-wash");
+      const incoming = live.getAnimations()[0];
+      const outgoing = wash.getAnimations()[0];
+      incoming.pause();
+      outgoing.pause();
+      const frames = [0, 350, 700].map((time) => {
+        incoming.currentTime = time;
+        outgoing.currentTime = time;
+        return [getComputedStyle(live).clipPath, getComputedStyle(wash).clipPath];
+      });
+      const current = live.querySelector(".card.is-current");
+      return {
+        frames,
+        duration: incoming.effect.getTiming().duration,
+        outgoingDuration: outgoing.effect.getTiming().duration,
+        id: current?.dataset.trackId,
+        background: current?.querySelector(".card-body")?.style.backgroundImage,
+        wipes: live.querySelectorAll(".card-wipe").length,
+      };
+    });
+    assert.equal(transition.id, result.next);
+    assert.match(transition.background, /url\(/);
+    assert.equal(transition.wipes, 0);
+    assert.equal(transition.duration, 700);
+    assert.equal(transition.outgoingDuration, 700);
+    assert.notEqual(transition.frames[0][0], transition.frames[1][0]);
+    assert.notEqual(transition.frames[1][0], transition.frames[2][0]);
+    assert.notEqual(transition.frames[0][1], transition.frames[1][1]);
+    assert.notEqual(transition.frames[1][1], transition.frames[2][1]);
+  } finally {
+    await context.close();
+  }
+});
+
 test("Linux desktop modal backdrops fade without full-window opacity or blur", async (t) => {
   const linuxWebKit = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15";
   for (const variant of [

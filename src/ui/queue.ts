@@ -43,7 +43,7 @@ const SPRING_TRANSITION =
 
 const LEAVE_MS = 320;
 const WASH_MS = 700;
-const COVER_WAIT_MS = 200;
+const ARTWORK_WAIT_MS = 2000;
 
 /**
  * Room the hero must keep: its smallest cover plus the column gap, matching the
@@ -63,7 +63,6 @@ export function mountQueue(visibility?: SheetVisibility): void {
   const entering = new Set<HTMLElement>();
   const popping = new Set<HTMLElement>();
   const unattendedArtwork = new WeakSet<HTMLElement>();
-  const pendingCovers = new Map<HTMLElement, { timer: number; style: string }>();
 
   const live = document.createElement("div");
   live.className = "carousel-live";
@@ -74,8 +73,11 @@ export function mountQueue(visibility?: SheetVisibility): void {
   carousel.append(live, wash);
 
   let washFrame: number | null = null;
+  let washAnimations: Animation[] = [];
   let washStart = 0;
   let washCentre = Number.NaN;
+  let pendingSweep: { signature: string; timer: number } | null = null;
+  let timedOutSweep = "";
   let renderedOrder = "";
   let cachedRevision = -1;
   let cachedSignature = "";
@@ -237,17 +239,8 @@ export function mountQueue(visibility?: SheetVisibility): void {
     return card;
   };
 
-  const cancelPendingCover = (card: HTMLElement): void => {
-    const pending = pendingCovers.get(card);
-    if (pending) {
-      window.clearTimeout(pending.timer);
-      pendingCovers.delete(card);
-    }
-  };
-
   const clearCards = (): void => {
     for (const card of cards.values()) {
-      cancelPendingCover(card);
       card.remove();
     }
     cards.clear();
@@ -276,6 +269,8 @@ export function mountQueue(visibility?: SheetVisibility): void {
       window.cancelAnimationFrame(washFrame);
       washFrame = null;
     }
+    for (const animation of washAnimations) animation.cancel();
+    washAnimations = [];
     live.style.clipPath = "";
     wash.style.clipPath = "";
     wash.replaceChildren();
@@ -338,15 +333,34 @@ export function mountQueue(visibility?: SheetVisibility): void {
     const trail = window.innerHeight * 0.24;
     const span = right - left + trail;
 
-    const paint = (progress: number): void => {
+    const shapes = (progress: number): [string, string] => {
       const lead = left + progress * span;
-      wash.style.clipPath =
+      const oldClip =
         `polygon(${lead}px ${top}px, ${right + trail}px ${top}px, ` +
         `${right + trail}px ${bottom}px, ${lead - trail}px ${bottom}px)`;
-      live.style.clipPath =
+      const newClip =
         `polygon(${left - trail}px ${top}px, ${lead}px ${top}px, ` +
         `${lead - trail}px ${bottom}px, ${left - trail}px ${bottom}px)`;
+      return [newClip, oldClip];
     };
+
+    const paint = (progress: number): void => {
+      [live.style.clipPath, wash.style.clipPath] = shapes(progress);
+    };
+
+    paint(0);
+    if (android) {
+      const [newStart, oldStart] = shapes(0);
+      const [newEnd, oldEnd] = shapes(1);
+      const options: KeyframeAnimationOptions = { duration: WASH_MS, easing: "linear", fill: "forwards" };
+      const incoming = live.animate({ clipPath: [newStart, newEnd] }, options);
+      const outgoing = wash.animate({ clipPath: [oldStart, oldEnd] }, options);
+      washAnimations = [incoming, outgoing];
+      outgoing.onfinish = () => {
+        if (washAnimations.includes(outgoing)) endWash();
+      };
+      return;
+    }
 
     const sweep = (now: number): void => {
       const progress = Math.min((now - washStart) / WASH_MS, 1);
@@ -359,7 +373,6 @@ export function mountQueue(visibility?: SheetVisibility): void {
       endWash();
     };
 
-    paint(0);
     washStart = performance.now();
     washFrame = requestAnimationFrame(sweep);
   };
@@ -397,7 +410,6 @@ export function mountQueue(visibility?: SheetVisibility): void {
     for (const [slot, card] of cards) {
       if (!wantedSet.has(slot)) {
         cards.delete(slot);
-        cancelPendingCover(card);
         if (replaceImmediately) {
           card.remove();
         } else {
@@ -614,10 +626,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
       }
 
       const changed = card.dataset.trackId !== track.id;
-      const pending = pendingCovers.get(card);
-      const hadCover = Boolean(card.dataset.artwork) || Boolean(pending);
       if (changed) {
-        cancelPendingCover(card);
         unattendedArtwork.delete(card);
         card.dataset.trackId = track.id;
         if (Math.abs(Number(card.dataset.offset ?? 0)) <= VISIBLE_RANGE) {
@@ -655,7 +664,6 @@ export function mountQueue(visibility?: SheetVisibility): void {
         (!card.dataset.artwork || (device() === "android" && changed && card.dataset.artwork !== signature));
       if (signature) {
         unattendedArtwork.delete(card);
-        cancelPendingCover(card);
       }
       card.dataset.artwork = signature;
       card.dataset.colour = colour;
@@ -666,22 +674,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
       }
 
       const style = coverStyle(track, tier);
-      if (changed && device() === "android" && hadCover && !signature && track.artworkPath &&
-          visible && !noAnimation()) {
-        setCoverStyle(body, body.getAttribute("style") ?? "");
-        const next = {
-          style,
-          timer: window.setTimeout(() => {
-            if (pendingCovers.get(card) === next) {
-              pendingCovers.delete(card);
-              setCoverStyle(body, next.style);
-            }
-          }, COVER_WAIT_MS),
-        };
-        pendingCovers.set(card, next);
-      } else if (!changed && pending && !signature) {
-        pending.style = style;
-      } else if (revealing) {
+      if (revealing) {
         swaps.push({ body, style });
       } else {
         setCoverStyle(body, style);
@@ -741,7 +734,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
       snapshot.cursor === lastCursor &&
       snapshot.travel === lastTravel &&
       looping === renderedLooping &&
-      washFrame === null &&
+      washFrame === null && washAnimations.length === 0 &&
       !newlyVisible(virtualCenter) &&
       Math.abs(Math.round(virtualCenter) - windowCenter) <= REBUILD_MARGIN
     ) {
@@ -761,7 +754,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
   };
 
   carousel.addEventListener("pointerdown", (event) => {
-    if (dragging || event.isPrimary === false || event.button !== 0 ||
+    if (pendingSweep || dragging || event.isPrimary === false || event.button !== 0 ||
         (event.target as HTMLElement).closest("button")) {
       return;
     }
@@ -806,6 +799,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
   carousel.addEventListener("pointercancel", endDrag);
 
   carousel.addEventListener("contextmenu", (event) => {
+    if (pendingSweep) return;
     const target = event.target instanceof Element ? event.target : null;
     const card = target?.closest<HTMLElement>(".card")
       ?? document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>(".card");
@@ -845,7 +839,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
   });
 
   carousel.addEventListener("click", (event) => {
-    if (suppressClick) {
+    if (pendingSweep || suppressClick) {
       return;
     }
 
@@ -853,7 +847,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
 
     // Cards carried by the wash are the old strip, so they act on nothing.
     const card = target.closest<HTMLElement>(".card");
-    if (!card?.dataset.slot || !cards.has(Number(card.dataset.slot))) {
+    if (!card?.dataset.slot || cards.get(Number(card.dataset.slot)) !== card) {
       return;
     }
 
@@ -902,6 +896,13 @@ export function mountQueue(visibility?: SheetVisibility): void {
   /** The carousel shows while the user wants it and the stage has the room. */
   const queueShown = (cramped: boolean): boolean => getState().queueOpen && !cramped;
 
+  const cancelPendingSweep = (): void => {
+    if (pendingSweep) {
+      window.clearTimeout(pendingSweep.timer);
+      pendingSweep = null;
+    }
+  };
+
   const render = (): void => {
     const snapshot = player.snapshot();
     const looping = snapshot.repeat !== "off";
@@ -934,18 +935,52 @@ export function mountQueue(visibility?: SheetVisibility): void {
     }
 
     const fresh = renderedOrder !== signature;
+    const reshuffle = fresh && isReshuffle(snapshot.order);
+    const collectionChanged = snapshot.sourceId !== renderedSourceId;
+    const shown = android || queueShown(isCramped());
+    const awaitingSweep = android && fresh && cards.size > 0 && shown && !noAnimation() &&
+      !document.documentElement.classList.contains("is-starting") &&
+      (reshuffle || collectionChanged) && snapshot.currentId !== null &&
+      !mayRevealArtwork(snapshot.currentId) && timedOutSweep !== signature;
+    if (awaitingSweep) {
+      if (pendingSweep?.signature !== signature) {
+        cancelPendingSweep();
+        const pending = { signature, timer: 0 };
+        const timer = window.setTimeout(() => {
+          if (pendingSweep !== pending) return;
+          pendingSweep = null;
+          timedOutSweep = signature;
+          render();
+        }, ARTWORK_WAIT_MS);
+        pending.timer = timer;
+        pendingSweep = pending;
+      }
+      if (dragging) {
+        dragging = false;
+        carousel.classList.remove("is-dragging");
+        if (dragFrame !== null) window.cancelAnimationFrame(dragFrame);
+        dragFrame = null;
+        if (dragPointerId !== null && carousel.hasPointerCapture(dragPointerId)) {
+          carousel.releasePointerCapture(dragPointerId);
+        }
+        dragPointerId = null;
+        dragRem = 0;
+        suppressClick = true;
+      }
+      stopPosition();
+      dirty = true;
+      return;
+    }
+    cancelPendingSweep();
+    timedOutSweep = "";
     let washed = false;
     let grown = 0;
-    let reused = false;
 
     if (fresh) {
       const oldCentre = centerSlot;
       const oldCount = cards.size;
-      const reshuffle = isReshuffle(snapshot.order);
-      const collectionChanged = snapshot.sourceId !== renderedSourceId;
-      const shown = queueShown(isCramped());
 
-      if (device() === "android" && shown && oldCount > 0) {
+      if (android && oldCount > 0) {
         flushPopping();
         endWash();
         const arriving = [...cards.values()].filter((card) => card.classList.contains("is-entering"));
@@ -963,8 +998,8 @@ export function mountQueue(visibility?: SheetVisibility): void {
           card.remove();
         }
         leaving.clear();
-        recentre(snapshot.cursor);
-        reused = true;
+        stopPosition();
+        paintedCenter = Number.NaN;
       }
 
       renderedIds = new Set(snapshot.order);
@@ -975,23 +1010,21 @@ export function mountQueue(visibility?: SheetVisibility): void {
       renderedOrder = signature;
       renderedLooping = looping;
       renderedSourceId = snapshot.sourceId;
-      if (!reused) {
-        const awaitingArtwork = device() !== "desktop" &&
-          snapshot.currentId !== null && !mayRevealArtwork(snapshot.currentId);
-        if (awaitingArtwork) {
-          flushPopping();
-          endWash();
-          clearCards();
-        } else if (reshuffle) {
-          washAway();
-          washed = true;
-        } else if (collectionChanged && shown && !noAnimation() && oldCount > 0) {
-          const newCount = requiredSlots(snapshot.cursor, total, looping).length;
-          grown = swapCollection(oldCentre, oldCount, newCount);
-          washed = true;
-        } else {
-          clearCards();
-        }
+      const awaitingArtwork = !android && device() !== "desktop" &&
+        snapshot.currentId !== null && !mayRevealArtwork(snapshot.currentId);
+      if (awaitingArtwork) {
+        flushPopping();
+        endWash();
+        clearCards();
+      } else if (reshuffle && !noAnimation()) {
+        washAway();
+        washed = true;
+      } else if (collectionChanged && shown && !noAnimation() && oldCount > 0) {
+        const newCount = requiredSlots(snapshot.cursor, total, looping).length;
+        grown = swapCollection(oldCentre, oldCount, newCount);
+        washed = true;
+      } else {
+        clearCards();
       }
     } else {
       if (looping !== renderedLooping) {
@@ -1017,7 +1050,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
 
     if (washed) {
       washCentre = virtualCenter;
-    } else if (washFrame !== null && Math.abs(virtualCenter - washCentre) > 0.01) {
+    } else if ((washFrame !== null || washAnimations.length > 0) && Math.abs(virtualCenter - washCentre) > 0.01) {
       endWash();
     }
 
@@ -1030,7 +1063,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
         looping,
         materialCenter,
         fresh ? (grown > 0 ? grown : null) : phoneDrag ? null : "all",
-        reused || phoneDrag,
+        phoneDrag,
       );
     }
 
@@ -1095,14 +1128,12 @@ export function mountQueue(visibility?: SheetVisibility): void {
   });
   subscribe(render);
   const settleAnimations = (): void => {
+    if (pendingSweep) dirty = true;
+    cancelPendingSweep();
+    timedOutSweep = "";
     if (android && positionFrame !== null) {
       stopPosition();
       place(player.snapshot().order.length, centerSlot, false);
-    }
-    for (const [card, pending] of pendingCovers) {
-      cancelPendingCover(card);
-      const body = card.querySelector<HTMLElement>(".card-body");
-      if (body) setCoverStyle(body, pending.style);
     }
     endWash();
     flushPopping();

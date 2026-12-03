@@ -121,6 +121,7 @@ class FakeElement {
     this.clientHeight = 800;
     this.listeners = new Map();
     this.capturedPointers = new Set();
+    this.animations = [];
   }
   addEventListener(type, callback) {
     if (!this.listeners.has(type)) this.listeners.set(type, []);
@@ -164,6 +165,16 @@ class FakeElement {
   setAttribute(name, value) { this[name] = value; }
   getAttribute(name) { return this[name] ?? null; }
   getBoundingClientRect() { return { left: 0, top: 0, right: 400, bottom: 800 }; }
+  animate(keyframes, options) {
+    const animation = {
+      keyframes,
+      options,
+      cancel() { this.cancelled = true; },
+      finish() { this.onfinish?.(); },
+    };
+    this.animations.push(animation);
+    return animation;
+  }
 }
 
 function snapshot(sourceId, count, cursor = 0) {
@@ -639,21 +650,19 @@ test("unloaded phone cards appear without the entry animation after a search jum
   }
 });
 
-test("a phone collection change does not sweep unloaded placeholder colours", () => {
-  for (const kind of ["android", "linuxPhone"]) {
-    const { live, wash, frames } = setup(kind);
-    context.snapshot = snapshot("second", 30, 20);
-    context.ready = false;
-    context.change();
-    assert.equal(wash.children.length, 0);
-    assert.ok(!live.style.clipPath);
-    assert.equal(frames.size, 0);
-    assert.ok(live.children.every((card) => !card.dataset.artwork));
+test("a Linux phone collection change does not sweep unloaded placeholder colours", () => {
+  const { live, wash, frames } = setup("linuxPhone");
+  context.snapshot = snapshot("second", 30, 20);
+  context.ready = false;
+  context.change();
+  assert.equal(wash.children.length, 0);
+  assert.ok(!live.style.clipPath);
+  assert.equal(frames.size, 0);
+  assert.ok(live.children.every((card) => !card.dataset.artwork));
 
-    context.ready = true;
-    context.change();
-    assert.ok(context.swaps.at(-1).some(({ style }) => style === "url-second-20"));
-  }
+  context.ready = true;
+  context.change();
+  assert.ok(context.swaps.at(-1).some(({ style }) => style === "url-second-20"));
 });
 
 test("loaded phone cards retain their entry animation after a search jump", () => {
@@ -665,91 +674,162 @@ test("loaded phone cards retain their entry animation after a search jump", () =
   assert.equal(current.classList.contains("is-entering"), true);
 });
 
-test("Android replaces ready covers directly and applies slow placeholders without a sweep", () => {
-  const { live, wash, frames, timers } = setup();
+test("Android waits for nearby artwork and sweeps both strips together", () => {
+  const { carousel, live, wash, frames, timers } = setup();
+  context.state.queueOpen = false;
   const old = [...live.children];
   context.snapshot = snapshot("second", 30);
   context.ready = false;
   context.readyIds = new Set(["second-0", "second-2"]);
   context.change();
 
+  assert.deepEqual(live.children, old);
   assert.equal(wash.children.length, 0);
   assert.equal(frames.size, 0);
-  assert.equal(live.children[0], old[0]);
-  assert.equal(live.children[1], old[1]);
-  assert.equal(live.children[1].dataset.trackId, "second-1");
-  assert.equal(live.children[1].querySelector(".card-title").textContent, "second-1");
-  assert.equal(live.children[1].querySelector(".card-body").style, "url-first-1");
-  assert.deepEqual(context.swaps.at(-1).map(({ style }) => style), ["url-second-0", "url-second-2"]);
+  assert.ok([...timers.values()].some((timer) => timer.delay === 2000));
+  carousel.dispatch("pointerdown", { target: old[0], clientX: 200 });
+  carousel.dispatch("click", { target: old[0] });
+  assert.equal(carousel.hasPointerCapture(1), false);
+  assert.deepEqual(context.plays, []);
 
-  for (const [id, timer] of [...timers]) {
-    if (timer.delay === 200) {
-      timers.delete(id);
-      timer.callback();
-    }
-  }
-  assert.equal(live.children[1].querySelector(".card-body").style, "colour-second-1");
-
-  context.readyIds.add("second-1");
   context.change();
-  assert.deepEqual(context.swaps.at(-1).map(({ style }) => style), ["url-second-1"]);
+  assert.deepEqual(live.children, old);
+  context.readyIds.add("second-1");
+  context.ready = true;
+  context.change();
+  assert.deepEqual(wash.children, old);
+  assert.equal(live.children[0].querySelector(".card-body").style, "url-second-0");
+  assert.equal(live.children[1].querySelector(".card-body").style, "url-second-1");
+  assert.equal(live.children[2].querySelector(".card-body").style, "url-second-2");
+  assert.deepEqual(context.swaps.at(-1), []);
+  assert.equal(frames.size, 0);
+  assert.equal(live.animations.length, 1);
+  assert.equal(wash.animations.length, 1);
+  assert.deepEqual(live.animations[0].options, { duration: 700, easing: "linear", fill: "forwards" });
+  assert.deepEqual(wash.animations[0].options, live.animations[0].options);
+  assert.equal(live.style.clipPath, live.animations[0].keyframes.clipPath[0]);
+  assert.equal(wash.style.clipPath, wash.animations[0].keyframes.clipPath[0]);
+  assert.ok(![...timers.values()].some((timer) => timer.delay === 2000));
+  carousel.dispatch("click", { target: old[0] });
+  assert.deepEqual(context.plays, []);
+  carousel.dispatch("click", { target: live.children[0] });
+  assert.deepEqual(context.plays, ["second-0"]);
+
+  wash.animations[0].finish();
+  assert.equal(wash.children.length, 0);
+  assert.equal(live.style.clipPath, "");
+  assert.equal(wash.style.clipPath, "");
 });
 
-test("a quickly loaded Android cover replaces the old cover without showing a colour", () => {
-  const { live, timers } = setup();
-  const body = live.children[0].querySelector(".card-body");
+test("Android eventually sweeps in placeholders if artwork is too slow", () => {
+  const { live, wash, timers } = setup();
+  const old = [...live.children];
   context.snapshot = snapshot("second", 30);
   context.ready = false;
-  context.readyIds = new Set();
+  context.readyIds = new Set(["second-0"]);
   context.change();
-  const timeout = [...timers.values()].find((timer) => timer.delay === 200);
+  const [id, timeout] = [...timers].find(([, timer]) => timer.delay === 2000);
   assert.ok(timeout);
-  assert.equal(body.style, "url-first-0");
+  assert.deepEqual(live.children, old);
 
-  context.readyIds.add("second-0");
-  context.change();
-  assert.ok(context.swaps.at(-1).some(({ style }) => style === "url-second-0"));
+  timers.delete(id);
   timeout.callback();
-  assert.equal(body.style, "url-first-0");
+  assert.deepEqual(wash.children, old);
+  assert.equal(live.children[0].querySelector(".card-body").style, "url-second-0");
+  assert.equal(live.children[1].querySelector(".card-body").style, "colour-second-1");
+  assert.equal(wash.animations.length, 1);
+  context.ready = true;
+  context.readyIds.add("second-1");
+  context.change();
+  assert.ok(context.swaps.at(-1).some(({ style }) => style === "url-second-1"));
 });
 
-test("Android settles entering cards before reusing them for unloaded covers", () => {
-  const { live } = setup();
+test("Android settles entering cards before sweeping the old strip", () => {
+  const { live, wash } = setup();
   context.snapshot = snapshot("first", 30, 20);
   context.change();
   const current = live.children.find((card) => card.dataset.slot === "20");
   assert.equal(current.classList.contains("is-entering"), true);
 
   context.snapshot = snapshot("second", 30, 20);
-  context.ready = false;
   context.change();
-  assert.equal(live.children.find((card) => card.dataset.slot === "20"), current);
+  assert.ok(wash.children.includes(current));
   assert.equal(current.classList.contains("is-entering"), false);
   assert.equal(current.classList.contains("is-settling"), false);
 });
 
-test("Android shuffle reuses positions and does not let an older fallback overwrite a new cover", () => {
+test("Android replaces a pending shuffle with the latest collection", () => {
   const { live, wash, timers } = setup();
   const old = [...live.children];
   const shuffled = snapshot("first", 30);
   [shuffled.order[1], shuffled.order[2]] = [shuffled.order[2], shuffled.order[1]];
   context.snapshot = shuffled;
   context.ready = false;
-  context.readyIds = new Set(["first-0"]);
   context.change();
-  const stale = [...timers.values()].find((timer) => timer.delay === 200);
+  const stale = [...timers.values()].find((timer) => timer.delay === 2000);
   assert.ok(stale);
-  assert.equal(live.children[1], old[1]);
-  assert.equal(live.children[1].dataset.trackId, "first-2");
-  assert.equal(live.children[1].dataset.index, "1");
+  assert.deepEqual(live.children, old);
   assert.equal(wash.children.length, 0);
 
   context.snapshot = snapshot("third", 30);
-  context.readyIds = new Set(["third-1"]);
   context.change();
-  assert.ok(context.swaps.at(-1).some(({ style }) => style === "url-third-1"));
   stale.callback();
-  assert.notEqual(live.children[1].querySelector(".card-body").style, "colour-first-2");
+  assert.deepEqual(live.children, old);
+  context.ready = true;
+  context.change();
+  assert.deepEqual(wash.children, old);
+  assert.equal(live.children[1].dataset.trackId, "third-1");
+  assert.equal(live.children[1].querySelector(".card-body").style, "url-third-1");
+});
+
+test("Android sweeps a loaded shuffle in one transition", () => {
+  const { live, wash } = setup();
+  const old = [...live.children];
+  const shuffled = snapshot("first", 30);
+  [shuffled.order[1], shuffled.order[2]] = [shuffled.order[2], shuffled.order[1]];
+  context.snapshot = shuffled;
+  context.change();
+  assert.deepEqual(wash.children, old);
+  assert.equal(live.children[1].dataset.trackId, "first-2");
+  assert.equal(live.children[1].querySelector(".card-body").style, "url-first-2");
+  assert.equal(wash.animations.length, 1);
+  assert.deepEqual(context.swaps.at(-1), []);
+});
+
+test("a cancelled Android sweep cannot remove a newer sweep", () => {
+  const { live, wash } = setup();
+  context.snapshot = snapshot("second", 30);
+  context.change();
+  const previous = wash.animations[0];
+
+  context.snapshot = snapshot("third", 30);
+  context.change();
+  const current = [...wash.children];
+  assert.equal(previous.cancelled, true);
+  assert.equal(wash.animations.length, 2);
+  previous.finish();
+  assert.deepEqual(wash.children, current);
+  assert.equal(live.children[0].dataset.trackId, "third-0");
+});
+
+test("a hidden Android queue catches up without an old pending sweep", () => {
+  const visibility = createSheetVisibility();
+  const { live, wash, timers } = setup("android", false, visibility);
+  context.snapshot = snapshot("second", 30);
+  context.ready = false;
+  context.change();
+  assert.ok([...timers.values()].some((timer) => timer.delay === 2000));
+
+  visibility.update(600, 600);
+  assert.equal(timers.size, 0);
+  visibility.update(599, 600);
+  assert.equal(live.children[0].dataset.trackId, "second-0");
+  assert.equal(wash.animations.length, 0);
+
+  context.ready = true;
+  context.change();
+  assert.equal(live.children[0].querySelector(".card-body").style, "url-second-0");
+  assert.deepEqual(context.swaps.at(-1), []);
 });
 
 test("Android applies missing covers and backgrounded fallbacks immediately", () => {
@@ -759,12 +839,12 @@ test("Android applies missing covers and backgrounded fallbacks immediately", ()
   context.readyIds = new Set();
   context.missing.add("second-0");
   context.change();
-  assert.equal(live.children[0].querySelector(".card-body").style, "colour-second-0");
-  assert.equal(live.children[1].querySelector(".card-body").style, "url-first-1");
+  assert.equal(live.children[0].querySelector(".card-body").style, "url-first-0");
   assert.ok(timers.size > 0);
 
   context.reducedMotion = true;
   context.motionChanged();
+  assert.equal(live.children[0].querySelector(".card-body").style, "colour-second-0");
   assert.equal(live.children[1].querySelector(".card-body").style, "colour-second-1");
   assert.equal(timers.size, 0);
 

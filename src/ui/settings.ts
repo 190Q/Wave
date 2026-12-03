@@ -1,5 +1,6 @@
 import { forgetCaptured, prepareAnalyticsTransfer } from "../lib/analytics";
-import { REWIND_MINUTES_MAX, REWIND_MINUTES_MIN, REWIND_SECONDS_MAX, REWIND_SECONDS_MIN } from "../lib/audiobook";
+import { AUDIOBOOK_MINUTES_MAX, AUDIOBOOK_MINUTES_MIN, audiobookExtensions } from "../lib/audiobook-identification";
+import { REWIND_SECONDS_MAX, REWIND_SECONDS_MIN } from "../lib/audiobook";
 import { device, isAndroidPlatform, titlebarVisible } from "../lib/device";
 import {
   changeDiagnostics,
@@ -67,9 +68,11 @@ const SWITCH_REFRESH_MS = 250;
 type ToggleKey =
   | "resumeOnLaunch"
   | "resumeCollections"
+  | "audiobookIdentifyByGenre"
+  | "audiobookIdentifyByLength"
   | "audiobookProgressPercentage"
+  | "audiobookPercentageOnElapsed"
   | "audiobookRewindEnabled"
-  | "audiobookRewindLongOnly"
   | "backgroundPlayback"
   | "headphoneBoost"
   | "rememberWindow"
@@ -89,7 +92,7 @@ const MOTION_OPTIONS: { value: ReduceMotionMode; label: string }[] = [
 
 const CATEGORIES = [
   { id: "playback", label: "Playback", hint: "Sound and now playing", icon: "play" },
-  { id: "audiobooks", label: "Audiobooks", hint: "Progress and pause rewind", icon: "library" },
+  { id: "audiobooks", label: "Audiobooks", hint: "Identification and playback", icon: "library" },
   { id: "appearance", label: "Appearance", hint: "Motion", icon: "theme" },
   { id: "window", label: "Window", hint: "Size and position", icon: "maximise", desktopOnly: true },
   { id: "library", label: "Library", hint: "Folder and playlists", icon: "folder" },
@@ -112,17 +115,56 @@ export function openSettings(): void {
 
 function audiobooksHtml(settings: Settings): string {
   return section(
+    "Identify audiobooks",
+    `<p class="settings-hint">A track is treated as an audiobook if it matches any of these rules.</p>
+    ${toggleRow(
+      "audiobookIdentifyByGenre",
+      "Audiobook genre",
+      "Identify tracks with audiobook in their genre tag.",
+      settings.audiobookIdentifyByGenre,
+    )}
+    <div class="settings-row is-stacked">
+      <label class="settings-label" for="audiobook-extensions">File extensions</label>
+      <span class="settings-hint">Separate extensions with commas, for example m4b, mp3. Every matching file is treated as an audiobook. Leave empty to disable this rule.</span>
+      <input class="import-input" id="audiobook-extensions" type="text" data-setting-extensions
+        value="${escapeHtml(settings.audiobookExtensions.join(", "))}" placeholder="m4b, mp3"
+        autocomplete="off" autocapitalize="none" spellcheck="false">
+    </div>
+    ${toggleRow(
+      "audiobookIdentifyByLength",
+      "Identify by length",
+      "Treat tracks at least as long as the minimum length as audiobooks.",
+      settings.audiobookIdentifyByLength,
+    )}
+    <div class="settings-row">
+      <div class="settings-text">
+        <label class="settings-label" for="audiobook-minutes">Minimum length</label>
+        <span class="settings-hint">Between ${AUDIOBOOK_MINUTES_MIN} and ${AUDIOBOOK_MINUTES_MAX} minutes.</span>
+      </div>
+      <div class="settings-number">
+        <input id="audiobook-minutes" type="number" inputmode="numeric" min="${AUDIOBOOK_MINUTES_MIN}" max="${AUDIOBOOK_MINUTES_MAX}" step="1" value="${settings.audiobookMinMinutes}" data-setting-number="audiobookMinMinutes">
+        <span>min</span>
+      </div>
+    </div>`,
+  ) + section(
     "Audiobooks",
     `${toggleRow(
       "audiobookProgressPercentage",
       "Percentage progress",
-      "Show the percentage completed instead of the total duration for audiobooks.",
+      "Show the percentage completed instead of a time for audiobooks.",
       settings.audiobookProgressPercentage,
+    )}
+    ${toggleRow(
+      "audiobookPercentageOnElapsed",
+      "Percentage in elapsed time",
+      "Replace the elapsed time with the percentage. When off, the percentage replaces the total duration.",
+      settings.audiobookPercentageOnElapsed,
+      !settings.audiobookProgressPercentage,
     )}
     ${toggleRow(
       "audiobookRewindEnabled",
       "Pause rewind",
-      "Move back when an audiobook is paused, so it is easier to pick up the story again. Applies to M4B files and tracks tagged as audiobooks.",
+      "Move back when an audiobook is paused, so it is easier to pick up the story again.",
       settings.audiobookRewindEnabled,
     )}
     <div class="settings-row">
@@ -133,23 +175,6 @@ function audiobooksHtml(settings: Settings): string {
       <div class="settings-number">
         <input id="audiobook-rewind-seconds" type="number" inputmode="numeric" min="${REWIND_SECONDS_MIN}" max="${REWIND_SECONDS_MAX}" step="1" value="${settings.audiobookRewindSeconds}" data-setting-number="audiobookRewindSeconds"${settings.audiobookRewindEnabled ? "" : " disabled"}>
         <span>sec</span>
-      </div>
-    </div>
-    ${toggleRow(
-      "audiobookRewindLongOnly",
-      "Long recordings only",
-      "Only rewind audiobooks longer than the chosen duration.",
-      settings.audiobookRewindLongOnly,
-      !settings.audiobookRewindEnabled,
-    )}
-    <div class="settings-row">
-      <div class="settings-text">
-        <label class="settings-label" for="audiobook-rewind-minutes">Minimum length</label>
-        <span class="settings-hint">Between ${REWIND_MINUTES_MIN} and ${REWIND_MINUTES_MAX} minutes.</span>
-      </div>
-      <div class="settings-number">
-        <input id="audiobook-rewind-minutes" type="number" inputmode="numeric" min="${REWIND_MINUTES_MIN}" max="${REWIND_MINUTES_MAX}" step="1" value="${settings.audiobookRewindMinMinutes}" data-setting-number="audiobookRewindMinMinutes"${settings.audiobookRewindEnabled && settings.audiobookRewindLongOnly ? "" : " disabled"}>
-        <span>min</span>
       </div>
     </div>`,
   );
@@ -278,6 +303,13 @@ export function mountSettings(): void {
       dropList.innerHTML = dropRowsHtml(getState().root);
       fillIcons(dropList);
     },
+  });
+  body.addEventListener("keydown", (event) => {
+    const input = event.target as HTMLInputElement;
+    if (event.key === "Enter" && input.dataset.settingExtensions !== undefined) {
+      event.preventDefault();
+      input.blur();
+    }
   });
 
   const placeSlotPicker = (): void => {
@@ -425,7 +457,8 @@ export function mountSettings(): void {
   };
 
   const refresh = (): void => {
-    if ((document.activeElement as HTMLElement | null)?.dataset.settingNumber) {
+    const active = document.activeElement as HTMLElement | null;
+    if (active?.dataset.settingNumber || active?.dataset.settingExtensions !== undefined) {
       refreshPending = true;
       return;
     }
@@ -522,21 +555,14 @@ export function mountSettings(): void {
         if (refreshPending && dialog.open && !dialog.classList.contains("is-closed")) refresh();
       }, SWITCH_REFRESH_MS);
       paintSwitch(toggle, key === "showTitlebar" ? titlebarVisible(next.showTitlebar) : next[key] ?? false);
-      if (key === "audiobookRewindEnabled" && !next.audiobookRewindEnabled) {
-        saveChange({ audiobookRewindEnabled: false, audiobookRewindLongOnly: false });
-      } else {
-        saveChange({ [key]: next[key] });
+      saveChange({ [key]: next[key] });
+      if (key === "audiobookProgressPercentage") {
+        const placement = body.querySelector<HTMLButtonElement>('[data-toggle="audiobookPercentageOnElapsed"]');
+        if (placement) placement.disabled = !draft.audiobookProgressPercentage;
       }
-      if (key === "audiobookRewindEnabled" || key === "audiobookRewindLongOnly") {
-        const longOnly = body.querySelector<HTMLButtonElement>('[data-toggle="audiobookRewindLongOnly"]');
+      if (key === "audiobookRewindEnabled") {
         const seconds = body.querySelector<HTMLInputElement>("#audiobook-rewind-seconds");
-        const minutes = body.querySelector<HTMLInputElement>("#audiobook-rewind-minutes");
-        if (longOnly) {
-          longOnly.disabled = !draft.audiobookRewindEnabled;
-          paintSwitch(longOnly, draft.audiobookRewindLongOnly);
-        }
         if (seconds) seconds.disabled = !draft.audiobookRewindEnabled;
-        if (minutes) minutes.disabled = !draft.audiobookRewindEnabled || !draft.audiobookRewindLongOnly;
       }
       return;
     }
@@ -599,17 +625,24 @@ export function mountSettings(): void {
 
   body.addEventListener("change", (event) => {
     const input = event.target as HTMLInputElement;
+    if (input.dataset.settingExtensions !== undefined) {
+      const extensions = audiobookExtensions(input.value);
+      input.value = extensions.join(", ");
+      saveChange({ audiobookExtensions: extensions });
+      return;
+    }
     const key = input.dataset.settingNumber;
-    if (key !== "audiobookRewindSeconds" && key !== "audiobookRewindMinMinutes") return;
+    if (key !== "audiobookRewindSeconds" && key !== "audiobookMinMinutes") return;
     const value = input.value.trim() === "" ? draft[key] : Number(input.value);
-    const min = key === "audiobookRewindSeconds" ? REWIND_SECONDS_MIN : REWIND_MINUTES_MIN;
-    const max = key === "audiobookRewindSeconds" ? REWIND_SECONDS_MAX : REWIND_MINUTES_MAX;
+    const min = key === "audiobookRewindSeconds" ? REWIND_SECONDS_MIN : AUDIOBOOK_MINUTES_MIN;
+    const max = key === "audiobookRewindSeconds" ? REWIND_SECONDS_MAX : AUDIOBOOK_MINUTES_MAX;
     const bounded = Number.isFinite(value) ? Math.min(Math.max(Math.round(value), min), max) : draft[key];
     input.value = String(bounded);
     saveChange({ [key]: bounded });
   });
   body.addEventListener("focusout", (event) => {
-    if ((event.target as HTMLElement).dataset.settingNumber && refreshPending) {
+    const input = event.target as HTMLElement;
+    if ((input.dataset.settingNumber || input.dataset.settingExtensions !== undefined) && refreshPending) {
       window.setTimeout(() => {
         if (refreshPending && dialog.open && !dialog.classList.contains("is-closed")) refresh();
       }, 0);

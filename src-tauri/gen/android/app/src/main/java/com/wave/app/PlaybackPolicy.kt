@@ -15,10 +15,9 @@ internal fun playbackServiceCanStop(uiConnected: Boolean, playing: Boolean, pend
 
 internal fun audiobookRewindPosition(
   playing: Boolean, mediaType: String?, enabled: Boolean, seconds: Int,
-  longOnly: Boolean, minMinutes: Int, durationMs: Long, positionMs: Long
+  positionMs: Long
 ): Long? {
-  if (!playing || mediaType != "audiobook" || !enabled ||
-    (longOnly && durationMs <= minMinutes.coerceIn(1, 1440) * 60_000L)) return null
+  if (!playing || mediaType != "audiobook" || !enabled) return null
   return (positionMs - seconds.coerceIn(1, 300) * 1000L).coerceAtLeast(0)
 }
 

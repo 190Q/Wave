@@ -8,15 +8,14 @@ import org.junit.Test
 
 class PlaybackPolicyTest {
   @Test
-  fun audiobookPauseRewindHonoursTheOptionalLengthAndStartOfTrack() {
+  fun audiobookPauseRewindHonoursTheStartOfTrack() {
     fun rewind(playing: Boolean = true, type: String = "audiobook", enabled: Boolean = true,
-      longOnly: Boolean = false, duration: Long = 7_200_001L, position: Long = 45_000L): Long? =
-      audiobookRewindPosition(playing, type, enabled, 30, longOnly, 120, duration, position)
+      position: Long = 45_000L): Long? =
+      audiobookRewindPosition(playing, type, enabled, 30, position)
     assertNull(rewind(enabled = false))
     assertNull(rewind(playing = false))
     assertNull(rewind(type = "music"))
-    assertNull(rewind(longOnly = true, duration = 7_200_000L))
-    assertEquals(15_000L, rewind(longOnly = true))
+    assertEquals(15_000L, rewind())
     assertEquals(0L, rewind(position = 5_000L))
   }
 

@@ -331,11 +331,14 @@ const state: AppState = {
     recentColours: [],
     resumeOnLaunch: true,
     resumeCollections: true,
+    audiobookIdentifyByGenre: true,
+    audiobookIdentifyByLength: false,
+    audiobookExtensions: ["m4b"],
+    audiobookMinMinutes: 120,
     audiobookProgressPercentage: false,
+    audiobookPercentageOnElapsed: false,
     audiobookRewindEnabled: false,
     audiobookRewindSeconds: 30,
-    audiobookRewindLongOnly: false,
-    audiobookRewindMinMinutes: 120,
     backgroundPlayback: true,
     headphoneBoost: true,
     reduceMotion: "system",
@@ -449,7 +452,9 @@ function applySettingsFields(
       Object.assign(patch, { [key]: settings[key] });
     }
   }
+  const previous = state.settings;
   state.settings = { ...state.settings, ...patch };
+  syncAudiobookIdentification(previous);
   syncNativePlaybackSettings();
   applyEqualiser();
 }
@@ -646,8 +651,6 @@ function syncNativePlaybackSettings(): void {
   const rewind = {
     enabled: state.settings.audiobookRewindEnabled,
     seconds: state.settings.audiobookRewindSeconds,
-    longOnly: state.settings.audiobookRewindLongOnly,
-    minMinutes: state.settings.audiobookRewindMinMinutes,
   };
   const key = JSON.stringify(rewind);
   if (key !== nativeAudiobookRewindSent) {
@@ -734,9 +737,9 @@ export const player = new Player(engine, (trackId) => {
       gain: trackGain(track),
     }
     : undefined;
-}, (message) => setNotice(`Could not play this song: ${message}`), (trackId, durationMs) => {
+}, (message) => setNotice(`Could not play this song: ${message}`), (trackId) => {
   if (nativeAudio?.usesNativePlayer || linuxNativeAudio?.active || linuxNativeAudio?.pending) return 0;
-  return audiobookRewindMs(state.tracksById.get(trackId), durationMs, state.settings);
+  return audiobookRewindMs(state.tracksById.get(trackId), state.settings);
 });
 
 eq.onRoutingChange(() => {
@@ -816,6 +819,24 @@ function invalidateNativeQueueTracks(): void {
   nativeQueueTrackVersion += 1;
 }
 
+let audiobookSnapshots = Promise.resolve();
+
+function syncAudiobookIdentification(previous: Settings): void {
+  const current = state.settings;
+  const unchanged = previous.audiobookIdentifyByGenre === current.audiobookIdentifyByGenre &&
+      previous.audiobookIdentifyByLength === current.audiobookIdentifyByLength &&
+      sameList(previous.audiobookExtensions, current.audiobookExtensions) &&
+      (!current.audiobookIdentifyByLength || previous.audiobookMinMinutes === current.audiobookMinMinutes);
+  if (!unchanged) invalidateNativeQueueTracks();
+  if ((!unchanged || !previous.analyticsEnabled) && current.analyticsEnabled && state.tracks.length > 0) {
+    audiobookSnapshots = audiobookSnapshots.then(async () => {
+      await rememberTracks(state.tracks);
+      state.analyticsRevision += 1;
+      emit();
+    });
+  }
+}
+
 function nativeTracksFor(order: readonly string[], revision: number): NativeQueueTrack[] {
   if (
     revision === nativeQueueTracksRevision &&
@@ -843,7 +864,7 @@ function nativeTracksFor(order: readonly string[], revision: number): NativeQueu
       ...(track.audioCuts?.length ? { audioCuts: track.audioCuts } : {}),
       ...(track.audioCutError != null ? { audioCutError: track.audioCutError } : {}),
       codec: track.codec,
-      mediaType: mediaTypeOf(track),
+      mediaType: mediaTypeOf(track, state.settings),
       artwork: track.artworkPath ?? "",
       colour: colourFor(track),
       gain: trackGain(track),
@@ -1864,6 +1885,7 @@ export async function init(): Promise<string | null> {
     trackById,
     collectionById,
     enabled: () => state.settings.analyticsEnabled,
+    settings: () => state.settings,
     ownsPlayback: () => linuxNativeAudio?.active !== true,
   });
   await readAppVersion();
@@ -3952,11 +3974,13 @@ export async function ensureLyrics(track: Track | undefined): Promise<void> {
 function applyPersisted(next: PersistedState, settings = false, likes = false, playlists = false): void {
   if (settings && next.settings) {
     confirmedSettings = next.settings;
+    const previous = state.settings;
     state.settings = {
       ...next.settings,
       ...eqUnsaved,
       ...(volumeUnsaved ? { volume: player.snapshot().volume } : {}),
     };
+    syncAudiobookIdentification(previous);
     syncNativePlaybackSettings();
     if (!volumeUnsaved && next.settings.volume !== player.snapshot().volume) {
       player.setVolume(next.settings.volume);

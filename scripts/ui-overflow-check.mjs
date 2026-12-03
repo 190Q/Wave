@@ -1698,52 +1698,76 @@ test("redesigned dialogs keep their dimensions while changing views", async (t) 
   }
 });
 
-test("audiobook settings apply limits and dependent switches", async (t) => {
+test("audiobook identification and playback settings work across layouts", async (t) => {
   for (const viewport of [viewports[0], viewports[3], viewports[5]]) {
     await t.test(viewport.name, async () => {
       const { context, page } = await openApp(viewport);
       try {
         await page.locator("#settings-open").click();
         await page.locator('[data-category="audiobooks"]').click();
+        await check(page, "#settings-dialog");
         const percentage = page.locator('[data-toggle="audiobookProgressPercentage"]');
+        const placement = page.locator('[data-toggle="audiobookPercentageOnElapsed"]');
         const rewind = page.locator('[data-toggle="audiobookRewindEnabled"]');
-        const longOnly = page.locator('[data-toggle="audiobookRewindLongOnly"]');
+        const genre = page.locator('[data-toggle="audiobookIdentifyByGenre"]');
+        const length = page.locator('[data-toggle="audiobookIdentifyByLength"]');
+        const extensions = page.locator("#audiobook-extensions");
         const seconds = page.locator("#audiobook-rewind-seconds");
-        const minutes = page.locator("#audiobook-rewind-minutes");
+        const minutes = page.locator("#audiobook-minutes");
         await page.evaluate(async () => {
           const { currentTrack } = await import("/src/lib/state.ts");
           currentTrack().genre = "Audiobook";
+          currentTrack().relativePath = "chapter.mp3";
         });
         assert.equal(await percentage.getAttribute("aria-checked"), "false");
+        assert.equal(await placement.isDisabled(), true);
         await percentage.click();
         await page.waitForFunction(() => document.querySelector("#time-total").textContent.endsWith("%"));
+        assert.equal(await placement.isEnabled(), true);
+        await placement.click();
+        await page.waitForFunction(() => document.querySelector("#time-now").textContent.endsWith("%")
+          && !document.querySelector("#time-total").textContent.endsWith("%"));
         await percentage.click();
-        await page.waitForFunction(() => !document.querySelector("#time-total").textContent.endsWith("%"));
+        await page.waitForFunction(() => !document.querySelector("#time-now").textContent.endsWith("%"));
+        assert.equal(await placement.isDisabled(), true);
+        await percentage.click();
+        await page.waitForFunction(() => document.querySelector("#time-now").textContent.endsWith("%"));
+        assert.equal(await placement.getAttribute("aria-checked"), "true");
         assert.equal(await rewind.getAttribute("aria-checked"), "false");
-        assert.equal(await longOnly.isDisabled(), true);
         assert.equal(await seconds.isDisabled(), true);
         assert.equal(await seconds.inputValue(), "30");
         assert.equal(await minutes.inputValue(), "120");
+        for (const input of [minutes, seconds]) {
+          assert.equal(await input.evaluate((element) => getComputedStyle(element).appearance), "textfield");
+        }
+        await minutes.focus();
+        await minutes.press("ArrowUp");
+        assert.equal(await minutes.inputValue(), "121");
+        assert.equal(await length.getAttribute("aria-checked"), "false");
+        await genre.click();
+        await page.waitForFunction(() => !document.querySelector("#time-now").textContent.endsWith("%"));
+        await extensions.fill(".M4B, mp3, m4a");
+        await extensions.press("Tab");
+        await page.waitForFunction(async () =>
+          (await import("/src/lib/state.ts")).getState().settings.audiobookExtensions.join(",") === "m4b,mp3,m4a");
+        await page.waitForFunction(() => document.querySelector("#time-now").textContent.endsWith("%"));
+        assert.equal(await extensions.inputValue(), "m4b, mp3, m4a");
+        await length.click();
+        assert.equal(await length.getAttribute("aria-checked"), "true");
+        await minutes.fill("0");
+        await minutes.press("Tab");
+        await page.waitForFunction(async () =>
+          (await import("/src/lib/state.ts")).getState().settings.audiobookMinMinutes === 1);
 
         await rewind.click();
         assert.equal(await seconds.isEnabled(), true);
-        assert.equal(await longOnly.isEnabled(), true);
-        assert.equal(await minutes.isDisabled(), true);
         await seconds.fill("400");
         await seconds.press("Tab");
         await page.waitForFunction(async () =>
           (await import("/src/lib/state.ts")).getState().settings.audiobookRewindSeconds === 300);
-        await longOnly.click();
-        assert.equal(await minutes.isEnabled(), true);
-        await minutes.fill("0");
-        await minutes.press("Tab");
-        await page.waitForFunction(async () =>
-          (await import("/src/lib/state.ts")).getState().settings.audiobookRewindMinMinutes === 1);
         await rewind.click();
-        assert.equal(await longOnly.getAttribute("aria-checked"), "false");
-        assert.equal(await longOnly.isDisabled(), true);
         assert.equal(await seconds.isDisabled(), true);
-        assert.equal(await minutes.isDisabled(), true);
+        assert.equal(await minutes.isEnabled(), true);
       } finally {
         await context.close();
       }
@@ -1838,9 +1862,8 @@ test("switches slide in settings and the equaliser unless motion is reduced", as
         if (viewport.device !== "desktop") await page.locator("#settings-back").click();
         await page.locator('[data-category="audiobooks"]').click();
         await expectSlide('[data-toggle="audiobookRewindEnabled"]');
-        assert.equal(await page.locator('[data-toggle="audiobookRewindLongOnly"]').isEnabled(), true);
-        await expectSlide('[data-toggle="audiobookRewindLongOnly"]');
-        assert.equal(await page.locator("#audiobook-rewind-minutes").isEnabled(), true);
+        await expectSlide('[data-toggle="audiobookIdentifyByLength"]');
+        assert.equal(await page.locator("#audiobook-minutes").isEnabled(), true);
         await page.waitForTimeout(300);
         await page.locator("#settings-close").click();
         await page.locator("#settings-dialog").waitFor({ state: "hidden" });

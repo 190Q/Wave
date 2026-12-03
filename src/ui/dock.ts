@@ -80,6 +80,7 @@ export function mountDock(visibility?: SheetVisibility): void {
   let paintedTrack: string | null = null;
   let rewindTimer: number | null = null;
   let showPercentage = false;
+  let percentageOnElapsed = false;
 
   const setProgress = (fraction: number): void => {
     fill.style.transform = `scaleX(${fraction})`;
@@ -87,19 +88,18 @@ export function mountDock(visibility?: SheetVisibility): void {
   };
 
   const setTime = (positionMs: number, durationMs: number): void => {
-    const time = formatDuration(positionMs);
+    const percentage = !showPercentage ? "" : durationMs > 0
+      ? `${(Math.floor(Math.min(Math.max(positionMs / durationMs, 0), 1) * 1000) / 10).toFixed(1)}%`
+      : "--%";
+    const time = showPercentage && percentageOnElapsed ? percentage : formatDuration(positionMs);
     if (timeNow.textContent !== time) {
       timeNow.textContent = time;
-      timeNow.setAttribute("aria-label", `Elapsed time ${time}. Jump to time`);
+      timeNow.setAttribute("aria-label", `${showPercentage && percentageOnElapsed ? "Progress" : "Elapsed time"} ${time}. Jump to time`);
     }
     if (timePhone.textContent !== time) {
       timePhone.textContent = time;
     }
-    const total = showPercentage
-      ? durationMs > 0
-        ? `${(Math.floor(Math.min(Math.max(positionMs / durationMs, 0), 1) * 1000) / 10).toFixed(1)}%`
-        : "--%"
-      : formatDuration(durationMs);
+    const total = showPercentage && !percentageOnElapsed ? percentage : formatDuration(durationMs);
     if (timeTotal.textContent !== total) {
       timeTotal.textContent = total;
     }
@@ -369,7 +369,7 @@ export function mountDock(visibility?: SheetVisibility): void {
     if (snapshot.currentId !== paintedTrack) {
       dock.classList.remove("is-rewinding");
     } else if (positionMs < paintedPosition - 100 &&
-        audiobookRewindMs(currentTrack(), durationMs, getState().settings) > 0 &&
+        audiobookRewindMs(currentTrack(), getState().settings) > 0 &&
         !reduceMotionActive()) {
       dock.classList.add("is-rewinding");
       if (rewindTimer !== null) window.clearTimeout(rewindTimer);
@@ -398,7 +398,8 @@ export function mountDock(visibility?: SheetVisibility): void {
     const snapshot = player.snapshot();
     const track = currentTrack();
     const idle = !track;
-    showPercentage = !!track && getState().settings.audiobookProgressPercentage && mediaTypeOf(track) === "audiobook";
+    showPercentage = !!track && getState().settings.audiobookProgressPercentage && mediaTypeOf(track, getState().settings) === "audiobook";
+    percentageOnElapsed = getState().settings.audiobookPercentageOnElapsed;
     timeNow.disabled = idle;
 
     // The handle only leads somewhere while the song has lyrics to show.

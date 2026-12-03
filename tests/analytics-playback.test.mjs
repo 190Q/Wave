@@ -4,7 +4,9 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 
 const records = [];
+const snapshots = [];
 globalThis.__analyticsRecords = records;
+globalThis.__analyticsSnapshots = snapshots;
 globalThis.__analyticsWrite = async (record) => {
   if (globalThis.__analyticsFailWrite) throw new Error("listen write failed");
   records.push(record);
@@ -26,7 +28,7 @@ const vite = await createServer({
     load(id) {
       if (id === "\0analytics-test:./device") return "export const isAndroidPlatform = false;";
       if (id === "\0analytics-test:./ipc") {
-        return "export const recordPlay = (record) => globalThis.__analyticsWrite(record);";
+        return "export const recordPlay = (record) => globalThis.__analyticsWrite(record); export const rememberTracks = async (tracks) => globalThis.__analyticsSnapshots.push(tracks);";
       }
     },
   }],
@@ -74,12 +76,23 @@ test("listens follow real media progress through background gaps and boundaries"
     const player = new Player(engine, (id) => ({
       path: `http://127.0.0.1:1234/${id}`, durationMs: 300000, gain: 1,
     }));
+    let identification = {
+      audiobookIdentifyByGenre: false, audiobookIdentifyByLength: false,
+      audiobookExtensions: ["mp3"], audiobookMinMinutes: 120,
+    };
     analytics.mountAnalytics({
       player,
       enabled: () => true,
+      settings: () => identification,
       trackById: (id) => id ? { id, durationMs: 300000 } : undefined,
       collectionById: () => undefined,
     });
+    const track = { id: "book", path: "/book.mp3", relativePath: "book.mp3", genre: null, durationMs: 300000 };
+    await analytics.rememberTracks([track]);
+    assert.equal(snapshots.at(-1)[0].mediaType, "audiobook");
+    identification = { ...identification, audiobookExtensions: [] };
+    await analytics.rememberTracks([track]);
+    assert.equal(snapshots.at(-1)[0].mediaType, "music");
     player.setQueue("queue", "Queue", ["one", "two"]);
     player.play();
 

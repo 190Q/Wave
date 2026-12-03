@@ -10,7 +10,7 @@ const { parse } = createRequire(import.meta.resolve("vite"))("postcss");
 const mocks = {
   "../assets/icons/index": "export const createIcon = () => ({});",
   "../lib/analytics": "export const mediaTypeOf = (track) => track.mediaType ?? 'music';",
-  "../lib/audiobook": "export const audiobookRewindMs = (_track, _duration, settings) => settings?.audiobookRewindEnabled ? 30000 : 0;",
+  "../lib/audiobook": "export const audiobookRewindMs = (_track, settings) => settings?.audiobookRewindEnabled ? 30000 : 0;",
   "../lib/device": `
     export const device = () => globalThis.__dockTest.kind;
     export const isTouch = () => globalThis.__dockTest.touch;
@@ -46,7 +46,7 @@ const context = {
   duration: 120000,
   playing: false,
   reduceMotion: true,
-  state: { lyrics: [{}], likes: new Set(), queueOpen: false, settings: { audiobookRewindEnabled: false, audiobookProgressPercentage: false } },
+  state: { lyrics: [{}], likes: new Set(), queueOpen: false, settings: { audiobookRewindEnabled: false, audiobookProgressPercentage: false, audiobookPercentageOnElapsed: false } },
   player: {
     snapshot: () => ({
       positionMs: context.position, durationMs: context.duration, playing: context.playing, shuffle: false,
@@ -129,6 +129,7 @@ function setup(kind = "android") {
   context.reduceMotion = true;
   context.state.settings.audiobookRewindEnabled = false;
   context.state.settings.audiobookProgressPercentage = false;
+  context.state.settings.audiobookPercentageOnElapsed = false;
   context.state.lyrics = [{}];
   context.focused = true;
 
@@ -226,16 +227,40 @@ test("audiobook percentage follows playback and seek previews without changing o
     windowEvents.dispatch("pointercancel");
     assert.equal(elements["time-total"].textContent, "25.0%");
 
+    context.state.settings.audiobookPercentageOnElapsed = true;
+    context.change();
+    assert.equal(elements["time-now"].textContent, "25.0%");
+    assert.equal(elements["time-now-phone"].textContent, "25.0%");
+    assert.equal(elements["time-now"].attributes.get("aria-label"), "Progress 25.0%. Jump to time");
+    assert.equal(elements["time-total"].textContent, "120000");
+    context.progress(60000, 120000);
+    assert.equal(elements["time-now"].textContent, "50.0%");
+
+    elements.dock.dispatch("pointerdown", pointer(elements.dock, kind === "desktop" ? 300 : 288, 100));
+    assert.equal(elements["time-now-phone"].textContent, "75.0%");
+    context.state.settings.audiobookPercentageOnElapsed = false;
+    context.change();
+    assert.equal(elements["time-now"].textContent, "90000");
+    assert.equal(elements["time-total"].textContent, "75.0%");
+    context.state.settings.audiobookPercentageOnElapsed = true;
+    context.change();
+    windowEvents.dispatch("pointercancel");
+    assert.equal(elements["time-now"].textContent, "25.0%");
+
     context.duration = 0;
     context.change();
-    assert.equal(elements["time-total"].textContent, "--%");
+    assert.equal(elements["time-now"].textContent, "--%");
+    assert.equal(elements["time-total"].textContent, "0");
     context.duration = 120000;
     context.track.mediaType = "podcast";
     context.change();
+    assert.equal(elements["time-now"].textContent, "30000");
+    assert.equal(elements["time-now"].attributes.get("aria-label"), "Elapsed time 30000. Jump to time");
     assert.equal(elements["time-total"].textContent, "120000");
     context.track.mediaType = "audiobook";
     context.state.settings.audiobookProgressPercentage = false;
     context.change();
+    assert.equal(elements["time-now"].textContent, "30000");
     assert.equal(elements["time-total"].textContent, "120000");
   }
 });

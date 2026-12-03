@@ -1067,10 +1067,7 @@ pub(crate) mod runtime {
             return effect;
         }
         let Some(track) = queue.track() else { return effect };
-        if media_type_for(track) != "audiobook" ||
-            (settings.audiobook_rewind_long_only &&
-                queue.report.duration_ms <= f64::from(settings.audiobook_rewind_min_minutes.clamp(1, 1440)) * 60_000.0)
-        {
+        if media_type_for(track) != "audiobook" {
             return effect;
         }
         let rewind_ms = f64::from(settings.audiobook_rewind_seconds.clamp(1, 300)) * 1000.0;
@@ -2535,7 +2532,7 @@ pub(crate) mod runtime {
         use super::super::MAX_GAIN;
 
         #[test]
-        fn audiobook_pause_rewinds_once_and_respects_the_length_filter() {
+        fn audiobook_pause_rewinds_once() {
             let mut queue = Queue::default();
             queue.tracks.insert("book".into(), NativeTrack {
                 id: "book".into(), path: "/book.m4b".into(), duration_ms: 7_200_001,
@@ -2548,10 +2545,6 @@ pub(crate) mod runtime {
             let mut settings = crate::state::Settings::default();
             assert!(matches!(rewind_pause(&mut queue, &before, Effect::Pause, &settings), Effect::Pause));
             settings.audiobook_rewind_enabled = true;
-            settings.audiobook_rewind_long_only = true;
-            queue.report.duration_ms = 7_200_000.0;
-            assert!(matches!(rewind_pause(&mut queue, &before, Effect::Pause, &settings), Effect::Pause));
-            queue.report.duration_ms = 7_200_001.0;
             assert!(matches!(rewind_pause(&mut queue, &before, Effect::Pause, &settings), Effect::PauseAt(15_000)));
             assert_eq!(queue.report.position_ms, 15_000.0);
             let paused = Report { playing: false, ..before };

@@ -128,21 +128,6 @@
   border-color: var(--accent);
 }
 
-/* The system spinner cannot be told what to look like, so it goes and the
-   arrow keys do the stepping instead. */
-.eq-input[type="number"],
-.eq-band-input[type="number"] {
-  appearance: textfield;
-}
-
-.eq-input[type="number"]::-webkit-outer-spin-button,
-.eq-input[type="number"]::-webkit-inner-spin-button,
-.eq-band-input[type="number"]::-webkit-outer-spin-button,
-.eq-band-input[type="number"]::-webkit-inner-spin-button {
-  appearance: none;
-  margin: 0;
-}
-
 /* The list a select opens cannot be themed, so the dropdowns are buttons and
    the list is drawn here. */
 .eq-drop {

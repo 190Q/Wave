@@ -166,6 +166,9 @@ class Body extends Element {
     this.renders += 1;
     this.scrollTop = 0;
     this.picker = null;
+    this.placement = new Element();
+    this.placement.dataset.toggle = "audiobookPercentageOnElapsed";
+    this.placement.disabled = /data-toggle="audiobookPercentageOnElapsed"[^>]* disabled/.test(html);
     this.slots = [...html.matchAll(/data-slot-open="(\d+)" aria-expanded="(true|false)"/g)]
       .map((match) => {
         const trigger = new Element();
@@ -185,6 +188,7 @@ class Body extends Element {
   get innerHTML() { return this.html; }
   querySelector(selector) {
     if (selector === ".slot-row .slot-picker") return this.picker;
+    if (selector === '[data-toggle="audiobookPercentageOnElapsed"]') return this.placement;
     const slot = /^\[data-slot-open="(\d+)"\]$/.exec(selector);
     return slot ? this.slots[Number(slot[1])] ?? null : null;
   }
@@ -240,9 +244,9 @@ function setup(device = "desktop", androidPlatform = false) {
       settings: {
         shortcutSlots: [], reduceMotion: "system", searchAlgorithm: "substring",
         showTitlebar: null, analyticsEnabled: true, localApiEnabled: false, backgroundPlayback: true,
-        audiobookProgressPercentage: false,
+        audiobookIdentifyByGenre: true, audiobookIdentifyByLength: false, audiobookExtensions: ["m4b"], audiobookMinMinutes: 120,
+        audiobookProgressPercentage: false, audiobookPercentageOnElapsed: false,
         audiobookRewindEnabled: false, audiobookRewindSeconds: 30,
-        audiobookRewindLongOnly: false, audiobookRewindMinMinutes: 120,
       },
       collections: [], tracks: [], windowSlots: [], scanErrors: [],
       root: "", skipped: 0, scanning: false, analysing: null,
@@ -259,49 +263,61 @@ const { mountConfirm } = await vite.ssrLoadModule("/src/ui/confirm.ts");
 const { claimPopup, releasePopup } = await vite.ssrLoadModule("/src/ui/popups.ts");
 const { setAndroidPlatform } = await vite.ssrLoadModule("\0settings-test:../lib/device");
 
-test("audiobook percentage progress can be toggled independently of rewind", async () => {
+test("audiobook percentage placement is retained when percentage progress is disabled", async () => {
   const { body, context } = setup();
   mountSettings();
   openSettings();
   assert.match(body.innerHTML, /data-toggle="audiobookProgressPercentage"/);
+  assert.equal(body.placement.disabled, true);
   const toggle = new Element();
   toggle.dataset.toggle = "audiobookProgressPercentage";
   body.dispatch("click", { target: toggle });
+  assert.equal(body.placement.disabled, false);
+  body.dispatch("click", { target: body.placement });
   body.dispatch("click", { target: toggle });
+  assert.equal(body.placement.disabled, true);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(context.saved, [
     { audiobookProgressPercentage: true },
+    { audiobookPercentageOnElapsed: true },
     { audiobookProgressPercentage: false },
   ]);
+  assert.equal(context.state.settings.audiobookPercentageOnElapsed, true);
 });
 
-test("audiobook rewind settings enforce their dependency and numeric limits", async () => {
+test("audiobook identification and rewind settings save their controls", async () => {
   const { body, context } = setup();
   mountSettings();
   openSettings();
   assert.match(body.innerHTML, /data-settings-page="audiobooks"/);
   assert.match(body.innerHTML, /value="30" data-setting-number="audiobookRewindSeconds" disabled/);
-  assert.match(body.innerHTML, /value="120" data-setting-number="audiobookRewindMinMinutes" disabled/);
+  assert.match(body.innerHTML, /Identify audiobooks[\s\S]*Minimum length[\s\S]*<h3 class="settings-title">Audiobooks/);
+  assert.match(body.innerHTML, /value="120" data-setting-number="audiobookMinMinutes"/);
+  assert.doesNotMatch(body.innerHTML, /Long recordings only/);
   const master = new Element();
   master.dataset.toggle = "audiobookRewindEnabled";
-  const filter = new Element();
-  filter.dataset.toggle = "audiobookRewindLongOnly";
+  const length = new Element();
+  length.dataset.toggle = "audiobookIdentifyByLength";
   body.dispatch("click", { target: master });
-  body.dispatch("click", { target: filter });
+  body.dispatch("click", { target: length });
   const seconds = { dataset: { settingNumber: "audiobookRewindSeconds" }, value: "500" };
   body.dispatch("change", { target: seconds });
   assert.equal(seconds.value, "300");
-  const minutes = { dataset: { settingNumber: "audiobookRewindMinMinutes" }, value: "0" };
+  const minutes = { dataset: { settingNumber: "audiobookMinMinutes" }, value: "0" };
   body.dispatch("change", { target: minutes });
   assert.equal(minutes.value, "1");
+  const extensions = { dataset: { settingExtensions: "" }, value: ".M4B, mp3, MP3" };
+  body.dispatch("change", { target: extensions });
+  assert.equal(extensions.value, "m4b, mp3");
   body.dispatch("click", { target: master });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(context.saved, [
     { audiobookRewindEnabled: true },
-    { audiobookRewindLongOnly: true },
+    { audiobookIdentifyByLength: true },
     { audiobookRewindSeconds: 300 },
-    { audiobookRewindMinMinutes: 1 },
-    { audiobookRewindEnabled: false, audiobookRewindLongOnly: false },
+    { audiobookMinMinutes: 1 },
+    { audiobookExtensions: ["m4b", "mp3"] },
+    { audiobookRewindEnabled: false },
   ]);
 });
 

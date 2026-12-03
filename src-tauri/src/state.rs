@@ -38,10 +38,13 @@ fn is_hyprland_environment(signature: Option<&str>, desktop: Option<&str>, sessi
 
 fn sanitise_audiobook_settings(settings: &mut Settings) {
     settings.audiobook_rewind_seconds = settings.audiobook_rewind_seconds.clamp(1, 300);
-    settings.audiobook_rewind_min_minutes = settings.audiobook_rewind_min_minutes.clamp(1, 1440);
-    if !settings.audiobook_rewind_enabled {
-        settings.audiobook_rewind_long_only = false;
-    }
+    settings.audiobook_min_minutes = settings.audiobook_min_minutes.clamp(1, 1440);
+    let mut seen = HashSet::new();
+    settings.audiobook_extensions = settings.audiobook_extensions.iter()
+        .map(|value| value.trim().trim_start_matches('.').to_ascii_lowercase())
+        .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+        .filter(|value| seen.insert(value.clone()))
+        .collect();
 }
 
 #[cfg(target_os = "linux")]
@@ -163,11 +166,15 @@ pub struct Settings {
     pub recent_colours: Vec<String>,
     pub resume_on_launch: bool,
     pub resume_collections: bool,
+    pub audiobook_identify_by_genre: bool,
+    pub audiobook_identify_by_length: bool,
+    pub audiobook_extensions: Vec<String>,
+    #[serde(alias = "audiobookRewindMinMinutes")]
+    pub audiobook_min_minutes: u32,
     pub audiobook_progress_percentage: bool,
+    pub audiobook_percentage_on_elapsed: bool,
     pub audiobook_rewind_enabled: bool,
     pub audiobook_rewind_seconds: u32,
-    pub audiobook_rewind_long_only: bool,
-    pub audiobook_rewind_min_minutes: u32,
     pub background_playback: bool,
     #[cfg(target_os = "android")]
     pub headphone_boost: bool,
@@ -217,11 +224,14 @@ impl Default for Settings {
             recent_colours: Vec::new(),
             resume_on_launch: true,
             resume_collections: true,
+            audiobook_identify_by_genre: true,
+            audiobook_identify_by_length: false,
+            audiobook_extensions: vec!["m4b".to_string()],
+            audiobook_min_minutes: 120,
             audiobook_progress_percentage: false,
+            audiobook_percentage_on_elapsed: false,
             audiobook_rewind_enabled: false,
             audiobook_rewind_seconds: 30,
-            audiobook_rewind_long_only: false,
-            audiobook_rewind_min_minutes: 120,
             background_playback: true,
             #[cfg(target_os = "android")]
             headphone_boost: true,
@@ -1681,35 +1691,44 @@ mod tests {
     fn audiobook_percentage_progress_defaults_off_and_round_trips() {
         let old: Settings = serde_json::from_str("{}").unwrap();
         assert!(!old.audiobook_progress_percentage);
+        assert!(!old.audiobook_percentage_on_elapsed);
+        let existing: Settings = serde_json::from_str(r#"{"audiobookProgressPercentage":true}"#).unwrap();
+        assert!(existing.audiobook_progress_percentage);
+        assert!(!existing.audiobook_percentage_on_elapsed);
         let enabled = merge_settings(&old, patch(serde_json::json!({
-            "audiobookProgressPercentage": true
+            "audiobookProgressPercentage": true,
+            "audiobookPercentageOnElapsed": true
         }))).unwrap();
         let saved = serde_json::to_string(&enabled).unwrap();
         let restored: Settings = serde_json::from_str(&saved).unwrap();
         assert!(restored.audiobook_progress_percentage);
+        assert!(restored.audiobook_percentage_on_elapsed);
     }
 
     #[test]
-    fn audiobook_rewind_defaults_and_limits_are_preserved() {
+    fn audiobook_identification_and_rewind_settings_round_trip() {
         let old: Settings = serde_json::from_str("{}").unwrap();
         assert!(!old.audiobook_rewind_enabled);
-        assert!(!old.audiobook_rewind_long_only);
         assert_eq!(old.audiobook_rewind_seconds, 30);
-        assert_eq!(old.audiobook_rewind_min_minutes, 120);
+        assert_eq!(old.audiobook_min_minutes, 120);
+        assert!(old.audiobook_identify_by_genre);
+        assert!(!old.audiobook_identify_by_length);
+        assert_eq!(old.audiobook_extensions, ["m4b"]);
+        let legacy: Settings = serde_json::from_str(r#"{"audiobookRewindMinMinutes":75,"audiobookRewindLongOnly":true}"#).unwrap();
+        assert_eq!(legacy.audiobook_min_minutes, 75);
         let enabled = merge_settings(&old, patch(serde_json::json!({
             "audiobookRewindEnabled": true,
-            "audiobookRewindLongOnly": true,
             "audiobookRewindSeconds": 999,
-            "audiobookRewindMinMinutes": 0
+            "audiobookMinMinutes": 0,
+            "audiobookIdentifyByLength": true,
+            "audiobookExtensions": [".M4B", "mp3", "MP3", "bad/path"]
         }))).unwrap();
         assert_eq!(enabled.audiobook_rewind_seconds, 300);
-        assert_eq!(enabled.audiobook_rewind_min_minutes, 1);
+        assert_eq!(enabled.audiobook_min_minutes, 1);
+        assert_eq!(enabled.audiobook_extensions, ["m4b", "mp3"]);
         let restored: Settings = serde_json::from_value(serde_json::to_value(&enabled).unwrap()).unwrap();
-        assert!(restored.audiobook_rewind_long_only);
-        let disabled = merge_settings(&restored, patch(serde_json::json!({
-            "audiobookRewindEnabled": false
-        }))).unwrap();
-        assert!(!disabled.audiobook_rewind_long_only);
+        assert!(restored.audiobook_identify_by_length);
+        assert_eq!(restored.audiobook_extensions, ["m4b", "mp3"]);
     }
 
     #[test]

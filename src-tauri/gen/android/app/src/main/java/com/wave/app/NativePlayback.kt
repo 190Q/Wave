@@ -414,12 +414,9 @@ internal object NativePlayback {
       it.playWhenReady && it.playbackState != Player.STATE_ENDED
     } == true
     val track = currentTrack()
-    val duration = timeline?.durationMs ?: player?.duration?.takeIf { it > 0 }
-      ?: track?.optLong("durationMs", 0) ?: 0
     val target = audiobookRewindPosition(
       rewind && wasPlaying, track?.optString("mediaType"), audiobookRewind.optBoolean("enabled"),
-      audiobookRewind.optInt("seconds", 30), audiobookRewind.optBoolean("longOnly"),
-      audiobookRewind.optInt("minMinutes", 120), duration, editedPosition()
+      audiobookRewind.optInt("seconds", 30), editedPosition()
     )
     pendingPlay = false
     pendingSystemPlay = false

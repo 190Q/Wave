@@ -91,6 +91,16 @@
   color: var(--accent);
 }
 
+input[type="number"] {
+  appearance: textfield;
+}
+
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
 .switch {
   flex: none;
   width: 2.4rem;

@@ -2,14 +2,17 @@ import type {
   AnalyticsEvent,
   AnalyticsEventKind,
   Collection,
-  MediaType,
   PlayReason,
   PlayRecord,
+  Settings,
   Track,
   TrackSnapshot,
 } from "../types";
+import { mediaTypeOf } from "./audiobook-identification";
 import * as ipc from "./ipc";
 import type { Player, PlayerSnapshot } from "./player";
+
+export { mediaTypeOf } from "./audiobook-identification";
 
 /** What the capture needs from the app, handed over at mount. */
 export interface AnalyticsContext {
@@ -18,6 +21,7 @@ export interface AnalyticsContext {
   collectionById(id: string): Collection | undefined;
   /** Whether the user has the record switched on. */
   enabled(): boolean;
+  settings?(): Settings;
   /** False while another playback backend writes listening history. */
   ownsPlayback?(): boolean;
 }
@@ -393,28 +397,9 @@ function snapshotOf(track: Track): TrackSnapshot {
     genre: track.genre,
     year: track.year,
     durationMs: track.durationMs,
-    mediaType: mediaTypeOf(track),
+    mediaType: mediaTypeOf(track, context?.settings?.()),
     codec: track.codec,
   };
-}
-
-export function mediaTypeOf(track: Track): MediaType {
-  if (extensionOf(track.relativePath || track.path) === "m4b") {
-    return "audiobook";
-  }
-  const genre = (track.genre ?? "").toLowerCase();
-  if (genre.includes("audiobook")) {
-    return "audiobook";
-  }
-  if (genre.includes("podcast") || genre.includes("spoken word")) {
-    return "podcast";
-  }
-  return "music";
-}
-
-function extensionOf(path: string): string {
-  const dot = path.lastIndexOf(".");
-  return dot < 0 ? "" : path.slice(dot + 1).toLowerCase();
 }
 
 function nextListenId(): string {

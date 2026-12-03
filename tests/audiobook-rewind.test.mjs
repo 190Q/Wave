@@ -25,25 +25,37 @@ const vite = await createServer({
 });
 after(() => vite.close());
 const { audiobookRewindMs } = await vite.ssrLoadModule("/src/lib/audiobook.ts");
+const { audiobookExtensions, mediaTypeOf } = await vite.ssrLoadModule("/src/lib/audiobook-identification.ts");
 const { Player } = await vite.ssrLoadModule("/src/lib/player.ts");
 
 const settings = {
+  audiobookIdentifyByGenre: true,
+  audiobookIdentifyByLength: false,
+  audiobookExtensions: ["m4b"],
+  audiobookMinMinutes: 120,
   audiobookRewindEnabled: true,
   audiobookRewindSeconds: 30,
-  audiobookRewindLongOnly: false,
-  audiobookRewindMinMinutes: 120,
 };
-const book = { id: "book", relativePath: "story.M4B", path: "/story.M4B", genre: null };
+const book = { id: "book", relativePath: "story.M4B", path: "/story.M4B", genre: null, durationMs: 1000 };
 
-test("rewind uses audiobook classification and the optional strict duration threshold", () => {
-  assert.equal(audiobookRewindMs(book, 1000, { ...settings, audiobookRewindEnabled: false }), 0);
-  assert.equal(audiobookRewindMs(book, 1000, settings), 30000);
-  assert.equal(audiobookRewindMs({ ...book, relativePath: "story.mp3", genre: "Audiobook" }, 1000, settings), 30000);
-  assert.equal(audiobookRewindMs({ ...book, relativePath: "song.mp3", genre: "Music" }, 1000, settings), 0);
-  const filtered = { ...settings, audiobookRewindLongOnly: true };
-  assert.equal(audiobookRewindMs(book, 7200000, filtered), 0);
-  assert.equal(audiobookRewindMs(book, 7200001, filtered), 30000);
-  assert.equal(audiobookRewindMs(book, 7200001, { ...filtered, audiobookRewindSeconds: 500 }), 300000);
+test("rewind follows the configured audiobook classification", () => {
+  assert.equal(audiobookRewindMs(book, { ...settings, audiobookRewindEnabled: false }), 0);
+  assert.equal(audiobookRewindMs(book, settings), 30000);
+  assert.equal(audiobookRewindMs({ ...book, relativePath: "story.mp3", genre: "Audiobook" }, settings), 30000);
+  assert.equal(audiobookRewindMs({ ...book, relativePath: "song.mp3", genre: "Music" }, settings), 0);
+  assert.equal(audiobookRewindMs(book, { ...settings, audiobookRewindSeconds: 500 }), 300000);
+  assert.equal(audiobookRewindMs(book, { ...settings, audiobookExtensions: [] }), 0);
+});
+
+test("identification combines extension, genre and optional minimum length rules", () => {
+  assert.deepEqual(audiobookExtensions(" .M4B, mp3; MP3 m4a, bad/path"), ["m4b", "mp3", "m4a"]);
+  const configured = { ...settings, audiobookExtensions: ["m4b", "mp3"], audiobookIdentifyByGenre: false };
+  assert.equal(mediaTypeOf({ ...book, relativePath: "chapter.MP3" }, configured), "audiobook");
+  assert.equal(mediaTypeOf({ ...book, relativePath: "chapter.flac", genre: "Audiobook" }, configured), "music");
+  const length = { ...configured, audiobookExtensions: [], audiobookIdentifyByLength: true };
+  assert.equal(mediaTypeOf({ ...book, durationMs: 7199999 }, length), "music");
+  assert.equal(mediaTypeOf({ ...book, durationMs: 7200000 }, length), "audiobook");
+  assert.equal(mediaTypeOf({ ...book, relativePath: "episode.mp3", genre: "Podcast" }, length), "podcast");
 });
 
 function stepFrame(time) {

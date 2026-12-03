@@ -64,6 +64,10 @@ globalThis.requestAnimationFrame = () => ++timer;
 globalThis.__nativeQueueListeners = listeners;
 globalThis.__nativeQueueIpc = new Proxy({
   loadState: async () => clone(backend),
+  patchSettings: async (patch) => {
+    backend.settings = { ...backend.settings, ...patch };
+    return clone(backend);
+  },
   audioStreamBase: async () => "http://127.0.0.1:1234",
   scanLibrary: async () => ({ changed: clone(scanTracks), removed: [], root: "", skipped: 0, errors: [] }),
   libraryInfo: async () => ({ tracks: scanTracks.length }),
@@ -101,7 +105,7 @@ const vite = await createServer({
         return ipcNames.map((name) => `export const ${name} = (...args) => globalThis.__nativeQueueIpc.${name}(...args);`).join("\n");
       }
       if (id === "\0native-queue-analytics") {
-        return "export const flushAnalytics = async () => {}; export const mediaTypeOf = () => 'music'; export const mountAnalytics = () => {}; export const notePlaybackError = () => {}; export const noteTrackEnded = () => {}; export const recordEvent = () => {}; export const rememberTracks = () => {};";
+        return "export { mediaTypeOf } from '/src/lib/audiobook-identification.ts'; export const flushAnalytics = async () => {}; export const mountAnalytics = () => {}; export const notePlaybackError = () => {}; export const noteTrackEnded = () => {}; export const recordEvent = () => {}; export const rememberTracks = () => {};";
       }
       if (id === "\0native-queue-watchdog") return "export const mountAudioWatchdog = () => {};";
     },
@@ -238,4 +242,13 @@ test("starting a collection track sends a single native load and the selected qu
   assert.equal(loads[0].autoplay, true);
   assert.equal(queueMessages().at(-1).playback.cursor, 1);
   assert.equal(app.player.snapshot().playing, true);
+});
+
+test("native queue is reclassified when identification settings change", async () => {
+  app.subscribe(app.syncNativeQueue);
+  messages.length = 0;
+  await app.updateSettings({ audiobookExtensions: ["mp3"] });
+  assert.equal(queueMessages().at(-1).tracks[0].mediaType, "audiobook");
+  await app.updateSettings({ audiobookExtensions: [] });
+  assert.equal(queueMessages().at(-1).tracks[0].mediaType, "music");
 });

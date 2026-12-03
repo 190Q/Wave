@@ -1745,7 +1745,7 @@ export function openTrackMenu(
     }
   }
 
-  openMenu(row, items, at, { fitViewport: true });
+  openMenu(row, items, at, { fitViewport: true, phoneSheet: true });
 }
 
 /** The menu the New playlist button opens. */

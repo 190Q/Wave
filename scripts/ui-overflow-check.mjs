@@ -235,6 +235,21 @@ test("library opens from the left as a desktop sidebar or full-screen phone pane
   }
 });
 
+test("desktop song context menus remain anchored", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    await page.locator("#library-open").click();
+    await page.locator('[data-collection="all"]').click();
+    const row = page.locator("#library-pane [data-track]").first();
+    await row.click({ button: "right" });
+    assert.equal(await page.locator(".menu").count(), 1);
+    assert.equal(await page.locator(".menu.is-phone-sheet, .menu-scrim").count(), 0);
+    await page.keyboard.press("Escape");
+  } finally {
+    await context.close();
+  }
+});
+
 test("phone library uses redesigned actions and creates playlists in a sheet", async (t) => {
   for (const viewport of [viewports[2], viewports[3], viewports[4], viewports[5]]) {
     await t.test(viewport.name, async () => {
@@ -437,20 +452,57 @@ test("phone import tools apply all actions to the selected collection", async (t
   }
 });
 
-test("library deletion keeps the phone confirmation sheet", async (t) => {
-  for (const viewport of [viewports[2], viewports[4]]) {
+test("song context menus use a phone sheet before deletion", async (t) => {
+  for (const viewport of [
+    viewports[2],
+    viewports[4],
+    { ...viewports[3], name: "Android landscape", width: 640, height: 320 },
+  ]) {
     await t.test(viewport.name, async () => {
-      const { context, page } = await openApp({ ...viewport, hasTouch: true });
+      const initialViewport = viewport.height < 400 ? { ...viewport, width: 360, height: 720 } : viewport;
+      const { context, page } = await openApp({ ...initialViewport, hasTouch: true });
+      const session = await context.newCDPSession(page);
       try {
+        await page.evaluate(async () => {
+          (await import("/src/lib/device.ts")).applyInsets({ top: 24, right: 10, bottom: 16, left: 10 });
+        });
         await page.locator("#library-open").click();
         await page.locator('[data-collection="all"]').click();
         const row = page.locator("#library-pane [data-track]").first();
         await row.waitFor({ state: "visible" });
         const id = await row.getAttribute("data-track");
+        const rect = await row.boundingBox();
+        assert.ok(rect);
+        await session.send("Input.dispatchTouchEvent", {
+          type: "touchStart", touchPoints: [{ x: rect.x + 20, y: rect.y + rect.height / 2 }],
+        });
+        await page.waitForTimeout(650);
+        await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        const menu = page.locator(".menu.is-phone-sheet");
+        await menu.waitFor({ state: "visible" });
+        const bounds = await menu.boundingBox();
+        assert.ok(bounds);
+        assert.equal(bounds.x, 0);
+        assert.equal(bounds.width, initialViewport.width);
+        assert.ok(bounds.y >= 24);
+        assert.ok(Math.abs(bounds.y + bounds.height - initialViewport.height) < 1);
+        assert.equal(await page.locator(".menu-scrim").count(), 1);
+        await page.mouse.click(5, 5);
+        assert.equal(await menu.count(), 0);
+        assert.equal(await page.locator("#sheet").evaluate((sheet) => sheet.classList.contains("is-open")), true);
+
+        if (initialViewport !== viewport) {
+          await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        }
         await row.evaluate((element) => element.dispatchEvent(
           new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 150, clientY: 300 }),
         ));
-        assert.equal(await page.locator(".menu.is-phone-sheet").count(), 0);
+        assert.equal(await menu.count(), 1);
+        const rotatedBounds = await menu.boundingBox();
+        assert.ok(rotatedBounds);
+        assert.equal(rotatedBounds.width, viewport.width);
+        assert.ok(rotatedBounds.y >= 24);
+        assert.ok(Math.abs(rotatedBounds.y + rotatedBounds.height - viewport.height) < 1);
         await page.getByRole("menuitem", { name: "Delete song" }).click();
         await page.locator("#confirm-dialog").waitFor({ state: "visible" });
         assert.equal(await page.locator("#confirm-title").textContent(), "Delete song");
@@ -469,6 +521,7 @@ test("library deletion keeps the phone confirmation sheet", async (t) => {
         assert.equal(await page.locator(".menu.is-phone-sheet").isVisible(), true);
         await page.keyboard.press("Escape");
       } finally {
+        await session.detach();
         await context.close();
       }
     });

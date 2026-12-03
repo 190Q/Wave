@@ -852,9 +852,13 @@ export function mountQueue(visibility?: SheetVisibility): void {
     }
 
     const index = Number(card.dataset.index);
-    const trackId = player.snapshot().order[index];
+    const snapshot = player.snapshot();
+    const trackId = snapshot.order[index];
     if (trackId) {
-      // Bring the clicked card to the centre, then start it.
+      if (trackId === snapshot.currentId) {
+        player.play();
+        return;
+      }
       centerSlot = Number(card.dataset.slot);
       lastCursor = index;
       player.playTrack(trackId);

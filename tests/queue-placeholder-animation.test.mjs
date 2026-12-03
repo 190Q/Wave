@@ -21,6 +21,10 @@ const context = {
       context.snapshot.currentId = id;
       context.change();
     },
+    play: () => {
+      context.resumes.push(context.snapshot.currentId);
+      context.snapshot.playing = true;
+    },
     playTrack: (id) => { context.plays.push(id); },
   },
 };
@@ -199,6 +203,7 @@ function setup(kind = "android", observeSize = false, visibility, idleUnloaded =
   context.pruneRuns = 0;
   context.moves = [];
   context.plays = [];
+  context.resumes = [];
   context.snapshot = snapshot("first", 30);
   const carousel = new FakeElement();
   const stage = new FakeElement();
@@ -373,11 +378,34 @@ test("phone dragging wraps a looping queue without turning the swipe into a tap"
     carousel.dispatch("click", { target: previous });
     assert.deepEqual(context.moves, ["first-29"]);
     assert.deepEqual(context.plays, []);
+    assert.deepEqual(context.resumes, []);
 
     carousel.dispatch("pointerdown", { target: previous, clientX: 100 });
     carousel.dispatch("pointerup", { clientX: 100 });
     carousel.dispatch("click", { target: previous });
-    assert.deepEqual(context.plays, ["first-29"]);
+    assert.deepEqual(context.plays, []);
+    assert.deepEqual(context.resumes, ["first-29"]);
+  }
+});
+
+test("clicking the current cover resumes without restarting, while another cover plays its track", () => {
+  for (const kind of ["desktop", "linuxPhone", "android"]) {
+    for (const playing of [false, true]) {
+      const { carousel, live } = setup(kind);
+      context.snapshot.playing = playing;
+      context.snapshot.positionMs = 42000;
+      const current = live.children.find((card) => card.dataset.slot === "0");
+      const next = live.children.find((card) => card.dataset.slot === "1");
+
+      carousel.dispatch("click", { target: current });
+      assert.deepEqual(context.resumes, ["first-0"]);
+      assert.deepEqual(context.plays, []);
+      assert.equal(context.snapshot.positionMs, 42000);
+      assert.equal(context.snapshot.playing, true);
+
+      carousel.dispatch("click", { target: next });
+      assert.deepEqual(context.plays, ["first-1"]);
+    }
   }
 });
 
@@ -691,6 +719,7 @@ test("Android waits for nearby artwork and sweeps both strips together", () => {
   carousel.dispatch("click", { target: old[0] });
   assert.equal(carousel.hasPointerCapture(1), false);
   assert.deepEqual(context.plays, []);
+  assert.deepEqual(context.resumes, []);
 
   context.change();
   assert.deepEqual(live.children, old);
@@ -712,8 +741,10 @@ test("Android waits for nearby artwork and sweeps both strips together", () => {
   assert.ok(![...timers.values()].some((timer) => timer.delay === 2000));
   carousel.dispatch("click", { target: old[0] });
   assert.deepEqual(context.plays, []);
+  assert.deepEqual(context.resumes, []);
   carousel.dispatch("click", { target: live.children[0] });
-  assert.deepEqual(context.plays, ["second-0"]);
+  assert.deepEqual(context.plays, []);
+  assert.deepEqual(context.resumes, ["second-0"]);
 
   wash.animations[0].finish();
   assert.equal(wash.children.length, 0);

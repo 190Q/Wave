@@ -44,45 +44,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-          cache: npm
-
-      - run: npm ci
-
-      - name: Test the release source
-        run: |
-          npm test
-          npm run build
-
-      - name: Linux test dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential \
-            curl wget file libxdo-dev libssl-dev \
-            libayatana-appindicator3-dev librsvg2-dev \
-            libgstreamer1.0-dev libunwind-dev \
-            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav \
-            x11-utils xdotool xvfb xauth
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Test the Linux backend
-        run: cargo test --manifest-path src-tauri/Cargo.toml --release --locked --lib
-
-      - name: Use current build test tooling
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ github.sha }}
-          path: .release-tools
-
-      - name: Test build and release scripts
-        working-directory: .release-tools
-        run: |
-          npm run test:build-scripts
-          xvfb-run -a sh tests/window-class-x11.test.sh
 
       - name: Check Android signing
         env:

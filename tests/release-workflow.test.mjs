@@ -19,11 +19,9 @@ test("release builds run after signing checks and publish only after every platf
   const prepare = workflow.split("\n  prepare:\n")[1].split("\n  build:\n")[0];
   assert.match(prepare, /ref: \$\{\{ inputs\.source_ref \|\| inputs\.tag \}\}/);
   assert.match(prepare, /id: source[\s\S]*git rev-parse HEAD/);
-  assert.match(prepare, /npm ci[\s\S]*npm test[\s\S]*npm run build[\s\S]*cargo test --manifest-path src-tauri\/Cargo\.toml --release --locked --lib[\s\S]*Create the draft release/);
+  assert.doesNotMatch(prepare, /npm test|npm run test:build-scripts|cargo test/);
   assert.match(prepare, /if \[ -n "\$SOURCE_REF" \][\s\S]*gh release view "\$RELEASE_TAG" --json isDraft[\s\S]*existing draft release/);
   assert.match(prepare, /node scripts\/release\.mjs prepare "\$RELEASE_TAG"[\s\S]*The release must be a draft/);
-  assert.match(workflow, /name: Use current build test tooling[\s\S]*ref: \$\{\{ github\.sha \}\}[\s\S]*path: \.release-tools/);
-  assert.match(workflow, /name: Test build and release scripts[\s\S]*npm run test:build-scripts[\s\S]*xvfb-run -a sh tests\/window-class-x11\.test\.sh[\s\S]*Check Android signing/);
   assert.match(workflow, /Check Android signing[\s\S]*Create the draft release/);
   for (const job of ["build", "flatpak", "musl", "musl-tests", "android"]) {
     assert.match(workflow, new RegExp(`^  ${job}:\\n(?:    [^\\n]*\\n)*?    needs: prepare$`, "m"));

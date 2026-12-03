@@ -176,10 +176,11 @@ const git = (args, options) => run("git", args, options);
 const gh = (args, options) => run("gh", args, options);
 
 /** For the local CLIs, which are `.cmd` shims on Windows. */
-function shell(command, { capture = false } = {}) {
+function shell(command, { capture = false, env = process.env } = {}) {
   return execSync(command, {
     cwd: root,
     encoding: "utf8",
+    env,
     stdio: capture ? ["ignore", "pipe", "pipe"] : "inherit",
   });
 }
@@ -465,9 +466,11 @@ function commandGuide(part) {
   say("  3. Publish");
   say('       node scripts/release.mjs publish --feature "Added a queue" --feature "Fixed a bug"');
   say("     This is the one step that cannot go through npm, which takes any option");
-  say("     for itself and drops it before the script sees it. It syncs VERSION,");
+  say("     for itself and drops it before the script sees it. It runs the tests and");
+  say("     frontend build locally, then syncs VERSION,");
   say(`     commits everything outstanding as "Release ${cuttingTag}", tags ${cuttingTag}, and`);
   say("     pushes the branch and the tag.");
+  say("     On Windows the Linux script checks need WSL with Python 3 installed.");
   if (ci) {
     say("     It then dispatches the release workflow, which builds Windows and Linux");
     say("     for x86_64 and aarch64, adds the aarch64 phone Flatpak and musl package,");
@@ -821,6 +824,7 @@ function commandPublish(options) {
   const ci = !options.local && existsSync(WORKFLOW);
   const plan = [];
 
+  plan.push("run the tests and frontend build locally");
   plan.push(`sync VERSION (${version}) into ${TARGETS.length} files`);
   plan.push(`commit any outstanding changes as "Release ${tag}"`);
   plan.push(`tag ${tag} and push it with the branch`);
@@ -851,6 +855,14 @@ function commandPublish(options) {
   const existing = git(["tag", "--list", tag], { capture: true }).trim();
   if (existing) fail(`${tag} already exists; bump the version first`);
   if (options.local && !existsSync(WORKFLOW)) say("No CI workflow, so the installers are built here.");
+
+  say("Running local release checks...");
+  try {
+    shell("npm test", { env: { ...process.env, WAVE_RELEASE_PREFLIGHT: "1" } });
+    shell("npm run build");
+  } catch {
+    fail("local release checks failed; nothing was synced, committed, tagged or pushed");
+  }
 
   commandSync();
 

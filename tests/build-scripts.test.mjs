@@ -13,12 +13,14 @@ test("phone build scripts and window-class checks", (t) => {
   if (process.platform === "win32") {
     const path = spawnSync("wsl.exe", ["--exec", "wslpath", "-a", script], { encoding: "utf8", timeout: 15_000 });
     if (path.status !== 0) {
+      if (process.env.WAVE_RELEASE_PREFLIGHT) assert.fail("WSL is required for local release script checks");
       t.skip("Linux shell unavailable");
       return;
     }
     command = "wsl.exe";
     args = ["--exec", "sh", path.stdout.trim()];
   } else if (process.platform !== "linux") {
+    if (process.env.WAVE_RELEASE_PREFLIGHT) assert.fail("Linux shell is required for local release script checks");
     t.skip("Linux shell unavailable");
     return;
   }
@@ -48,7 +50,10 @@ test("PowerShell scripts parse successfully", (t) => {
     const path = script.replaceAll("'", "''");
     const check = `$tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile('${path}', [ref]$tokens, [ref]$errors) | Out-Null; if ($errors) { $errors | ForEach-Object { [Console]::Error.WriteLine($_.ToString()) }; exit 1 }`;
     const result = spawnSync(command, ["-NoProfile", "-NonInteractive", "-Command", check], { encoding: "utf8" });
-    if (result.error?.code === "ENOENT" && !process.env.CI) {
+    if (result.error?.code === "ENOENT" && process.env.WAVE_RELEASE_PREFLIGHT) {
+      assert.fail("PowerShell is required for local release script checks");
+    }
+    if (result.error?.code === "ENOENT" && !process.env.CI && !process.env.WAVE_RELEASE_PREFLIGHT) {
       t.skip("PowerShell unavailable");
       return;
     }

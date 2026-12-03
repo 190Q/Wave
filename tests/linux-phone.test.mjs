@@ -10,12 +10,14 @@ test("Linux phone installer and launcher", (t) => {
   if (process.platform === "win32") {
     const path = spawnSync("wsl.exe", ["--exec", "wslpath", "-a", script], { encoding: "utf8", timeout: 15_000 });
     if (path.status !== 0) {
+      if (process.env.WAVE_RELEASE_PREFLIGHT) assert.fail("WSL is required for local release script checks");
       t.skip("Linux shell unavailable");
       return;
     }
     command = "wsl.exe";
     args = ["--exec", "sh", path.stdout.trim()];
   } else if (process.platform !== "linux") {
+    if (process.env.WAVE_RELEASE_PREFLIGHT) assert.fail("Linux shell is required for local release script checks");
     t.skip("Linux shell unavailable");
     return;
   }

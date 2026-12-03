@@ -131,7 +131,7 @@ test("phone tests run only manually on ARM Alpine", () => {
 });
 
 test("phone recovery uses the selected application source and current build tooling", () => {
-  assert.match(recovery, /test-scripts:[\s\S]*npm run test:build-scripts[\s\S]*xvfb-run -a sh tests\/window-class-x11\.test\.sh[\s\S]*musl:[\s\S]*needs: test-scripts/);
+  assert.match(recovery, /test-scripts:[\s\S]*npm run test:build-scripts[\s\S]*xvfb-run -a sh tests\/window-class-x11\.test\.sh[\s\S]*resolve-source:[\s\S]*musl:[\s\S]*needs: resolve-source/);
   assert.match(recovery, /ref: \$\{\{ inputs\.source_ref \|\| inputs\.tag \}\}/);
   assert.match(recovery, /ref: \$\{\{ github\.sha \}\}/);
   assert.match(recovery, /\.release-tools\/scripts\/musl-build\.sh/);
@@ -152,6 +152,30 @@ test("phone recovery uses the selected application source and current build tool
   assert.match(musl, /TAURI_CONFIG="\$\(cat src-tauri\/tauri\.phone\.conf\.json\)"/);
   assert.match(musl, /cargo test .*--target aarch64-unknown-linux-musl --lib/);
   assert.match(musl, /\n  ldd /);
+});
+
+test("phone recovery runs the build and backend tests in parallel before attaching the verified package", () => {
+  const build = recovery.split("\n  musl:\n")[1].split("\n  musl-tests:\n")[0];
+  const tests = recovery.split("\n  musl-tests:\n")[1].split("\n  publish:\n")[0];
+  const publish = recovery.split("\n  publish:\n")[1];
+  const cacheKey = /key: (musl-alpine322-arm64-thin16-[^\n]+)/;
+  assert.match(recovery, /source_sha: \$\{\{ steps\.musl-source\.outputs\.revision \}\}/);
+  for (const job of [build, tests]) {
+    assert.match(job, /needs: resolve-source/);
+    assert.match(job, /ref: \$\{\{ needs\.resolve-source\.outputs\.source_sha \}\}/);
+    assert.match(job, /runs-on: ubuntu-22\.04-arm/);
+  }
+  assert.equal(build.match(cacheKey)[1], tests.match(cacheKey)[1]);
+  assert.match(build, /--env WAVE_MUSL_BUILD_ONLY=1/);
+  assert.match(tests, /--env WAVE_MUSL_TEST_ONLY=1/);
+  assert.match(tests, /if: inputs\.source_run != ''[\s\S]*if: inputs\.source_run == ''/);
+  assert.doesNotMatch(tests, /actions\/cache\/save@v5/);
+  assert.match(build, /Verify the musl installer[\s\S]*Save the verified musl package/);
+  assert.doesNotMatch(build, /release\.mjs upload-musl/);
+  assert.match(publish, /needs: \[test-scripts, resolve-source, musl, musl-tests\]/);
+  assert.match(build, /verified_artifact: verified-phone-musl-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.match(publish, /name: \$\{\{ needs\.musl\.outputs\.verified_artifact \}\}/);
+  assert.match(publish, /source-revision\.txt\)" = "\$\(git rev-parse HEAD\)"[\s\S]*release\.mjs upload-musl/);
 });
 
 test("phone releases verify installation in a clean Alpine environment", () => {

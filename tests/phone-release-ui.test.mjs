@@ -89,6 +89,7 @@ for (const script of ["../scripts/musl-gui-test.sh", "./phone-lab-picker.test.sh
       await page.waitForFunction(() => window.__releaseTest.picks === 1);
 
       if (script.includes("musl-gui-test")) {
+        await page.getByRole("button", { name: "Songs only" }).waitFor();
         const choice = source.match(/xdotool windowfocus "\$window"\nxdotool key (\w+)\nfor attempt in \$\(seq 1 120\)/);
         assert.ok(choice, "The smoke test does not confirm the folder import");
         await page.keyboard.press(choice[1] === "Return" ? "Enter" : choice[1]);

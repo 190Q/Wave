@@ -2,7 +2,7 @@
 set -eu
 
 version="$(tr -d '\r\n' < VERSION)"
-archive="$PWD/src-tauri/target/musl/Wave_${version}_aarch64_musl.tar.gz"
+archive="${WAVE_TEST_ARCHIVE:-$PWD/src-tauri/target/musl/Wave_${version}_aarch64_musl.tar.gz}"
 test -f "$archive"
 temp="$(mktemp -d)"
 trap 'rm -rf "$temp"' EXIT
@@ -33,9 +33,17 @@ MOCK
 chmod +x "$temp/bin/curl"
 
 sh install.sh --version "$version" --install-deps
-cmp src-tauri/icons/app-icon.svg "$HOME/.local/share/icons/hicolor/scalable/apps/wave-bin.svg"
+tr -d '\r' < src-tauri/icons/app-icon.svg > "$temp/source.svg"
+tr -d '\r' < "$HOME/.local/share/icons/hicolor/scalable/apps/wave-bin.svg" > "$temp/installed.svg"
+cmp "$temp/source.svg" "$temp/installed.svg"
 cmp src-tauri/icons/128x128.png "$HOME/.local/share/icons/hicolor/128x128/apps/wave-bin.png"
 cmp src-tauri/icons/128x128@2x.png "$HOME/.local/share/icons/hicolor/256x256/apps/wave-bin.png"
+apk add --no-cache binutils
+nm -D --defined-only "$HOME/.local/bin/wave-bin" > "$temp/symbols"
+if grep -Eq '[[:space:]]_?dbus_' "$temp/symbols"; then
+  printf 'Phone package exports bundled D-Bus symbols; rebuild it with system D-Bus\n' >&2
+  exit 1
+fi
 if ! ldd "$HOME/.local/bin/wave-bin" > "$temp/ldd.log" 2>&1; then
   cat "$temp/ldd.log" >&2
   exit 1

@@ -138,6 +138,19 @@ wait_for_exit() {
   exit 1
 }
 
+gui_failure() {
+  if ! kill -0 "$pid" 2>/dev/null; then
+    status=0
+    wait "$pid" || status=$?
+    pid=""
+    printf 'Wave exited with status %s while %s\n' "$status" "$1" >&2
+  else
+    printf '%s\n' "$1" >&2
+  fi
+  cat "$work/app.log" >&2
+  exit 1
+}
+
 pulseaudio --start --exit-idle-time=-1
 pulse_started=1
 pactl load-module module-null-sink sink_name=wave_test >/dev/null
@@ -240,17 +253,13 @@ if xdotool search --onlyvisible --name '^xdg-desktop-portal-phosh$' >/dev/null; 
   printf 'The folder picker did not accept the selected folder\n' >&2
   exit 1
 fi
-for attempt in $(seq 1 60); do
-  xwd -silent -id "$window" -out "$work/confirm.xwd"
-  metric="$(magick compare -metric AE "$work/local.xwd" "$work/confirm.xwd" null: 2>&1 || true)"
-  changed="${metric%% *}"
-  case "$changed" in
-    ''|*[!0-9]*) printf 'Could not compare the import confirmation: %s\n' "$metric" >&2; exit 1 ;;
-  esac
-  [ "$changed" -le 20000 ] || break
-  [ "$attempt" -lt 60 ] || { printf 'The folder import confirmation did not visibly open\n' >&2; exit 1; }
-  sleep 1
-done
+if ! python3 "$(dirname "$0")/click-accessible.py" wave-bin 'Songs only' --check; then
+  gui_failure 'the folder import confirmation did not appear'
+fi
+if ! xwd -silent -id "$window" -out "$work/confirm.xwd" 2>"$work/confirm-error.log"; then
+  cat "$work/confirm-error.log" >&2
+  gui_failure 'capturing the folder import confirmation failed'
+fi
 xdotool windowfocus "$window"
 xdotool key Return
 for attempt in $(seq 1 120); do

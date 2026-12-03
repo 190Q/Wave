@@ -72,17 +72,14 @@ reqwest = { version = "0.13.5", default-features = false, features = [
   "query",
 ] }
 
-# The system's own media controls: the Windows media flyout and the media keys,
-# or MPRIS on Linux. The zbus backend is pure Rust, so Linux needs no libdbus
-# development package to build. Android has no souvlaki backend; the media
-# session there is the Kotlin plugin in src/media_session.rs.
+# Desktop media controls use souvlaki; Android uses its Kotlin media-session plugin.
 souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5"
 gstreamer = "0.24"
 libc = "0.2"
-keyring = { version = "3", features = ["vendored", "crypto-rust"] }
+keyring = { version = "3", features = ["crypto-rust"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 libc = "0.2"

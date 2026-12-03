@@ -9,7 +9,7 @@
 set -eu
 
 apk add --no-cache \
-  build-base curl nodejs npm pkgconf \
+  build-base curl nodejs npm pkgconf dbus-dev \
   gtk+3.0-dev gstreamer-dev gst-plugins-base-dev \
   libayatana-appindicator-dev librsvg-dev \
   openssl-dev webkit2gtk-4.1-dev xdotool-dev

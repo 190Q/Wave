@@ -4,6 +4,8 @@
 
 The interface uses TypeScript and the DOM; the backend uses Rust and Tauri 2.
 See the README for prerequisites and the basic development setup.
+Linux builds also need the D-Bus development package (`libdbus-1-dev` on
+Debian and Ubuntu, or `dbus-dev` on Alpine).
 
 ## Commands
 
@@ -194,3 +196,12 @@ Optionally add `--music /path/to/music` to expose a read-only folder at
 The lab uses ARM emulation, X11 and software rendering, and disables WebKit's
 sandbox inside the container; it does not replace testing on a real phone or
 postmarketOS Wayland VM.
+
+To run the same installer and graphical smoke test used for the musl release,
+start Docker and run `node scripts/musl-package-check.mjs --archive /path/to/Wave_aarch64_musl.tar.gz`.
+The checkout must match the package's source revision. Without `--archive`,
+the test uses the package under `src-tauri/target/musl/`. A failed run keeps
+its graphical diagnostics in the printed temporary directory. ARM emulation
+can be slower and cannot replace a native ARM test. The normal local release
+checks do not rebuild the ARM package; the release workflow builds and tests
+it before publication.

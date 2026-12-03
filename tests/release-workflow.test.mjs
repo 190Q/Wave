@@ -8,6 +8,7 @@ const flatpakRecovery = readFileSync(new URL("../.github/workflows/release-flatp
 const phoneTests = readFileSync(new URL("../.github/workflows/linux-phone.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const musl = readFileSync(new URL("../scripts/musl-build.sh", import.meta.url), "utf8");
 const runtime = readFileSync(new URL("../scripts/musl-runtime-test.sh", import.meta.url), "utf8");
+const cargo = readFileSync(new URL("../src-tauri/Cargo.toml", import.meta.url), "utf8");
 const gui = readFileSync(new URL("../scripts/musl-gui-test.sh", import.meta.url), "utf8");
 const labPicker = readFileSync(new URL("./phone-lab-picker.test.sh", import.meta.url), "utf8");
 const phoneConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.phone.conf.json", import.meta.url), "utf8"));
@@ -144,6 +145,10 @@ test("phone recovery uses the selected application source and current build tool
   assert.match(recovery, /node scripts\/release\.mjs upload-musl "\$RELEASE_TAG"/);
   assert.match(recovery, /node scripts\/release\.mjs organize "\$RELEASE_TAG"/);
   assert.match(musl, /CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-feature=-crt-static"/);
+  assert.match(musl, /apk add --no-cache [\s\S]*\bdbus-dev\b/);
+  assert.match(cargo, /keyring = \{ version = "3", features = \["crypto-rust"\] \}/);
+  assert.match(workflow, /libdbus-1-dev/);
+  assert.match(flatpakRecovery, /libdbus-1-dev/);
   assert.match(musl, /TAURI_CONFIG="\$\(cat src-tauri\/tauri\.phone\.conf\.json\)"/);
   assert.match(musl, /cargo test .*--target aarch64-unknown-linux-musl --lib/);
   assert.match(musl, /\n  ldd /);
@@ -162,6 +167,8 @@ test("phone releases verify installation in a clean Alpine environment", () => {
   }
   assert.match(runtime, /sh install\.sh --version/);
   assert.match(runtime, /ldd "\$HOME\/\.local\/bin\/wave-bin"/);
+  assert.match(runtime, /nm -D --defined-only "\$HOME\/\.local\/bin\/wave-bin"/);
+  assert.match(runtime, /Phone package exports bundled D-Bus symbols/);
   assert.match(runtime, /xvfb-run .*musl-gui-test\.sh/);
   assert.match(runtime, /apk add --no-cache .*xprop/);
   assert.match(runtime, /apk add --no-cache .*py3-atspi/);
@@ -178,7 +185,8 @@ test("phone releases verify installation in a clean Alpine environment", () => {
   assert.match(gui, /xdotool .*click 1/);
   assert.match(gui, /Wave did not produce audible audio/);
   assert.match(gui, /phone import panel did not visibly open/);
-  assert.match(gui, /folder import confirmation did not visibly open/);
+  assert.match(gui, /click-accessible\.py.*wave-bin 'Songs only' --check/);
+  assert.match(gui, /folder import confirmation did not appear/);
   assert.match(gui, /xwd -silent -id "\$window" -out "\$work\/final\.xwd"/);
   for (const script of [gui, labPicker]) {
     assert.match(script, /xdotool key Tab Return[\s\S]*xdotool key Tab Tab Tab Return/);

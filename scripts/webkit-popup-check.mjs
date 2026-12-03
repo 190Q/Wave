@@ -29,7 +29,7 @@ try {
   const shell = `
     set -e
     printf 'Installing Alpine WebKitGTK test dependencies\\n'
-    apk add --quiet --no-cache webkit2gtk-4.1 xvfb dbus python3 py3-gobject3 xdotool xwd imagemagick \\
+    apk add --quiet --no-cache webkit2gtk-4.1 xvfb dbus python3 py3-gobject3 py3-atspi xdotool xwd imagemagick \\
       font-dejavu gst-plugins-base gst-plugins-good
     id wave >/dev/null 2>&1 || adduser -D wave
     export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 LIBGL_ALWAYS_SOFTWARE=1

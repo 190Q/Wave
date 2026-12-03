@@ -165,14 +165,14 @@ try:
                 until("window.phoneImportTest.picks === 1")
         if selected:
             until("document.getElementById('confirm-dialog').open")
-            wait(500)
-            subprocess.run(["xwd", "-silent", "-id", window_id, "-out", f"{work.name}/confirm.xwd"], check=True)
-            comparison = subprocess.run(
-                ["magick", "compare", "-metric", "AE", f"{work.name}/local.xwd", f"{work.name}/confirm.xwd", "null:"],
-                capture_output=True, text=True,
+            check = subprocess.Popen(
+                ["python3", str(root / "scripts" / "click-accessible.py"), pathlib.Path(__file__).name,
+                 "Songs only", "--check"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
-            assert comparison.returncode in (0, 1), comparison.stderr
-            assert int(comparison.stderr.split()[0]) > 20000, comparison.stderr
+            while check.poll() is None:
+                wait(200)
+            stdout, stderr = check.communicate()
+            assert check.returncode == 0, stdout + stderr
             choice = re.search(r'xdotool windowfocus "\$window"\nxdotool key (\w+)\nfor attempt in \$\(seq 1 120\)', source)
             assert choice, "The smoke test does not confirm the folder import"
             subprocess.run(["xdotool", "windowfocus", window_id, "key", choice.group(1)], check=True)

@@ -329,7 +329,12 @@ test("Linux native playback owns compatible queues without full queue syncs for 
   assert.equal(app.player.snapshot().currentId, "one");
   assert.deepEqual(app.player.snapshot().order, ["one", "three"]);
   assert.equal(app.player.snapshot().playing, true);
+  assert.ok(app.player.snapshot().positionMs < 1000);
   assert.ok(syncs.some((sync) => sync.replace && sync.report.order.join(",") === "one,three"));
+  nativeStatus.report.positionMs = 500;
+  nativeStatus.revision += 1;
+  listeners.get("linux-native-playback-state")({ payload: clone(nativeStatus) });
+  assert.ok(app.player.snapshot().positionMs >= 500);
 
   app.setEqEnabled(true);
   await tick();
@@ -340,7 +345,7 @@ test("Linux native playback owns compatible queues without full queue syncs for 
   await tick();
   await tick();
   assert.equal(app.usesNativePlayback(), false);
-  assert.ok(Math.abs(app.player.snapshot().positionMs - 60000) < 100);
+  assert.ok(app.player.snapshot().positionMs < 1000);
   assert.equal(app.getState().notice, "Native playback returned to WebKit: native activation failed");
 
   const failedSyncs = syncs.length;
@@ -500,4 +505,56 @@ test("selecting a collection track loads it once in the WebKit fallback", async 
   } finally {
     engine.load = load;
   }
+});
+
+test("a newly imported song starts at the beginning after a paused native track", async () => {
+  app.setEqEnabled(false);
+  await tick();
+  await tick();
+  app.playFromCollection("all", "one");
+  await tick();
+  await tick();
+  app.player.pause();
+  app.player.finishTransitions();
+  app.player.seek(90000);
+  await tick();
+  await tick();
+
+  const imported = { ...tracks[0], id: "imported", path: "/music/imported.flac", title: "imported" };
+  scannedTracks = [...tracks, imported];
+  await app.rescan(true);
+  await tick();
+  await tick();
+  assert.equal(app.player.snapshot().currentId, "one");
+  assert.equal(app.player.snapshot().playing, false);
+  assert.ok(app.player.snapshot().positionMs >= 90000);
+
+  app.playFromCollection("all", "imported");
+  await tick();
+  await tick();
+  assert.equal(syncs.at(-1).report.currentId, "imported");
+  assert.equal(syncs.at(-1).report.positionMs, 0);
+  assert.equal(app.player.snapshot().currentId, "imported");
+  assert.ok(app.player.snapshot().positionMs < 1000);
+});
+
+test("a seek made during a native track change is kept", async () => {
+  holdNativeSync = true;
+  releaseHeldSync = null;
+  app.playFromCollection("all", "two");
+  await tick();
+  assert.ok(releaseHeldSync);
+  nativeStatus.revision += 1;
+  listeners.get("linux-native-playback-state")({ payload: clone(nativeStatus) });
+  assert.equal(app.player.snapshot().currentId, "two");
+  assert.ok(app.player.snapshot().positionMs < 1000);
+  app.player.seek(30000);
+  assert.ok(Math.abs(app.player.snapshot().positionMs - 30000) < 100);
+
+  releaseHeldSync();
+  await tick();
+  await tick();
+  await tick();
+  assert.equal(app.player.snapshot().currentId, "two");
+  assert.ok(Math.abs(app.player.snapshot().positionMs - 30000) < 100);
 });

@@ -20,6 +20,7 @@ export class LinuxNativeAudioEngine extends AudioEngine {
   private commandId = 0;
   private activationPending = false;
   private pendingPositionMs: number | null = null;
+  private pendingLoad: { path: string; positionMs: number } | null = null;
 
   constructor(handlers: AudioEngineHandlers = {}) {
     let engine: LinuxNativeAudioEngine | null = null;
@@ -89,6 +90,7 @@ export class LinuxNativeAudioEngine extends AudioEngine {
   abortNative(): void {
     this.activationPending = false;
     this.pendingPositionMs = null;
+    this.pendingLoad = null;
   }
 
   private releaseFallback(): void {
@@ -116,6 +118,9 @@ export class LinuxNativeAudioEngine extends AudioEngine {
   }
 
   override get positionMs(): number {
+    if (this.nativeControlled() && this.pendingLoad) {
+      return this.pendingLoad.positionMs;
+    }
     if (this.activationPending && this.pendingPositionMs !== null) {
       return this.pendingPositionMs;
     }
@@ -146,7 +151,13 @@ export class LinuxNativeAudioEngine extends AudioEngine {
   }
 
   override load(path: string, options: LoadOptions = {}): void {
-    if (!this.nativeControlled()) {
+    if (this.nativeControlled()) {
+      const currentId = this.current?.report.currentId;
+      if (this.activationPending || this.pendingLoad || !currentId || this.paths.get(currentId) !== path) {
+        this.pendingLoad = { path, positionMs: Math.max(options.positionMs ?? 0, 0) };
+      }
+    } else {
+      this.pendingLoad = null;
       super.load(path, options);
     }
   }
@@ -158,6 +169,7 @@ export class LinuxNativeAudioEngine extends AudioEngine {
   }
 
   override unload(): void {
+    this.pendingLoad = null;
     if (this.nativeControlled()) {
       void this.command({
         id: `linux-native-engine-${++this.commandId}`,
@@ -187,6 +199,9 @@ export class LinuxNativeAudioEngine extends AudioEngine {
   }
 
   override seek(positionMs: number): void {
+    if (this.pendingLoad) {
+      this.pendingLoad.positionMs = Math.max(positionMs, 0);
+    }
     if (this.active) {
       void this.command({
         id: `linux-native-engine-${++this.commandId}`,
@@ -266,6 +281,10 @@ export class LinuxNativeAudioEngine extends AudioEngine {
     this.revision = status.revision;
     this.activationPending = false;
     this.pendingPositionMs = null;
+    if (status.active && status.report.currentId &&
+        this.paths.get(status.report.currentId) === this.pendingLoad?.path) {
+      this.pendingLoad = null;
+    }
     this.receivedAt = performance.now();
     for (const listener of this.nativeTimeListeners) {
       listener();

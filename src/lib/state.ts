@@ -726,7 +726,7 @@ export const player = new Player(engine, (trackId) => {
   const track = state.tracksById.get(trackId);
   return track
     ? {
-      path: nativeAudio || linuxNativeAudio?.active ? track.path : audioPath(track),
+      path: nativeAudio || linuxNativeAudio?.active || linuxNativeAudio?.pending ? track.path : audioPath(track),
       durationMs: track.durationMs,
       sourceDurationMs: track.sourceDurationMs,
       audioCuts: track.audioCuts,

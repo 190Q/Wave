@@ -289,6 +289,43 @@ test("library opens from the left as a desktop sidebar or full-screen phone pane
         await page.keyboard.press("Escape");
         assert.equal(await page.locator(".menu").count(), 0);
 
+        await page.locator('[data-collection="all"]').click();
+        assert.equal(await page.locator("#sheet-back .settings-back-arrow").isVisible(), true);
+        assert.equal(await page.locator("#sheet-back").innerText(), "");
+        assert.ok((await page.locator("#sheet-back").boundingBox()).x < (await page.locator("#sheet-title").boundingBox()).x);
+        const arrowStyles = await page.evaluate(() => {
+          const sample = document.createElement("div");
+          sample.style.cssText = "position: fixed; visibility: hidden; display: flex";
+          for (const selector of ["#settings-back", "#import-back"]) {
+            const button = document.querySelector(selector).cloneNode(true);
+            button.removeAttribute("hidden");
+            button.removeAttribute("id");
+            sample.append(button);
+          }
+          document.body.append(sample);
+          const arrows = [document.querySelector("#sheet-back .settings-back-arrow"), ...sample.querySelectorAll(".settings-back-arrow")];
+          const styles = arrows.map((arrow) => {
+            const style = getComputedStyle(arrow);
+            return [style.width, style.height, style.borderRightWidth, style.borderBottomWidth, style.transform];
+          });
+          sample.remove();
+          return styles;
+        });
+        assert.deepEqual(arrowStyles[0], arrowStyles[1]);
+        assert.deepEqual(arrowStyles[0], arrowStyles[2]);
+        await page.mouse.move(0, 0);
+        assert.equal(await page.locator("#sheet-back").evaluate((button) => getComputedStyle(button).backgroundColor), "rgba(0, 0, 0, 0)");
+        const backBox = await page.locator("#sheet-back").boundingBox();
+        assert.equal(backBox.width, backBox.height);
+        assert.equal(await page.locator("#sheet-back").evaluate((button) => getComputedStyle(button).borderRadius), "50%");
+        if (viewport.device === "desktop") {
+          await page.locator("#sheet-back").hover();
+          assert.equal(await page.locator("#sheet-back").evaluate((button) => getComputedStyle(button).backgroundColor), "rgba(255, 255, 255, 0.16)");
+        }
+        await page.locator("#sheet-back").click();
+        assert.equal(await page.locator("#library-rows").isVisible(), true);
+        assert.equal(await page.locator("#sheet-back").isVisible(), false);
+
         await invoke(page, "library", "openSwell");
         await finishTransition();
         const recap = await bounds();

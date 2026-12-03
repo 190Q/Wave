@@ -260,19 +260,15 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
 }
 
 :is([data-device="android"], [data-device="linuxPhone"]) .sheet-back {
-  order: 0;
   width: 2.75rem;
   height: 2.75rem;
   padding: 0;
-  background: none;
 }
 
-:is([data-device="android"], [data-device="linuxPhone"]) .sheet-back .settings-back-arrow,
 :is([data-device="android"], [data-device="linuxPhone"]) .sheet-add-icon {
   display: inline-flex;
 }
 
-:is([data-device="android"], [data-device="linuxPhone"]) .sheet-back-label,
 :is([data-device="android"], [data-device="linuxPhone"]) .sheet-add-label {
   display: none;
 }

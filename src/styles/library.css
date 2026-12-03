@@ -59,12 +59,10 @@
 }
 
 .sheet-back {
-  order: 2;
-  width: auto;
-  padding: 0.4rem 0.85rem;
+  height: 2rem;
+  border-radius: 50%;
 }
 
-.sheet-back .settings-back-arrow,
 .sheet-add-icon {
   display: none;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -26,12 +26,33 @@ test("phone build scripts and window-class checks", (t) => {
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}\n${result.error ?? ""}`);
 });
 
-test("release JavaScript scripts parse successfully", () => {
-  for (const script of ["release.mjs", "release-assets.mjs", "tools.mjs", "tauri.mjs"]) {
+test("JavaScript scripts parse successfully", () => {
+  const scripts = readdirSync(new URL("../scripts/", import.meta.url)).filter((name) => name.endsWith(".mjs"));
+  for (const script of scripts) {
     const result = spawnSync(process.execPath, ["--check", fileURLToPath(new URL(`../scripts/${script}`, import.meta.url))], {
       encoding: "utf8",
     });
     assert.equal(result.status, 0, `${script}: ${result.stderr}`);
+  }
+});
+
+test("PowerShell scripts parse successfully", (t) => {
+  const scripts = [
+    fileURLToPath(new URL("../install.ps1", import.meta.url)),
+    ...readdirSync(new URL("../scripts/", import.meta.url))
+      .filter((name) => name.endsWith(".ps1"))
+      .map((name) => fileURLToPath(new URL(`../scripts/${name}`, import.meta.url))),
+  ];
+  const command = process.platform === "win32" ? "powershell.exe" : "pwsh";
+  for (const script of scripts) {
+    const path = script.replaceAll("'", "''");
+    const check = `$tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile('${path}', [ref]$tokens, [ref]$errors) | Out-Null; if ($errors) { $errors | ForEach-Object { [Console]::Error.WriteLine($_.ToString()) }; exit 1 }`;
+    const result = spawnSync(command, ["-NoProfile", "-NonInteractive", "-Command", check], { encoding: "utf8" });
+    if (result.error?.code === "ENOENT" && !process.env.CI) {
+      t.skip("PowerShell unavailable");
+      return;
+    }
+    assert.equal(result.status, 0, `${script}: ${result.stderr}\n${result.error ?? ""}`);
   }
 });
 

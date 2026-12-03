@@ -6,6 +6,9 @@ on:
       tag:
         description: "Existing tag to build and publish (e.g. v0.1.5)"
         required: true
+      source_ref:
+        description: "Optional fixed commit to rebuild an existing draft; the tag is unchanged"
+        required: false
       features:
         description: "One release note per line, left out when there are none"
         required: false
@@ -28,14 +31,46 @@ jobs:
     runs-on: ubuntu-22.04
     outputs:
       release_id: ${{ steps.release.outputs.id }}
+      source_sha: ${{ steps.source.outputs.sha }}
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.source_ref || inputs.tag }}
+
+      - name: Record the release source
+        id: source
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Test the release source
+        run: |
+          npm test
+          npm run build
+
+      - name: Linux test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential \
+            curl wget file libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev \
+            libgstreamer1.0-dev libunwind-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav \
+            x11-utils xdotool xvfb xauth
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Test the Linux backend
+        run: cargo test --manifest-path src-tauri/Cargo.toml --release --locked --lib
 
       - name: Use current build test tooling
         uses: actions/checkout@v6
@@ -46,8 +81,6 @@ jobs:
       - name: Test build and release scripts
         working-directory: .release-tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y x11-utils xdotool xvfb xauth
           npm run test:build-scripts
           xvfb-run -a sh tests/window-class-x11.test.sh
 
@@ -74,8 +107,20 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WAVE_RELEASE_FEATURES: ${{ inputs.features }}
+          SOURCE_REF: ${{ inputs.source_ref }}
         run: |
+          if [ -n "$SOURCE_REF" ]; then
+            if [ "$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')" != true ]; then
+              echo "::error::A fixed source can only be used to rebuild an existing draft release"
+              exit 1
+            fi
+            echo "::warning::The release tag is unchanged; source archives still point to the tagged commit."
+          fi
           node scripts/release.mjs prepare "$RELEASE_TAG"
+          if [ "$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')" != true ]; then
+            echo "::error::The release must be a draft before rebuilding its assets"
+            exit 1
+          fi
           release_id=$(gh release view "$RELEASE_TAG" --json databaseId --jq '.databaseId')
           echo "id=$release_id" >> "$GITHUB_OUTPUT"
 
@@ -93,7 +138,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.prepare.outputs.source_sha }}
 
       - name: Linux system dependencies
         if: startsWith(matrix.platform, 'ubuntu')
@@ -158,7 +203,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.prepare.outputs.source_sha }}
 
       - name: Linux system dependencies
         run: |
@@ -249,7 +294,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.prepare.outputs.source_sha }}
 
       - uses: actions/setup-node@v6
         with:
@@ -341,7 +386,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.prepare.outputs.source_sha }}
 
       - name: Identify musl source
         id: musl-source
@@ -380,7 +425,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.prepare.outputs.source_sha }}
 
       - uses: actions/setup-node@v6
         with:
@@ -440,7 +485,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.prepare.outputs.source_sha }}
 
       - uses: actions/setup-node@v6
         with:

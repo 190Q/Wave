@@ -742,7 +742,7 @@ pub(crate) mod runtime {
     use tauri::{AppHandle, Emitter, Manager, State};
     use zbus::blocking::{Connection, Proxy};
 
-    use super::{Effect, MAX_GAIN, NativeAudioCut, NativeTrack, Queue, STATE_EVENT, Status, Sync, loudness_gain};
+    use super::{Effect, NativeAudioCut, NativeTrack, Queue, STATE_EVENT, Status, Sync, loudness_gain, milliseconds};
     use crate::analytics::{Analytics, PlayRecord, TrackSnapshot};
     use crate::api::player::{Command, Report};
     use crate::catalog::{Catalog, TrackRow};
@@ -2532,6 +2532,7 @@ pub(crate) mod runtime {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use super::super::MAX_GAIN;
 
         #[test]
         fn audiobook_pause_rewinds_once_and_respects_the_length_filter() {

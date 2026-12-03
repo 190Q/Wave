@@ -9,18 +9,16 @@ export HOME="$work/home"
 export PATH="$work/bin:$PATH"
 export BUILD_TEST_LOG="$work/log"
 
-for script in flatpak-build.sh flatpak-runtime-test.sh musl-build.sh musl-runtime-test.sh \
-  musl-gui-test.sh musl-launcher.sh check-window-class.sh; do
-  sh -n "$root/scripts/$script"
+for script in "$root"/scripts/*.sh "$root/install.sh"; do
+  sh -n "$script"
 done
-sh -n "$root/install.sh"
 sh "$root/tests/linux-installer.test.sh"
-python3 - "$root/scripts/test-mpris.py" "$root/scripts/check-webkit-paths.py" "$root/scripts/wave-webkit.py" "$root/scripts/click-accessible.py" <<'PY'
+python3 - "$root/scripts" <<'PY'
 import ast
 import pathlib
 import sys
-for path in sys.argv[1:]:
-    ast.parse(pathlib.Path(path).read_text(encoding="utf-8"), filename=path)
+for path in pathlib.Path(sys.argv[1]).glob("*.py"):
+    ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
 PY
 python3 "$root/tests/phone-accessible.test.py"
 

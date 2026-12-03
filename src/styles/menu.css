@@ -117,7 +117,7 @@
   padding: 0.5rem 0.6rem;
 }
 
-.menu-item:hover:not(:disabled) {
+:root:not([data-touch="true"]) .menu-item:hover:not(:disabled) {
   background: var(--raise);
 }
 

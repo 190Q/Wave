@@ -312,6 +312,54 @@ test("phone bottom sheets slide in and out and respect reduced motion", async (t
   }
 });
 
+test("menu options only show hover on non-touch devices", async (t) => {
+  for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const touch = viewport.device !== "desktop";
+      const { context, page } = await openApp({ ...viewport, hasTouch: touch });
+      try {
+        if (touch) {
+          await page.locator("#library-open").tap();
+          await page.locator("#sheet-sort").tap();
+        } else {
+          await page.locator("#library-open").click();
+          await page.locator("#sheet-sort").click();
+        }
+        const first = page.locator(".menu-item").first();
+        const second = page.locator(".menu-item").nth(1);
+        const background = (element) => getComputedStyle(element).backgroundColor;
+        assert.equal(await first.evaluate(background), "rgba(0, 0, 0, 0)");
+        if (touch) {
+          assert.equal(await first.getAttribute("aria-checked"), "true");
+        }
+
+        await first.hover();
+        assert.equal(await first.evaluate(background), touch ? "rgba(0, 0, 0, 0)" : "rgba(255, 255, 255, 0.08)");
+        await second.hover();
+        assert.equal(await second.evaluate(background), touch ? "rgba(0, 0, 0, 0)" : "rgba(255, 255, 255, 0.08)");
+
+        if (touch) {
+          await second.tap();
+          assert.equal(await page.locator("#sheet-sort-label").innerText(), "Most songs");
+          await page.locator("#sheet-sort").tap();
+          assert.equal(await second.getAttribute("aria-checked"), "true");
+          assert.equal(await first.evaluate(background), "rgba(0, 0, 0, 0)");
+          assert.equal(await second.evaluate(background), "rgba(0, 0, 0, 0)");
+        }
+
+        await page.mouse.move(0, 0);
+        await page.keyboard.press("ArrowDown");
+        assert.equal(await first.evaluate(background), "rgba(255, 255, 255, 0.16)");
+        if (!touch) await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("Enter");
+        assert.equal(await page.locator("#sheet-sort-label").innerText(), touch ? "A to Z" : "Most songs");
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("library opens from the left as a desktop sidebar or full-screen phone panel", async (t) => {
   for (const viewport of [viewports[0], { ...viewports[0], name: "desktop narrow", width: 480 }, viewports[2], viewports[4]]) {
     await t.test(viewport.name, async () => {

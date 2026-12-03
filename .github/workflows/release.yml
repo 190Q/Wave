@@ -45,6 +45,34 @@ jobs:
         with:
           node-version: 22
 
+      - run: npm ci
+
+      - name: Install the browser for release tests
+        run: npx playwright install --with-deps chromium
+
+      - name: Test release scripts and the phone interface
+        env:
+          WAVE_RELEASE_PREFLIGHT: "1"
+        run: npm test
+
+      - name: Check the frontend build
+        run: npm run build
+
+      - name: Check out current release tooling
+        if: steps.source.outputs.sha != github.sha
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          path: .release-tools
+
+      - name: Test current release tooling
+        if: steps.source.outputs.sha != github.sha
+        working-directory: .release-tools
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm test
+
       - name: Check Android signing
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}

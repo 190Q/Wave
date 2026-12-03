@@ -39,6 +39,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
       - run: |
           sudo apt-get update
           sudo apt-get install -y x11-utils xdotool xvfb xauth

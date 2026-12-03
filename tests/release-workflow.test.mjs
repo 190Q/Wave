@@ -19,7 +19,8 @@ test("release builds run after signing checks and publish only after every platf
   const prepare = workflow.split("\n  prepare:\n")[1].split("\n  build:\n")[0];
   assert.match(prepare, /ref: \$\{\{ inputs\.source_ref \|\| inputs\.tag \}\}/);
   assert.match(prepare, /id: source[\s\S]*git rev-parse HEAD/);
-  assert.doesNotMatch(prepare, /npm test|npm run test:build-scripts|cargo test/);
+  assert.match(prepare, /npm ci[\s\S]*playwright install --with-deps chromium[\s\S]*WAVE_RELEASE_PREFLIGHT: "1"[\s\S]*npm test[\s\S]*npm run build[\s\S]*Create the draft release/);
+  assert.match(prepare, /Check out current release tooling[\s\S]*if: steps\.source\.outputs\.sha != github\.sha[\s\S]*ref: \$\{\{ github\.sha \}\}[\s\S]*Test current release tooling[\s\S]*working-directory: \.release-tools[\s\S]*npm test[\s\S]*Create the draft release/);
   assert.match(prepare, /if \[ -n "\$SOURCE_REF" \][\s\S]*gh release view "\$RELEASE_TAG" --json isDraft[\s\S]*existing draft release/);
   assert.match(prepare, /node scripts\/release\.mjs prepare "\$RELEASE_TAG"[\s\S]*The release must be a draft/);
   assert.match(workflow, /Check Android signing[\s\S]*Create the draft release/);
@@ -82,6 +83,7 @@ test("the ARM release builds, tests and publishes the phone Flatpak", () => {
 });
 
 test("Flatpak recovery builds or restores only the phone package", () => {
+  assert.match(flatpakRecovery, /test-scripts:[\s\S]*npm ci[\s\S]*playwright install --with-deps chromium[\s\S]*npm test[\s\S]*npm run build[\s\S]*build:[\s\S]*needs: test-scripts/);
   assert.match(flatpakRecovery, /runs-on: ubuntu-22\.04-arm/);
   assert.match(flatpakRecovery, /ref: \$\{\{ inputs\.source_ref \|\| inputs\.tag \}\}[\s\S]*ref: \$\{\{ github\.sha \}\}/);
   assert.match(flatpakRecovery, /Wave_\$\{version\}_arm64\.deb/);
@@ -108,7 +110,7 @@ test("phone tests run only manually on ARM Alpine", () => {
     assert.doesNotMatch(source, /^  (?:push|pull_request):/m);
     assert.match(source, /actions\/cache(?:\/restore)?@v5/);
   }
-  for (const script of ["build-scripts", "flatpak", "linux-phone", "release-android", "release-assets", "release-workflow"]) {
+  for (const script of ["build-scripts", "flatpak", "linux-phone", "phone-release-ui", "release-android", "release-assets", "release-publish", "release-workflow"]) {
     assert.ok(packageScripts["test:build-scripts"].includes(`tests/${script}.test.mjs`));
   }
   assert.match(phoneTests, /npm run test:build-scripts/);
@@ -176,7 +178,7 @@ test("phone releases verify installation in a clean Alpine environment", () => {
   assert.match(gui, /Wave did not produce audible audio/);
   assert.match(gui, /phone import panel did not visibly open/);
   for (const script of [gui, labPicker]) {
-    assert.match(script, /click-accessible\.py.*wave-bin "Import folder"/);
+    assert.match(script, /click-accessible\.py.*wave-bin "Local"[\s\S]*click-accessible\.py.*wave-bin "Import folder" --description/);
     assert.doesNotMatch(script, /mousemove --window "\$window" 65 178/);
   }
   assert.match(gui, /click-accessible\.py.*xdg-desktop-portal-phosh Select/);

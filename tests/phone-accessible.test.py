@@ -19,7 +19,7 @@ class Node:
         self.showing = showing
         self.children = children
         self.action = Mock(nActions=len(actions))
-        self.action.getName.side_effect = actions
+        self.action.getName.side_effect = lambda index: actions[index]
         self.action.doAction.return_value = True
 
     def __iter__(self):
@@ -60,6 +60,29 @@ class AccessibleClickTests(unittest.TestCase):
         self.assertFalse(click_accessible.click_button([app], app.name, "Missing", 1))
         self.assertFalse(click_accessible.click_button([app], app.name, "Select", 1))
         button.action.doAction.assert_not_called()
+
+    def test_matches_description_after_the_label_but_prefers_an_exact_match(self):
+        described = Node("Import folder Add a whole folder at once", "button", actions=["click"])
+        exact = Node("Import folder", "button", actions=["press"])
+        app = Node("wave-bin", children=[described, exact])
+        self.assertTrue(click_accessible.click_button([app], "wave-bin", "Import folder", 1, True))
+        exact.action.doAction.assert_called_once_with(0)
+        described.action.doAction.assert_not_called()
+
+        app.children = [described]
+        self.assertFalse(click_accessible.click_button([app], "wave-bin", "Import folder", 1))
+        self.assertTrue(click_accessible.click_button([app], "wave-bin", "Import folder", 1, True))
+        described.action.doAction.assert_called_once_with(0)
+        self.assertFalse(click_accessible.click_button([app], "wave-bin", "Import", 1))
+
+        described.name = "Import folderAdd a whole folder at once"
+        self.assertTrue(click_accessible.click_button([app], "wave-bin", "Import folder", 1, True))
+
+    def test_gtk_push_buttons_and_capitalised_actions_are_supported(self):
+        button = Node("Select", "push button", actions=["Press"])
+        app = Node("xdg-desktop-portal-phosh", children=[button])
+        self.assertTrue(click_accessible.click_button([app], app.name, "Select", 1))
+        button.action.doAction.assert_called_once_with(0)
 
 
 if __name__ == "__main__":

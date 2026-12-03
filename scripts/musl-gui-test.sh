@@ -197,7 +197,8 @@ for attempt in $(seq 1 60); do
   [ "$attempt" -lt 60 ] || { printf 'The phone import panel did not visibly open\n' >&2; exit 1; }
   sleep 1
 done
-python3 "$(dirname "$0")/click-accessible.py" wave-bin "Import folder"
+python3 "$(dirname "$0")/click-accessible.py" wave-bin "Local"
+python3 "$(dirname "$0")/click-accessible.py" wave-bin "Import folder" --description
 picker=""
 for attempt in $(seq 1 120); do
   picker="$(xdotool search --onlyvisible --name '^xdg-desktop-portal-phosh$' | sed -n '1p')"
@@ -245,6 +246,8 @@ PY
   [ "$attempt" -lt 120 ] || { cat "$work/app.log" >&2; printf 'GUI folder import did not add the song\n' >&2; exit 1; }
   sleep 1
 done
+xdotool key Escape
+sleep 1
 xdotool key Escape
 sleep 1
 xdotool mousemove --window "$window" 38 35 click 1

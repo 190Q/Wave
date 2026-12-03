@@ -31,8 +31,22 @@ env:
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
 
 jobs:
+  test-scripts:
+    name: test build and release scripts
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+      - run: npm run build
+
   build:
     name: recover phone Flatpak
+    needs: test-scripts
     runs-on: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@v6

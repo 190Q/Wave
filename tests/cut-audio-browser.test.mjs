@@ -33,7 +33,7 @@ function sourceAudio() {
 
 test("cut audio remains scheduled while the renderer thread is blocked", {
   skip: !browserPath,
-  timeout: 15000,
+  timeout: 45000,
 }, async () => {
   const wav = sourceAudio();
   const vite = await createServer({

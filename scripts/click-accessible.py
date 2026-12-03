@@ -2,30 +2,33 @@ import sys
 import time
 
 
-def find_button(node, name, showing):
+def find_button(node, name, showing, prefix=False):
+    label = node.name or ""
     if (
-        node.name == name
-        and node.getRoleName() == "button"
+        (label == name or (prefix and label.startswith(name)))
+        and node.getRoleName() in ("button", "push button")
         and node.getState().contains(showing)
     ):
         return node
     for child in node:
-        button = find_button(child, name, showing)
+        button = find_button(child, name, showing, prefix)
         if button is not None:
             return button
     return None
 
 
-def click_button(desktop, application, name, showing):
+def click_button(desktop, application, name, showing, description=False):
     for app in desktop:
         if app.name != application:
             continue
         button = find_button(app, name, showing)
+        if button is None and description:
+            button = find_button(app, name, showing, True)
         if button is None:
             continue
         action = button.queryAction()
         for index in range(action.nActions):
-            if action.getName(index) in ("press", "click"):
+            if action.getName(index).lower() in ("press", "click", "activate"):
                 return action.doAction(index)
     return False
 
@@ -33,10 +36,14 @@ def click_button(desktop, application, name, showing):
 def main():
     import pyatspi
 
-    application, name = sys.argv[1:]
+    arguments = sys.argv[1:]
+    if len(arguments) not in (2, 3) or (len(arguments) == 3 and arguments[2] != "--description"):
+        raise SystemExit("Usage: click-accessible.py APPLICATION NAME [--description]")
+    application, name = arguments[:2]
+    description = len(arguments) == 3
     desktop = pyatspi.Registry.getDesktop(0)
     for _ in range(60):
-        if click_button(desktop, application, name, pyatspi.STATE_SHOWING):
+        if click_button(desktop, application, name, pyatspi.STATE_SHOWING, description):
             return
         time.sleep(1)
     raise SystemExit(f"Could not activate {name!r} in {application}")

@@ -6,23 +6,19 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-test("phone build scripts and window-class checks", (t) => {
+test("phone build scripts and window-class checks", () => {
   const script = fileURLToPath(new URL("./build-scripts.test.sh", import.meta.url));
   let command = "sh";
   let args = [script];
   if (process.platform === "win32") {
     const path = spawnSync("wsl.exe", ["--exec", "wslpath", "-a", script], { encoding: "utf8", timeout: 15_000 });
     if (path.status !== 0) {
-      if (process.env.WAVE_RELEASE_PREFLIGHT) assert.fail("WSL is required for local release script checks");
-      t.skip("Linux shell unavailable");
-      return;
+      assert.fail("WSL with Python 3 is required for release script checks");
     }
     command = "wsl.exe";
     args = ["--exec", "sh", path.stdout.trim()];
   } else if (process.platform !== "linux") {
-    if (process.env.WAVE_RELEASE_PREFLIGHT) assert.fail("Linux shell is required for local release script checks");
-    t.skip("Linux shell unavailable");
-    return;
+    assert.fail("A Linux shell with Python 3 is required for release script checks");
   }
   const result = spawnSync(command, args, { encoding: "utf8", timeout: 120_000 });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}\n${result.error ?? ""}`);
@@ -38,7 +34,7 @@ test("JavaScript scripts parse successfully", () => {
   }
 });
 
-test("PowerShell scripts parse successfully", (t) => {
+test("PowerShell scripts parse successfully", () => {
   const scripts = [
     fileURLToPath(new URL("../install.ps1", import.meta.url)),
     ...readdirSync(new URL("../scripts/", import.meta.url))
@@ -50,13 +46,7 @@ test("PowerShell scripts parse successfully", (t) => {
     const path = script.replaceAll("'", "''");
     const check = `$tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile('${path}', [ref]$tokens, [ref]$errors) | Out-Null; if ($errors) { $errors | ForEach-Object { [Console]::Error.WriteLine($_.ToString()) }; exit 1 }`;
     const result = spawnSync(command, ["-NoProfile", "-NonInteractive", "-Command", check], { encoding: "utf8" });
-    if (result.error?.code === "ENOENT" && process.env.WAVE_RELEASE_PREFLIGHT) {
-      assert.fail("PowerShell is required for local release script checks");
-    }
-    if (result.error?.code === "ENOENT" && !process.env.CI && !process.env.WAVE_RELEASE_PREFLIGHT) {
-      t.skip("PowerShell unavailable");
-      return;
-    }
+    if (result.error?.code === "ENOENT") assert.fail("PowerShell is required for release script checks");
     assert.equal(result.status, 0, `${script}: ${result.stderr}\n${result.error ?? ""}`);
   }
 });

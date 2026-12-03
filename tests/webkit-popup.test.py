@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 import json
 import os
+import pathlib
+import re
 import subprocess
+import tempfile
 import time
 
 import gi
@@ -13,6 +16,7 @@ from gi.repository import GLib, Gtk, WebKit2
 
 
 window = Gtk.Window()
+work = tempfile.TemporaryDirectory(prefix="wave-webkit-")
 window.set_title("Wave popup test")
 window.set_default_size(360, 720)
 window.set_decorated(False)
@@ -125,6 +129,67 @@ try:
     assert javascript("document.documentElement.dataset.device") == "linuxPhone"
     print("Linux phone simulator is ready", flush=True)
     javascript("""(() => {
+      const tauri = window.__TAURI_INTERNALS__;
+      const invoke = tauri.invoke;
+      window.phoneImportTest = { picks: 0, imports: [], selected: false };
+      tauri.invoke = (command, args, ...rest) => {
+        if (command === "plugin:dialog|open") {
+          window.phoneImportTest.picks += 1;
+          return Promise.resolve(window.phoneImportTest.selected ? "/tmp/WaveGuiImport" : null);
+        }
+        if (command === "import_folder") window.phoneImportTest.imports.push(args);
+        return invoke(command, args, ...rest);
+      };
+      return true;
+    })()""")
+    root = pathlib.Path(__file__).resolve().parent.parent
+    window_id = subprocess.check_output(
+        ["xdotool", "search", "--onlyvisible", "--name", "^Wave popup test$"], text=True
+    ).splitlines()[0]
+    for path in [root / "scripts" / "musl-gui-test.sh", root / "tests" / "phone-lab-picker.test.sh"]:
+        source = path.read_text(encoding="utf-8")
+        before_picker = source.split('\npicker=""', 1)[0]
+        commands = re.findall(r"^xdotool key (.+)$", before_picker.split("xdotool key i\n", 1)[1], re.MULTILINE)
+        assert len(commands) == 2, f"{path.name}: expected two folder navigation commands"
+        selected = path.name == "musl-gui-test.sh"
+        javascript(f"window.phoneImportTest = {{ picks: 0, imports: [], selected: {str(selected).lower()} }}; true")
+        subprocess.run(["xdotool", "windowfocus", window_id, "key", "i"], check=True)
+        until("document.getElementById('import-dialog').open")
+        for index, keys in enumerate(commands):
+            subprocess.run(["xdotool", "key", *keys.split()], check=True)
+            if index == 0:
+                until("document.getElementById('import-dialog').classList.contains('is-detail')")
+                wait(1000)
+                subprocess.run(["xwd", "-silent", "-id", window_id, "-out", f"{work.name}/local.xwd"], check=True)
+            else:
+                until("window.phoneImportTest.picks === 1")
+        if selected:
+            until("document.getElementById('confirm-dialog').open")
+            wait(500)
+            subprocess.run(["xwd", "-silent", "-id", window_id, "-out", f"{work.name}/confirm.xwd"], check=True)
+            comparison = subprocess.run(
+                ["magick", "compare", "-metric", "AE", f"{work.name}/local.xwd", f"{work.name}/confirm.xwd", "null:"],
+                capture_output=True, text=True,
+            )
+            assert comparison.returncode in (0, 1), comparison.stderr
+            assert int(comparison.stderr.split()[0]) > 20000, comparison.stderr
+            choice = re.search(r'xdotool windowfocus "\$window"\nxdotool key (\w+)\nfor attempt in \$\(seq 1 120\)', source)
+            assert choice, "The smoke test does not confirm the folder import"
+            subprocess.run(["xdotool", "windowfocus", window_id, "key", choice.group(1)], check=True)
+            until("window.phoneImportTest.imports.length === 1")
+            assert javascript("window.phoneImportTest.imports[0].createPlaylist") is False
+            until("!document.getElementById('confirm-dialog').open")
+            after_import = source.split(choice.group(0), 1)[1].split('xdotool mousemove --window "$window"', 1)[0]
+            keys = re.findall(r"^xdotool key (\w+)$", after_import, re.MULTILINE)
+        else:
+            keys = ["Escape", "Escape"]
+        for key in keys:
+            subprocess.run(["xdotool", "key", key], check=True)
+            wait(200)
+        until("!document.getElementById('import-dialog').open")
+        print(f"{path.name} navigated the phone import interface in WebKitGTK", flush=True)
+
+    javascript("""(() => {
       window.popupEvents = [];
       for (const type of ["pointerdown", "mousedown", "touchstart", "click"]) {
         document.addEventListener(type, (event) => {
@@ -204,3 +269,4 @@ try:
     print("Touch outside a menu dismissed it without breaking inside or suppressed clicks", flush=True)
 finally:
     window.destroy()
+    work.cleanup()

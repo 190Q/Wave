@@ -138,3 +138,11 @@ status=0
 WAVE_TEST_KEEP_ARTIFACTS=1 GUI_TEST_STATUS=23 GUI_TEST_WORK="$work/gui-work" \
   PATH="$work/cleanup-bin:$PATH" sh "$work/gui-cleanup.sh" || status=$?
 [ "$status" -eq 23 ]
+mkdir "$work/gui-artifacts"
+printf 'frontend log\n' > "$work/gui-work/app.log"
+status=0
+WAVE_TEST_KEEP_ARTIFACTS=1 WAVE_TEST_ARTIFACT_DIR="$work/gui-artifacts" GUI_TEST_STATUS=23 \
+  GUI_TEST_WORK="$work/gui-work" PATH="$work/cleanup-bin:$PATH" \
+  sh "$work/gui-cleanup.sh" || status=$?
+[ "$status" -eq 23 ]
+cmp "$work/gui-work/app.log" "$work/gui-artifacts/app.log"

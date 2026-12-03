@@ -68,11 +68,10 @@ jobs:
           docker build --platform linux/arm64 -f scripts/phone-lab.Dockerfile -t wave-phone-lab-ci .
           docker run -d --name wave-phone-lab-ci --shm-size 512m \
             --mount "type=bind,source=$archive,target=/input/wave.tar.gz,readonly" \
-            --mount "type=bind,source=$PWD/tests,target=/wave-tests,readonly" \
-            --mount "type=bind,source=$PWD/scripts,target=/wave-scripts,readonly" wave-phone-lab-ci
+            --mount "type=bind,source=$PWD/tests,target=/wave-tests,readonly" wave-phone-lab-ci
           trap 'docker logs wave-phone-lab-ci; docker rm -f wave-phone-lab-ci' EXIT
           docker exec -u wave -e HOME=/home/wave -e XDG_RUNTIME_DIR=/home/wave/runtime -e DISPLAY=:0 \
             wave-phone-lab-ci sh /wave-tests/phone-lab-audio.test.sh
-          docker exec wave-phone-lab-ci apk add --no-cache xwd imagemagick py3-atspi
+          docker exec wave-phone-lab-ci apk add --no-cache xwd imagemagick
           docker exec -u wave -e HOME=/home/wave -e XDG_RUNTIME_DIR=/home/wave/runtime -e DISPLAY=:0 \
-            wave-phone-lab-ci sh /wave-tests/phone-lab-picker.test.sh /wave-scripts/click-accessible.py
+            wave-phone-lab-ci sh /wave-tests/phone-lab-picker.test.sh

@@ -110,7 +110,7 @@ test("phone tests run only manually on ARM Alpine", () => {
     assert.doesNotMatch(source, /^  (?:push|pull_request):/m);
     assert.match(source, /actions\/cache(?:\/restore)?@v5/);
   }
-  for (const script of ["build-scripts", "flatpak", "linux-phone", "phone-release-ui", "release-android", "release-assets", "release-publish", "release-workflow"]) {
+  for (const script of ["build-scripts", "flatpak", "linux-phone", "phone-release-ui", "release-android", "release-assets", "release-publish", "release-workflow", "webkit-phone"]) {
     assert.ok(packageScripts["test:build-scripts"].includes(`tests/${script}.test.mjs`));
   }
   assert.match(phoneTests, /npm run test:build-scripts/);
@@ -125,9 +125,8 @@ test("phone tests run only manually on ARM Alpine", () => {
   assert.match(phoneTests, /--env WAVE_TEST_WEBKIT_SANDBOX=0/);
   assert.doesNotMatch(phoneTests, /--security-opt seccomp=unconfined/);
   assert.match(phoneTests, /phone-lab-audio\.test\.sh/);
-  assert.match(phoneTests, /apk add --no-cache xwd imagemagick py3-atspi/);
-  assert.match(phoneTests, /source=\$PWD\/scripts,target=\/wave-scripts,readonly/);
-  assert.match(phoneTests, /phone-lab-picker\.test\.sh \/wave-scripts\/click-accessible\.py/);
+  assert.match(phoneTests, /apk add --no-cache xwd imagemagick/);
+  assert.match(phoneTests, /phone-lab-picker\.test\.sh/);
 });
 
 test("phone recovery uses the selected application source and current build tooling", () => {
@@ -155,6 +154,8 @@ test("phone releases verify installation in a clean Alpine environment", () => {
     assert.match(source, /name: Verify the musl installer in a clean Alpine runtime/);
     assert.match(source, /alpine:3\.22 sh scripts\/musl-runtime-test\.sh/);
     assert.match(source, /--env WAVE_TEST_WEBKIT_SANDBOX=0/);
+    assert.match(source, /--env WAVE_TEST_ARTIFACT_DIR=\/wave-diagnostics/);
+    assert.match(source, /name: Save phone smoke-test diagnostics\n        if: failure\(\)/);
     assert.doesNotMatch(source, /--security-opt seccomp=unconfined/);
     assert.match(source, /gh release download "\$RELEASE_TAG" --pattern "\$asset"/);
     assert.match(source, /cmp "src-tauri\/target\/musl\/\$asset"/);
@@ -177,12 +178,14 @@ test("phone releases verify installation in a clean Alpine environment", () => {
   assert.match(gui, /xdotool .*click 1/);
   assert.match(gui, /Wave did not produce audible audio/);
   assert.match(gui, /phone import panel did not visibly open/);
+  assert.match(gui, /folder import confirmation did not visibly open/);
+  assert.match(gui, /xwd -silent -id "\$window" -out "\$work\/final\.xwd"/);
   for (const script of [gui, labPicker]) {
-    assert.match(script, /click-accessible\.py.*wave-bin "Local"[\s\S]*click-accessible\.py.*wave-bin "Import folder" --description/);
+    assert.match(script, /xdotool key Tab Return[\s\S]*xdotool key Tab Tab Tab Return/);
     assert.doesNotMatch(script, /mousemove --window "\$window" 65 178/);
   }
   assert.match(gui, /click-accessible\.py.*xdg-desktop-portal-phosh Select/);
-  assert.match(gui, /click-accessible\.py.*wave-bin "Songs only"/);
+  assert.match(gui, /xdotool windowfocus "\$window"\nxdotool key Return\nfor attempt in \$\(seq 1 120\)/);
   assert.match(gui, /WaveGuiImport.*gui\.mp3/);
   assert.match(gui, /WAVE_WEBKIT_HELPER_DIR=/);
   assert.match(gui, /WAVE_WEBKIT_BUNDLE_DIR=/);

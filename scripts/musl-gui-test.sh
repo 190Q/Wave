@@ -9,6 +9,14 @@ capture_pid=""
 wm_pid=""
 pulse_started=""
 cleanup() {
+  if [ -n "${WAVE_TEST_ARTIFACT_DIR:-}" ]; then
+    if [ -n "${window:-}" ]; then
+      xwd -silent -id "$window" -out "$work/final.xwd" 2>/dev/null || true
+    fi
+    for file in "$work"/*.xwd "$work"/*.log; do
+      [ ! -f "$file" ] || cp "$file" "$WAVE_TEST_ARTIFACT_DIR/" || true
+    done
+  fi
   if [ -n "$capture_pid" ]; then
     kill "$capture_pid" 2>/dev/null || true
     wait "$capture_pid" 2>/dev/null || true
@@ -197,8 +205,10 @@ for attempt in $(seq 1 60); do
   [ "$attempt" -lt 60 ] || { printf 'The phone import panel did not visibly open\n' >&2; exit 1; }
   sleep 1
 done
-python3 "$(dirname "$0")/click-accessible.py" wave-bin "Local"
-python3 "$(dirname "$0")/click-accessible.py" wave-bin "Import folder" --description
+xdotool key Tab Return
+sleep 1
+xwd -silent -id "$window" -out "$work/local.xwd"
+xdotool key Tab Tab Tab Return
 picker=""
 for attempt in $(seq 1 120); do
   picker="$(xdotool search --onlyvisible --name '^xdg-desktop-portal-phosh$' | sed -n '1p')"
@@ -230,7 +240,19 @@ if xdotool search --onlyvisible --name '^xdg-desktop-portal-phosh$' >/dev/null; 
   printf 'The folder picker did not accept the selected folder\n' >&2
   exit 1
 fi
-python3 "$(dirname "$0")/click-accessible.py" wave-bin "Songs only"
+for attempt in $(seq 1 60); do
+  xwd -silent -id "$window" -out "$work/confirm.xwd"
+  metric="$(magick compare -metric AE "$work/local.xwd" "$work/confirm.xwd" null: 2>&1 || true)"
+  changed="${metric%% *}"
+  case "$changed" in
+    ''|*[!0-9]*) printf 'Could not compare the import confirmation: %s\n' "$metric" >&2; exit 1 ;;
+  esac
+  [ "$changed" -le 20000 ] || break
+  [ "$attempt" -lt 60 ] || { printf 'The folder import confirmation did not visibly open\n' >&2; exit 1; }
+  sleep 1
+done
+xdotool windowfocus "$window"
+xdotool key Return
 for attempt in $(seq 1 120); do
   "$wave" list --json > "$work/gui-songs.json"
   if python3 - "$work/gui-songs.json" <<'PY'

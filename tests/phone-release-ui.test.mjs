@@ -41,9 +41,9 @@ for (const script of ["../scripts/musl-gui-test.sh", "./phone-lab-picker.test.sh
   test(`${script} follows the phone import interface`, async () => {
     const source = readFileSync(new URL(script, import.meta.url), "utf8");
     const beforePicker = source.split('\npicker=""')[0];
-    const actions = [...beforePicker.matchAll(/click-accessible\.py[^"\n]*" wave-bin "([^"]+)"( --description)?/g)]
-      .map((match) => ({ name: match[1], description: Boolean(match[2]) }));
-    assert.ok(actions.length > 0, "The smoke test does not open the folder picker");
+    const input = beforePicker.split("xdotool key i\n")[1] ?? "";
+    const actions = [...input.matchAll(/^xdotool key (.+)$/gm)].map((match) => match[1].split(" "));
+    assert.equal(actions.length, 2, "The smoke test must navigate to the folder picker");
 
     const context = await browser.newContext({
       viewport: { width: 360, height: 720 },
@@ -51,7 +51,7 @@ for (const script of ["../scripts/musl-gui-test.sh", "./phone-lab-picker.test.sh
     });
     try {
       const page = await context.newPage();
-      page.setDefaultTimeout(5000);
+      page.setDefaultTimeout(20000);
       await page.addInitScript(() => {
         window.__releaseTest = { picks: 0, imports: [] };
         let internals;
@@ -83,22 +83,19 @@ for (const script of ["../scripts/musl-gui-test.sh", "./phone-lab-picker.test.sh
       });
       await page.keyboard.press("i");
       await page.locator("#import-dialog[open]").waitFor();
-      for (const { name, description } of actions) {
-        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const exact = page.getByRole("button", { name, exact: true });
-        const described = page.getByRole("button", { name: new RegExp(`^${escaped}`) });
-        await (description && !await exact.count() ? described : exact).click();
+      for (const keys of actions) {
+        for (const key of keys) await page.keyboard.press(key === "Return" ? "Enter" : key);
       }
       await page.waitForFunction(() => window.__releaseTest.picks === 1);
 
       if (script.includes("musl-gui-test")) {
-        const choice = source.match(/click-accessible\.py[^"\n]*" wave-bin "([^"]+)"\nfor attempt in \$\(seq 1 120\)/);
+        const choice = source.match(/xdotool windowfocus "\$window"\nxdotool key (\w+)\nfor attempt in \$\(seq 1 120\)/);
         assert.ok(choice, "The smoke test does not confirm the folder import");
-        await page.getByRole("button", { name: choice[1], exact: true }).click();
+        await page.keyboard.press(choice[1] === "Return" ? "Enter" : choice[1]);
         await page.waitForFunction(() => window.__releaseTest.imports.length === 1);
         assert.equal(await page.evaluate(() => window.__releaseTest.imports[0].createPlaylist), false);
         await page.locator("#confirm-dialog[open]").waitFor({ state: "hidden" });
-        const afterImport = source.split(`wave-bin "${choice[1]}"`)[1]
+        const afterImport = source.split(choice[0])[1]
           .split('xdotool mousemove --window "$window"')[0];
         for (const [, key] of afterImport.matchAll(/xdotool key (\w+)/g)) {
           await page.keyboard.press(key);

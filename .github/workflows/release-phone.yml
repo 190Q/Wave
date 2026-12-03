@@ -165,10 +165,21 @@ jobs:
             printf 'The saved musl package does not match the selected source revision.\n' >&2
             exit 1
           }
+          mkdir -p "$RUNNER_TEMP/wave-smoke"
+          chmod 777 "$RUNNER_TEMP/wave-smoke"
           docker run --rm --shm-size 512m \
-            --env WAVE_TEST_WEBKIT_SANDBOX=0 \
-            --volume "$PWD:/wave:ro" --workdir /wave \
+            --env WAVE_TEST_WEBKIT_SANDBOX=0 --env WAVE_TEST_ARTIFACT_DIR=/wave-diagnostics \
+            --volume "$PWD:/wave:ro" --volume "$RUNNER_TEMP/wave-smoke:/wave-diagnostics" --workdir /wave \
             alpine:3.22 sh scripts/musl-runtime-test.sh
+
+      - name: Save phone smoke-test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-musl-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/wave-smoke
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Attach and verify the package
         env:

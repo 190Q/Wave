@@ -129,11 +129,26 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
 
+      - name: Prepare Linux package cache
+        if: startsWith(matrix.platform, 'ubuntu')
+        id: apt-cache
+        run: |
+          mkdir -p "$RUNNER_TEMP/apt-archives/partial"
+          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Linux packages
+        if: startsWith(matrix.platform, 'ubuntu')
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/apt-archives/*.deb
+          key: apt-jammy-v1-${{ runner.arch }}-${{ steps.apt-cache.outputs.week }}
+          restore-keys: apt-jammy-v1-${{ runner.arch }}-
+
       - name: Linux system dependencies
         if: startsWith(matrix.platform, 'ubuntu')
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential \
+          sudo apt-get -o "Dir::Cache::archives=$RUNNER_TEMP/apt-archives" install -y libwebkit2gtk-4.1-dev build-essential \
             curl wget file rpm libxdo-dev libssl-dev libdbus-1-dev \
             libayatana-appindicator3-dev librsvg2-dev \
             libgstreamer1.0-dev libunwind-dev \

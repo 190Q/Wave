@@ -65,6 +65,15 @@ test("Ubuntu release builds request the GStreamer unwind dependency explicitly",
   }
 });
 
+test("Ubuntu desktop builds cache downloaded packages by architecture", () => {
+  const build = workflow.split("\n  build:\n")[1].split("\n  flatpak:\n")[0];
+  assert.match(build, /name: Prepare Linux package cache\n        if: startsWith\(matrix\.platform, 'ubuntu'\)[\s\S]*date -u \+%G-%V/);
+  assert.match(build, /name: Cache Linux packages\n        if: startsWith\(matrix\.platform, 'ubuntu'\)[\s\S]*actions\/cache@v5[\s\S]*path: \$\{\{ runner\.temp \}\}\/apt-archives\/\*\.deb/);
+  assert.match(build, /key: apt-jammy-v1-\$\{\{ runner\.arch \}\}-\$\{\{ steps\.apt-cache\.outputs\.week \}\}/);
+  assert.match(build, /restore-keys: apt-jammy-v1-\$\{\{ runner\.arch \}\}-/);
+  assert.match(build, /sudo apt-get update\n          sudo apt-get -o "Dir::Cache::archives=\$RUNNER_TEMP\/apt-archives" install/);
+});
+
 test("the ARM release builds, tests and publishes the phone Flatpak", () => {
   const flatpak = workflow.split("\n  flatpak:\n")[1].split("\n  musl:\n")[0];
   assert.match(flatpak, /runs-on: ubuntu-22\.04-arm/);

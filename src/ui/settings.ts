@@ -80,6 +80,8 @@ type ToggleKey =
   | "audiobookProgressPercentage"
   | "audiobookPercentageOnElapsed"
   | "audiobookRewindEnabled"
+  | "audiobookIgnoreEq"
+  | "audiobookIgnoreNormalisation"
   | "backgroundPlayback"
   | "headphoneBoost"
   | "rememberWindow"
@@ -184,7 +186,19 @@ function audiobooksHtml(settings: Settings): string {
         <input id="audiobook-rewind-seconds" type="number" inputmode="numeric" min="${REWIND_SECONDS_MIN}" max="${REWIND_SECONDS_MAX}" step="1" value="${settings.audiobookRewindSeconds}" data-setting-number="audiobookRewindSeconds"${settings.audiobookRewindEnabled ? "" : " disabled"}>
         <span>sec</span>
       </div>
-    </div>`,
+    </div>
+    ${toggleRow(
+      "audiobookIgnoreEq",
+      "Ignore equaliser",
+      "Do not apply the equaliser to audiobooks, even when it is enabled.",
+      settings.audiobookIgnoreEq,
+    )}
+    ${toggleRow(
+      "audiobookIgnoreNormalisation",
+      "Ignore volume normalisation",
+      "Do not normalise the volume of audiobooks, even when normalisation is enabled.",
+      settings.audiobookIgnoreNormalisation,
+    )}`,
   );
 }
 

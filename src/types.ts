@@ -192,6 +192,8 @@ export interface Settings {
   audiobookPercentageOnElapsed: boolean;
   audiobookRewindEnabled: boolean;
   audiobookRewindSeconds: number;
+  audiobookIgnoreEq: boolean;
+  audiobookIgnoreNormalisation: boolean;
   /** Allows Android playback and media resumption while Wave is not visible. */
   backgroundPlayback: boolean;
   /** Boosts Android headphone and Bluetooth playback. */

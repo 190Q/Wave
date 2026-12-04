@@ -282,6 +282,7 @@ function setup(device = "desktop", androidPlatform = false) {
         audiobookIdentifyByGenre: true, audiobookIdentifyByLength: false, audiobookExtensions: ["m4b"], audiobookMinMinutes: 120,
         audiobookProgressPercentage: false, audiobookPercentageOnElapsed: false,
         audiobookRewindEnabled: false, audiobookRewindSeconds: 30,
+        audiobookIgnoreEq: false, audiobookIgnoreNormalisation: false,
       },
       collections: [], tracks: [], windowSlots: [], scanErrors: [],
       root: "", skipped: 0, scanning: false, analysing: null,
@@ -368,6 +369,24 @@ test("audiobook identification and rewind settings save their controls", async (
     { audiobookMinMinutes: 1 },
     { audiobookExtensions: ["m4b", "mp3"] },
     { audiobookRewindEnabled: false },
+  ]);
+});
+
+test("audiobook processing exceptions save independently", async () => {
+  const { body, context } = setup();
+  mountSettings();
+  openSettings();
+  assert.match(body.innerHTML, /aria-checked="false" data-toggle="audiobookIgnoreEq"/);
+  assert.match(body.innerHTML, /aria-checked="false" data-toggle="audiobookIgnoreNormalisation"/);
+  for (const key of ["audiobookIgnoreEq", "audiobookIgnoreNormalisation"]) {
+    const toggle = new Element();
+    toggle.dataset.toggle = key;
+    body.dispatch("click", { target: toggle });
+  }
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(context.saved, [
+    { audiobookIgnoreEq: true },
+    { audiobookIgnoreNormalisation: true },
   ]);
 });
 

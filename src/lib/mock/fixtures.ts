@@ -113,6 +113,8 @@ function defaultSettings(): Settings {
     audiobookPercentageOnElapsed: false,
     audiobookRewindEnabled: false,
     audiobookRewindSeconds: 30,
+    audiobookIgnoreEq: false,
+    audiobookIgnoreNormalisation: false,
     backgroundPlayback: true,
     headphoneBoost: true,
     reduceMotion: "system",

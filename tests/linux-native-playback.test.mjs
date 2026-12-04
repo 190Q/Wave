@@ -591,6 +591,25 @@ test("normalisation changes update the playing song and native queue", async () 
     await tick();
     assert.equal(syncs.length, count + 2);
     assert.ok(syncs.at(-1).tracks.every((track) => track.gain < 1));
+
+    const state = app.getState();
+    state.tracksById = new Map(state.tracksById);
+    state.tracksById.set("one", { ...state.tracksById.get("one"), genre: "Audiobook" });
+    assert.equal(await app.updateSettings({ audiobookIgnoreNormalisation: true }), true);
+    await tick();
+    await tick();
+    assert.equal(syncs.at(-1).tracks.find((track) => track.id === "one").gain, 1);
+    assert.ok(syncs.at(-1).tracks.find((track) => track.id === "two").gain < 1);
+
+    assert.equal(await app.updateSettings({ audiobookIdentifyByGenre: false }), true);
+    await tick();
+    await tick();
+    assert.ok(syncs.at(-1).tracks.find((track) => track.id === "one").gain < 1);
+
+    assert.equal(await app.updateSettings({ audiobookIdentifyByGenre: true, audiobookIgnoreNormalisation: false }), true);
+    await tick();
+    await tick();
+    assert.ok(syncs.at(-1).tracks.find((track) => track.id === "one").gain < 1);
   } finally {
     delete globalThis.__linuxNativeIpc.patchSettings;
   }

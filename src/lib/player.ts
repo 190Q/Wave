@@ -1,4 +1,4 @@
-import type { AudioCut, Playback, RepeatMode } from "../types";
+import type { AudioCut, MediaType, Playback, RepeatMode } from "../types";
 import { subscribeActivity, uiActive } from "./activity";
 import type { AudioEngine } from "./audio";
 import { isAndroidPlatform } from "./device";
@@ -29,6 +29,7 @@ export interface PlayerSource {
   sourceDurationMs?: number;
   audioCuts?: readonly AudioCut[];
   audioCutError?: string | null;
+  mediaType?: MediaType;
   /** The loudness gain, `1` for a song that has not been measured. */
   gain: number;
 }
@@ -725,6 +726,7 @@ export class Player {
     this.engine.load(source.path, {
       autoplay, positionMs, audioCuts: source.audioCuts,
       sourceDurationMs: source.sourceDurationMs, audioCutError: source.audioCutError,
+      mediaType: source.mediaType,
     });
     this.resetListeningClock();
 

@@ -1,6 +1,6 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 
-import type { AudioCut } from "../types";
+import type { AudioCut, MediaType } from "../types";
 import { subscribeActivity, uiActive } from "./activity";
 import { FADE_MS, smoothstep } from "./fade";
 import { editedTime, sourceTime, validateCuts } from "./song-edit";
@@ -33,6 +33,7 @@ export interface LoadOptions {
   audioCuts?: readonly AudioCut[];
   sourceDurationMs?: number;
   audioCutError?: string | null;
+  mediaType?: MediaType;
 }
 
 export interface CutPreviewHandlers {

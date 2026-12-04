@@ -172,6 +172,56 @@ test("rapidly toggling EQ while paused preserves the playing element and positio
   app.player.play();
 });
 
+test("audiobook exceptions bypass EQ and normalisation without changing music", async () => {
+  const state = app.getState();
+  const originalTracks = state.tracks;
+  const originalSettings = { ...state.settings };
+  const tracks = [
+    { id: "music", title: "Music", path: "http://127.0.0.1:1234/music.mp3", relativePath: "music.mp3", genre: "Music", durationMs: 120000, lufs: -8, peak: null },
+    { id: "book", title: "Book", path: "http://127.0.0.1:1234/book.m4b", relativePath: "book.m4b", genre: null, durationMs: 120000, lufs: -8, peak: null },
+  ];
+  state.tracks = tracks;
+  state.tracksById = new Map(tracks.map((track) => [track.id, track]));
+  Object.assign(state.settings, {
+    normalizeVolume: true, audiobookIgnoreEq: true, audiobookIgnoreNormalisation: true,
+  });
+  app.setEqEnabled(true);
+  app.player.setQueue("queue", "Queue", ["music", "book"], "music", true);
+  assert.equal(app.eqStatus().live, true);
+  assert.ok(Math.abs(FakeAudio.instances.at(-1).volume - 0.49 * 10 ** (-6 / 20)) < 0.001);
+
+  app.player.next();
+  assert.equal(app.eqStatus().live, false);
+  assert.ok(Math.abs(FakeAudio.instances.at(-1).volume - 0.49) < 0.001);
+  assert.equal(state.settings.eqEnabled, true);
+  assert.equal(state.settings.normalizeVolume, true);
+
+  window.__TAURI_INTERNALS__ = {
+    invoke: async (command, args) => {
+      assert.equal(command, "patch_settings");
+      return { settings: { ...state.settings, ...args.patch } };
+    },
+  };
+  await app.updateSettings({ audiobookIgnoreEq: false, audiobookIgnoreNormalisation: false });
+  assert.equal(app.eqStatus().live, true);
+  assert.ok(Math.abs(app.player.engine.element.volume - 0.49 * 10 ** (-6 / 20)) < 0.001);
+  await app.updateSettings({ audiobookIgnoreEq: true, audiobookIgnoreNormalisation: true });
+  assert.equal(app.eqStatus().live, false);
+  assert.ok(Math.abs(app.player.engine.element.volume - 0.49) < 0.001);
+  delete window.__TAURI_INTERNALS__;
+
+  app.player.previous();
+  assert.equal(app.eqStatus().live, true);
+  assert.ok(Math.abs(FakeAudio.instances.at(-1).volume - 0.49 * 10 ** (-6 / 20)) < 0.001);
+
+  state.tracks = originalTracks;
+  state.tracksById = new Map(originalTracks.map((track) => [track.id, track]));
+  Object.assign(state.settings, originalSettings);
+  app.player.setQueue("queue", "Queue", ["one", "two"], "two", true);
+  app.setEqEnabled(true);
+  await new Promise((resolve) => setImmediate(resolve));
+});
+
 test("changing tracks during a CORS retry keeps the next track EQ-readable", async () => {
   app.setEqEnabled(false);
   await new Promise((resolve) => setImmediate(resolve));

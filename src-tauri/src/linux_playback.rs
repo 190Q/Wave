@@ -22,6 +22,24 @@ fn loudness_gain(row: &crate::catalog::TrackRow) -> f64 {
     wanted.min(ceiling)
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn media_type_for_row(row: &crate::catalog::TrackRow, settings: &crate::state::Settings) -> &'static str {
+    let name = row.rel_path.rsplit(['/', '\\']).next().unwrap_or("");
+    let extension = name.rsplit_once('.').map(|(_, extension)| extension.to_lowercase()).unwrap_or_default();
+    let genre = row.genre.as_deref().unwrap_or("").to_lowercase();
+    if settings.audiobook_extensions.contains(&extension)
+        || (settings.audiobook_identify_by_genre && genre.contains("audiobook"))
+        || (settings.audiobook_identify_by_length
+            && row.duration_ms >= u64::from(settings.audiobook_min_minutes) * 60_000)
+    {
+        "audiobook"
+    } else if genre.contains("podcast") || genre.contains("spoken word") {
+        "podcast"
+    } else {
+        "music"
+    }
+}
+
 /// A queue entry playable without the WebView.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -2052,7 +2070,10 @@ pub(crate) mod runtime {
             return Err("edited audio needs the WebKit playback path".to_string());
         }
         let removed: u64 = audio_cuts.iter().map(|cut| cut.end_ms - cut.start_ms).sum();
-        let gain = if state.settings.normalize_volume {
+        let media_type = media_type_for_row(row, &state.settings);
+        let gain = if state.settings.normalize_volume
+            && !(state.settings.audiobook_ignore_normalisation && media_type == "audiobook")
+        {
             loudness_gain(row)
         } else {
             1.0
@@ -2073,7 +2094,7 @@ pub(crate) mod runtime {
             audio_cuts,
             audio_cut_error: None,
             codec: row.codec.clone(),
-            media_type: String::new(),
+            media_type: media_type.to_string(),
             artwork: row
                 .cover_path
                 .as_ref()
@@ -2779,6 +2800,27 @@ mod tests {
         row.lufs = Some(-24.0);
         row.peak = Some(0.5);
         assert!(loudness_gain(&row) > 1.0);
+    }
+
+    #[test]
+    fn native_audiobook_identification_follows_configured_rules() {
+        let mut settings = crate::state::Settings::default();
+        let mut row = crate::catalog::TrackRow {
+            rel_path: "books/story.M4B".into(),
+            genre: Some("Podcast".into()),
+            duration_ms: 7_200_000,
+            ..Default::default()
+        };
+        assert_eq!(media_type_for_row(&row, &settings), "audiobook");
+        settings.audiobook_extensions.clear();
+        assert_eq!(media_type_for_row(&row, &settings), "podcast");
+        settings.audiobook_identify_by_length = true;
+        assert_eq!(media_type_for_row(&row, &settings), "audiobook");
+        settings.audiobook_identify_by_length = false;
+        row.genre = Some("Audiobook".into());
+        assert_eq!(media_type_for_row(&row, &settings), "audiobook");
+        settings.audiobook_identify_by_genre = false;
+        assert_eq!(media_type_for_row(&row, &settings), "music");
     }
 
     fn track(id: &str) -> NativeTrack {

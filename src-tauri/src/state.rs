@@ -180,6 +180,8 @@ pub struct Settings {
     pub audiobook_percentage_on_elapsed: bool,
     pub audiobook_rewind_enabled: bool,
     pub audiobook_rewind_seconds: u32,
+    pub audiobook_ignore_eq: bool,
+    pub audiobook_ignore_normalisation: bool,
     pub background_playback: bool,
     #[cfg(target_os = "android")]
     pub headphone_boost: bool,
@@ -239,6 +241,8 @@ impl Default for Settings {
             audiobook_percentage_on_elapsed: false,
             audiobook_rewind_enabled: false,
             audiobook_rewind_seconds: 30,
+            audiobook_ignore_eq: false,
+            audiobook_ignore_normalisation: false,
             background_playback: true,
             #[cfg(target_os = "android")]
             headphone_boost: true,
@@ -1733,6 +1737,8 @@ mod tests {
     fn audiobook_identification_and_rewind_settings_round_trip() {
         let old: Settings = serde_json::from_str("{}").unwrap();
         assert!(!old.audiobook_rewind_enabled);
+        assert!(!old.audiobook_ignore_eq);
+        assert!(!old.audiobook_ignore_normalisation);
         assert_eq!(old.audiobook_rewind_seconds, 30);
         assert_eq!(old.audiobook_min_minutes, 120);
         assert!(old.audiobook_identify_by_genre);
@@ -1745,6 +1751,8 @@ mod tests {
             "audiobookRewindSeconds": 999,
             "audiobookMinMinutes": 0,
             "audiobookIdentifyByLength": true,
+            "audiobookIgnoreEq": true,
+            "audiobookIgnoreNormalisation": true,
             "audiobookExtensions": [".M4B", "mp3", "MP3", "CUSTOM~AUDIO", "bad/path"]
         }))).unwrap();
         assert_eq!(enabled.audiobook_rewind_seconds, 300);
@@ -1752,6 +1760,8 @@ mod tests {
         assert_eq!(enabled.audiobook_extensions, ["m4b", "mp3", "custom~audio"]);
         let restored: Settings = serde_json::from_value(serde_json::to_value(&enabled).unwrap()).unwrap();
         assert!(restored.audiobook_identify_by_length);
+        assert!(restored.audiobook_ignore_eq);
+        assert!(restored.audiobook_ignore_normalisation);
         assert_eq!(restored.audiobook_extensions, ["m4b", "mp3", "custom~audio"]);
     }
 

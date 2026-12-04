@@ -116,10 +116,10 @@ test("cut tracks use scheduled foreground audio and restore the native queue", a
   const updated = { ...queue, playback: { ...queue.playback, cursor: 0 } };
   engine.send(updated);
   assert.equal(messages.at(-1).type, "clear");
-  engine.load("/native", { positionMs: 500 });
+  engine.load("/native", { positionMs: 500, mediaType: "audiobook" });
   assert.deepEqual(messages.slice(-2), [
     { ...updated, playback: { ...updated.playback, cursor: 1, positionMs: 500 } },
-    { type: "load", path: "/native", positionMs: 500, autoplay: false, audioCuts: [], commandId: 2 },
+    { type: "load", path: "/native", positionMs: 500, autoplay: false, audioCuts: [], mediaType: "audiobook", commandId: 2 },
   ]);
 });
 

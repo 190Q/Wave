@@ -1,4 +1,4 @@
-import type { AudioCut, NativePlaybackTrack, Playback } from "../types";
+import type { AudioCut, MediaType, NativePlaybackTrack, Playback } from "../types";
 import { subscribeActivity, uiActive } from "./activity";
 import { AudioEngine, type AudioEngineHandlers, type LoadOptions } from "./audio";
 
@@ -46,7 +46,7 @@ export class AndroidAudioEngine extends AudioEngine {
   private connected: Promise<NativeSnapshot | null> | null = null;
   private commandId = 0;
   private readonly tracksByPath = new Map<string, {
-    audioCuts: readonly AudioCut[]; sourceDurationMs?: number; audioCutError?: string | null;
+    audioCuts: readonly AudioCut[]; sourceDurationMs?: number; audioCutError?: string | null; mediaType?: MediaType;
   }>();
   private nativeLoadedCuts: readonly AudioCut[] = [];
   private nativeLoadedSourceDurationMs: number | undefined;
@@ -160,6 +160,7 @@ export class AndroidAudioEngine extends AudioEngine {
         audioCuts: track.audioCuts ?? [],
         sourceDurationMs: track.sourceDurationMs,
         audioCutError: track.audioCutError,
+        mediaType: track.mediaType,
       });
     }
   }
@@ -211,7 +212,8 @@ export class AndroidAudioEngine extends AudioEngine {
     this.nativeLoadedCuts = options.audioCuts?.map((cut) => ({ ...cut })) ?? [];
     this.nativeLoadedSourceDurationMs = options.sourceDurationMs;
     this.tracksByPath.set(path, {
-      audioCuts: this.nativeLoadedCuts, sourceDurationMs: this.nativeLoadedSourceDurationMs, audioCutError: options.audioCutError,
+      audioCuts: this.nativeLoadedCuts, sourceDurationMs: this.nativeLoadedSourceDurationMs,
+      audioCutError: options.audioCutError, mediaType: options.mediaType,
     });
     if (options.audioCutError == null && this.nativeLoadedCuts.length > 0) {
       const source = this.cutSource(path);
@@ -287,6 +289,7 @@ export class AndroidAudioEngine extends AudioEngine {
       audioCuts: this.nativeLoadedCuts,
       sourceDurationMs: this.nativeLoadedSourceDurationMs,
       audioCutError: options.audioCutError,
+      mediaType: options.mediaType,
       commandId,
     });
     for (const listener of this.nativeReleaseListeners) listener();

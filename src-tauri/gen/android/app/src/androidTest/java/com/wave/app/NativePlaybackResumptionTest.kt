@@ -292,10 +292,37 @@ class NativePlaybackResumptionTest {
     if (!context.packageName.endsWith(".resumptiontest") || !::client.isInitialized) return
     instrumentation.runOnMainSync { client.setVisible(true) }
     send(JSONObject().put("type", "background").put("enabled", true))
+    send(JSONObject().put("type", "equaliser").put("settings", JSONObject().put("enabled", false)))
     send(JSONObject().put("type", "clear"))
     instrumentation.runOnMainSync { client.close() }
     audio.delete()
     nextAudio.delete()
+  }
+
+  @Test
+  fun audiobookEqualiserBypassFollowsBackgroundQueueChanges() {
+    send(JSONObject().put("type", "queue")
+      .put("tracks", JSONArray()
+        .put(JSONObject().put("id", "test").put("path", audio.absolutePath)
+          .put("title", "Music").put("durationMs", 30_000).put("mediaType", "music"))
+        .put(JSONObject().put("id", "next").put("path", nextAudio.absolutePath)
+          .put("title", "Book").put("durationMs", 30_000).put("mediaType", "audiobook")))
+      .put("playback", JSONObject().put("order", JSONArray().put("test").put("next")).put("cursor", 0)))
+    send(JSONObject().put("type", "equaliser").put("settings", JSONObject()
+      .put("enabled", true).put("ignoreAudiobooks", true).put("bands", JSONArray())))
+    send(JSONObject().put("type", "play"))
+    assertTrue(waitFor { it.optBoolean("playing") && it.optBoolean("eqActive") })
+    instrumentation.runOnMainSync { client.setVisible(false) }
+    val browser = connectBrowser()
+    try {
+      val controller = MediaControllerCompat(context, browser.sessionToken)
+      instrumentation.runOnMainSync { controller.transportControls.skipToNext() }
+      assertTrue(waitFor { it.optString("currentId") == "next" && it.optBoolean("playing") && !it.optBoolean("eqActive") })
+      instrumentation.runOnMainSync { controller.transportControls.skipToPrevious() }
+      assertTrue(waitFor { it.optString("currentId") == "test" && it.optBoolean("playing") && it.optBoolean("eqActive") })
+    } finally {
+      instrumentation.runOnMainSync { browser.disconnect() }
+    }
   }
 
   @Test

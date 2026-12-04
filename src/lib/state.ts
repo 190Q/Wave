@@ -49,7 +49,6 @@ import type {
 import {
   flushAnalytics,
   handoffPlaybackToNative,
-  mediaTypeOf,
   mountAnalytics,
   notePlaybackError,
   noteTrackEnded,
@@ -63,6 +62,7 @@ import { AndroidAudioEngine, nextForegroundCut, type NativeSnapshot } from "./an
 import { AudioEngine, trackAudioPath } from "./audio";
 import { mountAudioWatchdog } from "./audio-watchdog";
 import { audiobookRewindMs } from "./audiobook";
+import { mediaTypeOf } from "./audiobook-identification";
 import type { EqProfile } from "./autoeq";
 import { COLLECTION_FILTERS, buildCollections, findCollection, isUnknownCollection, sortAlbumTracks } from "./collections";
 import { FALLBACK_COLOUR, colourFromId, isUsableAccent } from "./colour";
@@ -343,6 +343,8 @@ const state: AppState = {
     audiobookPercentageOnElapsed: false,
     audiobookRewindEnabled: false,
     audiobookRewindSeconds: 30,
+    audiobookIgnoreEq: false,
+    audiobookIgnoreNormalisation: false,
     backgroundPlayback: true,
     headphoneBoost: true,
     reduceMotion: "system",
@@ -569,6 +571,7 @@ let corsRetryTrack: string | null = null;
 
 const audioHandlers = {
   onBeforeLoad: () => {
+    syncPlaybackEqualiser();
     if (corsRetryTrack !== null && corsRetryTrack !== player.currentId) {
       corsRetryTrack = null;
       engine.enableCors();
@@ -666,9 +669,21 @@ function syncNativePlaybackSettings(): void {
 }
 
 let nativeEqualiserSent = "";
+let playbackEqualiserEnabled: boolean | null = null;
+
+function audiobookBypass(track: Track | undefined, enabled: boolean): boolean {
+  return enabled && track !== undefined && mediaTypeOf(track, state.settings) === "audiobook";
+}
+
+function syncPlaybackEqualiser(force = false): void {
+  const enabled = state.settings.eqEnabled && !audiobookBypass(currentTrack(), state.settings.audiobookIgnoreEq);
+  if (!force && enabled === playbackEqualiserEnabled) return;
+  playbackEqualiserEnabled = enabled;
+  eq.apply({ ...state.settings, eqEnabled: enabled });
+}
 
 function applyEqualiser(): void {
-  eq.apply(state.settings);
+  syncPlaybackEqualiser(true);
   if (linuxNativeAudio && state.ready) {
     syncLinuxNativePlayback();
   }
@@ -679,6 +694,7 @@ function applyEqualiser(): void {
     autoPreamp: state.settings.eqAutoPreamp,
     preampDb: state.settings.eqPreampDb,
     limiter: state.settings.eqLimiter,
+    ignoreAudiobooks: state.settings.audiobookIgnoreEq,
   };
   const key = JSON.stringify(settings);
   if (key === nativeEqualiserSent) return;
@@ -740,6 +756,7 @@ export const player = new Player(engine, (trackId) => {
       sourceDurationMs: track.sourceDurationMs,
       audioCuts: track.audioCuts,
       audioCutError: track.audioCutError,
+      mediaType: nativeAudio ? mediaTypeOf(track, state.settings) : undefined,
       gain: trackGain(track),
     }
     : undefined;
@@ -785,7 +802,8 @@ if (nativeAudio) {
 
 /** The gain a song plays at, or `1` while normalization is switched off. */
 function trackGain(track: Track): number {
-  return state.settings.normalizeVolume ? gainFor(track) : 1;
+  return state.settings.normalizeVolume && !audiobookBypass(track, state.settings.audiobookIgnoreNormalisation)
+    ? gainFor(track) : 1;
 }
 
 export function usesNativePlayback(): boolean {
@@ -833,7 +851,13 @@ function syncAudiobookIdentification(previous: Settings): void {
       previous.audiobookIdentifyByLength === current.audiobookIdentifyByLength &&
       sameList(previous.audiobookExtensions, current.audiobookExtensions) &&
       (!current.audiobookIdentifyByLength || previous.audiobookMinMinutes === current.audiobookMinMinutes);
-  if (!unchanged) invalidateNativeQueueTracks();
+  if (!unchanged || previous.audiobookIgnoreNormalisation !== current.audiobookIgnoreNormalisation) {
+    invalidateNativeQueueTracks();
+  }
+  if (!unchanged || previous.audiobookIgnoreNormalisation !== current.audiobookIgnoreNormalisation ||
+      previous.normalizeVolume !== current.normalizeVolume) {
+    player.refreshGain();
+  }
   if ((!unchanged || !previous.analyticsEnabled) && current.analyticsEnabled && state.tracks.length > 0) {
     audiobookSnapshots = audiobookSnapshots.then(async () => {
       await rememberTracks(state.tracks);
@@ -2106,6 +2130,12 @@ async function applyScan(
       invalidateNativeQueueTracks();
       refreshEditedCurrent(current, editedTime(sourcePosition, current.audioCuts ?? []));
     }
+    if (previousCurrent && current &&
+        (mediaTypeOf(previousCurrent, state.settings) !== mediaTypeOf(current, state.settings) ||
+         previousCurrent.lufs !== current.lufs || previousCurrent.peak !== current.peak)) {
+      syncPlaybackEqualiser();
+      player.refreshGain();
+    }
   }
 
   artworkFailed.clear();
@@ -3291,6 +3321,10 @@ export async function editTrack(trackId: string, metadata: TrackMetadata): Promi
   state.tracks = [...state.tracksById.values()].sort((left, right) =>
     left.title.toLowerCase().localeCompare(right.title.toLowerCase()),
   );
+  if (player.currentId === trackId) {
+    syncPlaybackEqualiser();
+    player.refreshGain();
+  }
   refreshCollections();
   rememberTracks([track]);
   if (previousPath && cleanupId) {
@@ -3321,6 +3355,10 @@ export async function saveEditedSong(
   scanSequence += 1;
   state.tracksById = new Map(state.tracksById).set(track.id, track);
   state.tracks = state.tracks.map((entry) => entry.id === track.id ? track : entry);
+  if (player.currentId === trackId) {
+    syncPlaybackEqualiser();
+    player.refreshGain();
+  }
   refreshCollections();
   rememberTracks([track]);
   invalidateNativeQueueTracks();
@@ -3771,10 +3809,6 @@ export function cycleAccent(): void {
 export async function updateSettings(patch: Partial<Settings>): Promise<boolean> {
   try {
     await queueSettingsWrite(patch);
-    if (patch.normalizeVolume !== undefined) {
-      // The song playing right now should follow the switch, not the next one.
-      player.refreshGain();
-    }
     emit();
     return true;
   } catch (error) {
@@ -4569,6 +4603,7 @@ function wireEq(): void {
     return;
   }
   eqWired = true;
+  player.onChange(() => syncPlaybackEqualiser());
   player.onChange(syncEqOrigin);
   player.onChange(() => eq.resume());
   window.addEventListener("pointerdown", () => eq.resume(), true);

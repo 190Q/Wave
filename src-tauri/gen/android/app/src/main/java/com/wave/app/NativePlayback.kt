@@ -57,6 +57,8 @@ internal object NativePlayback {
   private val equaliser = WaveEqAudioProcessor()
   private val headphoneBoost = WaveEqAudioProcessor()
   private var equaliserSettings = WaveEqSettings()
+  private var ignoreAudiobookEq = false
+  private var appliedEqualiserSettings: WaveEqSettings? = null
   private var headphoneBoostEnabled = true
   private var headphoneBoostActive = false
   private var audiobookRewind = JSONObject()
@@ -161,9 +163,18 @@ internal object NativePlayback {
     initialise(context)
     val settings = message.optJSONObject("settings") ?: return
     equaliserSettings = parseEqualiser(settings)
-    equaliser.setSettings(equaliserSettings)
+    ignoreAudiobookEq = settings.optBoolean("ignoreAudiobooks")
+    applyEqualiser(currentTrack())
     context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
       .putString(EQUALISER, settings.toString()).apply()
+  }
+
+  private fun applyEqualiser(track: JSONObject?) {
+    val enabled = equaliserSettings.enabled && !(ignoreAudiobookEq && track?.optString("mediaType") == "audiobook")
+    val settings = equaliserSettings.copy(enabled = enabled)
+    if (settings == appliedEqualiserSettings) return
+    appliedEqualiserSettings = settings
+    equaliser.setSettings(settings)
   }
 
   private fun parseEqualiser(settings: JSONObject): WaveEqSettings {
@@ -239,12 +250,14 @@ internal object NativePlayback {
     val equaliserJson = preferences.getString(EQUALISER, null)
     if (equaliserJson != null) {
       try {
-        equaliserSettings = parseEqualiser(JSONObject(equaliserJson))
-        equaliser.setSettings(equaliserSettings)
+        val settings = JSONObject(equaliserJson)
+        equaliserSettings = parseEqualiser(settings)
+        ignoreAudiobookEq = settings.optBoolean("ignoreAudiobooks")
       } catch (error: Exception) {
         Log.w("Wave", "the equaliser settings could not be restored", error)
       }
     }
+    applyEqualiser(currentTrack())
   }
 
   fun listen(context: Context, owner: Any, callback: (JSONObject) -> Unit) {
@@ -307,6 +320,7 @@ internal object NativePlayback {
     saved.put("playback", playbackState)
     currentTrack()?.let { saved.put("currentId", it.optString("id")) }
     val updatedTrack = currentTrack()
+    applyEqualiser(updatedTrack)
     val nextTimeline = try {
       if (updatedTrack == null && playback?.currentMediaItem != null) timeline else trackTimeline(updatedTrack)
     } catch (error: IllegalArgumentException) {
@@ -349,10 +363,11 @@ internal object NativePlayback {
     val track = trackForPath(path!!)
     track?.let {
       saved.put("currentId", it.optString("id"))
-      for (field in listOf("audioCuts", "sourceDurationMs", "durationMs", "audioCutError")) {
+      for (field in listOf("audioCuts", "sourceDurationMs", "durationMs", "audioCutError", "mediaType")) {
         if (metadata?.has(field) == true) it.put(field, metadata.opt(field))
       }
     }
+    applyEqualiser(if (metadata?.has("mediaType") == true && !metadata.isNull("mediaType")) metadata else track)
     val nextTimeline = try {
       if (metadata?.has("audioCutError") == true && !metadata.isNull("audioCutError")) {
         throw IllegalArgumentException("The cut record is unavailable")

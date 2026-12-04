@@ -10,8 +10,10 @@ Object.defineProperty(globalThis, "navigator", {
 });
 globalThis.HTMLMediaElement = { HAVE_METADATA: 1 };
 globalThis.Audio = class {
+  static instances = [];
   paused = true;
   readyState = 0;
+  constructor() { globalThis.Audio.instances.push(this); }
   addEventListener() {}
   removeEventListener() {}
   removeAttribute() {}
@@ -972,4 +974,38 @@ test("repair results retain song-information refresh errors", async () => {
     globalThis.__testIpc.fetchGenres = originalGenres;
     scanTracks = [];
   }
+});
+
+test("audiobook normalisation responds to settings and identification changes during playback", async () => {
+  const save = async (patch) => {
+    const index = writes.length;
+    const pending = app.updateSettings(patch);
+    await tick();
+    completeWrite(index);
+    await pending;
+  };
+  await save({
+    normalizeVolume: true,
+    audiobookIgnoreNormalisation: false,
+    audiobookExtensions: ["m4b"],
+    audiobookIdentifyByGenre: true,
+    audiobookIdentifyByLength: false,
+  });
+  const track = {
+    id: "book-processing", title: "Book", path: "book.m4b", relativePath: "book.m4b",
+    durationMs: 120000, artist: null, album: null, genre: null, lufs: -8, peak: null,
+  };
+  app.getState().tracksById.set(track.id, track);
+  document.hidden = true;
+  app.player.setQueue(null, "", [track.id], track.id, true);
+  const audio = globalThis.Audio.instances.at(-1);
+  assert.ok(Math.abs(audio.volume - 10 ** (-6 / 20)) < 0.001);
+
+  await save({ audiobookIgnoreNormalisation: true });
+  assert.equal(audio.volume, 1);
+  await save({ audiobookExtensions: [] });
+  assert.ok(Math.abs(audio.volume - 10 ** (-6 / 20)) < 0.001);
+  await save({ audiobookExtensions: ["m4b"], normalizeVolume: false });
+  assert.equal(audio.volume, 1);
+  document.hidden = false;
 });

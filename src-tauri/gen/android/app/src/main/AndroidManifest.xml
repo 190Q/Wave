@@ -81,6 +81,37 @@
 
         <receiver android:name=".MediaActionReceiver" android:exported="false" android:process=":playback" />
 
+        <receiver
+            android:name=".CircleWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_circle_name"
+            android:process=":playback">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_circle_info" />
+        </receiver>
+        <receiver
+            android:name=".ArtworkWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_artwork_name"
+            android:process=":playback">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_artwork_info" />
+        </receiver>
+        <receiver
+            android:name=".CompactWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_compact_name"
+            android:process=":playback">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_compact_info" />
+        </receiver>
+
         <!-- Hardware and Bluetooth buttons. The platform looks for exactly one
              receiver handling this action, and sets none when it cannot find one. -->
         <receiver

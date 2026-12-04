@@ -96,6 +96,11 @@ object MediaPlayback {
   val current: Notification?
     get() = notification
 
+  val currentSong: Song?
+    get() = lastSong
+
+  fun artworkFor(song: Song): Bitmap? = artworkCache.get(song.artworkPath.orEmpty())
+
   /** Shows a song, or takes the whole session down when there is none. */
   @Synchronized
   fun show(context: Context, song: Song) {
@@ -108,11 +113,12 @@ object MediaPlayback {
     val wanted = Shown.of(song)
     val due = SystemClock.elapsedRealtime() - keptAt >= KEEP_ALIVE_EVERY_MS
     if (wanted == shown && !due) {
+      WaveWidgets.update(context, song, artwork, onControl != null)
       return
     }
 
     if (wanted != shown) {
-      artwork = artworkCache.get(song.artworkPath.orEmpty())
+      artwork = artworkFor(song)
       session.setMetadata(metadata(song))
       session.isActive = controlsEnabled
 
@@ -127,6 +133,7 @@ object MediaPlayback {
       shown = wanted
     }
 
+    WaveWidgets.update(context, song, artwork, onControl != null)
     keepAlive(context, true)
     keptAt = SystemClock.elapsedRealtime()
   }
@@ -140,7 +147,8 @@ object MediaPlayback {
       .putBoolean("controls-enabled", enabled).apply()
     session?.isActive = enabled && lastSong != null
     shown = null
-    lastSong?.let { show(context, it) }
+    val song = lastSong
+    if (song == null) WaveWidgets.refresh(context) else show(context, song)
   }
 
   /** Takes the notification down and stops holding the process up. */
@@ -154,6 +162,7 @@ object MediaPlayback {
     session?.isActive = false
     NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
     keepAlive(context, false)
+    WaveWidgets.refresh(context)
   }
 
   fun setQueue(context: Context, tracks: List<QueueTrack>) {
@@ -249,6 +258,7 @@ object MediaPlayback {
     session?.release()
     session = null
     NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+    WaveWidgets.refresh(context)
   }
 
   fun prepareResume(context: Context, track: JSONObject) {

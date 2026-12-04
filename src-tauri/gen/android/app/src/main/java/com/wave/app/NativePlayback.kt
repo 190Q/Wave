@@ -127,6 +127,7 @@ internal object NativePlayback {
     context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
       .putBoolean(BACKGROUND, enabled).apply()
     if (!enabled && !uiVisible) pauseInBackground()
+    WaveWidgets.refresh(context)
   }
 
   fun setHeadphoneBoostEnabled(context: Context, enabled: Boolean) {
@@ -335,10 +336,7 @@ internal object NativePlayback {
     val content = filePath.startsWith("content://")
     val file = File(filePath)
     val uri = if (content) Uri.parse(filePath) else Uri.fromFile(file)
-    val available = if (content) {
-      runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false }.getOrDefault(false)
-    } else file.isFile
-    if (!available) {
+    if (!available(context, filePath)) {
       pendingPlay = false
       player?.stop()
       player?.clearMediaItems()
@@ -477,13 +475,13 @@ internal object NativePlayback {
 
   fun recentTrack(context: Context): JSONObject? {
     initialise(context)
-    return currentTrack()?.takeIf {
-      val path = it.optString("path")
-      if (path.startsWith("content://")) {
-        runCatching { context.contentResolver.openFileDescriptor(Uri.parse(path), "r")?.use { true } ?: false }.getOrDefault(false)
-      } else File(path).isFile
-    }
+    return currentTrack()?.takeIf { available(context, it.optString("path")) }
   }
+
+  private fun available(context: Context, path: String): Boolean =
+    if (path.startsWith("content://")) {
+      runCatching { context.contentResolver.openFileDescriptor(Uri.parse(path), "r")?.use { true } ?: false }.getOrDefault(false)
+    } else File(path).isFile
 
   fun release() {
     handler.removeCallbacks(checkpoint)
@@ -608,7 +606,8 @@ internal object NativePlayback {
     val order = playback.optJSONArray("order") ?: return
     if (cursor !in 0 until order.length()) return
     val track = trackForId(order.optString(cursor)) ?: return
-    if (!File(track.optString("path")).isFile) {
+    val app = context ?: return
+    if (!available(app, track.optString("path"))) {
       pause(false)
       listener?.invoke(JSONObject().put("type", "error"))
       return
@@ -617,7 +616,7 @@ internal object NativePlayback {
     saved.put("currentId", track.optString("id"))
     volume = track.optDouble("gain", 1.0).toFloat().coerceIn(0f, 1f)
     player?.volume = volume
-    context?.let { load(it, track.optString("path"), 0, true) }
+    load(app, track.optString("path"), 0, true)
   }
 
   private fun currentTrack(): JSONObject? {

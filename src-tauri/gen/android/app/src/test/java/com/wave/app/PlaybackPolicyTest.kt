@@ -8,6 +8,15 @@ import org.junit.Test
 
 class PlaybackPolicyTest {
   @Test
+  fun widgetProgressStaysWithinTheTrack() {
+    assertEquals(0, widgetProgress(100, 0))
+    assertEquals(0, widgetProgress(-1, 100))
+    assertEquals(500, widgetProgress(50, 100))
+    assertEquals(1000, widgetProgress(120, 100))
+    assertEquals(1000, widgetProgress(Long.MAX_VALUE, Long.MAX_VALUE))
+  }
+
+  @Test
   fun audiobookPauseRewindHonoursTheStartOfTrack() {
     fun rewind(playing: Boolean = true, type: String = "audiobook", enabled: Boolean = true,
       position: Long = 45_000L): Long? =

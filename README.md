@@ -21,6 +21,8 @@ and colours that follow the artwork.
 - **Playback:** Listen offline, use the queue, shuffle and repeat, and resume
   where you left off. Use system media controls and media keys, including
   notification and lock-screen controls on Android.
+- **Android widgets:** Add a circular, wide or compact artwork-backed player
+  to your home screen to see the current song and control playback.
 - **Lyrics and artwork:** View synced lyrics and look up missing lyrics, cover
   art and genres. Edit song details and replace covers when needed.
 - **Audio and lyrics editor:** On desktop, edit lyrics and their timing, cut

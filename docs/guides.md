@@ -67,6 +67,18 @@ and other available providers. File selection shows all file types, but only
 supported audio formats are imported. Android may restrict access to some
 folders, especially other apps' private data and certain storage roots.
 
+## Android home-screen widgets
+
+Long-press an empty space on the home screen, choose **Widgets**, and select
+one of Wave's circle, artwork or compact players. The exact steps depend on
+the phone's launcher. The widgets show the current song and its artwork, with
+previous, play/pause and next controls. Tap the rest of the widget to open Wave.
+The compact player uses a 2×1 space and can be widened if needed.
+
+Widget controls need background playback and system media controls enabled in
+Wave. Otherwise they open the app instead. Songs with cuts can only play while
+Wave is visible, so their widget controls also open the app.
+
 ## Moving listening history
 
 Import the songs first. Then use **Settings → Wave Swell → Export** on the

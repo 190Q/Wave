@@ -20,7 +20,7 @@ use crate::state::{self, PersistedState, Playlist, SettingsPatchError, Store};
 use crate::tools;
 
 use super::player::{Bridge, Command, Report};
-use super::{API_VERSION, Call, ENDPOINTS, Failure, LIBRARY_EVENT, Outcome, Route};
+use super::{ANALYTICS_EVENT, API_VERSION, Call, ENDPOINTS, Failure, LIBRARY_EVENT, Outcome, Route};
 
 /// How many lines of the download log are answered when the query says nothing.
 const DEFAULT_LOG_LINES: usize = 200;
@@ -75,6 +75,9 @@ pub fn dispatch(call: &Call, route: Route) -> Outcome {
 
         Route::Tools => tool_status(call),
         Route::AnalyticsStats => analytics_stats(call),
+        Route::AnalyticsExport => analytics_export(call),
+        Route::AnalyticsMerge => analytics_merge(call),
+        Route::AnalyticsHistory => analytics_history(call),
         Route::AnalyticsTopSongs => analytics_top_songs(call),
         Route::AnalyticsSwell => analytics_swell(call),
         Route::AnalyticsSeeds => analytics_seeds(call),
@@ -696,6 +699,93 @@ fn analytics_stats(call: &Call) -> Outcome {
     Ok(serde_json::to_value(stats)?)
 }
 
+fn analytics_export(call: &Call) -> Outcome {
+    let snapshot = export_snapshot(&call.app.state::<Analytics>())?;
+    Ok(serde_json::to_value(snapshot)?)
+}
+
+fn export_snapshot(analytics: &Analytics) -> Result<crate::analytics_transfer::Backup, Failure> {
+    if analytics.path().as_os_str().is_empty() {
+        return Err(Failure::unavailable(
+            "the listening record could not be opened; this temporary history cannot be synchronised",
+        ));
+    }
+    Ok(crate::analytics_transfer::snapshot(analytics)?)
+}
+
+fn analytics_merge(call: &Call) -> Outcome {
+    let analytics = call.app.state::<Analytics>();
+    if analytics.path().as_os_str().is_empty() {
+        return Err(Failure::unavailable("the listening record could not be opened"));
+    }
+    let snapshot = call.body.json()?;
+    let summary = crate::analytics_transfer::merge(
+        &analytics,
+        &call.app.state::<Catalog>(),
+        snapshot,
+    )
+    .map_err(|error| match error {
+        crate::analytics_transfer::MergeError::Invalid(message) => Failure::bad(message),
+        crate::analytics_transfer::MergeError::Conflict(message) => Failure::conflict(message),
+        crate::analytics_transfer::MergeError::Failed(message) => Failure::failed(message),
+    })?;
+    if summary.added_tracks > 0 || summary.inserted_plays > 0 || summary.updated_plays > 0 {
+        let _ = call.app.emit(ANALYTICS_EVENT, ());
+    }
+    Ok(serde_json::to_value(summary)?)
+}
+
+fn history_query(
+    query: &super::Params,
+) -> Result<(i64, i64, Option<crate::analytics_transfer::HistoryCursor>, usize), Failure> {
+    fn timestamp(query: &super::Params, name: &str) -> Result<Option<i64>, Failure> {
+        query
+            .get(name)
+            .map(|value| {
+                value.parse::<i64>().map_err(|_| {
+                    Failure::bad(format!("{name} wants a whole number of milliseconds"))
+                })
+            })
+            .transpose()
+    }
+
+    let from = timestamp(query, "from")?.unwrap_or(i64::MIN);
+    let to = timestamp(query, "to")?.unwrap_or(i64::MAX);
+    if from >= to {
+        return Err(Failure::bad("from must be earlier than to"));
+    }
+    let limit = query.count("limit")?.unwrap_or(100);
+    if !(1..=500).contains(&limit) {
+        return Err(Failure::bad("limit must be between 1 and 500"));
+    }
+    let after = match (
+        timestamp(query, "afterStartedAt")?,
+        query.get("afterListenId"),
+    ) {
+        (None, None) => None,
+        (Some(started_at), Some(listen_id)) if !listen_id.is_empty() => {
+            Some(crate::analytics_transfer::HistoryCursor {
+                started_at,
+                listen_id: listen_id.to_string(),
+            })
+        }
+        _ => return Err(Failure::bad("afterStartedAt and afterListenId must be supplied together")),
+    };
+    Ok((from, to, after, limit))
+}
+
+fn analytics_history(call: &Call) -> Outcome {
+    let (from, to, after, limit) = history_query(&call.query)?;
+    let page = crate::analytics_transfer::history(
+        &call.app.state::<Analytics>(),
+        from,
+        to,
+        after.as_ref(),
+        limit,
+    )?;
+    Ok(serde_json::to_value(page)?)
+}
+
 fn analytics_top_songs(call: &Call) -> Outcome {
     let (from, to) = window(call)?;
     let limit = call.query.count("limit")?;
@@ -804,5 +894,42 @@ mod tests {
         let failed = settings_patch_failure(SettingsPatchError::Failed("storage".into()));
         assert_eq!(failed.status, 500);
         assert_eq!(failed.message, "storage");
+    }
+
+    #[test]
+    fn history_parameters_are_bounded_and_require_a_complete_cursor() {
+        let (from, to, after, limit) = history_query(&super::super::Params::parse(
+            "from=100&to=200&limit=1&afterStartedAt=150&afterListenId=listen%2B1",
+        ))
+        .unwrap();
+        assert_eq!((from, to, limit), (100, 200, 1));
+        let after = after.unwrap();
+        assert_eq!(
+            (after.started_at, after.listen_id.as_str()),
+            (150, "listen+1")
+        );
+
+        for query in [
+            "limit=0",
+            "limit=501",
+            "from=200&to=200",
+            "from=1.5",
+            "afterStartedAt=100",
+            "afterListenId=listen",
+            "afterStartedAt=100&afterListenId=",
+        ] {
+            assert_eq!(
+                history_query(&super::super::Params::parse(query))
+                    .unwrap_err()
+                    .status,
+                400
+            );
+        }
+    }
+
+    #[test]
+    fn temporary_analytics_cannot_replace_a_shared_snapshot() {
+        let failure = export_snapshot(&Analytics::in_memory()).unwrap_err();
+        assert_eq!(failure.status, 503);
     }
 }

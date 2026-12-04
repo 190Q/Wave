@@ -120,6 +120,8 @@ const LIBRARY_CHANGED_EVENT = "library-changed";
 /** Sent when the local API writes likes, playlists or settings. */
 const STATE_CHANGED_EVENT = "state-changed";
 
+const ANALYTICS_CHANGED_EVENT = "analytics-changed";
+
 /** How long a burst of saves is left to settle before re-checking. */
 const CONFIG_SETTLE_MS = 400;
 
@@ -3737,6 +3739,10 @@ function watchSettings(): void {
 }
 
 function watchExternalChanges(): void {
+  void listen(ANALYTICS_CHANGED_EVENT, () => {
+    void refreshAnalytics();
+  }).catch(() => {});
+
   void listen<ScanSummary>(LIBRARY_CHANGED_EVENT, (event) => {
     void applyScan(event.payload)
       .then(() => emit())

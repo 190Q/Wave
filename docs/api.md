@@ -40,10 +40,12 @@ A reply that did not is a single `error` field holding a sentence:
 The codes:
 
 - `400` the request could not be read: a body that is not JSON, a field of the wrong type, or a value out of range.
+- `403` the request is not allowed, for example a cross-origin analytics merge.
 - `404` there is nothing at that id or path.
 - `409` the request cannot be done in the state the app is in, such as a playlist name that is already taken.
+- `413` an analytics merge body exceeds 64 MiB.
 - `500` something failed while doing the work.
-- `503` a playback command the window did not acknowledge in time, and nothing was changed. See below.
+- `503` a playback command the window did not acknowledge in time, or an analytics synchronisation request that cannot safely use the listening database. See below.
 
 ## Playback commands and the window
 
@@ -77,7 +79,7 @@ curl -s http://127.0.0.1:45679/api/health
 ```
 
 ```json
-{ "name": "Wave", "version": "0.1.4", "api": 1, "port": 45679, "uptimeMs": 184223 }
+{ "name": "Wave", "version": "0.1.4", "api": 2, "port": 45679, "uptimeMs": 184223 }
 ```
 
 ## Player
@@ -738,6 +740,164 @@ curl -s http://127.0.0.1:45679/api/analytics/stats
 ```
 
 `firstPlayAt` and `lastPlayAt` are Unix times in milliseconds, and are `null` while the record is empty.
+
+### GET /api/analytics/export
+
+A complete, consistent snapshot of the listening record in the same versioned JSON format used by Wave's listening-history export. This endpoint, `/merge` and `/history` are available from local API version 2. It includes track snapshots, sessions, plays and events. This can be large: it is returned as one response, not as pages. If the listening database could not be opened and Wave is using temporary in-memory history, the endpoint returns `503` instead of a snapshot.
+
+```sh
+curl -s http://127.0.0.1:45679/api/analytics/export
+```
+
+```json
+{
+  "format": "wave-analytics",
+  "version": 1,
+  "tracks": [
+    { "id": "song-1", "title": "Duality", "artist": "Slipknot", "album": "Vol. 3", "album_artist": "Slipknot", "genre": "Metal", "year": 2004, "duration_ms": 214000, "media_type": "music", "codec": "MP3", "first_seen_at": 1761900000000, "last_seen_at": 1761900000000 }
+  ],
+  "sessions": [
+    { "id": 7, "started_at": 1761900000000, "ended_at": 1761900214000, "plays": 1, "ms_played": 214000 }
+  ],
+  "plays": [
+    { "listen_id": "listen-1", "track_id": "song-1", "started_at": 1761900000000, "ended_at": 1761900214000, "ms_played": 214000, "duration_ms": 214000, "completed": true, "reason": "ended", "source_id": "all", "source_name": "All songs", "source_kind": "all", "shuffle": false, "repeat": "off", "session_id": 7 }
+  ],
+  "events": [
+    { "id": 5, "at": 1761900000000, "kind": "like", "track_id": "song-1", "playlist_id": null, "value": null }
+  ]
+}
+```
+
+Timestamps and durations are milliseconds. `track_id` refers to `tracks[].id`, and `session_id` refers to `sessions[].id`; either track metadata or a session can be missing. Events may refer to a track or playlist. Fields in this export use `snake_case`, matching the existing backup format, rather than the `camelCase` used by most other endpoints.
+
+The snapshot includes track metadata for the library, even for tracks that have not been played, as well as listening sources and events. Review what will be shared before sending it anywhere.
+
+### POST /api/analytics/merge
+
+Add a complete version-1 snapshot, in exactly the format returned by `/api/analytics/export`, to this device's listening record. Existing local listens are not deleted. This is different from importing a listening-history file in Wave, which replaces the record.
+
+```sh
+curl -s -X POST http://127.0.0.1:45679/api/analytics/merge \
+  -H "Content-Type: application/json" \
+  --data-binary @snapshot.json
+```
+
+```json
+{ "addedTracks": 12, "insertedPlays": 30, "updatedPlays": 1, "ignoredEvents": 4 }
+```
+
+The body must be UTF-8 JSON with `Content-Type: application/json`, must not exceed 64 MiB, and must not have an `Origin` header. Browser-origin requests are refused; use a local program instead. The request is atomic: an invalid snapshot or failed write leaves the listening record unchanged. A `400` means the format, JSON or record is invalid, `403` means an Origin was supplied, `409` means an existing listen ID has a different start time, `413` means the body is too large, and `503` means Wave is using temporary in-memory history instead of its database.
+
+Listens retain their `listen_id`, so retrying the same snapshot does not duplicate them. A later checkpoint can increase the duration and finish an open listen; a stale open checkpoint will not reopen a finished listen. A matching ID with a different `started_at` is rejected; IDs with the same start time are treated as the same listen. Newly captured listens use UUIDs where supported, but older exports keep their original IDs.
+
+Track IDs are matched to the receiving library using Wave's existing metadata matching, without guessing if a match is ambiguous. Otherwise the incoming track ID and metadata are retained. If a song is added to the library later, merging its snapshot again can attach its existing listens to that song. Existing track snapshots are not overwritten. Session IDs are local to each snapshot, so Wave creates or reuses local sessions based on matching listens; grouping is best-effort rather than a globally stable identity.
+
+Events are **not** merged because their numeric IDs are local to each database; `ignoredEvents` reports how many were skipped. Likes, playlist edits and other event-derived signals therefore do not synchronise. Merging is additive: deletions and cleared history do not propagate, and another device's old snapshot can bring cleared listens back. To clear shared history, stop synchronisation and clear the retained snapshots and listening records on every participating device before restarting it.
+
+### GET /api/analytics/history
+
+Individual listens with their saved track metadata, in ascending `started_at` and `listen_id` order. This is useful for browsing or querying a time window without downloading the entire record.
+
+- `from` and `to` are optional integer Unix milliseconds. `from` is inclusive and `to` is exclusive; omitted bounds cover the whole record.
+- `limit` is between 1 and 500, and defaults to 100.
+- `afterStartedAt` and `afterListenId` are optional, but must be supplied together. Copy them from the previous page's `nextCursor` and keep the same time bounds. URL-encode the listen ID.
+
+```sh
+curl -s "http://127.0.0.1:45679/api/analytics/history?from=1761900000000&limit=1"
+```
+
+```json
+{
+  "items": [
+    {
+      "play": { "listen_id": "listen-1", "track_id": "song-1", "started_at": 1761900000000, "ended_at": 1761900214000, "ms_played": 214000, "duration_ms": 214000, "completed": true, "reason": "ended", "source_id": "all", "source_name": "All songs", "source_kind": "all", "shuffle": false, "repeat": "off", "session_id": 7 },
+      "track": { "id": "song-1", "title": "Duality", "artist": "Slipknot", "album": "Vol. 3", "album_artist": "Slipknot", "genre": "Metal", "year": 2004, "duration_ms": 214000, "media_type": "music", "codec": "MP3", "first_seen_at": 1761900000000, "last_seen_at": 1761900000000 }
+    }
+  ],
+  "nextCursor": { "startedAt": 1761900000000, "listenId": "listen-1" }
+}
+```
+
+For this example, the next page is:
+
+```sh
+curl -s "http://127.0.0.1:45679/api/analytics/history?from=1761900000000&limit=1&afterStartedAt=1761900000000&afterListenId=listen-1"
+```
+
+`nextCursor` is `null` when there are no more results. `track` is `null` if no snapshot was saved for the listen. The `play` and `track` fields use the same `snake_case` format as the export. An unfinished listen has `reason: "open"` and can later be updated under the same `listen_id`.
+
+Pages are separate reads, not one frozen snapshot. The cursor only orders by when a listen started: it is not a change feed and cannot detect updated, deleted, imported or backdated listens. Use the full export to reconcile a private server's copy.
+
+### Building shared analytics on a private server
+
+Wave does not run a shared server or synchronise automatically. With Wave running and **Local API** enabled, a local program can upload this device's export to an independently hosted server, download the other devices' exports, and merge each one back into Wave. Run it on every participating device; repeat it periodically to exchange new listens. On Android, Wave or the local program may be suspended in the background.
+
+The following example uses a server contract that the server owner must implement:
+
+- `PUT {base}/devices/{deviceId}` authenticates the caller, validates the complete Wave snapshot, and atomically replaces that device's previous snapshot.
+- `GET {base}/snapshots` authenticates the caller and returns `{"snapshots": [{"deviceId": "...", "snapshot": {...}}]}` for the devices authorised to share with that caller. Each `snapshot` is a complete, unmodified Wave export, including its own sessions and plays. An empty collection is `{"snapshots": []}`.
+- Each device has a distinct UUID and credential; the server verifies that the credential may write that device and read only the intended sharing group. Use HTTPS, protect the stored snapshots, and do not replace a snapshot when a request fails or is incomplete.
+
+Set `WAVE_SHARED_URL` to the HTTPS base URL, `WAVE_DEVICE_ID` to a unique UUID for this installation, and `WAVE_SHARED_TOKEN` to its server-issued credential. Change the local address if `WAVE_API_PORT` was changed. This one-shot client uses only Python's standard library:
+
+```python
+import json
+import os
+import uuid
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+base = os.environ["WAVE_SHARED_URL"].rstrip("/")
+parts = urlsplit(base)
+if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
+    raise ValueError("WAVE_SHARED_URL must be an HTTPS base URL without credentials or a query")
+device = str(uuid.UUID(os.environ["WAVE_DEVICE_ID"]))
+token = os.environ["WAVE_SHARED_TOKEN"]
+local = "http://127.0.0.1:45679/api/analytics"
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+opener = build_opener(NoRedirect())
+local_opener = build_opener(ProxyHandler({}), NoRedirect())
+with local_opener.open(local + "/export", timeout=30) as response:
+    snapshot = response.read()
+
+upload = Request(
+    f"{base}/devices/{device}",
+    data=snapshot,
+    method="PUT",
+    headers={"Content-Type": "application/json", "Authorization": "Bearer " + token},
+)
+with opener.open(upload, timeout=30):
+    pass
+
+download = Request(base + "/snapshots", headers={"Authorization": "Bearer " + token})
+with opener.open(download, timeout=30) as response:
+    snapshots = json.load(response)["snapshots"]
+if not isinstance(snapshots, list):
+    raise ValueError("Invalid snapshots response")
+for entry in snapshots:
+    if not isinstance(entry, dict) or not isinstance(entry.get("deviceId"), str) or not isinstance(entry.get("snapshot"), dict):
+        raise ValueError("Invalid device snapshot")
+
+for entry in snapshots:
+    if entry["deviceId"] == device:
+        continue
+    body = json.dumps(entry["snapshot"], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    merge = Request(local + "/merge", data=body, method="POST", headers={"Content-Type": "application/json"})
+    with local_opener.open(merge, timeout=30) as response:
+        print(entry["deviceId"], json.load(response))
+```
+
+Failed HTTP requests or invalid responses stop the client instead of applying an empty snapshot. A failure after one successful merge does not roll back the other merges; retrying is safe. A device that uploads before another device has uploaded will receive its changes on a later run. Each snapshot sent to `/merge` must be at most 64 MiB.
+
+For a server-side dashboard, deduplicate plays by `listen_id` across the authorised group: an export may already contain listens merged from other devices. Never generate replacement listen IDs. A later copy of a listen can contain a newer checkpoint, so preserve completed and longer listens rather than counting every copy. Reject the same ID with a different start time. Session and event IDs are local, not global; do not concatenate snapshots while retaining their numeric IDs. Track IDs can differ between installations, so match track metadata rather than assuming IDs match. A play is a stream when completed or heard for at least 30,000 milliseconds, matching Wave Swell.
+
+Wave only exports records already written to its database; the active listen and recent changes may not have been flushed yet. If analytics is disabled, no new listening history is captured, although an explicit merge is still possible.
+
+The local API has no authentication and also permits playback, settings changes and deletions. Do not expose or forward the full API to an untrusted network. A local collector making authenticated HTTPS requests to the private server avoids exposing it; the server owner is responsible for access control, consent, retention and deletion of shared data.
 
 ### GET /api/analytics/top-songs
 

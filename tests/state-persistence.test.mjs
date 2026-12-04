@@ -226,6 +226,21 @@ test("Android applies library changes made through the local API", async () => {
   assert.equal(app.getState().tracksById.has(track.id), false);
 });
 
+test("analytics merged through the local API refreshes the listening views", async () => {
+  const revision = app.getState().analyticsRevision;
+  const originalCounts = globalThis.__testIpc.analyticsPlayCounts;
+  globalThis.__testIpc.analyticsPlayCounts = async () => ({ song: 3 });
+  try {
+    listeners.get("analytics-changed")({ payload: null });
+    await tick();
+    await tick();
+    assert.equal(app.getState().analyticsRevision, revision + 1);
+    assert.equal(app.getState().playCounts.get("song"), 3);
+  } finally {
+    globalThis.__testIpc.analyticsPlayCounts = originalCounts;
+  }
+});
+
 test("idle autosave leaves already-settled state and window geometry alone", async () => {
   const startSessions = sessions.length;
   const startWrites = writes.length;

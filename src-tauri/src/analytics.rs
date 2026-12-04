@@ -689,12 +689,16 @@ impl Analytics {
 
     /// Drops every row, leaving the file and its schema in place.
     pub fn clear(&self) -> Result<(), String> {
-        let conn = self.guard();
+        let mut conn = self.guard();
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(db_error)?;
         // Plays point at sessions, so they go first.
-        conn.execute_batch(
+        tx.execute_batch(
             "DELETE FROM plays; DELETE FROM events; DELETE FROM sessions; DELETE FROM tracks;",
         )
         .map_err(db_error)?;
+        tx.commit().map_err(db_error)?;
         let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
         Ok(())
     }

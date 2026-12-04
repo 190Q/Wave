@@ -15,7 +15,7 @@ pub mod player;
 pub mod routes;
 mod server;
 
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
@@ -32,7 +32,7 @@ use server::RunningServer;
 
 /// The version of the endpoint list, so a caller can tell whether it is talking
 /// to an API whose list it knows.
-pub const API_VERSION: u32 = 1;
+pub const API_VERSION: u32 = 2;
 
 /// Where the API is published unless the config says otherwise. Spotify's own
 /// sign-in callback already owns 45678.
@@ -43,6 +43,10 @@ pub const COMMAND_EVENT: &str = "api-command";
 
 /// Sent to the window with a `ScanSummary` after an API scan or delete.
 pub const LIBRARY_EVENT: &str = "library-changed";
+
+pub const ANALYTICS_EVENT: &str = "analytics-changed";
+
+const MAX_ANALYTICS_MERGE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Every reply is JSON, so this is the one shape a handler can answer with.
 type Reply = Response<Cursor<Vec<u8>>>;
@@ -110,10 +114,30 @@ fn answer(app: &AppHandle, port: u16, started_at: Instant, request: &mut Request
         return error_reply(404, format!("there is no {method} {path} endpoint"));
     };
 
-    let mut raw = String::new();
-    if let Err(error) = request.as_reader().read_to_string(&mut raw) {
+    let merging = route == Route::AnalyticsMerge;
+    if merging {
+        if let Err(failure) =
+            merge_request_allowed(header(request, "Origin"), header(request, "Content-Type"))
+        {
+            return refused(failure);
+        }
+    }
+    let mut bytes = Vec::new();
+    let read = if merging {
+        request.as_reader().take((MAX_ANALYTICS_MERGE_BYTES + 1) as u64).read_to_end(&mut bytes)
+    } else {
+        request.as_reader().read_to_end(&mut bytes)
+    };
+    if let Err(error) = read {
         return error_reply(400, format!("the body could not be read: {error}"));
     }
+    if merging && bytes.len() > MAX_ANALYTICS_MERGE_BYTES {
+        return error_reply(413, "the analytics snapshot is larger than 64 MiB");
+    }
+    let raw = match String::from_utf8(bytes) {
+        Ok(raw) => raw,
+        Err(error) => return error_reply(400, format!("the body is not UTF-8: {error}")),
+    };
     let body = match Body::parse(&raw) {
         Ok(body) => body,
         Err(failure) => return refused(failure),
@@ -350,6 +374,21 @@ pub const ENDPOINTS: &[Endpoint] = &[
     },
     Endpoint {
         method: "GET",
+        path: "/api/analytics/export",
+        description: "a complete listening record snapshot",
+    },
+    Endpoint {
+        method: "POST",
+        path: "/api/analytics/merge",
+        description: "merge a listening record snapshot without replacing local listens",
+    },
+    Endpoint {
+        method: "GET",
+        path: "/api/analytics/history",
+        description: "?from=&to=&limit=&afterStartedAt=&afterListenId=",
+    },
+    Endpoint {
+        method: "GET",
         path: "/api/analytics/top-songs",
         description: "?from=&to=&limit=",
     },
@@ -414,6 +453,9 @@ pub enum Route {
     State,
     Tools,
     AnalyticsStats,
+    AnalyticsExport,
+    AnalyticsMerge,
+    AnalyticsHistory,
     AnalyticsTopSongs,
     AnalyticsSwell,
     AnalyticsSeeds,
@@ -493,6 +535,9 @@ pub fn route(method: &str, path: &str) -> Option<Route> {
 
         ("GET", ["tools"]) => Route::Tools,
         ("GET", ["analytics", "stats"]) => Route::AnalyticsStats,
+        ("GET", ["analytics", "export"]) => Route::AnalyticsExport,
+        ("POST", ["analytics", "merge"]) => Route::AnalyticsMerge,
+        ("GET", ["analytics", "history"]) => Route::AnalyticsHistory,
         ("GET", ["analytics", "top-songs"]) => Route::AnalyticsTopSongs,
         ("GET", ["analytics", "swell"]) => Route::AnalyticsSwell,
         ("GET", ["analytics", "seeds"]) => Route::AnalyticsSeeds,
@@ -603,6 +648,12 @@ impl Body {
         serde_json::from_str(raw)
             .map(|value| Self(Some(value)))
             .map_err(|error| Failure::bad(format!("the body is not JSON: {error}")))
+    }
+
+    pub fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T, Failure> {
+        let value = self.0.as_ref().ok_or_else(|| Failure::bad("a JSON body is needed"))?;
+        T::deserialize(value)
+            .map_err(|error| Failure::bad(format!("the JSON body is invalid: {error}")))
     }
 
     /// A field, or nothing when the request did not carry it.
@@ -792,6 +843,19 @@ fn header<'r>(request: &'r Request, name: &'static str) -> Option<&'r str> {
         .iter()
         .find(|header| header.field.equiv(name))
         .map(|header| header.value.as_str())
+}
+
+fn merge_request_allowed(origin: Option<&str>, content_type: Option<&str>) -> Result<(), Failure> {
+    if origin.is_some() {
+        return Err(Failure::new(403, "cross-origin analytics merges are not allowed"));
+    }
+    if !content_type
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("application/json"))
+    {
+        return Err(Failure::bad("analytics merge needs Content-Type: application/json"));
+    }
+    Ok(())
 }
 
 /// The port to publish on, from `WAVE_API_PORT`. Anything that is not a port
@@ -988,6 +1052,19 @@ mod tests {
         let wrong = Body::parse("[1, 2]").unwrap();
         assert_eq!(wrong.number("volume").unwrap_err().status, 400);
         assert_eq!(wrong.patch().unwrap_err().status, 400);
+    }
+
+    #[test]
+    fn analytics_merge_rejects_browser_origins_and_non_json_requests() {
+        assert!(merge_request_allowed(None, Some("application/json; charset=utf-8")).is_ok());
+        assert_eq!(
+            merge_request_allowed(Some("https://example.com"), Some("application/json"))
+                .unwrap_err().status,
+            403
+        );
+        assert_eq!(merge_request_allowed(None, Some("text/plain")).unwrap_err().status, 400);
+        assert_eq!(merge_request_allowed(None, None).unwrap_err().status, 400);
+        assert_eq!(route("POST", "/api/analytics/merge"), Some(Route::AnalyticsMerge));
     }
 
     #[test]

@@ -183,6 +183,7 @@ export interface Settings {
   resumeOnLaunch: boolean;
   /** Remembers the queue, cursor and position for each collection. */
   resumeCollections: boolean;
+  showAutomaticCollections: boolean;
   audiobookIdentifyByGenre: boolean;
   audiobookIdentifyByLength: boolean;
   audiobookExtensions: string[];

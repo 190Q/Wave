@@ -1,4 +1,4 @@
-import { COLLECTION_FILTERS, filterCollections, isPinned, playlistGenres } from "../lib/collections";
+import { COLLECTION_FILTERS, filterCollections, isCollectionVisible, isPinned, playlistGenres, visibleCollections } from "../lib/collections";
 import { device, isTouch } from "../lib/device";
 import { escapeHtml, formatDuration, formatTotalDuration, plural, songCount } from "../lib/format";
 import { bounce } from "../lib/motion";
@@ -831,11 +831,18 @@ export function mountLibrary(): void {
   const render = (): void => {
     const state = getState();
 
-    // Wave Swell is not a collection, so it is not looked up like one.
+    if (!state.settings.showAutomaticCollections && state.filter !== "all" && state.filter !== "playlists") {
+      setFilter("all");
+      return;
+    }
+
+    const openCollection = openCollectionId && openCollectionId !== SWELL_ID
+      ? collectionById(openCollectionId)
+      : undefined;
     if (
       openCollectionId &&
       openCollectionId !== SWELL_ID &&
-      !collectionById(openCollectionId)
+      (!openCollection || !isCollectionVisible(openCollection, state.settings.showAutomaticCollections))
     ) {
       openCollectionId = null;
       resetSelection();
@@ -867,6 +874,8 @@ export function mountLibrary(): void {
     }
 
     for (const chip of chips.querySelectorAll<HTMLElement>("[data-filter]")) {
+      chip.hidden = !state.settings.showAutomaticCollections &&
+        chip.dataset.filter !== "all" && chip.dataset.filter !== "playlists";
       chip.classList.toggle("is-on", chip.dataset.filter === state.filter);
     }
     sortLabel.textContent = SORT_LABELS[state.sort];
@@ -918,7 +927,7 @@ export function mountLibrary(): void {
         state.playCounts !== listPlays
       ) {
         const collections = filterCollections(
-          state.collections,
+          visibleCollections(state.collections, state.settings.showAutomaticCollections),
           state.filter,
           state.query,
           state.sort,
@@ -999,6 +1008,7 @@ function listKey(state: AppState, creating: boolean, renaming: string | null): s
     state.query,
     state.sort,
     state.settings.searchAlgorithm,
+    state.settings.showAutomaticCollections,
     creating ? "new" : "",
     renaming ?? "",
   ].join("\u0000");

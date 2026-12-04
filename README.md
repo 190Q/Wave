@@ -94,6 +94,9 @@ Tag edits and some explicit lookups can change linked originals, although
 Android content-provider links cannot be edited in Wave. Downloaded songs are
 stored in the library. Open it from **Settings → Library**.
 
+To hide automatically grouped artist, album and genre collections, switch off
+**Automatic collections** in **Settings → Library**. Playlists stay visible.
+
 Local playback works offline. Link imports, missing metadata lookups, generated
 playlists and update checks need a connection.
 

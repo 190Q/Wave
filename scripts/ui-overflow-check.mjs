@@ -75,6 +75,87 @@ async function openApp(viewport) {
   return { context, page };
 }
 
+test("automatic collections can be hidden without losing playlists or playback", async (t) => {
+  for (const viewport of [viewports[0], viewports[2]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        const initial = await page.evaluate(async () => {
+          const { getState, openCollection, setFilter, toggleLibrary } = await import("/src/lib/state.ts");
+          openCollection("artist:vela nova");
+          setFilter("artists");
+          toggleLibrary(true);
+          return { enabled: getState().settings.showAutomaticCollections, source: "artist:vela nova" };
+        });
+        assert.equal(initial.enabled, true);
+        await page.locator('#library-rows [data-collection="artist:vela nova"]').click();
+        assert.equal(await page.locator("#sheet-back").isVisible(), true);
+
+        await page.locator("#settings-open").evaluate((button) => button.click());
+        await page.locator('[data-category="library"]').click();
+        const toggle = page.locator('[data-toggle="showAutomaticCollections"]');
+        assert.equal(await toggle.getAttribute("aria-checked"), "true");
+        await toggle.click();
+        await page.waitForFunction(async () =>
+          !(await import("/src/lib/state.ts")).getState().settings.showAutomaticCollections);
+        const saved = await page.evaluate(async () => {
+          const { getState, player } = await import("/src/lib/state.ts");
+          const { snapshot } = await import("/src/lib/mock/commands.ts");
+          return {
+            filter: getState().filter,
+            source: player.snapshot().sourceId,
+            saved: snapshot().settings.showAutomaticCollections,
+            kept: getState().collections.some((collection) => collection.id === "artist:vela nova"),
+          };
+        });
+        assert.deepEqual(saved, { filter: "all", source: initial.source, saved: false, kept: true });
+        assert.equal(await page.locator('#chips [data-filter="artists"]').isVisible(), false);
+        assert.equal(await page.locator("#sheet-back").isVisible(), false);
+        assert.equal(await page.locator('#recents [data-collection="artist:vela nova"]').count(), 0);
+
+        const exportInput = page.locator("[data-export-collection]");
+        await exportInput.fill("Vela Nova");
+        assert.equal(await page.locator(".slot-option").count(), 0);
+        await page.locator("#settings-close").click();
+        await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).setFilter("playlists"));
+        assert.equal(await page.locator('#library-rows [data-collection="pl-for-you"]').count(), 1);
+
+        await page.locator("#import-open").evaluate((button) => button.click());
+        await selectImportSection(page, "tools");
+        const importInput = page.locator("[data-combo]").first();
+        await importInput.fill("Vela Nova");
+        assert.match(await page.locator("#import-body .import-picker").textContent(), /No collection matches/);
+        await importInput.fill("For You");
+        assert.match(await page.locator("#import-body .import-picker").textContent(), /For You/);
+        await page.locator("#import-close").click();
+        await page.locator("#import-dialog").waitFor({ state: "hidden" });
+
+        await page.locator("#search-open").evaluate((button) => button.click());
+        await page.locator("#search").fill("Vela Nova");
+        assert.equal(await page.locator('#results-list [data-collection="artist:vela nova"]').count(), 0);
+        assert.ok(await page.locator("#results-list [data-track]").count() > 0);
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => document.querySelector("#search-modal").hidden);
+
+        await page.locator("#settings-open").evaluate((button) => button.click());
+        await page.locator('[data-category="library"]').click();
+        assert.equal(await toggle.getAttribute("aria-checked"), "false");
+        await toggle.click();
+        await page.waitForFunction(async () =>
+          (await import("/src/lib/state.ts")).getState().settings.showAutomaticCollections);
+        await page.locator("#settings-close").click();
+        await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+        assert.equal(await page.locator('#chips [data-filter="artists"]').isVisible(), true);
+        await page.locator('[data-filter="artists"]').click();
+        assert.equal(await page.locator('#library-rows [data-collection="artist:vela nova"]').count(), 1);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("Android collection sweep keeps old covers until new artwork is ready", async () => {
   const { context, page } = await openApp({ ...viewports[2], reducedMotion: "no-preference" });
   try {

@@ -271,6 +271,7 @@ function setup(device = "desktop", androidPlatform = false) {
       settings: {
         shortcutSlots: [], reduceMotion: "system", searchAlgorithm: "substring",
         showTitlebar: null, analyticsEnabled: true, localApiEnabled: false, backgroundPlayback: true,
+        showAutomaticCollections: true,
         audiobookIdentifyByGenre: true, audiobookIdentifyByLength: false, audiobookExtensions: ["m4b"], audiobookMinMinutes: 120,
         audiobookProgressPercentage: false, audiobookPercentageOnElapsed: false,
         audiobookRewindEnabled: false, audiobookRewindSeconds: 30,
@@ -290,6 +291,20 @@ const { mountSettings, openSettings } = await vite.ssrLoadModule("/src/ui/settin
 const { mountConfirm } = await vite.ssrLoadModule("/src/ui/confirm.ts");
 const { claimPopup, releasePopup } = await vite.ssrLoadModule("/src/ui/popups.ts");
 const { setAndroidPlatform } = await vite.ssrLoadModule("\0settings-test:../lib/device");
+
+test("automatic collections are shown by default and the toggle saves both choices", async () => {
+  const { body, context } = setup();
+  mountSettings();
+  openSettings();
+  assert.match(body.innerHTML, /aria-checked="true" data-toggle="showAutomaticCollections"/);
+  const toggle = new Element();
+  toggle.dataset.toggle = "showAutomaticCollections";
+  body.dispatch("click", { target: toggle });
+  await Promise.resolve();
+  body.dispatch("click", { target: toggle });
+  await Promise.resolve();
+  assert.deepEqual(context.saved, [{ showAutomaticCollections: false }, { showAutomaticCollections: true }]);
+});
 
 test("audiobook percentage placement is retained when percentage progress is disabled", async () => {
   const { body, context } = setup();

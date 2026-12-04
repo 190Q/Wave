@@ -138,7 +138,7 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
   context.edited = [];
   context.state = {
     libraryOpen: true, filter: "playlists", query: "", sort: "name",
-    settings: { searchAlgorithm: "substring" },
+    settings: { searchAlgorithm: "substring", showAutomaticCollections: true },
     tracks, tracksById: new Map(tracks.map((track) => [track.id, track])),
     pendingById: new Map(pending ? [["waiting", { id: "waiting", title: "Waiting", artists: ["Artist"] }]] : []),
     likes: new Set(), collections: [collection, ...extraCollections],

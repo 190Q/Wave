@@ -170,6 +170,7 @@ pub struct Settings {
     pub recent_colours: Vec<String>,
     pub resume_on_launch: bool,
     pub resume_collections: bool,
+    pub show_automatic_collections: bool,
     pub audiobook_identify_by_genre: bool,
     pub audiobook_identify_by_length: bool,
     pub audiobook_extensions: Vec<String>,
@@ -229,6 +230,7 @@ impl Default for Settings {
             recent_colours: Vec::new(),
             resume_on_launch: true,
             resume_collections: true,
+            show_automatic_collections: true,
             audiobook_identify_by_genre: true,
             audiobook_identify_by_length: false,
             audiobook_extensions: vec!["m4b".to_string()],
@@ -1689,6 +1691,19 @@ mod tests {
         let json = serde_json::to_string(&disabled).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert!(!restored.background_playback);
+        assert_eq!(restored.volume, 42);
+    }
+
+    #[test]
+    fn automatic_collections_default_on_and_round_trip() {
+        let old: Settings = serde_json::from_str(r#"{"volume":42}"#).unwrap();
+        assert!(old.show_automatic_collections);
+        let disabled = merge_settings(&old, patch(serde_json::json!({
+            "showAutomaticCollections": false
+        }))).unwrap();
+        let saved = serde_json::to_string(&disabled).unwrap();
+        let restored: Settings = serde_json::from_str(&saved).unwrap();
+        assert!(!restored.show_automatic_collections);
         assert_eq!(restored.volume, 42);
     }
 

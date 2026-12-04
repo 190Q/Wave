@@ -332,6 +332,7 @@ const state: AppState = {
     recentColours: [],
     resumeOnLaunch: true,
     resumeCollections: true,
+    showAutomaticCollections: true,
     audiobookIdentifyByGenre: true,
     audiobookIdentifyByLength: false,
     audiobookExtensions: ["m4b"],

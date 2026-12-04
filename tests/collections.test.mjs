@@ -13,7 +13,7 @@ const vite = await createServer({
 });
 after(() => vite.close());
 
-const { buildCollections, filterCollections, findCollection, isUnknownCollection, playlistGenres } =
+const { buildCollections, filterCollections, findCollection, isUnknownCollection, playlistGenres, visibleCollections } =
   await vite.ssrLoadModule("/src/lib/collections.ts");
 
 function track(id, artist, album, genre) {
@@ -23,6 +23,23 @@ function track(id, artist, album, genre) {
 function collections(tracks) {
   return buildCollections(tracks, [], new Set());
 }
+
+test("hiding automatic collections preserves playlists and the underlying groups", () => {
+  const tracks = [track("a", "Artist", "Album", "Genre"), track("b", null, null, null)];
+  const playlists = [
+    { id: "custom", name: "Custom", kind: "custom", trackIds: ["a"] },
+    { id: "generated", name: "Generated", kind: "generated", trackIds: ["a"] },
+  ];
+  const all = buildCollections(tracks, playlists, new Set(["a"]));
+  assert.equal(visibleCollections(all, true), all);
+  const shown = visibleCollections(all, false);
+  assert.equal(visibleCollections(all, false), shown);
+  assert.deepEqual(shown.map(({ id }) => id), ["all", "liked", "custom", "generated"]);
+  assert.deepEqual(playlistGenres(all), ["Genre"]);
+  assert.ok(findCollection(all, "artist:artist"));
+  assert.ok(findCollection(all, "artist:"));
+  assert.equal(filterCollections(shown, "artists", "", "name").length, 0);
+});
 
 test("groups null and blank metadata independently for each collection type", () => {
   const tracks = [

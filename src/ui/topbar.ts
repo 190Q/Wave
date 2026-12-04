@@ -1,4 +1,4 @@
-import { filterCollections } from "../lib/collections";
+import { filterCollections, isCollectionVisible, visibleCollections } from "../lib/collections";
 import { device } from "../lib/device";
 import { escapeHtml, plural } from "../lib/format";
 import {
@@ -138,7 +138,7 @@ export function mountTopbar(): void {
     // Scoring the library is only worth doing when the matches can have moved,
     // which is what stops a progress event or a colour batch from re-scoring it.
     const signature = open
-      ? `${state.search}\u0000${state.settings.searchAlgorithm}\u0000${state.collectionsRevision}`
+      ? `${state.search}\u0000${state.settings.searchAlgorithm}\u0000${state.settings.showAutomaticCollections}\u0000${state.collectionsRevision}`
       : "";
 
     // Only re-rendering when the matches change keeps any scroll position.
@@ -380,7 +380,8 @@ export function mountTopbar(): void {
 
       const crates = state.recents
         .map((id) => lookup.get(id))
-        .filter((collection) => collection !== undefined)
+        .filter((collection): collection is Collection => collection !== undefined &&
+          isCollectionVisible(collection, state.settings.showAutomaticCollections))
         .map(
           (collection) => `
           <button class="crate" type="button" data-collection="${escapeHtml(collection.id)}">
@@ -416,7 +417,9 @@ function resultsHtml(state: AppState): string {
   }
 
   const algorithm = state.settings.searchAlgorithm;
-  const collections = filterCollections(state.collections, "all", query, "name", algorithm);
+  const collections = filterCollections(
+    visibleCollections(state.collections, state.settings.showAutomaticCollections), "all", query, "name", algorithm,
+  );
   const shownCollections = collections.slice(0, COLLECTION_LIMIT);
   const matches = searchTracks(state.tracks, query, algorithm);
   const shownTracks = matches.slice(0, RESULT_LIMIT);

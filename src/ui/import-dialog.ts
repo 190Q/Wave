@@ -1,5 +1,6 @@
 import { iconMarkup, type IconName } from "../assets/icons/index";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { visibleCollections } from "../lib/collections";
 import { device } from "../lib/device";
 import { escapeHtml, formatTotalDuration } from "../lib/format";
 import { scoreItems, type FieldsOf } from "../lib/search";
@@ -462,12 +463,13 @@ export function mountImportDialog(): void {
   /** The collections that answer to what is typed, best first. */
   const proposalsFor = (query: string): Collection[] => {
     const state = getState();
+    const collections = visibleCollections(state.collections, state.settings.showAutomaticCollections);
     return scoreItems(
-      state.collections,
+      collections,
       query,
       state.settings.searchAlgorithm,
       collectionFields,
-      state.collections,
+      collections,
     )
       .slice(0, PROPOSAL_LIMIT)
       .map((entry) => entry.item);
@@ -1743,7 +1745,8 @@ function chosenCollection(
   picked: Map<string, string>,
 ): Collection | undefined {
   const id = picked.get(key);
-  return state.collections.find((collection) => collection.id === id) ?? state.collections[0];
+  const collections = visibleCollections(state.collections, state.settings.showAutomaticCollections);
+  return collections.find((collection) => collection.id === id) ?? collections[0];
 }
 
 /** A collection is matched on its name alone, as the library filter does. */

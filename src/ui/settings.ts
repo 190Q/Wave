@@ -2,6 +2,7 @@ import { forgetCaptured, prepareAnalyticsTransfer } from "../lib/analytics";
 import { AUDIO_EXTENSION_SUGGESTIONS } from "../lib/audio-extensions";
 import { AUDIOBOOK_MINUTES_MAX, AUDIOBOOK_MINUTES_MIN, audiobookExtensions } from "../lib/audiobook-identification";
 import { REWIND_SECONDS_MAX, REWIND_SECONDS_MIN } from "../lib/audiobook";
+import { visibleCollections } from "../lib/collections";
 import { device, isAndroidPlatform, titlebarVisible } from "../lib/device";
 import {
   changeDiagnostics,
@@ -71,6 +72,7 @@ const SWITCH_REFRESH_MS = 250;
 type ToggleKey =
   | "resumeOnLaunch"
   | "resumeCollections"
+  | "showAutomaticCollections"
   | "audiobookIdentifyByGenre"
   | "audiobookIdentifyByLength"
   | "audiobookProgressPercentage"
@@ -233,8 +235,11 @@ export function mountSettings(): void {
       if (refreshPending && dialog.open && !dialog.classList.contains("is-closed")) render();
     },
   });
-  const selectedExport = () => getState().collections.find((collection) => collection.id === exportId)
-    ?? getState().collections[0];
+  const selectedExport = () => {
+    const state = getState();
+    const collections = visibleCollections(state.collections, state.settings.showAutomaticCollections);
+    return collections.find((collection) => collection.id === exportId) ?? collections[0];
+  };
   const exportPicker = mountCollectionPicker(body, "[data-export-collection]", (collection) => {
     exportId = collection.id;
     const button = body.querySelector<HTMLButtonElement>('[data-command="export-playlist"]');
@@ -429,7 +434,7 @@ export function mountSettings(): void {
       categoryHtml("audiobooks", category, audiobooksHtml(draft)),
       categoryHtml("appearance", category, appearanceHtml(draft)),
       android ? "" : categoryHtml("window", category, windowHtml(draft)),
-      categoryHtml("library", category, libraryHtml(state, selectedExport()?.id ?? "")),
+      categoryHtml("library", category, libraryHtml(state, draft, selectedExport()?.id ?? "")),
       categoryHtml("swell", category, analyticsHtml(draft, listeningStats, listeningSwell)),
       categoryHtml("search", category, searchHtml(draft)),
       android ? "" : categoryHtml("shortcuts", category, shortcutsHtml(draft, state.windowSlots, openSlot)),
@@ -1030,7 +1035,7 @@ function measuredTracks(state: AppState): number {
   return total;
 }
 
-function libraryHtml(state: AppState, exportId: string): string {
+function libraryHtml(state: AppState, settings: Settings, exportId: string): string {
   const collection = state.collections.find((collection) => collection.id === exportId);
   const notes: string[] = [];
   if (state.scanning) {
@@ -1072,7 +1077,13 @@ function libraryHtml(state: AppState, exportId: string): string {
 
   return section(
     "Library",
-    `<div class="settings-row is-stacked">
+    `${toggleRow(
+      "showAutomaticCollections",
+      "Automatic collections",
+      "Show collections grouped by artist, album and genre.",
+      settings.showAutomaticCollections,
+    )}
+    <div class="settings-row is-stacked">
       <span class="settings-label">Library folder</span>
       ${
         state.root && !android

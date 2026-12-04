@@ -15,6 +15,21 @@ const LIST_SPLIT = /\s*(?:&|;|,|\band\b)\s*/i;
 export const COLLECTION_FILTERS: CollectionFilter[] = ["all", "playlists", "artists", "albums", "genres"];
 
 type MetadataCollectionKind = "artist" | "album" | "genre";
+const visibleCache = new WeakMap<Collection[], Collection[]>();
+
+export function isCollectionVisible(collection: Collection, showAutomaticCollections: boolean): boolean {
+  return showAutomaticCollections || !["artist", "album", "genre"].includes(collection.kind);
+}
+
+export function visibleCollections(collections: Collection[], showAutomaticCollections: boolean): Collection[] {
+  if (showAutomaticCollections) return collections;
+  let visible = visibleCache.get(collections);
+  if (!visible) {
+    visible = collections.filter((collection) => isCollectionVisible(collection, false));
+    visibleCache.set(collections, visible);
+  }
+  return visible;
+}
 
 export function buildCollections(tracks: Track[], playlists: Playlist[], likes: Set<string>): Collection[] {
   const collections: Collection[] = [];

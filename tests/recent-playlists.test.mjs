@@ -7,7 +7,11 @@ import { createServer } from "vite";
 
 const { parse } = createRequire(import.meta.resolve("vite"))("postcss");
 const mocks = {
-  "../lib/collections": "export const filterCollections = () => [];",
+  "../lib/collections": `
+    export const filterCollections = () => [];
+    export const isCollectionVisible = (collection, show) => show || !["artist", "album", "genre"].includes(collection.kind);
+    export const visibleCollections = (collections, show) => collections.filter((collection) => isCollectionVisible(collection, show));
+  `,
   "../lib/device": "export const device = () => globalThis.__recentsTest.kind;",
   "../lib/format": "export const escapeHtml = (value) => value; export const plural = (n, word) => word;",
   "../lib/search": "export const searchTracks = () => [];",
@@ -98,7 +102,7 @@ function setup(kind, withObserver = true) {
       recents: ["first", "second"],
       tracksById: new Map(),
       search: "",
-      settings: { searchAlgorithm: "substring" },
+      settings: { searchAlgorithm: "substring", showAutomaticCollections: true },
     },
   };
   globalThis.__recentsTest = context;

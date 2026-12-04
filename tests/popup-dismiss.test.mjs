@@ -4,7 +4,11 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 
 const mocks = {
-  "../lib/collections": "export const filterCollections = () => [];",
+  "../lib/collections": `
+    export const filterCollections = () => [];
+    export const isCollectionVisible = () => true;
+    export const visibleCollections = (collections) => collections;
+  `,
   "../lib/device": `
     export const device = () => globalThis.__popupTest.device;
     export const isTouch = () => true;

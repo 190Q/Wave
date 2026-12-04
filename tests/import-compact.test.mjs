@@ -169,7 +169,7 @@ function setup(device, height, collections = [{ id: "library", name: "Library" }
     actions: [],
     subscribers: [],
     state: {
-      collections, recentImports: [], settings: { searchAlgorithm: "substring" },
+      collections, recentImports: [], settings: { searchAlgorithm: "substring", showAutomaticCollections: true },
       tidalAuth: false, tidalAuthChecking: false, tidalAuthError: null,
     },
   };

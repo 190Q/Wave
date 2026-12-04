@@ -1,3 +1,4 @@
+import { visibleCollections } from "../lib/collections";
 import { escapeHtml } from "../lib/format";
 import { scoreItems } from "../lib/search";
 import { getState } from "../lib/state";
@@ -16,9 +17,10 @@ export function mountCollectionPicker(
     query: (input) => input.value,
     proposals: (_input, query) => {
       const state = getState();
+      const collections = visibleCollections(state.collections, state.settings.showAutomaticCollections);
       return scoreItems(
-        state.collections, query, state.settings.searchAlgorithm,
-        (collection) => [collection.name], state.collections,
+        collections, query, state.settings.searchAlgorithm,
+        (collection) => [collection.name], collections,
       ).slice(0, 5).map((entry) => entry.item);
     },
     option: (collection, query) => `

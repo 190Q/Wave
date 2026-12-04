@@ -558,3 +558,40 @@ test("a seek made during a native track change is kept", async () => {
   assert.equal(app.player.snapshot().currentId, "two");
   assert.ok(Math.abs(app.player.snapshot().positionMs - 30000) < 100);
 });
+
+test("normalisation changes update the playing song and native queue", async () => {
+  globalThis.__linuxNativeIpc.patchSettings = async (patch) => {
+    Object.assign(backend.settings, patch);
+    return clone(backend);
+  };
+  try {
+    for (const id of app.player.snapshot().order) {
+      listeners.get("loudness-scan")({ payload: { id, lufs: -8, peak: 1, done: 1, total: 1 } });
+    }
+    app.syncNativeQueue();
+    await tick();
+    await tick();
+    assert.equal(app.usesNativePlayback(), true);
+    assert.equal(app.player.snapshot().playing, true);
+    assert.equal(syncs.at(-1).tracks.length, app.player.snapshot().order.length);
+    assert.ok(syncs.at(-1).tracks.every((track) => track.gain < 1));
+
+    const count = syncs.length;
+    assert.equal(await app.updateSettings({ normalizeVolume: false }), true);
+    await tick();
+    await tick();
+    assert.equal(syncs.length, count + 1);
+    assert.equal(syncs.at(-1).replace, true);
+    assert.equal(syncs.at(-1).report.currentId, "two");
+    assert.equal(syncs.at(-1).report.playing, true);
+    assert.ok(syncs.at(-1).tracks.every((track) => track.gain === 1));
+
+    assert.equal(await app.updateSettings({ normalizeVolume: true }), true);
+    await tick();
+    await tick();
+    assert.equal(syncs.length, count + 2);
+    assert.ok(syncs.at(-1).tracks.every((track) => track.gain < 1));
+  } finally {
+    delete globalThis.__linuxNativeIpc.patchSettings;
+  }
+});

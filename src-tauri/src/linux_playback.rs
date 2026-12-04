@@ -2884,6 +2884,26 @@ mod tests {
     }
 
     #[test]
+    fn gain_update_changes_volume_without_reloading() {
+        let mut queue = Queue::default();
+        let mut initial = sync(false);
+        initial.tracks[0].gain = 0.5;
+        initial.tracks[1].gain = 0.5;
+        queue.sync(initial).unwrap();
+        queue.report.position_ms = 12_345.0;
+        let previous_level = queue.level();
+
+        let effect = queue.sync(sync(true)).unwrap();
+
+        assert!(matches!(effect, Effect::Volume));
+        assert_eq!(queue.report.current_id.as_deref(), Some("one"));
+        assert_eq!(queue.report.position_ms, 12_345.0);
+        assert!(queue.report.playing);
+        assert_eq!(queue.level(), previous_level * 2.0);
+        assert_eq!(queue.tracks["two"].gain, 1.0);
+    }
+
+    #[test]
     fn status_transitions_identify_native_queue_changes() {
         let mut queue = Queue::default();
         queue.sync(sync(false)).unwrap();

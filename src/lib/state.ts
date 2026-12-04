@@ -969,7 +969,7 @@ function linuxQueueKey(snapshot: ReturnType<Player["snapshot"]>): string {
     trackVersion: nativeQueueTrackVersion,
     tracksCurrent: state.tracksById === nativeQueueTracksById,
     coloursCurrent: state.colours === nativeQueueColours,
-    normaliseCurrent: state.settings.normalizeVolume === nativeQueueNormalise,
+    normalizeVolume: state.settings.normalizeVolume,
     equaliserEnabled: state.settings.eqEnabled,
   });
 }

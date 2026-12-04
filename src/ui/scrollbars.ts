@@ -8,6 +8,17 @@ export function mountScrollbars(): void {
   const timers = new WeakMap<HTMLElement, number>();
   const frames = new WeakMap<HTMLElement, number>();
 
+  const measureGutter = (): void => {
+    const probe = document.createElement("div");
+    probe.style.cssText = "position: fixed; visibility: hidden; width: 100px; height: 100px; overflow-y: scroll; scrollbar-gutter: stable";
+    document.body.append(probe);
+    const width = probe.offsetWidth - probe.clientWidth;
+    probe.remove();
+    document.documentElement.style.setProperty("--dialog-scrollbar-width", `${width}px`);
+  };
+  measureGutter();
+  window.addEventListener("resize", measureGutter);
+
   document.addEventListener("scroll", (event) => {
     const element = event.target;
     if (!(element instanceof HTMLElement)) {

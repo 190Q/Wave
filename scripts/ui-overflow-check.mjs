@@ -757,6 +757,68 @@ test("song context menus use a phone sheet before deletion", async (t) => {
   }
 });
 
+test("modal content keeps its width when scrolling starts and stops", async (t) => {
+  for (const viewport of [viewports[0], viewports[1], viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport === viewports[1] ? viewports[0] : viewport);
+      try {
+        await invoke(page, "import-dialog", "openImport");
+        await selectImportSection(page, "local");
+        if (viewport === viewports[1]) {
+          await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        }
+        const result = await page.locator("#import-body").evaluate((body) => {
+          const dialog = body.closest("dialog");
+          const marker = document.createElement("div");
+          const button = document.createElement("button");
+          const extra = document.createElement("div");
+          marker.style.height = "20px";
+          extra.hidden = true;
+          extra.style.height = "2000px";
+          button.textContent = "Toggle content";
+          button.addEventListener("click", () => { extra.hidden = !extra.hidden; });
+          body.replaceChildren(button, marker, extra);
+          const measure = () => {
+            const rect = marker.getBoundingClientRect();
+            return {
+              left: rect.left,
+              width: rect.width,
+              dialogWidth: dialog.getBoundingClientRect().width,
+              scrollable: body.scrollHeight > body.clientHeight,
+            };
+          };
+          body.style.scrollbarGutter = "auto";
+          body.style.setProperty("--dialog-scrollbar-width", "0px");
+          const original = measure();
+          body.style.removeProperty("scrollbar-gutter");
+          body.style.removeProperty("--dialog-scrollbar-width");
+          const before = measure();
+          button.click();
+          const during = measure();
+          body.scrollTop = 50;
+          const scrollTop = body.scrollTop;
+          button.click();
+          const after = measure();
+          return { original, before, during, after, scrollTop, gutter: getComputedStyle(body).scrollbarGutter };
+        });
+        assert.equal(result.gutter, "stable");
+        assert.equal(result.original.scrollable, false);
+        assert.equal(result.before.scrollable, false);
+        assert.equal(result.during.scrollable, true);
+        assert.equal(result.after.scrollable, false);
+        assert.ok(result.scrollTop > 0);
+        for (const state of [result.before, result.during, result.after]) {
+          assert.ok(Math.abs(state.width - result.original.width) < 1, JSON.stringify(result));
+          assert.ok(Math.abs(state.left - result.original.left) < 1, JSON.stringify(result));
+          assert.ok(Math.abs(state.dialogWidth - result.original.dialogWidth) < 1, JSON.stringify(result));
+        }
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("scrollbars appear while scrolling and fade independently", async () => {
   const { context, page } = await openApp(viewports[0]);
   try {

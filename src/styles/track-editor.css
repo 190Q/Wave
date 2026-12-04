@@ -1,6 +1,7 @@
 .track-editor-dialog {
   width: min(28rem, 92vw);
   overflow-y: auto;
+  padding-right: max(0px, calc(1.25rem - var(--dialog-scrollbar-width, 0px)));
 }
 
 .track-editor-dialog h2 {

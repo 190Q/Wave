@@ -107,7 +107,8 @@ test("phone equalisers show the scrollable side panel instead of the graph and b
   const phoneSide = css.nodes.find((node) =>
     node.type === "rule" && node.selectors.includes(`${prefix} .eq-side`),
   );
-  assert.equal(phoneSide?.nodes.find((node) => node.prop === "padding")?.value, "0 1.25rem");
+  assert.equal(phoneSide?.nodes.find((node) => node.prop === "padding")?.value,
+    "0 max(0px, calc(1.25rem - var(--dialog-scrollbar-width, 0px))) 0 1.25rem");
   assert.equal(phoneSide?.nodes.find((node) => node.prop === "border")?.value, "0");
   assert.equal(phoneSide?.nodes.find((node) => node.prop === "overflow-y")?.value, "auto");
 

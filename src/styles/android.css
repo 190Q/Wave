@@ -343,6 +343,8 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
   max-width: max(0px, calc(100vw - var(--inset-left) - var(--inset-right) - 2rem));
   max-height: max(0px, calc(100vh - var(--inset-top) - var(--inset-bottom) - 2rem));
   overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding-right: max(0px, calc(1.25rem - var(--dialog-scrollbar-width, 0px)));
 }
 
 /* Dialogs are full screen, and the safe area is the padding they keep. */
@@ -373,13 +375,14 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
 
 :is([data-device="android"], [data-device="linuxPhone"]) .theme-dialog,
 [data-device="linuxPhone"] .track-editor-dialog {
-  padding: calc(var(--inset-top) + 1.25rem) calc(var(--inset-right) + 1.25rem)
+  padding: calc(var(--inset-top) + 1.25rem) max(var(--inset-right), calc(var(--inset-right) + 1.25rem - var(--dialog-scrollbar-width, 0px)))
     calc(var(--inset-bottom) + 1.25rem) calc(var(--inset-left) + 1.25rem);
 }
 
 /* The theme list is taller than a phone, and it is the panel that scrolls. */
 :is([data-device="android"], [data-device="linuxPhone"]) .theme-dialog {
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 [data-device="android"] .track-editor-dialog,
@@ -426,7 +429,8 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
   width: 100%;
   max-height: calc(100% - var(--inset-top) - 1rem);
   overflow-y: auto;
-  padding: 1rem calc(1rem + var(--inset-right)) calc(1rem + var(--inset-bottom))
+  scrollbar-gutter: stable;
+  padding: 1rem max(var(--inset-right), calc(1rem + var(--inset-right) - var(--dialog-scrollbar-width, 0px))) calc(1rem + var(--inset-bottom))
     calc(1rem + var(--inset-left));
   border-radius: 1.1rem 1.1rem 0 0;
   background: #26262e;
@@ -483,9 +487,15 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
 }
 
 :is([data-device="android"], [data-device="linuxPhone"]) .eq-side {
-  padding: 0 1.25rem;
+  padding: 0 max(0px, calc(1.25rem - var(--dialog-scrollbar-width, 0px))) 0 1.25rem;
   border: 0;
   overflow-y: auto;
+}
+
+@supports not (scrollbar-gutter: stable) {
+  :is([data-device="android"], [data-device="linuxPhone"]) :is(.seek-dialog, .theme-dialog, .confirm-panel, .eq-side) {
+    overflow-y: scroll;
+  }
 }
 
 /* The update notice stays below the top bar. */

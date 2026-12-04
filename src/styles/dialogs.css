@@ -52,6 +52,27 @@
   opacity: 0;
 }
 
+.tabbed-nav,
+.tabbed-body,
+.track-editor-dialog,
+.update-body,
+.eq-bands,
+.eq-side,
+.song-editor-cuts,
+.song-editor-lines,
+:is(dialog, [role="dialog"]) :is(.selector-picker, .slot-picker) {
+  scrollbar-gutter: stable;
+}
+
+@supports not (scrollbar-gutter: stable) {
+  dialog.track-editor-dialog,
+  :is(dialog, [role="dialog"]) :is(
+    .tabbed-nav, .tabbed-body, .update-body, .eq-bands, .song-editor-cuts, .song-editor-lines, .selector-picker, .slot-picker
+  ) {
+    overflow-y: scroll;
+  }
+}
+
 /* WebKitGTK can flash the window when an animated backdrop is composited. */
 :root[data-webkit-gtk="true"][data-device="desktop"] dialog::backdrop {
   opacity: 1;

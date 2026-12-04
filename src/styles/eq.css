@@ -289,6 +289,11 @@
     overflow-y: auto;
   }
 
+  [data-device="desktop"] .eq-body {
+    scrollbar-gutter: stable;
+    padding-right: max(0px, calc(1.5rem - var(--dialog-scrollbar-width, 0px)));
+  }
+
   .eq-side {
     padding-left: 0;
     padding-top: 0.75rem;
@@ -311,6 +316,28 @@
 
   .eq-bands {
     max-height: 7rem;
+  }
+}
+
+@media (max-width: 56rem) and (max-height: 30rem) {
+  [data-device="desktop"] .eq-body {
+    padding-right: max(0px, calc(1rem - var(--dialog-scrollbar-width, 0px)));
+  }
+}
+
+@supports not (scrollbar-gutter: stable) {
+  .eq-side {
+    overflow-y: scroll;
+  }
+
+  @media (max-width: 56rem) {
+    .eq-side {
+      overflow: visible;
+    }
+
+    [data-device="desktop"] .eq-body {
+      overflow-y: scroll;
+    }
   }
 }
 

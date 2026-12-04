@@ -274,7 +274,7 @@
   min-height: 0;
   overflow-y: auto;
   margin-top: 0.9rem;
-  padding-right: 0.3rem;
+  padding-right: max(0px, calc(0.3rem - var(--dialog-scrollbar-width, 0px)));
 }
 
 .song-editor-lines-content {
@@ -346,6 +346,8 @@
 @media (max-width: 60rem), (max-height: 38rem) {
   .song-editor-body {
     overflow-y: auto;
+    scrollbar-gutter: stable;
+    padding-right: max(0px, calc(1.5rem - var(--dialog-scrollbar-width, 0px)));
   }
 
   .song-editor-lower {
@@ -358,5 +360,13 @@
   .song-editor-cuts-panel,
   .song-editor-lyrics-panel {
     min-height: 14rem;
+  }
+}
+
+@supports not (scrollbar-gutter: stable) {
+  @media (max-width: 60rem), (max-height: 38rem) {
+    .song-editor-body {
+      overflow-y: scroll;
+    }
   }
 }

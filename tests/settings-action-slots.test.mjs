@@ -11,6 +11,13 @@ const mocks = {
     export const setAndroidPlatform = (value) => { isAndroidPlatform = value; };
     export const titlebarVisible = (value) => value ?? true;
   `,
+  "../lib/fonts": `
+    export const FONT_OPTIONS = [];
+    export const importedFontName = () => null;
+    export const subscribeFonts = () => {};
+    export const fontCandidates = async () => [];
+    export const importFont = async () => {};
+  `,
   "../lib/diagnostics": `
     const context = () => globalThis.__settingsTest;
     export const diagnosticView = () => context().diagnostics;
@@ -148,7 +155,7 @@ class Events {
     this.listeners.set(type, handlers);
   }
   dispatch(type, event = {}) {
-    for (const handler of this.listeners.get(type) ?? []) handler({ type, ...event });
+    for (const handler of this.listeners.get(type) ?? []) handler({ type, target: this, ...event });
   }
 }
 

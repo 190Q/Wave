@@ -34,7 +34,7 @@ and colours that follow the artwork.
 - **Wave Swell:** See listening time and top songs, artists, albums and genres.
   Listening history is stored locally and can be disabled or cleared.
 - **Appearance:** Choose an accent colour or follow the current artwork,
-  adjust motion effects and use the desktop mini player.
+  choose an interface font, adjust motion effects and use the desktop mini player.
 
 Wave imports MP3, FLAC, M4A, M4B, AAC, OGG, Opus, WAV, AIFF and WMA files.
 Playback support depends on the codecs available on your device.
@@ -163,6 +163,11 @@ Open **Settings → Playback** for volume normalisation and the equaliser. You
 can import a headphone profile using the [AutoEq guide](docs/guides.md#headphone-eq-with-autoeq).
 On Android, the equaliser shows presets and rules rather than the band editor;
 equaliser and output selection support depends on the device's webview.
+
+In **Settings → Appearance**, choose a bundled font or import one TTF, OTF,
+WOFF or WOFF2 font. ZIP archives can also be used; choose one font from the
+archive. Importing another custom font replaces the previous one, which is
+stored on this device. The bundled fonts' licences are in `public/licenses`.
 
 On desktop, press `M` for the always-on-top mini player; hold `M` and press
 `1`–`4` to place it in a corner. The mini player is unavailable on Hyprland.

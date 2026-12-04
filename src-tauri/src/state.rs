@@ -184,6 +184,7 @@ pub struct Settings {
     #[cfg(target_os = "android")]
     pub headphone_boost: bool,
     pub reduce_motion: String,
+    pub font: String,
     pub remember_window: bool,
     pub show_titlebar: Option<bool>,
     pub always_on_top: bool,
@@ -243,6 +244,7 @@ impl Default for Settings {
             #[cfg(target_os = "android")]
             headphone_boost: true,
             reduce_motion: "system".to_string(),
+            font: "alte-haas".to_string(),
             remember_window: true,
             show_titlebar: None,
             always_on_top: false,
@@ -1691,6 +1693,16 @@ mod tests {
         let json = serde_json::to_string(&disabled).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert!(!restored.background_playback);
+        assert_eq!(restored.volume, 42);
+    }
+
+    #[test]
+    fn font_defaults_to_alte_haas_and_round_trips() {
+        let old: Settings = serde_json::from_str(r#"{"volume":42}"#).unwrap();
+        assert_eq!(old.font, "alte-haas");
+        let changed = merge_settings(&old, patch(serde_json::json!({ "font": "inter" }))).unwrap();
+        let restored: Settings = serde_json::from_value(serde_json::to_value(changed).unwrap()).unwrap();
+        assert_eq!(restored.font, "inter");
         assert_eq!(restored.volume, 42);
     }
 

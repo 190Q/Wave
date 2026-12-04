@@ -116,6 +116,7 @@ function defaultSettings(): Settings {
     backgroundPlayback: true,
     headphoneBoost: true,
     reduceMotion: "system",
+    font: "alte-haas",
     rememberWindow: true,
     showTitlebar: null,
     alwaysOnTop: false,

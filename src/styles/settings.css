@@ -151,6 +151,10 @@
   background: var(--raise);
 }
 
+.choice-text {
+  min-width: 0;
+}
+
 /* Switching modes cross-fades the mark and the label rather than jumping. */
 .choice .settings-label {
   transition: color 0.2s;
@@ -174,6 +178,20 @@
 .choice.is-on .settings-label {
   color: var(--accent);
   font-weight: 700;
+}
+
+.settings-font-select {
+  width: 100%;
+  padding: 0.5rem;
+  border: 0.0625rem solid rgb(255 255 255 / 0.12);
+  border-radius: 0.5rem;
+  background: var(--surface);
+}
+
+.settings-font-error {
+  margin-top: 0.5rem;
+  color: var(--danger);
+  font-size: 0.75rem;
 }
 
 .slot-row {

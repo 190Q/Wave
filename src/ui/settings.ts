@@ -13,6 +13,7 @@ import {
   type DiagnosticView,
 } from "../lib/diagnostics";
 import { escapeHtml, formatTotalDuration, plural } from "../lib/format";
+import { FONT_OPTIONS, fontCandidates, importFont, importedFontName, subscribeFonts, type FontCandidate } from "../lib/fonts";
 import {
   analyticsStats,
   analyticsSwell,
@@ -43,6 +44,7 @@ import {
 } from "../lib/state";
 import type {
   AnalyticsStats,
+  FontChoice,
   LibraryInfo,
   ReduceMotionMode,
   SearchAlgorithm,
@@ -98,7 +100,7 @@ const MOTION_OPTIONS: { value: ReduceMotionMode; label: string }[] = [
 const CATEGORIES = [
   { id: "playback", label: "Playback", hint: "Sound and now playing", icon: "play" },
   { id: "audiobooks", label: "Audiobooks", hint: "Identification and playback", icon: "library" },
-  { id: "appearance", label: "Appearance", hint: "Motion", icon: "theme" },
+  { id: "appearance", label: "Appearance", hint: "Fonts and motion", icon: "theme" },
   { id: "window", label: "Window", hint: "Size and position", icon: "maximise", desktopOnly: true },
   { id: "library", label: "Library", hint: "Folder and playlists", icon: "folder" },
   { id: "swell", label: "Wave Swell", hint: "Listening record", icon: "swell" },
@@ -197,6 +199,7 @@ export function mountSettings(): void {
   const currentHeading = element("settings-current");
   const dropToggle = element("settings-toggle");
   const dropList = element("settings-drop-list");
+  const fontFile = element<HTMLInputElement>("settings-font-file");
 
   if (!dialog || !trigger || !closeButton || !body || !dropToggle || !dropList) {
     return;
@@ -226,6 +229,10 @@ export function mountSettings(): void {
 
   let closeTimer: number | null = null;
   let analyticsTransferPending = false;
+  let fontBusy = false;
+  let fontError = "";
+  let archiveFonts: FontCandidate[] = [];
+  let archiveFontIndex = 0;
   let exportId = "all";
   const slotPicker = createSelector(dialog, {
     frame: () => dialog.getBoundingClientRect(),
@@ -299,6 +306,8 @@ export function mountSettings(): void {
       return;
     }
     openSlot = null;
+    archiveFonts = [];
+    fontError = "";
     setOrigin();
     dialog.classList.add("is-closed");
     trigger.classList.remove("is-open");
@@ -421,7 +430,7 @@ export function mountSettings(): void {
     const hovered = body.querySelector<HTMLElement>(".switch:hover")?.dataset.toggle;
     const active = document.activeElement as HTMLElement | null;
     const focused = [
-      ["toggle", "toggle"], ["motion", "motion"], ["algorithm", "algorithm"], ["slot-open", "slotOpen"],
+      ["toggle", "toggle"], ["motion", "motion"], ["algorithm", "algorithm"], ["font", "font"], ["slot-open", "slotOpen"],
     ].map(([attribute, key]) => {
       const value = active?.closest<HTMLElement>(`[data-${attribute}]`)?.dataset[key];
       return value === undefined ? null : `[data-${attribute}="${value}"]`;
@@ -432,7 +441,7 @@ export function mountSettings(): void {
       categoryHtml("playback", category, playbackHtml(draft, android || isAndroidPlatform)
         + nowPlayingHtml(draft, android || isAndroidPlatform)),
       categoryHtml("audiobooks", category, audiobooksHtml(draft)),
-      categoryHtml("appearance", category, appearanceHtml(draft)),
+      categoryHtml("appearance", category, appearanceHtml(draft, importedFontName(), archiveFonts, archiveFontIndex, fontBusy, fontError)),
       android ? "" : categoryHtml("window", category, windowHtml(draft)),
       categoryHtml("library", category, libraryHtml(state, draft, selectedExport()?.id ?? "")),
       categoryHtml("swell", category, analyticsHtml(draft, listeningStats, listeningSwell)),
@@ -455,7 +464,7 @@ export function mountSettings(): void {
 
   const refresh = (): void => {
     const active = document.activeElement as HTMLElement | null;
-    if (active?.dataset.settingNumber || active?.dataset.settingExtensions !== undefined) {
+    if (active?.dataset.settingNumber || active?.dataset.settingExtensions !== undefined || active?.dataset.fontArchive !== undefined) {
       refreshPending = true;
       return;
     }
@@ -537,6 +546,45 @@ export function mountSettings(): void {
     }
   });
 
+  const finishFontImport = async (candidate: FontCandidate): Promise<void> => {
+    fontBusy = true;
+    fontError = "";
+    refresh();
+    try {
+      await importFont(candidate);
+      archiveFonts = [];
+      saveChange({ font: "custom" });
+    } catch (error) {
+      fontError = error instanceof Error ? error.message : "Could not import this font.";
+    } finally {
+      fontBusy = false;
+      if (dialog.open && !dialog.classList.contains("is-closed")) refresh();
+    }
+  };
+
+  fontFile?.addEventListener("change", () => {
+    const file = fontFile.files?.[0];
+    fontFile.value = "";
+    if (!file || fontBusy) return;
+    fontBusy = true;
+    fontError = "";
+    archiveFonts = [];
+    refresh();
+    void fontCandidates(file).then(async (candidates) => {
+      if (candidates.length === 1) {
+        await finishFontImport(candidates[0]);
+      } else {
+        archiveFonts = candidates;
+        archiveFontIndex = 0;
+      }
+    }).catch((error: unknown) => {
+      fontError = error instanceof Error ? error.message : "Could not read this file.";
+    }).finally(() => {
+      fontBusy = false;
+      if (dialog.open && !dialog.classList.contains("is-closed")) refresh();
+    });
+  });
+
   /** Slides the highlight under the chosen segment, rather than jumping. */
   const placeThumb = (animate: boolean): void => {
     const group = body.querySelector<HTMLElement>(".segmented");
@@ -614,6 +662,18 @@ export function mountSettings(): void {
       return;
     }
 
+    const font = target.closest<HTMLElement>("[data-font]");
+    if (font?.dataset.font && !fontBusy) {
+      const choice = font.dataset.font as FontChoice;
+      if (choice === "custom" && !importedFontName()) {
+        fontFile?.click();
+      } else if (FONT_OPTIONS.some((option) => option.value === choice) || choice === "custom") {
+        paintChoice(font, ".choices", "[data-font]");
+        saveChange({ font: choice });
+      }
+      return;
+    }
+
     const slotTrigger = target.closest<HTMLElement>("[data-slot-open]");
     if (slotTrigger?.dataset.slotOpen) {
       const index = Number(slotTrigger.dataset.slotOpen);
@@ -632,6 +692,10 @@ export function mountSettings(): void {
 
   body.addEventListener("change", (event) => {
     const input = event.target as HTMLInputElement;
+    if (input.dataset.fontArchive !== undefined) {
+      archiveFontIndex = Number(input.value);
+      return;
+    }
     if (input.dataset.settingExtensions !== undefined) {
       const extensions = audiobookExtensions(input.value);
       input.value = extensions.join(", ");
@@ -649,7 +713,7 @@ export function mountSettings(): void {
   });
   body.addEventListener("focusout", (event) => {
     const input = event.target as HTMLElement;
-    if ((input.dataset.settingNumber || input.dataset.settingExtensions !== undefined) && refreshPending) {
+    if ((input.dataset.settingNumber || input.dataset.settingExtensions !== undefined || input.dataset.fontArchive !== undefined) && refreshPending) {
       window.setTimeout(() => {
         if (refreshPending && dialog.open && !dialog.classList.contains("is-closed")) refresh();
       }, 0);
@@ -658,6 +722,17 @@ export function mountSettings(): void {
 
   const runCommand = async (command: string): Promise<void> => {
     switch (command) {
+      case "import-font":
+        if (!fontBusy) fontFile?.click();
+        return;
+      case "use-archive-font":
+        if (!fontBusy && archiveFonts[archiveFontIndex]) await finishFontImport(archiveFonts[archiveFontIndex]);
+        return;
+      case "cancel-archive-font":
+        archiveFonts = [];
+        fontError = "";
+        refresh();
+        return;
       case "export-playlist": {
         const collection = selectedExport();
         if (collection) await exportCollection(collection.id);
@@ -806,6 +881,7 @@ export function mountSettings(): void {
 
   // Escape closes natively; intercept it so the same animation plays.
   dialog.addEventListener("cancel", (event) => {
+    if (event.target !== dialog) return;
     event.preventDefault();
     if (exportPicker.isOpen) {
       exportPicker.close();
@@ -840,6 +916,9 @@ export function mountSettings(): void {
   });
 
   subscribeDiagnostics(() => {
+    if (dialog.open && !dialog.classList.contains("is-closed")) refresh();
+  });
+  subscribeFonts(() => {
     if (dialog.open && !dialog.classList.contains("is-closed")) refresh();
   });
 
@@ -961,13 +1040,57 @@ function nowPlayingHtml(settings: Settings, android: boolean): string {
   );
 }
 
-function appearanceHtml(settings: Settings): string {
+function appearanceHtml(
+  settings: Settings,
+  customName: string | null,
+  archiveFonts: FontCandidate[],
+  archiveFontIndex: number,
+  busy: boolean,
+  error: string,
+): string {
   const segments = MOTION_OPTIONS.map(
     (option) => `
       <button class="segment${settings.reduceMotion === option.value ? " is-on" : ""}" type="button" data-motion="${option.value}" aria-pressed="${settings.reduceMotion === option.value}">${escapeHtml(option.label)}</button>`,
   ).join("");
 
+  const selected = settings.font ?? "alte-haas";
+  const choices = FONT_OPTIONS.map((option) => `
+    <button class="choice${selected === option.value ? " is-on" : ""}" type="button" data-font="${option.value}" aria-pressed="${selected === option.value}"${busy ? " disabled" : ""}>
+      <span class="choice-mark" aria-hidden="true"></span>
+      <span class="choice-text">
+        <span class="settings-label" style="font-family: ${escapeHtml(option.family)}, sans-serif">${escapeHtml(option.label)}</span>
+        <span class="settings-hint">${escapeHtml(option.description)}</span>
+      </span>
+    </button>`).join("");
+  const archive = archiveFonts.length > 0 ? `
+    <div class="settings-row is-stacked">
+      <label class="settings-label" for="font-archive">Choose one font from the ZIP</label>
+      <select id="font-archive" class="settings-font-select" data-font-archive${busy ? " disabled" : ""}>
+        ${archiveFonts.map((font, index) => `<option value="${index}"${index === archiveFontIndex ? " selected" : ""}>${escapeHtml(font.name)}</option>`).join("")}
+      </select>
+      <div class="settings-actions">
+        <button class="pill pill-strong" type="button" data-command="use-archive-font"${busy ? " disabled" : ""}>Import selected font</button>
+        <button class="pill" type="button" data-command="cancel-archive-font"${busy ? " disabled" : ""}>Cancel</button>
+      </div>
+    </div>` : "";
+
   return section(
+    "Font",
+    `<p class="settings-hint">Choose a font for Wave. Custom fonts are stored on this device, one at a time.</p>
+    <div class="choices" role="group" aria-label="Font">
+      ${choices}
+      <button class="choice${selected === "custom" && customName ? " is-on" : ""}" type="button" data-font="custom" aria-pressed="${selected === "custom" && !!customName}"${busy ? " disabled" : ""}>
+        <span class="choice-mark" aria-hidden="true"></span>
+        <span class="choice-text">
+          <span class="settings-label">Custom font</span>
+          <span class="settings-hint">${customName ? escapeHtml(customName) : "Import a TTF, OTF, WOFF, WOFF2 or ZIP file."}</span>
+        </span>
+      </button>
+    </div>
+    ${customName ? `<div class="settings-actions"><button class="pill" type="button" data-command="import-font"${busy ? " disabled" : ""}>Replace font</button></div>` : ""}
+    ${archive}
+    ${error ? `<p class="settings-font-error" role="alert">${escapeHtml(error)}</p>` : ""}`,
+  ) + section(
     "Appearance",
     `<div class="settings-row is-motion">
       <div class="settings-text">

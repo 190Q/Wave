@@ -1,8 +1,12 @@
 import "./assets/icons/icons.css";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/manrope";
+import "@fontsource-variable/source-sans-3";
 import { mountActivity } from "./lib/activity-platform";
 import { mountApi } from "./lib/api";
 import { device, initDevice, isAndroidPlatform, isTouch } from "./lib/device";
 import { mountDiagnostics } from "./lib/diagnostics";
+import { mountFonts } from "./lib/fonts";
 import { reportFrontendStartup, showMainWindow } from "./lib/ipc";
 import { mountMotion } from "./lib/motion";
 import { mountPresence } from "./lib/presence";
@@ -56,6 +60,7 @@ function mount(): void {
   }
   mountIcons();
   mountMotion();
+  mountFonts();
   mountScrollbars();
   mountMiniPlayer();
   const stopStartup = mountStartup();

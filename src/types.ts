@@ -198,6 +198,7 @@ export interface Settings {
   headphoneBoost?: boolean;
   /** Overrides the system animation preference. */
   reduceMotion: ReduceMotionMode;
+  font: FontChoice;
   /** Remembers the window size and position between launches. */
   rememberWindow: boolean;
   /** `null` follows the device default. */
@@ -564,6 +565,8 @@ export interface AnalyticsStats {
 
 /** How the OS animation preference is treated. */
 export type ReduceMotionMode = "system" | "on" | "off";
+
+export type FontChoice = "alte-haas" | "inter" | "manrope" | "source-sans" | "custom";
 
 /** The matchers offered for the search fields. */
 export type SearchAlgorithm =

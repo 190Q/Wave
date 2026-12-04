@@ -139,6 +139,12 @@ reused. Wave playlist imports use this sign-in for missing songs recorded as
 Tidal downloads. Spotify, Deezer, generated playlists and direct YouTube
 imports do not use it.
 
+When importing a Tidal link, choose Low (96 or 320 kbps AAC), High (up to
+16-bit, 44.1 kHz FLAC) or Max (up to 24-bit, 192 kHz FLAC). Wave remembers
+the limit for Tidal retries and missing Tidal songs in Wave playlists. Tidal
+may provide a lower quality when the selected one is unavailable; songs
+already in the library are reused unchanged.
+
 Tidal links also need a separate Tidal developer app for catalogue metadata.
 Create an app in the [Tidal developer dashboard](https://developer.tidal.com/dashboard),
 then open **Import → Set up Tidal**. Enter the app's Client ID and Client Secret,

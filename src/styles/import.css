@@ -131,6 +131,75 @@
   gap: 0.75rem;
 }
 
+.import-quality {
+  min-width: 0;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.import-quality[hidden] {
+  display: none;
+}
+
+.import-quality legend {
+  margin-bottom: 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.import-quality-options {
+  overflow: hidden;
+  border-radius: 0.8rem;
+  background: rgb(255 255 255 / 0.04);
+}
+
+.import-quality-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.65rem 0.8rem;
+}
+
+.import-quality-row + .import-quality-row {
+  border-top: 0.0625rem solid rgb(255 255 255 / 0.1);
+}
+
+.import-quality-row label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.import-quality-row input {
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.import-quality-row label span {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.8rem;
+}
+
+.import-quality-row small {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.import-bitrate {
+  flex: none;
+  min-height: 2.25rem;
+}
+
+.import-quality > .import-hint {
+  margin: 0.5rem 0 0;
+}
+
 :is([data-device="android"], [data-device="linuxPhone"]) :is(.import-input, .import-combo) {
   width: 100%;
   min-height: 2.85rem;

@@ -57,8 +57,8 @@ import { dialogFits } from "./fit";
 import { fillIcons } from "./icons";
 import { highlightHtml } from "./highlight";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
-import { placePicker } from "./picker";
 import { claimPopup, listenForBackdropPress, releasePopup, withPopupOpen } from "./popups";
+import { createSelector } from "./selector";
 import { mountSuggestionPicker } from "./suggestion-picker";
 import { paintSwitch } from "./switch";
 import { openUpdate } from "./update";
@@ -225,6 +225,14 @@ export function mountSettings(): void {
   let closeTimer: number | null = null;
   let analyticsTransferPending = false;
   let exportId = "all";
+  const slotPicker = createSelector(dialog, {
+    frame: () => dialog.getBoundingClientRect(),
+    className: "slot-selector",
+    onClose: () => {
+      openSlot = null;
+      if (refreshPending && dialog.open && !dialog.classList.contains("is-closed")) render();
+    },
+  });
   const selectedExport = () => getState().collections.find((collection) => collection.id === exportId)
     ?? getState().collections[0];
   const exportPicker = mountCollectionPicker(body, "[data-export-collection]", (collection) => {
@@ -281,6 +289,7 @@ export function mountSettings(): void {
   const closeDialog = (): void => {
     exportPicker.close();
     extensionPicker.close();
+    slotPicker.close();
     if (!dialog.open || dialog.classList.contains("is-closed")) {
       return;
     }
@@ -309,40 +318,24 @@ export function mountSettings(): void {
       fillIcons(dropList);
     },
   });
-  const placeSlotPicker = (): void => {
-    if (openSlot === null) {
-      return;
-    }
-    const anchor = body.querySelector<HTMLElement>(`[data-slot-open="${openSlot}"]`);
-    const picker = body.querySelector<HTMLElement>(".slot-row .slot-picker");
-    if (!anchor || !picker) {
-      return;
-    }
-
-    placePicker(picker, anchor, dialog.getBoundingClientRect());
-  };
-
   const setOpenSlot = (index: number | null): void => {
-    if (openSlot !== null) {
-      const trigger = body.querySelector<HTMLElement>(`[data-slot-open="${openSlot}"]`);
-      trigger?.classList.remove("is-open");
-      trigger?.setAttribute("aria-expanded", "false");
-      body.querySelector(".slot-row .slot-picker")?.remove();
-    }
-    openSlot = index;
-    if (index === null) {
-      return;
-    }
+    slotPicker.close();
+    if (index === null) return;
     const trigger = body.querySelector<HTMLElement>(`[data-slot-open="${index}"]`);
-    const row = trigger?.closest<HTMLElement>(".slot-row");
-    if (!trigger || !row) {
-      openSlot = null;
-      return;
-    }
-    trigger.classList.add("is-open");
-    trigger.setAttribute("aria-expanded", "true");
-    row.insertAdjacentHTML("beforeend", slotPickerHtml(index, draft.shortcutSlots[index] ?? ""));
-    placeSlotPicker();
+    if (!trigger) return;
+    openSlot = index;
+    slotPicker.open(trigger, draft.shortcutSlots[index] ?? "", [
+      { value: "", label: "Unassigned" },
+      ...SLOT_ACTIONS.map((action) => ({ value: action.id, label: action.label })),
+    ], (action) => {
+      const slots = [...draft.shortcutSlots];
+      while (slots.length < SLOT_COUNT) slots.push("");
+      slots[index] = action;
+      if (action.startsWith("snap-window")) void captureWindowSlot(index);
+      saveChange({ shortcutSlots: slots.slice(0, SLOT_COUNT) });
+      render();
+      body.querySelector<HTMLElement>(`[data-slot-open="${index}"]`)?.focus({ preventScroll: true });
+    });
   };
 
   const renderCategories = (): void => {
@@ -452,7 +445,6 @@ export function mountSettings(): void {
     body.scrollTop = scrollTop;
     lastBodyScrollTop = body.scrollTop;
     if (focused) body.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true });
-    placeSlotPicker();
     placeThumb(false);
   };
 
@@ -624,25 +616,6 @@ export function mountSettings(): void {
       if (openSlot === null && refreshPending) {
         render();
       }
-      return;
-    }
-
-    const slotOption = target.closest<HTMLElement>("[data-slot-set]");
-    if (slotOption?.dataset.slotSet) {
-      const index = Number(slotOption.dataset.slotSet);
-      const action = slotOption.dataset.action ?? "";
-      const slots = [...draft.shortcutSlots];
-      while (slots.length < SLOT_COUNT) {
-        slots.push("");
-      }
-      slots[index] = action;
-      setOpenSlot(null);
-      if (action.startsWith("snap-window")) {
-        void captureWindowSlot(index);
-      }
-      saveChange({ shortcutSlots: slots.slice(0, SLOT_COUNT) });
-      render();
-      body.querySelector<HTMLElement>(`[data-slot-open="${index}"]`)?.focus({ preventScroll: true });
       return;
     }
 
@@ -1338,17 +1311,6 @@ function searchHtml(settings: Settings): string {
   );
 }
 
-function slotPickerHtml(index: number, assigned: string): string {
-  return `<div class="slot-picker">
-    ${[{ id: "", label: "Unassigned" }, ...SLOT_ACTIONS]
-      .map(
-        (action) => `
-      <button class="slot-option${action.id === assigned ? " is-on" : ""}" type="button" data-slot-set="${index}" data-action="${escapeHtml(action.id)}"${action.id === assigned ? ' aria-current="true"' : ""}>${escapeHtml(action.label)}</button>`,
-      )
-      .join("")}
-  </div>`;
-}
-
 function shortcutsHtml(
   settings: Settings,
   windowSlots: (WindowGeometry | null)[],
@@ -1361,19 +1323,16 @@ function shortcutsHtml(
     const name = escapeHtml(slotLabel(index + 1));
     const note = snapNote(assigned, windowSlots[index] ?? null);
 
-    const picker = expanded ? slotPickerHtml(index, assigned) : "";
-
     return `
       <div class="slot-row">
         <div class="slot-head">
           <span class="slot-key">${name}</span>
-          <button class="slot-trigger${expanded ? " is-open" : ""}" type="button" data-slot-open="${index}" aria-expanded="${expanded}" aria-label="${name} action">
-            <span class="slot-trigger-label">${escapeHtml(current?.label ?? "Unassigned")}</span>
+          <button class="selector-trigger slot-trigger" type="button" role="combobox" data-slot-open="${index}" aria-expanded="${expanded}" aria-label="${name} action" aria-haspopup="listbox">
+            <span class="selector-label">${escapeHtml(current?.label ?? "Unassigned")}</span>
             <span class="sort-chevron" aria-hidden="true"></span>
           </button>
         </div>
         ${note}
-        ${picker}
       </div>`;
   }).join("");
 

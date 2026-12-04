@@ -90,6 +90,30 @@ const mocks = {
       globalThis.__settingsTest.placements.push({ picker, anchor });
     };
   `,
+  "./selector": `
+    export const createSelector = (_host, options) => {
+      let owner = null;
+      const close = () => {
+        if (!owner) return;
+        owner.setAttribute("aria-expanded", "false");
+        owner = null;
+        globalThis.__settingsTest.body.picker = null;
+        options.onClose?.();
+      };
+      return {
+        open(trigger, selected, choices, choose) {
+          owner = trigger;
+          trigger.setAttribute("aria-expanded", "true");
+          const context = globalThis.__settingsTest;
+          context.body.picker = { choices };
+          context.placements.push({ anchor: trigger });
+          context.chooseSlot = (value) => { close(); choose(value); };
+        },
+        close,
+        get owner() { return owner; },
+      };
+    };
+  `,
   "./popups": `export * from "/src/ui/popups.ts";`,
   "./update": "export const openUpdate = () => { globalThis.__settingsTest.updateOpens += 1; };",
 };
@@ -258,6 +282,7 @@ function setup(device = "desktop", androidPlatform = false) {
     },
   };
   globalThis.__settingsTest = context;
+  context.body = body;
   return { body, dialog, context, elements };
 }
 
@@ -674,7 +699,7 @@ test("slot menus stay open without rebuilding or scrolling the settings body", (
   assert.equal(body.scrollTop, 1200);
   assert.equal(document.activeElement, trigger);
   assert.equal(trigger.getAttribute("aria-expanded"), "true");
-  assert.match(body.picker.markup, /data-action="play-pause"/);
+  assert.ok(body.picker.choices.some((choice) => choice.value === "play-pause"));
   assert.equal(context.placements[0].anchor, trigger);
 
   context.state.skipped = 3;
@@ -700,9 +725,7 @@ test("selecting a slot saves it, keeps the scroll position and captures snap slo
   body.dispatch("scroll");
 
   body.dispatch("click", { target: body.slots[8] });
-  const option = new Element();
-  option.dataset = { slotSet: "8", action: "snap-window-size" };
-  body.dispatch("click", { target: option });
+  context.chooseSlot("snap-window-size");
   assert.deepEqual(context.captured, [8]);
   assert.equal(body.scrollTop, 1100);
   assert.equal(body.picker, null);
@@ -726,7 +749,7 @@ test("switching slots and scrolling dismiss the current picker", () => {
   body.dispatch("click", { target: second });
   assert.equal(first.getAttribute("aria-expanded"), "false");
   assert.equal(second.getAttribute("aria-expanded"), "true");
-  assert.match(body.picker.markup, /data-slot-set="1"/);
+  assert.ok(body.picker.choices.some((choice) => choice.value === "play-pause"));
 
   context.notify();
   body.scrollTop = 1050;

@@ -51,7 +51,7 @@
 
   .fullscreen-panel,
   .eq-panel,
-  .eq-picker {
+  .selector-picker {
     transition: none;
   }
 
@@ -100,7 +100,7 @@
 
 :root.is-reduced-motion .fullscreen-panel,
 :root.is-reduced-motion .eq-panel,
-:root.is-reduced-motion .eq-picker {
+:root.is-reduced-motion .selector-picker {
   transition: none;
 }
 

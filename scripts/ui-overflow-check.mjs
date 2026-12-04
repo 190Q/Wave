@@ -1121,7 +1121,7 @@ test("equaliser pickers survive unrelated updates and close when rebuilt", async
       state.setEqPreampDb(state.getState().settings.eqPreampDb);
     });
     assert.equal(await picker.isVisible(), true);
-    await picker.getByRole("button", { name: "Low shelf", exact: true }).click();
+    await picker.getByRole("option", { name: "Low shelf", exact: true }).click();
     assert.equal(await drop.locator(".eq-drop-label").textContent(), "Low shelf");
     assert.equal(await drop.locator("..").evaluate((element) => element.classList.contains("is-on")), true);
     assert.equal(await picker.isHidden(), true);
@@ -2228,6 +2228,76 @@ test("import shows both service statuses before a link is entered", async (t) =>
   }
 });
 
+test("shortcut selectors support keyboard selection and dismissal", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    await page.locator("#settings-open").click();
+    await page.locator('[data-category="shortcuts"]').click();
+    const trigger = page.locator('[data-slot-open="0"]');
+    await trigger.scrollIntoViewIfNeeded();
+    await trigger.focus();
+    await trigger.press("ArrowDown");
+    const picker = page.locator("#settings-dialog .slot-selector");
+    await picker.waitFor({ state: "visible" });
+    await trigger.press("End");
+    await trigger.press("Enter");
+    await page.waitForFunction(async () =>
+      (await import("/src/lib/state.ts")).getState().settings.shortcutSlots[0] === "cycle-accent");
+    assert.match(await trigger.innerText(), /Cycle accent/);
+    await trigger.press("Space");
+    assert.equal(await trigger.getAttribute("aria-expanded"), "true");
+    await trigger.press("Escape");
+    assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+    assert.equal(await page.locator("#settings-dialog").evaluate((dialog) => dialog.open), true);
+  } finally {
+    await context.close();
+  }
+});
+
+test("Tidal quality selection is usable and remembered", async (t) => {
+  for (const viewport of [viewports[0], viewports[1], viewports[3], viewports[5]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        const panel = await openPanel(page, "#import-open", "#import-dialog", "#import-toggle");
+        if (panel !== "#import-dialog") await page.locator('[data-import="link-panel"]').click();
+        await selectImportSection(page, "link");
+        const link = page.locator("#import-link-url");
+        const quality = page.locator("[data-tidal-quality]");
+        assert.equal(await quality.isVisible(), false);
+        await link.fill("https://tidal.com/browse/track/123");
+        assert.equal(await quality.isVisible(), true);
+        await check(page, "#import-dialog");
+        await quality.locator('input[value="low"]').check();
+        const bitrate = quality.locator("#tidal-quality-bitrate");
+        await bitrate.click();
+        const picker = page.locator("#import-dialog .selector-picker");
+        assert.equal(await bitrate.getAttribute("aria-expanded"), "true");
+        await picker.getByRole("option", { name: "96 kbps" }).click();
+        await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().settings.tidalQuality === "low96");
+        assert.match(await bitrate.innerText(), /96 kbps/);
+        await bitrate.focus();
+        await bitrate.press("ArrowDown");
+        assert.equal(await bitrate.getAttribute("aria-expanded"), "true");
+        await bitrate.press("Escape");
+        assert.equal(await bitrate.getAttribute("aria-expanded"), "false");
+        assert.equal(await page.locator("#import-dialog").evaluate((dialog) => dialog.open), true);
+        await quality.locator('input[value="high"]').check();
+        await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().settings.tidalQuality === "high");
+        await quality.locator('input[value="low"]').check();
+        await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().settings.tidalQuality === "low96");
+        await link.fill("https://youtu.be/example");
+        assert.equal(await quality.isVisible(), false);
+        await link.fill("https://tidal.com/browse/track/123");
+        assert.equal(await quality.locator('input[value="low"]').isChecked(), true);
+        assert.match(await bitrate.innerText(), /96 kbps/);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("service setup remains editable during status updates on desktop and phones", async (t) => {
   for (const viewport of [viewports[0], viewports[1], viewports[3], viewports[5]]) {
     await t.test(viewport.name, async () => {
@@ -2469,7 +2539,7 @@ const cases = [
           await page.locator('[data-category="shortcuts"]').click();
           await scrollTo(page, "[data-slot-open]");
           await slot.click();
-          await check(page, "#settings-body .slot-picker");
+          await check(page, "#settings-dialog .slot-selector");
         }
       }
     },

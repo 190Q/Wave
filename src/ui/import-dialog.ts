@@ -34,6 +34,7 @@ import {
   signOutTidal,
   startTidalAuth,
   subscribe,
+  updateSettings,
   type AppState,
 } from "../lib/state";
 import type {
@@ -41,6 +42,7 @@ import type {
   ImportPlan,
   ImportProgress,
   SearchAlgorithm,
+  TidalQuality,
 } from "../types";
 import { choiceDialog, confirmDialog } from "./confirm";
 import { createPanel } from "./drop";
@@ -50,6 +52,7 @@ import { fillIcons } from "./icons";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { placePicker, windowFrame } from "./picker";
 import { claimPopup, listenForBackdropPress, releasePopup, withPopupOpen } from "./popups";
+import { createSelector } from "./selector";
 
 const DIALOG_MS = 220;
 const IMPORT_TABS = ["local", "link", "tools"] as const;
@@ -143,6 +146,11 @@ export function mountImportDialog(): void {
   let authBusy = false;
   let authMessage = "";
   let authRevision = 0;
+  let lowBitrate: "96" | "320" = getState().settings.tidalQuality === "low96" ? "96" : "320";
+  let qualityPending = 0;
+  let qualitySave: Promise<boolean> = Promise.resolve(true);
+  let bitrateScrollTop = 0;
+  const bitratePicker = createSelector(dialog, { frame: () => dialog.getBoundingClientRect() });
 
   const setOrigin = (): void => {
     const dialogRect = dialog.getBoundingClientRect();
@@ -155,6 +163,7 @@ export function mountImportDialog(): void {
   const backToCategories = (): void => {
     if (device() === "desktop") return;
     closeCombo();
+    bitratePicker.close();
     if (phoneService) {
       phoneService = phoneService === "tidal-credentials" ? "tidal" : null;
       paintNavigation();
@@ -320,11 +329,33 @@ export function mountImportDialog(): void {
 
   const paintLink = (): void => {
     const state = getState();
+    const link = linkValue();
+    const service = serviceOf(link);
+    const quality = body.querySelector<HTMLElement>("[data-tidal-quality]");
+    if (quality) {
+      quality.hidden = !link.trim() || service !== "tidal";
+      const saved = state.settings.tidalQuality ?? "max";
+      if (qualityPending === 0 && saved.startsWith("low")) {
+        lowBitrate = saved === "low96" ? "96" : "320";
+      }
+      for (const option of ["low", "high", "max"]) {
+        const radio = quality.querySelector<HTMLInputElement>(`input[value="${option}"]`);
+        if (radio) {
+          if (qualityPending === 0) radio.checked = option === (saved.startsWith("low") ? "low" : saved);
+          radio.disabled = jobRunning(state.importing);
+        }
+      }
+      const bitrate = quality.querySelector<HTMLButtonElement>("#tidal-quality-bitrate");
+      if (bitrate) {
+        const label = bitrate.querySelector<HTMLElement>(".selector-label");
+        if (label) label.textContent = `${lowBitrate} kbps`;
+        bitrate.disabled = jobRunning(state.importing);
+      }
+      if (quality.hidden || jobRunning(state.importing)) bitratePicker.close();
+    }
 
     const status = body.querySelector<HTMLElement>("#import-link-state");
     if (status) {
-      const link = linkValue();
-      const service = serviceOf(link);
       status.innerHTML =
         !link.trim() && !jobRunning(state.importing)
           ? `${statusHtml(state)}${tidalStatusHtml(state)}${state.importing ? progressHtml(state.importing) : ""}`
@@ -555,6 +586,7 @@ export function mountImportDialog(): void {
   const selectTab = (next: ImportTab): void => {
     if (linkOnly || (next === selectedTab && showingDetail)) return;
     closeCombo();
+    bitratePicker.close();
     scrollPositions.set(selectedTab, body.scrollTop);
     const direction = IMPORT_TABS.indexOf(next) > IMPORT_TABS.indexOf(selectedTab) ? 1 : -1;
     const entering = !showingDetail;
@@ -601,6 +633,7 @@ export function mountImportDialog(): void {
     authMessage = "";
     claimPopup(close);
     closeCombo(true);
+    bitratePicker.close();
     render();
     // Start collapsed, then let the stylesheet play it in.
     dialog.classList.add("is-closed");
@@ -621,6 +654,7 @@ export function mountImportDialog(): void {
       return;
     }
     closeCombo(true);
+    bitratePicker.close();
     setupRevision += 1;
     authRevision += 1;
     authUrl = "";
@@ -724,6 +758,22 @@ export function mountImportDialog(): void {
 
   body.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
+
+    const bitrate = target.closest<HTMLButtonElement>("#tidal-quality-bitrate");
+    if (bitrate && !bitrate.disabled) {
+      bitrateScrollTop = body.scrollTop;
+      bitratePicker.open(bitrate, lowBitrate, [
+        { value: "320", label: "320 kbps" },
+        { value: "96", label: "96 kbps" },
+      ], (value) => {
+        lowBitrate = value === "96" ? "96" : "320";
+        if (body.querySelector<HTMLInputElement>('input[name="tidal-quality"][value="low"]')?.checked) {
+          saveTidalQuality();
+        }
+        paintLink();
+      });
+      return;
+    }
 
     // A second click on a selector that was dismissed puts its list back up.
     const field = target.closest<HTMLInputElement>("[data-combo]");
@@ -944,6 +994,18 @@ export function mountImportDialog(): void {
    * has can be asked about rather than quietly downloaded a second time.
    */
   const startLinkImport = async (url: string): Promise<void> => {
+    if (serviceOf(url) === "tidal") {
+      while (true) {
+        const saving = qualitySave;
+        const saved = await saving;
+        if (saving !== qualitySave) continue;
+        if (!saved) {
+          qualitySave = Promise.resolve(true);
+          return;
+        }
+        break;
+      }
+    }
     const plan = await planLink(url);
     if (!plan) {
       return;
@@ -961,6 +1023,22 @@ export function mountImportDialog(): void {
 
     await importLink(url, downloadDuplicates);
   };
+
+  const saveTidalQuality = (): void => {
+    const selected = body.querySelector<HTMLInputElement>('input[name="tidal-quality"]:checked')?.value;
+    const value: TidalQuality = selected === "low" ? lowBitrate === "96" ? "low96" : "low320"
+      : selected === "high" ? "high" : "max";
+    qualityPending += 1;
+    qualitySave = updateSettings({ tidalQuality: value }).finally(() => {
+      qualityPending -= 1;
+      paintLink();
+    });
+  };
+
+  body.addEventListener("change", (event) => {
+    const target = event.target;
+    if (target instanceof HTMLInputElement && target.name === "tidal-quality") saveTidalQuality();
+  });
 
   body.addEventListener("focusin", (event) => {
     const input = event.target;
@@ -1049,6 +1127,10 @@ export function mountImportDialog(): void {
   // Escape closes natively; intercept it so the same animation plays.
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
+    if (bitratePicker.owner) {
+      bitratePicker.close();
+      return;
+    }
     if (combo !== null) {
       closeCombo();
       return;
@@ -1060,7 +1142,10 @@ export function mountImportDialog(): void {
     close();
   });
 
-  body.addEventListener("scroll", () => closeCombo());
+  body.addEventListener("scroll", () => {
+    closeCombo();
+    if (body.scrollTop !== bitrateScrollTop) bitratePicker.close();
+  });
   window.addEventListener("resize", () => closeCombo());
 
   // A status check, a progress update or a finished import all land here.
@@ -1133,6 +1218,7 @@ function phoneLinkSection(): string {
     <div id="import-phone-link">
     <div class="import-link-form">
       <input class="import-input" id="import-link-url" type="text" placeholder="Paste a ${services} link" aria-label="${services} link" spellcheck="false" autocomplete="off" />
+      ${tidalQualityHtml()}
       <button class="pill import-primary" type="button" data-import="link">Import from link</button>
     </div>
     <div id="import-link-state"></div>
@@ -1237,6 +1323,7 @@ function linkSection(): string {
         <span class="btn-icon" data-icon="import"></span>
       </button>
     </div>
+    ${tidalQualityHtml()}
     <div id="import-link-state"></div>
     <div class="import-actions import-setup-actions">
       <button class="pill" type="button" data-import="setup-spotify" aria-expanded="false">Set up Spotify</button>
@@ -1245,6 +1332,28 @@ function linkSection(): string {
     <div id="import-setup"></div>
     ${tidalAuthHtml()}`,
   );
+}
+
+function tidalQualityHtml(): string {
+  return `<fieldset class="import-quality" data-tidal-quality hidden>
+    <legend>Tidal audio quality</legend>
+    <div class="import-quality-options">
+      <div class="import-quality-row">
+        <label><input type="radio" name="tidal-quality" value="low" /><span><strong>Low</strong><small>AAC, smaller files</small></span></label>
+        <button class="selector-trigger import-bitrate" id="tidal-quality-bitrate" type="button" role="combobox"
+          aria-label="Low quality bitrate" aria-haspopup="listbox" aria-expanded="false">
+          <span class="selector-label">320 kbps</span><span class="sort-chevron" aria-hidden="true"></span>
+        </button>
+      </div>
+      <div class="import-quality-row">
+        <label><input type="radio" name="tidal-quality" value="high" /><span><strong>High</strong><small>16-bit, 44.1 kHz</small></span></label>
+      </div>
+      <div class="import-quality-row">
+        <label><input type="radio" name="tidal-quality" value="max" checked /><span><strong>Max</strong><small>Up to 24-bit, 192 kHz</small></span></label>
+      </div>
+    </div>
+    <p class="import-hint">Tidal may provide lower quality when unavailable. This limit also applies to retries and Wave playlists; existing library songs are reused unchanged.</p>
+  </fieldset>`;
 }
 
 function tidalAuthHtml(): string {

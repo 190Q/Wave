@@ -37,6 +37,7 @@ import { highlightHtml } from "./highlight";
 import { fillIcons } from "./icons";
 import { placePicker, windowFrame } from "./picker";
 import { claimPopup, releasePopup } from "./popups";
+import { createSelector } from "./selector";
 import { paintSwitch } from "./switch";
 
 /** Matches the panel's open and close transition in the stylesheet. */
@@ -63,13 +64,6 @@ const SHAPES: { value: EqBandKind; label: string }[] = [
 
 const GRID_FREQUENCIES = [50, 100, 200, 500, 1000, 2000, 5000, 10000];
 const GRID_DECIBELS = [-12, -6, 0, 6, 12];
-
-/** How far a dropdown list keeps off the window edges, and the gap under its button. */
-const LIST_MARGIN = 8;
-const LIST_GAP = 6;
-
-/** Matches the list's own drop transition in the stylesheet. */
-const LIST_MS = 200;
 
 /** What a dropdown offers, and which of them is in force. */
 interface DropChoices {
@@ -148,16 +142,8 @@ export function mountEq(): void {
   /** The band under the pointer in the graph or list. */
   let hovered: string | null = null;
 
-  // The dropdowns. A select opens a list the system draws, which cannot be
-  // themed, so the lists here are built by hand and hung off their button.
-
-  const picker = document.createElement("div");
-  picker.className = "eq-picker";
-  picker.hidden = true;
-  modal.append(picker);
-
-  let pickerOwner: HTMLElement | null = null;
-  let pickerTimer: number | null = null;
+  const picker = createSelector(modal, { className: "eq-picker" });
+  const closePicker = picker.close;
 
   const dropChoices = (key: string): DropChoices | null => {
     const settings = getState().settings;
@@ -192,102 +178,9 @@ export function mountEq(): void {
     }
   };
 
-  const hidePicker = (): void => {
-    pickerTimer = null;
-    picker.hidden = true;
-    picker.classList.remove("is-closed");
-    picker.replaceChildren();
-  };
-
-  const closePicker = (): void => {
-    if (pickerOwner === null) {
-      return;
-    }
-    pickerOwner.setAttribute("aria-expanded", "false");
-    pickerOwner = null;
-
-    if (reduceMotionActive()) {
-      hidePicker();
-      return;
-    }
-    picker.classList.add("is-closed");
-    if (pickerTimer !== null) {
-      window.clearTimeout(pickerTimer);
-    }
-    pickerTimer = window.setTimeout(hidePicker, LIST_MS);
-  };
-
   const openPicker = (key: string, trigger: HTMLElement): void => {
-    if (pickerOwner === trigger) {
-      closePicker();
-      return;
-    }
-
-    if (pickerTimer !== null) {
-      window.clearTimeout(pickerTimer);
-      pickerTimer = null;
-    }
-    pickerOwner?.setAttribute("aria-expanded", "false");
-    pickerOwner = null;
     const choices = dropChoices(key);
-    if (!choices) {
-      hidePicker();
-      return;
-    }
-
-    picker.replaceChildren(
-      ...choices.options.map((option) => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = `eq-option${option.value === choices.chosen ? " is-on" : ""}`;
-        button.textContent = option.label;
-        button.addEventListener("click", () => {
-          closePicker();
-          applyDropChoice(key, option.value);
-        });
-        return button;
-      }),
-    );
-
-    picker.classList.add("is-closed");
-    picker.hidden = false;
-    pickerOwner = trigger;
-    placeList(trigger);
-    trigger.setAttribute("aria-expanded", "true");
-
-    void picker.offsetWidth;
-    requestAnimationFrame(() => {
-      if (pickerOwner === trigger) {
-        picker.classList.remove("is-closed");
-      }
-    });
-  };
-
-  const placeList = (trigger: HTMLElement): void => {
-    const rect = trigger.getBoundingClientRect();
-    const room = window.innerWidth - 2 * LIST_MARGIN;
-
-    picker.style.width = "max-content";
-    picker.style.maxWidth = `${room}px`;
-
-    const roomBelow = window.innerHeight - rect.bottom - LIST_GAP - LIST_MARGIN;
-    const roomAbove = rect.top - LIST_GAP - LIST_MARGIN;
-    picker.style.maxHeight = `${Math.max(LIST_MARGIN, roomBelow, roomAbove)}px`;
-
-    const width = Math.min(Math.max(picker.offsetWidth, rect.width), room);
-    const height = picker.offsetHeight;
-    const above = roomBelow < height && roomAbove > roomBelow;
-    const top = above ? rect.top - LIST_GAP - height : rect.bottom + LIST_GAP;
-    const left = Math.min(
-      Math.max(rect.left, LIST_MARGIN),
-      window.innerWidth - width - LIST_MARGIN,
-    );
-
-    picker.style.width = `${width}px`;
-    picker.style.left = `${left}px`;
-    picker.style.top = `${Math.max(LIST_MARGIN, top)}px`;
-    picker.style.transformOrigin = above ? "bottom left" : "top left";
-    picker.style.setProperty("--eq-drop-shift", above ? "0.4rem" : "-0.4rem");
+    if (choices) picker.open(trigger, choices.chosen, choices.options, (value) => applyDropChoice(key, value));
   };
 
   const namePicker = document.createElement("div");
@@ -433,8 +326,8 @@ export function mountEq(): void {
     const choices = dropChoices(key);
     const chosen = choices?.options.find((option) => option.value === choices.chosen);
     return `
-      <button class="eq-drop" type="button" data-drop="${escapeHtml(key)}" aria-haspopup="listbox" aria-expanded="false" aria-label="${escapeHtml(label)}">
-        <span class="eq-drop-label">${escapeHtml(chosen?.label ?? "None")}</span>
+      <button class="selector-trigger eq-drop" type="button" role="combobox" data-drop="${escapeHtml(key)}" aria-haspopup="listbox" aria-expanded="false" aria-label="${escapeHtml(label)}">
+        <span class="selector-label eq-drop-label">${escapeHtml(chosen?.label ?? "None")}</span>
         <span class="sort-chevron" aria-hidden="true"></span>
       </button>`;
   };
@@ -789,7 +682,7 @@ export function mountEq(): void {
         return;
       }
       const target = event.target as HTMLElement;
-      if (canvas.contains(target) || picker.contains(target) || namePicker.contains(target)) {
+      if (canvas.contains(target) || picker.element.contains(target) || namePicker.contains(target)) {
         return;
       }
       // A strip takes the selection over; anything else lets it go.
@@ -868,8 +761,8 @@ export function mountEq(): void {
       data-band-row="${escapeHtml(band.id)}" style="--eq-band-colour: ${bandColour(colours.accent, index)}">
       <button class="eq-band-mark" type="button" data-band-toggle="${escapeHtml(band.id)}"
         aria-label="${band.enabled ? "Switch this band off" : "Switch this band on"}"></button>
-      <button class="eq-drop eq-band-shape" type="button" data-drop="shape|${escapeHtml(band.id)}" aria-haspopup="listbox" aria-expanded="false" aria-label="Band shape">
-        <span class="eq-drop-label">${escapeHtml(shapeLabel(band.kind))}</span>
+      <button class="selector-trigger eq-drop eq-band-shape" type="button" role="combobox" data-drop="shape|${escapeHtml(band.id)}" aria-haspopup="listbox" aria-expanded="false" aria-label="Band shape">
+        <span class="selector-label eq-drop-label">${escapeHtml(shapeLabel(band.kind))}</span>
         <span class="sort-chevron" aria-hidden="true"></span>
       </button>
       <label class="eq-band-field is-freq">
@@ -898,7 +791,7 @@ export function mountEq(): void {
       .join("|")}`;
     if (shape !== bandsShape) {
       bandsShape = shape;
-      if (pickerOwner && bands.contains(pickerOwner)) {
+      if (picker.owner && bands.contains(picker.owner)) {
         closePicker();
       }
       if (selected && !list.some((band) => band.id === selected)) {
@@ -1064,7 +957,7 @@ export function mountEq(): void {
     ]);
     if (shape !== sideShape) {
       sideShape = shape;
-      if (pickerOwner && side.contains(pickerOwner)) {
+      if (picker.owner && side.contains(picker.owner)) {
         closePicker();
       }
       closeNames();
@@ -1134,18 +1027,6 @@ export function mountEq(): void {
   side.addEventListener("scroll", closeNames);
   window.addEventListener("resize", closePicker);
   window.addEventListener("resize", closeNames);
-  document.addEventListener(
-    "pointerdown",
-    (event) => {
-      const target = event.target as Node;
-      if (pickerOwner === null || pickerOwner.contains(target) || picker.contains(target)) {
-        return;
-      }
-      closePicker();
-    },
-    true,
-  );
-
   body.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
     if (target.closest("#eq-add")) {
@@ -1215,9 +1096,7 @@ export function mountEq(): void {
     paintBands(state.settings.eqBands);
     paintSide(state);
     paintReadout(status);
-    if (pickerOwner) {
-      placeList(pickerOwner);
-    }
+    if (picker.owner) picker.place();
     if (nameField) {
       placePicker(namePicker, nameField, windowFrame(), "above");
     }
@@ -1316,6 +1195,7 @@ export function mountEq(): void {
   window.addEventListener(
     "keydown",
     (event) => {
+      if (event.defaultPrevented) return;
       if (modal.hidden) {
         return;
       }

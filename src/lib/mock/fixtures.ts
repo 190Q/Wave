@@ -98,6 +98,7 @@ const PENDING_GENRES = ["Dream Pop", "Shoegaze", "Downtempo", "Alt Country"];
 function defaultSettings(): Settings {
   return {
     theme: "adaptive",
+    tidalQuality: "max",
     volume: 70,
     normalizeVolume: true,
     recentColours: [],

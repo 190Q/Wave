@@ -64,6 +64,13 @@ const mocks = {
     export const jobRunning = (progress) => !!progress && progress.phase !== "done" && progress.phase !== "failed";
     export const serviceOf = () => context().service ?? "youtube";
     export const setNotice = () => {}, subscribe = (handler) => { context().subscribers.push(handler); };
+    export const updateSettings = async (patch) => {
+      context().actions.push(["settings", patch]);
+      if (context().saveQuality) return context().saveQuality(patch);
+      Object.assign(context().state.settings, patch);
+      context().subscribers.forEach((handler) => handler());
+      return true;
+    };
   `,
   "./highlight": "export const highlightHtml = (value) => value;",
   "./icons": "export const fillIcons = () => {};",
@@ -75,6 +82,19 @@ const mocks = {
     export const animateNavigation = () => {};
   `,
   "./picker": "export const placePicker = () => {}; export const windowFrame = () => {};",
+  "./selector": `
+    export const createSelector = () => {
+      let owner = null;
+      return {
+        open(trigger, selected, choices, choose) {
+          owner = trigger;
+          globalThis.__importTest.chooseBitrate = (value) => { owner = null; choose(value); };
+        },
+        close() { owner = null; },
+        get owner() { return owner; },
+      };
+    };
+  `,
 };
 
 const vite = await createServer({
@@ -570,6 +590,77 @@ test("pasting a Tidal link repaints its status independently of setup", () => {
   assert.doesNotMatch(status.innerHTML, /Spotify: Developer credentials have not been checked/);
   clickImport(elements, "recheck");
   assert.deepEqual(context.actions, ["tidal-check"]);
+});
+
+test("Tidal quality is shown only for Tidal links and saved before importing", async () => {
+  for (const device of ["desktop", "android"]) {
+    const { context, elements } = setup(device, 800);
+    globalThis.HTMLInputElement = class extends Element {};
+    const field = new HTMLInputElement();
+    field.id = "import-link-url";
+    field.value = "https://youtu.be/example";
+    const options = Object.fromEntries(["low", "high", "max"].map((value) => {
+      const radio = new HTMLInputElement();
+      Object.assign(radio, { name: "tidal-quality", value, checked: false });
+      return [value, radio];
+    }));
+    const bitrate = new Element();
+    const bitrateLabel = { textContent: "" };
+    bitrate.querySelector = (selector) => selector === ".selector-label" ? bitrateLabel : null;
+    bitrate.closest = (selector) => selector === "#tidal-quality-bitrate" ? bitrate : null;
+    const quality = {
+      hidden: true,
+      querySelector: (selector) => selector === "#tidal-quality-bitrate" ? bitrate
+        : options[selector.match(/input\[value="(\w+)"\]/)?.[1]] ?? null,
+    };
+    elements["import-body"].querySelector = (selector) => {
+      if (selector === "#import-link-url") return field;
+      if (selector === "[data-tidal-quality]") return quality;
+      if (selector === 'input[name="tidal-quality"][value="low"]') return options.low;
+      if (selector === 'input[name="tidal-quality"]:checked') return Object.values(options).find((item) => item.checked);
+      return null;
+    };
+    mountImportDialog();
+    elements["import-open"].dispatch("click");
+    assert.equal(quality.hidden, true);
+    assert.match(elements["import-body"].innerHTML, /16-bit, 44\.1 kHz/);
+
+    context.service = "tidal";
+    field.value = "https://tidal.com/browse/track/123";
+    elements["import-body"].dispatch("input", { target: field });
+    assert.equal(quality.hidden, false);
+    assert.equal(options.max.checked, true);
+
+    const finishSaves = [];
+    context.saveQuality = (patch) => new Promise((resolve) => {
+      finishSaves.push(() => {
+        Object.assign(context.state.settings, patch);
+        resolve(true);
+      });
+    });
+    options.max.checked = false;
+    options.low.checked = true;
+    elements["import-body"].dispatch("click", { target: bitrate });
+    context.chooseBitrate("96");
+    clickImport(elements, "link");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(context.actions.at(-1), ["settings", { tidalQuality: "low96" }]);
+    assert.equal(context.actions.some((action) => Array.isArray(action) && action[0] === "planLink"), false);
+
+    elements["import-body"].dispatch("click", { target: bitrate });
+    context.chooseBitrate("320");
+    finishSaves[0]();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(context.actions.some((action) => Array.isArray(action) && action[0] === "planLink"), false);
+
+    finishSaves[1]();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(context.actions.slice(-2), [
+      ["planLink", field.value], ["importLink", field.value, false],
+    ]);
+    assert.equal(options.low.checked, true);
+    assert.equal(bitrateLabel.textContent, "320 kbps");
+  }
 });
 
 test("an empty link shows both service statuses and keeps import progress separate", () => {

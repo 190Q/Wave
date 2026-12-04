@@ -117,7 +117,9 @@ matching audio, which may differ from the originals. YouTube links download
 the specified videos directly. Tidal links use Tidal subscriber audio, and
 retries from those imports use Tidal too. Lossless availability depends on
 subscriber access, and reused library songs can remain lossy. Wave playlists
-also use Tidal for missing songs recorded as Tidal downloads.
+also use Tidal for missing songs recorded as Tidal downloads. When importing a
+Tidal link, choose a maximum audio quality; the choice also applies to retries
+and missing Tidal songs in Wave playlists.
 
 Sign in through **Import → Sign in to Tidal**, then copy the final browser
 redirect URL back into Wave. Spotify and Tidal links also need their respective

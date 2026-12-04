@@ -326,6 +326,7 @@ const state: AppState = {
   colours: new Map(),
   settings: {
     theme: ADAPTIVE_THEME,
+    tidalQuality: "max",
     volume: 70,
     normalizeVolume: true,
     recentColours: [],

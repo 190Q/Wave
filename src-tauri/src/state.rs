@@ -164,6 +164,7 @@ impl Default for EqContextRule {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub theme: String,
+    pub tidal_quality: String,
     pub volume: u8,
     pub normalize_volume: bool,
     pub recent_colours: Vec<String>,
@@ -222,6 +223,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: "adaptive".to_string(),
+            tidal_quality: "max".to_string(),
             volume: 70,
             normalize_volume: true,
             recent_colours: Vec::new(),

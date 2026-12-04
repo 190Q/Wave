@@ -1,0 +1,97 @@
+.selector-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.4rem 0.85rem;
+  font-size: 0.78rem;
+  text-align: left;
+  color: var(--text);
+  background: var(--raise);
+  border: 0.0625rem solid transparent;
+  border-radius: 62rem;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.selector-trigger:hover:not(:disabled) {
+  background: var(--raise-strong);
+}
+
+.selector-trigger[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+
+.selector-trigger:disabled {
+  opacity: 0.5;
+}
+
+.selector-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.selector-trigger .sort-chevron {
+  flex: none;
+  transition: transform 0.2s var(--ease);
+}
+
+.selector-trigger[aria-expanded="true"] .sort-chevron {
+  transform: translateY(0.1rem) rotate(-135deg);
+}
+
+.selector-picker {
+  position: fixed;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 0.3rem;
+  border: 0.0625rem solid rgb(255 255 255 / 0.12);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  box-shadow: 0 0.75rem 2rem rgb(0 0 0 / 0.5);
+  --selector-shift: -0.4rem;
+  transform-origin: top left;
+  transition: opacity 0.15s ease, transform 0.18s var(--ease);
+}
+
+.selector-picker[hidden] {
+  display: none;
+}
+
+.selector-picker.is-closed {
+  opacity: 0;
+  transform: translateY(var(--selector-shift)) scale(0.98);
+  pointer-events: none;
+}
+
+.selector-option {
+  display: block;
+  flex-shrink: 0;
+  width: 100%;
+  padding: 0.4rem 0.6rem;
+  overflow: hidden;
+  font-size: 0.78rem;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: none;
+  border: 0;
+  border-radius: 0.5rem;
+}
+
+.selector-option:hover,
+.selector-option.is-highlighted {
+  background: var(--raise-strong);
+}
+
+.selector-option.is-on {
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 700;
+}

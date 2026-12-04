@@ -160,6 +160,8 @@ export interface EqPreset {
 /** What a rule keys on, so a curve can follow what is playing. */
 export type EqContextKind = "album" | "artist" | "playlist" | "genre";
 
+export type TidalQuality = "low96" | "low320" | "high" | "max";
+
 /** A curve that is picked automatically for one album, artist, playlist or genre. */
 export interface EqContextRule {
   kind: EqContextKind;
@@ -171,6 +173,7 @@ export interface EqContextRule {
 export interface Settings {
   /** `adaptive`, or a `#rrggbb` the user picked. */
   theme: string;
+  tidalQuality: TidalQuality;
   volume: number;
   /** Levels every song to the same loudness when it plays. */
   normalizeVolume: boolean;

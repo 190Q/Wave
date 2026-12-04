@@ -195,43 +195,6 @@
 
 .slot-trigger {
   flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.4rem 0.85rem;
-  font-size: 0.78rem;
-  text-align: left;
-  color: var(--text);
-  background: var(--raise);
-  border: 0.0625rem solid transparent;
-  border-radius: 62rem;
-  transition: background 0.2s, border-color 0.2s;
-}
-
-.slot-trigger:hover {
-  background: var(--raise-strong);
-}
-
-.slot-trigger.is-open {
-  border-color: var(--accent);
-}
-
-.slot-trigger-label {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.slot-trigger .sort-chevron {
-  flex: none;
-  transition: transform 0.2s var(--ease);
-}
-
-.slot-trigger.is-open .sort-chevron {
-  transform: translateY(0.1rem) rotate(-135deg);
 }
 
 .slot-picker {
@@ -271,7 +234,7 @@
   font-weight: 700;
 }
 
-.slot-row .slot-option {
+.slot-selector .selector-option {
   white-space: normal;
   overflow-wrap: anywhere;
 }

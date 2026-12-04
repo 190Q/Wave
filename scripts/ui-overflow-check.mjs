@@ -75,6 +75,43 @@ async function openApp(viewport) {
   return { context, page };
 }
 
+test("history only plays from its cover button", async (t) => {
+  for (const viewport of [viewports[0], { ...viewports[4], hasTouch: true }]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        await page.evaluate(async () => {
+          const { getState, openCollection, player } = await import("/src/lib/state.ts");
+          openCollection("pl-late-night");
+          getState().recents = ["pl-late-night"];
+          const all = getState().collections.find((collection) => collection.id === "all");
+          player.setQueue(all.id, all.name, all.trackIds, undefined, false);
+        });
+        const card = page.locator('#recents .crate[data-collection="pl-late-night"]');
+        const cover = card.locator(".crate-cover");
+        const button = cover.locator(".cover-play");
+        assert.equal(await button.locator("svg").count(), 1);
+        if (viewport.hasTouch) {
+          assert.equal(await button.evaluate((element) => getComputedStyle(element).opacity), "1");
+          await cover.tap({ position: { x: 1, y: 1 } });
+        } else {
+          await card.locator(".crate-text").click();
+          await cover.click({ position: { x: 1, y: 1 } });
+        }
+        assert.equal(await page.evaluate(async () =>
+          (await import("/src/lib/state.ts")).player.snapshot().sourceId), "all");
+
+        if (viewport.hasTouch) await button.tap();
+        else await button.click();
+        assert.equal(await page.evaluate(async () =>
+          (await import("/src/lib/state.ts")).player.snapshot().sourceId), "pl-late-night");
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("automatic collections can be hidden without losing playlists or playback", async (t) => {
   for (const viewport of [viewports[0], viewports[2]]) {
     await t.test(viewport.name, async () => {

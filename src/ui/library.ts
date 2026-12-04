@@ -62,6 +62,7 @@ import type {
 import { closeAddToPlaylist, openAddToPlaylist } from "./add-to-playlist";
 import { collectionCoverHtml, plainCoverStyle } from "./artwork";
 import { confirmDialog, promptDialog } from "./confirm";
+import { coverPlayHtml } from "./cover-play";
 import { hydrateCovers } from "./covers";
 import { fillIcons } from "./icons";
 import { highlightHtml } from "./highlight";
@@ -1302,16 +1303,6 @@ function detailActions(collection: Collection, pendingCount: number): string {
               <span>Download ${plural(pendingCount, "song")}</span>
             </button>` : ""}
             ${menu}`;
-}
-
-function coverPlayHtml(collection: Collection): string {
-  if (collection.kind === "generated" && collection.trackIds.length === 0) {
-    return "";
-  }
-
-  return `<button class="cover-play" type="button" data-play="${escapeHtml(collection.id)}" aria-label="Play ${escapeHtml(collection.name)}">
-            <span class="btn-icon" data-icon="play"></span>
-          </button>`;
 }
 
 /** A collection's cover, from its library songs or from the picks still to download. */

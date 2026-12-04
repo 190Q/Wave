@@ -34,10 +34,6 @@
     gap 0.3s var(--ease), padding 0.3s var(--ease);
 }
 
-.crate:hover {
-  background: var(--raise-strong);
-}
-
 .crate-text {
   min-width: 0;
   overflow: hidden;

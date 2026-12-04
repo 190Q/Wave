@@ -34,6 +34,7 @@
 
 /* Hover-to-play affordance, used on list rows and the detail cover. */
 .entry-cover,
+.crate-cover,
 .detail-cover {
   position: relative;
   display: inline-flex;
@@ -59,6 +60,7 @@
 }
 
 .entry-cover:hover .cover-play,
+.crate-cover:hover .cover-play,
 .detail-cover:hover .cover-play,
 .cover-play:focus-visible {
   opacity: 1;

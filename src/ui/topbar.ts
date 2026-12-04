@@ -3,7 +3,6 @@ import { device } from "../lib/device";
 import { escapeHtml, plural } from "../lib/format";
 import {
   getState,
-  openCollection,
   playCollection,
   playTrackInContext,
   setSearch,
@@ -14,8 +13,10 @@ import {
 import { searchTracks } from "../lib/search";
 import type { Collection, SearchAlgorithm, Track } from "../types";
 import { collectionCoverHtml, resultCoverHtml } from "./artwork";
+import { coverPlayHtml } from "./cover-play";
 import { hydrateCovers } from "./covers";
 import { highlightHtml } from "./highlight";
+import { fillIcons } from "./icons";
 import { listenForBackdropPress } from "./popups";
 
 const RESULT_LIMIT = 40;
@@ -284,9 +285,9 @@ export function mountTopbar(): void {
   });
 
   recents.addEventListener("click", (event) => {
-    const card = (event.target as HTMLElement).closest<HTMLElement>("[data-collection]");
-    if (card?.dataset.collection) {
-      openCollection(card.dataset.collection);
+    const button = (event.target as HTMLElement).closest<HTMLElement>("[data-play]");
+    if (button?.dataset.play) {
+      playCollection(button.dataset.play);
     }
   });
 
@@ -384,19 +385,23 @@ export function mountTopbar(): void {
           isCollectionVisible(collection, state.settings.showAutomaticCollections))
         .map(
           (collection) => `
-          <button class="crate" type="button" data-collection="${escapeHtml(collection.id)}">
-            ${collectionCoverHtml(collection, state.tracksById)}
+          <div class="crate" data-collection="${escapeHtml(collection.id)}">
+            <span class="crate-cover">
+              ${collectionCoverHtml(collection, state.tracksById)}
+              ${collection.trackIds.length > 0 ? coverPlayHtml(collection) : ""}
+            </span>
             <span class="crate-text">
               <span class="crate-name">${escapeHtml(collection.name)}</span>
               <span class="crate-sub">${escapeHtml(collection.subtitle)}</span>
             </span>
-          </button>`,
+          </div>`,
         )
         .join("");
 
       if (crates !== renderedCrates) {
         renderedCrates = crates;
         recents.innerHTML = crates;
+        fillIcons(recents);
         hydrateCovers(recents);
         fitCrates();
       }

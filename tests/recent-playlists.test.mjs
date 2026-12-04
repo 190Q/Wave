@@ -18,7 +18,9 @@ const mocks = {
   "../lib/state": `
     export const getState = () => globalThis.__recentsTest.state;
     export const subscribe = (callback) => { globalThis.__recentsTest.render = callback; };
-    export const openCollection = () => {}, playCollection = () => {}, playTrackInContext = () => {};
+    export const openCollection = (id) => globalThis.__recentsTest.opened.push(id);
+    export const playCollection = (id) => globalThis.__recentsTest.played.push(id);
+    export const playTrackInContext = () => {};
     export const setSearch = () => {}, toggleLibrary = () => {};
   `,
   "./artwork": 'export const collectionCoverHtml = () => ""; export const resultCoverHtml = () => "";',
@@ -78,7 +80,7 @@ class Element {
     handlers.push(callback);
     this.listeners.set(type, handlers);
   }
-  dispatch(type) { for (const handler of this.listeners.get(type) ?? []) handler({}); }
+  dispatch(type, target = this) { for (const handler of this.listeners.get(type) ?? []) handler({ target }); }
   closest() { return null; }
   contains(node) { return node === this; }
   querySelectorAll() { return []; }
@@ -94,9 +96,11 @@ class Element {
 }
 
 function setup(kind, withObserver = true) {
-  const collections = ["first", "second", "third"].map((id) => ({ id, name: id, subtitle: "", trackIds: [] }));
+  const collections = ["first", "second", "third"].map((id) => ({ id, name: id, subtitle: "", trackIds: ["song"] }));
   const context = {
     kind,
+    opened: [],
+    played: [],
     state: {
       collections,
       recents: ["first", "second"],
@@ -123,6 +127,31 @@ function setup(kind, withObserver = true) {
 }
 
 const { mountTopbar } = await vite.ssrLoadModule("/src/ui/topbar.ts");
+
+test("only the history cover's play button starts its collection", () => {
+  for (const kind of ["desktop", "linuxPhone"]) {
+    const { context, elements } = setup(kind);
+    mountTopbar();
+    const recents = elements.recents;
+    assert.match(recents.innerHTML, /<div class="crate" data-collection="first">/);
+    assert.match(recents.innerHTML, /<button class="cover-play" type="button" data-play="first" aria-label="Play first">/);
+    assert.doesNotMatch(recents.innerHTML, /<button class="crate"/);
+
+    const card = { dataset: { collection: "first" } };
+    recents.dispatch("click", { closest: (selector) => selector === "[data-collection]" ? card : null });
+    assert.deepEqual(context.opened, []);
+    assert.deepEqual(context.played, []);
+
+    const button = { dataset: { play: "second" } };
+    recents.dispatch("click", { closest: (selector) => selector === "[data-play]" ? button : null });
+    assert.deepEqual(context.opened, []);
+    assert.deepEqual(context.played, ["second"]);
+
+    context.state.collections[0].trackIds = [];
+    context.render();
+    assert.doesNotMatch(recents.innerHTML, /data-play="first"/);
+  }
+});
 
 test("Linux phone history hides when the compact row does not fit and returns on resize", () => {
   const { context, elements } = setup("linuxPhone");
@@ -240,4 +269,15 @@ test("hidden history keeps its layout space but cannot be seen", async () => {
   const declarations = Object.fromEntries(rule.nodes.map((node) => [node.prop, node.value]));
   assert.equal(declarations.visibility, "hidden");
   assert.equal(declarations.overflow, "hidden");
+});
+
+test("history play controls remain visible on touch devices", async () => {
+  const css = parse(await readFile(new URL("../src/styles/android.css", import.meta.url), "utf8"));
+  const rule = css.nodes.find((node) =>
+    node.type === "rule" && node.selector === '[data-touch="true"] .crate-cover .cover-play',
+  );
+  assert.ok(rule);
+  const declarations = Object.fromEntries(rule.nodes.map((node) => [node.prop, node.value]));
+  assert.equal(declarations.display, "grid");
+  assert.equal(declarations.opacity, "1");
 });

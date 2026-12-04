@@ -544,6 +544,12 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
   display: none;
 }
 
+[data-touch="true"] .crate-cover .cover-play {
+  display: grid;
+  opacity: 1;
+  transform: none;
+}
+
 /* Stretched rather than enlarged, so the rows keep the height a finger can
    still aim at. */
 [data-touch="true"] .track-like {

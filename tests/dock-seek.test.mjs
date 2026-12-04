@@ -16,7 +16,6 @@ const mocks = {
     export const isTouch = () => globalThis.__dockTest.touch;
     export const insets = () => ({ bottom: 0 });
   `,
-  "../lib/format": "export const formatDuration = (ms) => String(ms);",
   "../lib/motion": "export const bounce = (element) => globalThis.__dockTest.bounces.push(element); export const reduceMotionActive = () => globalThis.__dockTest.reduceMotion; export const subscribeMotion = () => {};",
   "../lib/player": "export const MIN_VOLUME = 0; export const MAX_VOLUME = 100;",
   "../lib/state": `
@@ -213,12 +212,12 @@ test("audiobook percentage follows playback and seek previews without changing o
     context.track.mediaType = "audiobook";
     context.position = 30000;
     mountDock();
-    assert.equal(elements["time-total"].textContent, "120000");
+    assert.equal(elements["time-total"].textContent, "2:00");
 
     context.state.settings.audiobookProgressPercentage = true;
     context.change();
     assert.equal(elements["time-total"].textContent, "25.0%");
-    assert.equal(elements["time-now"].textContent, "30000");
+    assert.equal(elements["time-now"].textContent, "0:30");
     context.progress(60000, 120000);
     assert.equal(elements["time-total"].textContent, "50.0%");
 
@@ -232,7 +231,7 @@ test("audiobook percentage follows playback and seek previews without changing o
     assert.equal(elements["time-now"].textContent, "25.0%");
     assert.equal(elements["time-now-phone"].textContent, "25.0%");
     assert.equal(elements["time-now"].attributes.get("aria-label"), "Progress 25.0%. Jump to time");
-    assert.equal(elements["time-total"].textContent, "120000");
+    assert.equal(elements["time-total"].textContent, "2:00");
     context.progress(60000, 120000);
     assert.equal(elements["time-now"].textContent, "50.0%");
 
@@ -240,7 +239,7 @@ test("audiobook percentage follows playback and seek previews without changing o
     assert.equal(elements["time-now-phone"].textContent, "75.0%");
     context.state.settings.audiobookPercentageOnElapsed = false;
     context.change();
-    assert.equal(elements["time-now"].textContent, "90000");
+    assert.equal(elements["time-now"].textContent, "1:30");
     assert.equal(elements["time-total"].textContent, "75.0%");
     context.state.settings.audiobookPercentageOnElapsed = true;
     context.change();
@@ -250,18 +249,40 @@ test("audiobook percentage follows playback and seek previews without changing o
     context.duration = 0;
     context.change();
     assert.equal(elements["time-now"].textContent, "--%");
-    assert.equal(elements["time-total"].textContent, "0");
+    assert.equal(elements["time-total"].textContent, "0:00");
     context.duration = 120000;
     context.track.mediaType = "podcast";
     context.change();
-    assert.equal(elements["time-now"].textContent, "30000");
-    assert.equal(elements["time-now"].attributes.get("aria-label"), "Elapsed time 30000. Jump to time");
-    assert.equal(elements["time-total"].textContent, "120000");
+    assert.equal(elements["time-now"].textContent, "0:30");
+    assert.equal(elements["time-now"].attributes.get("aria-label"), "Elapsed time 0:30. Jump to time");
+    assert.equal(elements["time-total"].textContent, "2:00");
     context.track.mediaType = "audiobook";
     context.state.settings.audiobookProgressPercentage = false;
     context.change();
-    assert.equal(elements["time-now"].textContent, "30000");
-    assert.equal(elements["time-total"].textContent, "120000");
+    assert.equal(elements["time-now"].textContent, "0:30");
+    assert.equal(elements["time-total"].textContent, "2:00");
+  }
+});
+
+test("progress times show hours during playback and seek previews", () => {
+  for (const kind of ["desktop", "android", "linuxPhone"]) {
+    const { elements, windowEvents } = setup(kind);
+    context.position = 3599000;
+    context.duration = 7446000;
+    mountDock();
+    assert.equal(elements["time-now"].textContent, "59:59");
+    assert.equal(elements["time-total"].textContent, "2:04:06");
+
+    context.progress(3662000, context.duration);
+    assert.equal(elements["time-now"].textContent, "1:01:02");
+    assert.equal(elements["time-now-phone"].textContent, "1:01:02");
+    assert.equal(elements["time-now"].attributes.get("aria-label"), "Elapsed time 1:01:02. Jump to time");
+
+    elements.dock.dispatch("pointerdown", pointer(elements.dock, kind === "desktop" ? 300 : 288, 100));
+    assert.equal(elements["time-now"].textContent, "1:33:04");
+    assert.equal(elements["time-now-phone"].textContent, "1:33:04");
+    windowEvents.dispatch("pointercancel");
+    assert.equal(elements["time-now"].textContent, "59:59");
   }
 });
 
@@ -332,7 +353,7 @@ test("hidden dock catches up to playback and controls before the stack returns",
   });
   visibility.update(499, 500);
   assert.equal(fill.style.transform, "scaleX(0.5)");
-  assert.equal(elements["time-now-phone"].textContent, "60000");
+  assert.equal(elements["time-now-phone"].textContent, "1:00");
   assert.equal(elements.play.classList.contains("is-playing"), true);
   assert.ok(writes.length > 0 && writes.every((write) => write.catchingUp));
   assert.equal(elements.dock.classList.contains("is-catching-up"), false);
@@ -423,7 +444,7 @@ test("touch seeking starts only above the control row", () => {
 
     elements.dock.dispatch("pointerdown", pointer(elements.dock, 200, 119));
     assert.equal(elements.dock.classList.contains("is-scrubbing"), true);
-    assert.equal(elements["time-now-phone"].textContent, "60000");
+    assert.equal(elements["time-now-phone"].textContent, "1:00");
     windowEvents.dispatch("pointerup");
     assert.deepEqual(context.seeks, [0.5]);
 
@@ -693,7 +714,7 @@ test("the elapsed time opens the dialog on desktop without scrubbing", () => {
   for (const kind of ["android", "linuxPhone"]) {
     const phone = setup(kind);
     mountDock();
-    assert.equal(phone.elements["time-now-phone"].textContent, "10000");
+    assert.equal(phone.elements["time-now-phone"].textContent, "0:10");
     phone.elements["time-now"].dispatch("click");
     assert.equal(context.opens, 0);
   }

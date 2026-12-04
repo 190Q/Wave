@@ -46,6 +46,7 @@ const vite = await createServer({
 });
 after(() => vite.close());
 const { mountSeekTime, openSeekTime, parseSeekTime } = await vite.ssrLoadModule("/src/ui/seek-time.ts");
+const { formatDuration } = await vite.ssrLoadModule("/src/lib/format.ts");
 
 class Element {
   constructor() {
@@ -108,6 +109,27 @@ test("seek times accept seconds and colon-separated minutes or hours", () => {
   for (const text of ["", "-1", "1.5", "1:60", "1:60:00", "1::02", "1:2:3:4", "9e9", "999999999999999999999999"]) {
     assert.equal(parseSeekTime(text), null, text);
   }
+});
+
+test("durations switch to hours at one hour", () => {
+  for (const [ms, expected] of [
+    [NaN, "0:00"], [-1, "0:00"], [999, "0:00"], [3599999, "59:59"],
+    [3600000, "1:00:00"], [3662000, "1:01:02"], [360000000, "100:00:00"],
+  ]) {
+    assert.equal(formatDuration(ms), expected);
+  }
+});
+
+test("the seek dialog displays hour-long positions and durations", () => {
+  const ui = setup();
+  context.snapshot.positionMs = 3662000;
+  context.snapshot.durationMs = 7446000;
+  openSeekTime();
+  assert.equal(ui["seek-input"].value, "1:01:02");
+  assert.match(ui["seek-hint"].textContent, /up to 2:04:06/);
+  ui["seek-form"].dispatch("submit");
+  assert.deepEqual(context.seeks, [3662000]);
+  ui.flush();
 });
 
 test("the dialog validates input and seeks without changing playback", () => {

@@ -4,7 +4,7 @@ import "@fontsource-variable/manrope";
 import "@fontsource-variable/source-sans-3";
 import { mountActivity } from "./lib/activity-platform";
 import { mountApi } from "./lib/api";
-import { device, initDevice, isAndroidPlatform, isTouch } from "./lib/device";
+import { device, initDevice, isTouch } from "./lib/device";
 import { mountDiagnostics } from "./lib/diagnostics";
 import { mountFonts } from "./lib/fonts";
 import { reportFrontendStartup, showMainWindow } from "./lib/ipc";
@@ -81,7 +81,7 @@ function mount(): void {
   mountSettings();
   mountEq();
   mountUpdate();
-  if (!isAndroidPlatform) mountApi();
+  mountApi();
   mountPresence();
   mountStatus();
   mountShortcuts();

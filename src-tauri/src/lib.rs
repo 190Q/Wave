@@ -2,7 +2,6 @@
 
 mod analytics;
 mod analytics_transfer;
-#[cfg(not(target_os = "android"))]
 mod api;
 #[cfg(target_os = "android")]
 mod apk;
@@ -384,16 +383,12 @@ pub fn run() {
             #[cfg(target_os = "android")]
             app.manage(loudness::PlaybackActivity::default());
 
-            #[cfg(not(target_os = "android"))]
-            {
-                app.manage(api::player::Bridge::default());
-                let server = api::Api::default();
-                if app.state::<state::Store>().snapshot().settings.local_api_enabled {
-                    if let Err(error) = server.set_enabled(app.handle(), true) {
-                        eprintln!("{error}");
-                    }
+            app.manage(api::player::Bridge::default());
+            app.manage(api::Api::default());
+            if app.state::<state::Store>().snapshot().settings.local_api_enabled {
+                if let Err(error) = app.state::<api::Api>().set_enabled(app.handle(), true) {
+                    eprintln!("{error}");
                 }
-                app.manage(server);
             }
 
             if let Ok(root) = library::library_root(app.handle()) {
@@ -468,7 +463,6 @@ pub fn run() {
             linux_playback::runtime::linux_native_playback_command,
             #[cfg(target_os = "linux")]
             linux_playback::runtime::linux_native_playback_state,
-            #[cfg(not(target_os = "android"))]
             api::player::api_report,
             #[cfg(target_os = "android")]
             loudness::report_playback_activity,
@@ -574,7 +568,6 @@ pub fn run() {
             if let Some(presence) = handle.try_state::<presence::Presence>() {
                 presence.shutdown();
             }
-            #[cfg(not(target_os = "android"))]
             if let Some(server) = handle.try_state::<api::Api>() {
                 server.shutdown();
             }

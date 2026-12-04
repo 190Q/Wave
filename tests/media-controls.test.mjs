@@ -583,6 +583,21 @@ test("API position polling stops when paused and seeks are reported immediately"
   assert.equal(context.intervals.size, 1);
 });
 
+test("the Android player reports and applies local API commands", () => {
+  const { player } = setup(AndroidPlayer, mountApi, false, null, true);
+  assert.equal(context.reports.at(-1).playing, true);
+  assert.deepEqual(context.reports.find((report) => report.order?.length === 3).order, ["one", "two", "three"]);
+
+  context.apiControl({ payload: { id: "pause-1", action: "pause" } });
+  assert.equal(context.reports.at(-1).command, "pause-1");
+  assert.equal(context.reports.at(-1).playing, false);
+  assert.equal(player.snapshot().playing, false);
+
+  context.apiControl({ payload: { id: "seek-1", action: "seek", value: 45000 } });
+  assert.equal(context.reports.at(-1).command, "seek-1");
+  assert.equal(context.reports.at(-1).positionMs, 45000);
+});
+
 test("the API bridge stays idle when disabled and resyncs on enable", () => {
   const { player } = setup(Player, () => {
     context.settings.localApiEnabled = false;

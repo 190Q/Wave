@@ -78,7 +78,6 @@ pub struct Env {
     pub browser: Option<String>,
     #[cfg(desktop)]
     pub discord_client_id: Option<String>,
-    #[cfg(not(target_os = "android"))]
     pub api_port: Option<String>,
 }
 
@@ -106,14 +105,10 @@ fn env_template() -> String {
     } else {
         ""
     };
-    let api = if cfg!(not(target_os = "android")) {
-        "\
+    let api = "\
 # Enable the local API in Settings -> Developer. It listens on 127.0.0.1.
 # WAVE_API_PORT=45679
-"
-    } else {
-        ""
-    };
+";
     format!(
         "\
 # Spotify and Tidal credentials for the Import dialog and download tool overrides.
@@ -396,7 +391,6 @@ fn parse_env(raw: &str) -> Env {
             "YTDLP_COOKIES_FROM_BROWSER" => env.browser = Some(value),
             #[cfg(desktop)]
             "DISCORD_CLIENT_ID" => env.discord_client_id = Some(value),
-            #[cfg(not(target_os = "android"))]
             "WAVE_API_PORT" => env.api_port = Some(value),
             _ => {}
         }
@@ -573,7 +567,6 @@ not a pair
     }
 
     #[test]
-    #[cfg(not(target_os = "android"))]
     fn reads_the_api_port() {
         let env = parse_env("WAVE_API_PORT=45680\n");
         assert_eq!(env.api_port.as_deref(), Some("45680"));
@@ -585,8 +578,8 @@ not a pair
     #[test]
     fn the_template_documents_the_api() {
         let template = env_template();
-        assert_eq!(template.contains("WAVE_API_PORT="), cfg!(not(target_os = "android")));
-        assert_eq!(template.contains("127.0.0.1"), cfg!(not(target_os = "android")));
+        assert!(template.contains("WAVE_API_PORT="));
+        assert!(template.contains("127.0.0.1"));
         assert!(!template.contains("WAVE_API=0"));
     }
 

@@ -354,7 +354,8 @@ const state: AppState = {
     shortcutSlots: [],
     analyticsEnabled: true,
     systemMediaControls: true,
-    ...(isAndroidPlatform ? {} : { discordPresence: false, localApiEnabled: false }),
+    ...(isAndroidPlatform ? {} : { discordPresence: false }),
+    localApiEnabled: false,
     autoUpdate: true,
     eqEnabled: false,
     eqBands: [],
@@ -3736,17 +3737,15 @@ function watchSettings(): void {
 }
 
 function watchExternalChanges(): void {
-  if (!isAndroidPlatform) {
-    void listen<ScanSummary>(LIBRARY_CHANGED_EVENT, (event) => {
-      void applyScan(event.payload)
-        .then(() => emit())
-        .catch(() => {
-          // The window keeps what it holds; the API's own reply says what happened.
-        });
-    }).catch(() => {
-      // Not running inside Tauri, for example `npm run dev` in a browser.
-    });
-  }
+  void listen<ScanSummary>(LIBRARY_CHANGED_EVENT, (event) => {
+    void applyScan(event.payload)
+      .then(() => emit())
+      .catch(() => {
+        // The window keeps what it holds; the API's own reply says what happened.
+      });
+  }).catch(() => {
+    // Not running inside Tauri, for example `npm run dev` in a browser.
+  });
 
   void listen<PersistedState>(STATE_CHANGED_EVENT, () => {
     void refreshPersistedState();

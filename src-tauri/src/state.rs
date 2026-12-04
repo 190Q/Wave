@@ -199,7 +199,6 @@ pub struct Settings {
     /// Shows the song on the Discord profile. Off until it is asked for.
     #[cfg(desktop)]
     pub discord_presence: bool,
-    #[cfg(not(target_os = "android"))]
     pub local_api_enabled: bool,
     /// Looks for a newer release and offers to install it. On by default.
     pub auto_update: bool,
@@ -256,7 +255,6 @@ impl Default for Settings {
             system_media_controls: true,
             #[cfg(desktop)]
             discord_presence: false,
-            #[cfg(not(target_os = "android"))]
             local_api_enabled: false,
             auto_update: true,
             eq_enabled: false,
@@ -830,19 +828,14 @@ fn save_settings_with_api(
     save: impl FnOnce() -> Result<(Settings, PersistedState), SettingsPatchError>,
 ) -> Result<(Settings, PersistedState), SettingsPatchError> {
     validate_mini_player(after, is_hyprland_session())?;
-    #[cfg(not(target_os = "android"))]
     let started = !before.local_api_enabled && after.local_api_enabled;
-    #[cfg(not(target_os = "android"))]
     if started {
         app.state::<crate::api::Api>()
             .set_enabled(app, true)
             .map_err(SettingsPatchError::Failed)?;
     }
-    #[cfg(target_os = "android")]
-    let _ = (app, before, after);
 
     let result = save();
-    #[cfg(not(target_os = "android"))]
     if result.is_err() && started {
         app.state::<crate::api::Api>().shutdown();
     }
@@ -916,7 +909,6 @@ fn apply_settings_changes(app: &AppHandle, store: &Store, before: &Settings, aft
         }
     }
 
-    #[cfg(not(target_os = "android"))]
     if before.local_api_enabled && !after.local_api_enabled {
         let _ = app.state::<crate::api::Api>().set_enabled(app, false);
     }
@@ -1808,26 +1800,17 @@ mod tests {
     }
 
     #[test]
-    fn local_api_setting_is_opt_in_and_unavailable_on_android() {
+    fn local_api_setting_is_opt_in_and_round_trips() {
         let legacy: PersistedState = serde_json::from_value(serde_json::json!({
             "settings": { "volume": 42 }
         })).unwrap();
-        let settings = serde_json::to_value(&legacy.settings).unwrap();
-        assert_eq!(settings.get("localApiEnabled").is_some(), cfg!(not(target_os = "android")));
-        #[cfg(not(target_os = "android"))]
-        {
-            assert!(!legacy.settings.local_api_enabled);
-            let enabled = merge_settings(&legacy.settings, patch(serde_json::json!({
-                "localApiEnabled": true
-            }))).unwrap();
-            let saved = serde_json::to_string(&enabled).unwrap();
-            let restored: Settings = serde_json::from_str(&saved).unwrap();
-            assert!(restored.local_api_enabled);
-        }
-        #[cfg(target_os = "android")]
-        assert!(merge_settings(&legacy.settings, patch(serde_json::json!({
+        assert!(!legacy.settings.local_api_enabled);
+        let enabled = merge_settings(&legacy.settings, patch(serde_json::json!({
             "localApiEnabled": true
-        }))).is_err());
+        }))).unwrap();
+        let saved = serde_json::to_string(&enabled).unwrap();
+        let restored: Settings = serde_json::from_str(&saved).unwrap();
+        assert!(restored.local_api_enabled);
     }
 
     #[test]

@@ -208,9 +208,22 @@ backend = {
 await app.init();
 await tick();
 
-test("Android settings do not include Discord presence or the local API", () => {
+test("Android settings include the local API but not Discord presence", () => {
   assert.equal("discordPresence" in app.getState().settings, false);
-  assert.equal("localApiEnabled" in app.getState().settings, false);
+  assert.equal(app.getState().settings.localApiEnabled, false);
+});
+
+test("Android applies library changes made through the local API", async () => {
+  const track = { id: "api-track", title: "API track", path: "api-track", durationMs: 1000, artist: null, album: null, genre: null };
+  listeners.get("library-changed")({ payload: { changed: [track], removed: [], root: "", skipped: 0, errors: [] } });
+  await tick();
+  await tick();
+  assert.equal(app.getState().tracksById.get(track.id)?.title, track.title);
+
+  listeners.get("library-changed")({ payload: { changed: [], removed: [track.id], root: "", skipped: 0, errors: [] } });
+  await tick();
+  await tick();
+  assert.equal(app.getState().tracksById.has(track.id), false);
 });
 
 test("idle autosave leaves already-settled state and window geometry alone", async () => {

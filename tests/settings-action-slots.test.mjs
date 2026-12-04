@@ -599,40 +599,39 @@ test("headphone boost is Android-only and can be switched off", async () => {
   assert.deepEqual(context.saved, [{ headphoneBoost: false }]);
 });
 
-test("the local API developer setting is hidden on Android and off by default", () => {
-  for (const [device, androidPlatform, visible] of [
-    ["desktop", false, true],
-    ["linuxPhone", false, true],
-    ["android", false, false],
-    ["android", true, false],
-    ["desktop", true, false],
+test("the local API developer setting is available on every platform and off by default", () => {
+  for (const [device, androidPlatform] of [
+    ["desktop", false],
+    ["linuxPhone", false],
+    ["android", false],
+    ["android", true],
+    ["desktop", true],
   ]) {
     const { body } = setup(device, androidPlatform);
     mountSettings();
     openSettings();
-    assert.equal(body.innerHTML.includes('data-toggle="localApiEnabled"'), visible);
-    if (visible) {
-      assert.match(body.innerHTML, /<h3 class="settings-title">Developer<\/h3>/);
-      assert.match(body.innerHTML, /aria-checked="false" data-toggle="localApiEnabled"/);
-      assert.ok(body.innerHTML.indexOf(">Developer</h3>") < body.innerHTML.indexOf(">Updates</h3>"));
-    }
+    assert.match(body.innerHTML, /<h3 class="settings-title">Developer<\/h3>/);
+    assert.match(body.innerHTML, /aria-checked="false" data-toggle="localApiEnabled"/);
+    assert.ok(body.innerHTML.indexOf(">Developer</h3>") < body.innerHTML.indexOf(">Updates</h3>"));
   }
 });
 
 test("the local API toggle automatically persists only the changed setting", async () => {
-  const { body, context } = setup();
-  mountSettings();
-  openSettings();
-  const toggle = new Element();
-  toggle.dataset.toggle = "localApiEnabled";
-  body.dispatch("click", { target: toggle });
-  assert.equal(toggle.getAttribute("aria-checked"), "true");
-  await Promise.resolve();
-  assert.deepEqual(context.saved, [{ localApiEnabled: true }]);
+  for (const [device, androidPlatform] of [["desktop", false], ["android", true]]) {
+    const { body, context } = setup(device, androidPlatform);
+    mountSettings();
+    openSettings();
+    const toggle = new Element();
+    toggle.dataset.toggle = "localApiEnabled";
+    body.dispatch("click", { target: toggle });
+    assert.equal(toggle.getAttribute("aria-checked"), "true");
+    await Promise.resolve();
+    assert.deepEqual(context.saved, [{ localApiEnabled: true }]);
 
-  body.dispatch("click", { target: toggle });
-  await Promise.resolve();
-  assert.deepEqual(context.saved[1], { localApiEnabled: false });
+    body.dispatch("click", { target: toggle });
+    await Promise.resolve();
+    assert.deepEqual(context.saved[1], { localApiEnabled: false });
+  }
 });
 
 test("pending changes survive rapid toggles, refreshes and reopening", async () => {

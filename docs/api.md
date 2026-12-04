@@ -1,17 +1,22 @@
 # The local API
 
-Wave can serve a small HTTP API on the loopback interface, so a script, a test harness or a companion tool can drive the copy that is already open. The API is off by default and is not available on Android. Enable **Local API** under **Settings > Developer** and save to start it; turn it off and save to stop it. The default address is `127.0.0.1:45679` because Spotify's OAuth callback already owns 45678.
+Wave can serve a small HTTP API on the loopback interface, so a script, a test harness or a companion tool can drive the copy that is already open. The API is off by default on every platform. Enable **Local API** under **Settings > Developer** to start it; turn it off to stop it. The default address is `127.0.0.1:45679` because Spotify's OAuth callback already owns 45678.
 
 Nothing leaves the machine. The server binds the loopback address only, and there is no token: it checks the `Host` header against `127.0.0.1` and `localhost`, so a page that resolves a name to 127.0.0.1 (DNS rebinding) cannot reach it, and it sends no CORS headers, so a browser cannot read a reply. It is an API for programs on the same machine.
+
+On Android, other apps on the device can access the API while Wave's app process is running. Android may suspend or stop that process in the background, and playback commands require the WebView to respond. The API is not accessible from another device unless a connection is explicitly forwarded, for example with `adb forward`.
 
 Everything Rust owns is answered in Rust. Playback is the exception, because the player lives in the window: a playback command is relayed to the window and the reply is what the window reports back. See [Playback commands and the window](#playback-commands-and-the-window).
 
 ## Changing the port
 
-The port override lives in the config `.env`, the same file the Spotify credentials and the tool overrides use. Wave writes a commented template there on first run, and the import dialog's **Spotify** section has an **Open the config folder** button. The file is:
+The port override lives in the config `.env`, the same file the Spotify credentials and the tool overrides use. Wave writes a commented template there on first run. On desktop, the import dialog's **Spotify** section has an **Open the config folder** button. The file is:
 
 - Windows: `%APPDATA%\com.wave.app\library\config\.env`
 - Linux: `~/.local/share/com.wave.app/library/config/.env`
+- Android: the `library/config/.env` file in Wave's private app data.
+
+Android's private app data is not normally accessible through a file manager. Debug builds can access it using `adb shell run-as com.wave.app.dev`; release builds require additional device access to change the file. The debug and release apps use the same default port, so only one can listen on it at a time.
 
 A script does not have to hard-code that path. `GET /api/library` returns it as `config`, and so does `GET /api/tools`.
 
@@ -652,7 +657,7 @@ A partial settings object, merged onto the current one, so only the keys that sh
 ```sh
 curl -s -X PATCH http://127.0.0.1:45679/api/settings \
   -H "Content-Type: application/json" \
-  -d '{"volume":40,"discordPresence":true}'
+  -d '{"volume":40,"analyticsEnabled":true}'
 ```
 
 Returns the whole persisted state, with the merged settings in it. The window follows the change from the same state, and `volume` is applied to the player as well, so the level it is playing at follows.

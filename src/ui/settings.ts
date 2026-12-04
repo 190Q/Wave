@@ -447,7 +447,7 @@ export function mountSettings(): void {
       categoryHtml("swell", category, analyticsHtml(draft, listeningStats, listeningSwell)),
       categoryHtml("search", category, searchHtml(draft)),
       android ? "" : categoryHtml("shortcuts", category, shortcutsHtml(draft, state.windowSlots, openSlot)),
-      categoryHtml("developer", category, developerHtml(draft, !android && !isAndroidPlatform, diagnosticView())),
+      categoryHtml("developer", category, developerHtml(draft, diagnosticView())),
       categoryHtml("updates", category, updatesHtml(state, draft)),
     ].join("");
     if (hovered) {
@@ -1386,7 +1386,7 @@ function updatesHtml(state: AppState, settings: Settings): string {
   );
 }
 
-function developerHtml(settings: Settings, supportsLocalApi: boolean, view: DiagnosticView): string {
+function developerHtml(settings: Settings, view: DiagnosticView): string {
   const { status, automaticStop, busy, canRecord } = view;
   const active = status?.active === true;
   const available = status?.available === true;
@@ -1404,12 +1404,12 @@ function developerHtml(settings: Settings, supportsLocalApi: boolean, view: Diag
   const retainedDisabled = disabled || active || !available;
   return section(
     "Developer",
-    `${supportsLocalApi ? toggleRow(
+    `${toggleRow(
       "localApiEnabled",
       "Local API",
       "Allow programs on this device to control Wave through a local HTTP API. It listens on 127.0.0.1:45679 by default and has no authentication.",
-      settings.localApiEnabled ?? false,
-    ) : ""}
+      settings.localApiEnabled,
+    )}
     <div class="settings-row is-stacked">
       <span class="settings-label">CPU diagnostic</span>
       <p class="settings-hint">Records performance counters and app state on this device only.${limits}</p>

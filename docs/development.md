@@ -92,7 +92,7 @@ The executable must be on `PATH`, or invoked by its full path. Windows
 installers do not add it to `PATH`. Commands use the same library and config
 as the app and require a desktop session on Linux.
 
-The local HTTP API is off by default and is unavailable on Android. Enable it
+The local HTTP API is off by default on all platforms. Enable it
 under **Settings → Developer** to listen on `127.0.0.1:45679`. It has no
 authentication, so local processes can access it. Set `WAVE_API_PORT` in the
 config `.env` to change the port. See the [API documentation](api.md) for

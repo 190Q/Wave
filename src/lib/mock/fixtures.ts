@@ -127,6 +127,7 @@ function defaultSettings(): Settings {
     analyticsEnabled: true,
     systemMediaControls: true,
     discordPresence: false,
+    localApiEnabled: false,
     autoUpdate: true,
     eqEnabled: false,
     eqBands: [],

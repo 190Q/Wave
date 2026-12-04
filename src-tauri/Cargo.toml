@@ -1,6 +1,6 @@
 [package]
 name = "wave"
-version = "1.3.0"
+version = "1.3.1"
 description = "Wave - a local-first music player"
 authors = ["you"]
 license = "GPL-3.0-only"

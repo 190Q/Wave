@@ -79,7 +79,9 @@ export function openMenu(
     scrim = document.createElement("div");
     scrim.className = "menu-scrim";
     scrim.classList.add("is-closed");
-    listenForPress(scrim, () => closeMenu());
+    scrim.addEventListener("click", (event) => {
+      if (!event.defaultPrevented) closeMenu();
+    });
     document.body.appendChild(scrim);
     void menu.offsetWidth;
     menu.classList.remove("is-closed");
@@ -141,7 +143,7 @@ export function openMenu(
 
   // Deferred so the click that opened the menu does not immediately close it.
   let removeOutsidePress = (): void => {};
-  const pointerTimer = window.setTimeout(() => {
+  const pointerTimer = phoneSheet ? null : window.setTimeout(() => {
     removeOutsidePress = listenForPress(document, onOutsidePress, true);
   }, 0);
   document.addEventListener("keydown", onKeyDown, true);
@@ -149,7 +151,7 @@ export function openMenu(
   window.addEventListener("scroll", onScroll, true);
 
   dismiss = () => {
-    window.clearTimeout(pointerTimer);
+    if (pointerTimer !== null) window.clearTimeout(pointerTimer);
     removeOutsidePress();
     document.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("resize", onMove);

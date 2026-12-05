@@ -430,6 +430,67 @@ test("phone bottom sheets slide in and out and respect reduced motion", async (t
   }
 });
 
+test("phone sheet backdrops consume presses over library controls", async (t) => {
+  for (const variant of [
+    { ...viewports[2], hasTouch: true, reducedMotion: "reduce", input: "touch" },
+    { ...viewports[4], hasTouch: true, reducedMotion: "no-preference", input: "touch" },
+    { ...viewports[4], reducedMotion: "reduce", input: "mouse" },
+  ]) {
+    await t.test(`${variant.name}, ${variant.input}, ${variant.reducedMotion}`, async () => {
+      const { context, page } = await openApp(variant);
+      const session = variant.input === "touch" ? await context.newCDPSession(page) : null;
+      try {
+        await page.locator("#library-open").click();
+        await page.locator("#sheet").evaluate(
+          (sheet) => Promise.all(sheet.getAnimations().map((animation) => animation.finished)),
+        );
+        await page.evaluate(() => {
+          window.__backdropUnderlayEvents = [];
+          for (const selector of ["#sheet-close", '[data-filter="playlists"]']) {
+            const element = document.querySelector(selector);
+            for (const type of ["pointerdown", "pointerup", "touchstart", "touchend", "mousedown", "mouseup", "click"]) {
+              element.addEventListener(type, () => window.__backdropUnderlayEvents.push(`${selector}:${type}`));
+            }
+          }
+        });
+
+        for (const selector of ["#sheet-close", '[data-filter="playlists"]']) {
+          await page.locator("#sheet-sort").click();
+          const menu = page.locator(".menu.is-phone-sheet:not(.is-closed)");
+          await menu.waitFor({ state: "visible" });
+          const box = await page.locator(selector).boundingBox();
+          const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+          assert.equal(await page.evaluate(({ x, y }) =>
+            document.elementFromPoint(x, y)?.classList.contains("menu-scrim"), point), true);
+
+          if (session) {
+            await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+          } else {
+            await page.mouse.move(point.x, point.y);
+            await page.mouse.down();
+          }
+          await page.waitForTimeout(300);
+          assert.equal(await menu.count(), 1);
+          if (session) await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          else await page.mouse.up();
+          await page.waitForFunction(() => !document.querySelector(".menu.is-phone-sheet:not(.is-closed)"));
+          await page.waitForTimeout(250);
+          assert.equal(await page.locator("#sheet").evaluate((sheet) => sheet.classList.contains("is-open")), true);
+          assert.equal(await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().filter), "all");
+        }
+
+        assert.deepEqual(await page.evaluate(() => window.__backdropUnderlayEvents), []);
+        if (session) await page.locator('[data-filter="playlists"]').tap();
+        else await page.locator('[data-filter="playlists"]').click();
+        assert.equal(await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().filter), "playlists");
+      } finally {
+        await session?.detach();
+        await context.close();
+      }
+    });
+  }
+});
+
 test("menu options only show hover on non-touch devices", async (t) => {
   for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
     await t.test(viewport.name, async () => {

@@ -262,11 +262,14 @@ try:
     })()""")
     assert javascript("Boolean(document.querySelector('.menu'))")
     javascript("""(() => {
-      document.getElementById("stage").dispatchEvent(new TouchEvent("touchstart", { bubbles: true }));
+      const scrim = document.querySelector(".menu-scrim");
+      scrim.dispatchEvent(new TouchEvent("touchstart", { bubbles: true }));
       return true;
     })()""")
+    assert javascript("!document.querySelector('.menu').classList.contains('is-closed')")
+    javascript("document.querySelector('.menu-scrim').click(); true")
     until("!document.querySelector('.menu')")
-    print("Touch outside a menu dismissed it without breaking inside or suppressed clicks", flush=True)
+    print("Backdrop click dismissed the phone menu without breaking inside or suppressed clicks", flush=True)
 finally:
     window.destroy()
     work.cleanup()

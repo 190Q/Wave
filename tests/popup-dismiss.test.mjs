@@ -192,7 +192,7 @@ for (const type of ["pointerdown", "touchstart", "click"]) {
   });
 
   test(`outside ${type} dismisses menus without closing for an inside press`, () => {
-    const { document, window } = setup();
+    const { document, window } = setup("desktop");
     const anchor = new Element();
     openMenu(anchor, [{ label: "Action", action() {} }]);
     const menu = document.body.children[0];
@@ -200,11 +200,8 @@ for (const type of ["pointerdown", "touchstart", "click"]) {
     document.emit(type, menu);
     assert.equal(menu.removed, false);
     document.emit(type, new Element());
-    assert.equal(menu.classList.contains("is-closed"), true);
-    assert.equal(menu.inert, true);
-    assert.equal(document.listeners.get(type)?.size, 0);
-    window.flush(220);
     assert.equal(menu.removed, true);
+    assert.equal(document.listeners.get(type)?.size, 0);
   });
 
   test(`outside ${type} dismisses compact drops without closing for an inside press`, () => {
@@ -285,13 +282,34 @@ test("reopening search cancels its pending close", () => {
 });
 
 test("a suppressed long-press click does not dismiss its menu", () => {
-  const { document, window } = setup();
+  const { document, window } = setup("desktop");
   openMenu(new Element(), [{ label: "Action", action() {} }]);
   const menu = document.body.children[0];
   window.flush(0);
   document.emit("click", new Element(), { defaultPrevented: true });
   assert.equal(menu.removed, false);
   closeMenu();
+});
+
+test("a phone sheet backdrop stays in place until the click", () => {
+  const { document, window } = setup();
+  openMenu(new Element(), [{ label: "Action", action() {} }]);
+  const menu = document.body.children[0];
+  const scrim = document.body.children[1];
+  window.flush(0);
+  for (const type of ["pointerdown", "touchstart"]) {
+    document.emit(type, scrim);
+    scrim.emit(type);
+    assert.equal(menu.classList.contains("is-closed"), false);
+  }
+  scrim.emit("click", scrim, { defaultPrevented: true });
+  assert.equal(menu.classList.contains("is-closed"), false);
+  scrim.emit("click");
+  assert.equal(menu.classList.contains("is-closed"), true);
+  assert.equal(menu.inert, true);
+  window.flush(220);
+  assert.equal(menu.removed, true);
+  assert.equal(scrim.removed, true);
 });
 
 test("a closing phone sheet does not remove its replacement", () => {

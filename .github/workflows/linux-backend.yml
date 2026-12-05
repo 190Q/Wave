@@ -51,8 +51,11 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Check the production backend
-        run: cargo --config 'profile.dev.package."*".opt-level=0' check --manifest-path src-tauri/Cargo.toml --locked --bin wave
+        run: |
+          TAURI_CONFIG="$(cat src-tauri/tauri.slim.conf.json)" \
+            cargo --config 'profile.dev.package."*".opt-level=0' check --manifest-path src-tauri/Cargo.toml --locked --bin wave
       - name: Test Linux playback
         if: ${{ !inputs.check_only }}
         run: |
-          cargo --config 'profile.dev.package."*".opt-level=0' test --manifest-path src-tauri/Cargo.toml --locked --lib linux_playback::
+          TAURI_CONFIG="$(cat src-tauri/tauri.slim.conf.json)" \
+            cargo --config 'profile.dev.package."*".opt-level=0' test --manifest-path src-tauri/Cargo.toml --locked --lib linux_playback::

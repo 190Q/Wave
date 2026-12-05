@@ -24,8 +24,8 @@ test("Linux backend compilation and playback tests run on changes and before rel
   }
   assert.match(linuxBackend, /inputs\.check_only && '\["ubuntu-22\.04"\]' \|\| '\["ubuntu-22\.04","ubuntu-22\.04-arm"\]'/);
   assert.match(linuxBackend, /ref: \$\{\{ inputs\.source_ref \|\| github\.sha \}\}/);
-  assert.match(linuxBackend, /cargo --config 'profile\.dev\.package\."\*"\.opt-level=0' check .*--locked --bin wave/);
-  assert.match(linuxBackend, /if: \$\{\{ !inputs\.check_only \}\}\n        run: \|\n          cargo --config 'profile\.dev\.package\."\*"\.opt-level=0' test .*--locked --lib linux_playback::/);
+  assert.match(linuxBackend, /name: Check the production backend\n        run: \|\n          TAURI_CONFIG="\$\(cat src-tauri\/tauri\.slim\.conf\.json\)" \\\n            cargo --config 'profile\.dev\.package\."\*"\.opt-level=0' check .*--locked --bin wave/);
+  assert.match(linuxBackend, /if: \$\{\{ !inputs\.check_only \}\}\n        run: \|\n          TAURI_CONFIG="\$\(cat src-tauri\/tauri\.slim\.conf\.json\)" \\\n            cargo --config 'profile\.dev\.package\."\*"\.opt-level=0' test .*--locked --lib linux_playback::/);
   assert.match(workflow, /resolve-source:[\s\S]*ref: \$\{\{ inputs\.source_ref \|\| inputs\.tag \}\}[\s\S]*git rev-parse HEAD/);
   assert.match(workflow, /linux-backend:\n    name: Linux backend preflight\n    needs: resolve-source\n    uses: \.\/\.github\/workflows\/linux-backend\.yml\n    with:\n      source_ref: \$\{\{ needs\.resolve-source\.outputs\.sha \}\}\n      check_only: true/);
   assert.match(workflow, /prepare:\n    name: prepare release\n    needs: \[resolve-source, linux-backend\]/);

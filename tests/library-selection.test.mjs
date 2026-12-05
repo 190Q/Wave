@@ -20,15 +20,15 @@ const mocks = {
     export const subscribe = (listener) => { context.render = listener; };
     export const setTracksLiked = (ids, liked) => context.liked.push({ ids, liked });
     export const playFromCollection = (collectionId, id) => context.played.push({ collectionId, id });
-    export const createPlaylist = () => {}, deletePlaylist = () => {},
+    export const createPlaylist = () => {}, deletePlaylist = (id) => context.deletedPlaylists.push(id),
       deleteTracks = (ids) => context.deleted.push(ids),
       downloadPending = (id, entries) => context.downloaded.push({ id, entries }),
-      generatePlaylist = () => {}, playCollection = () => {},
+      generatePlaylist = () => {}, playCollection = (id) => context.playedCollections.push(id),
       playTrackInContext = () => {}, refreshRecommendStatus = () => {}, replaceTrackCover = () => {},
       removeTracksFromPlaylist = (id, ids) => context.removed.push({ id, ids }),
       renamePlaylist = (id, name) => context.renamed.push({ id, name }), reorderPlaylist = () => {},
       setFilter = () => {}, setQuery = (query) => { context.state.query = query; context.render(); },
-      setSort = () => {}, shuffleCollection = () => {},
+      setSort = () => {}, shuffleCollection = (id) => context.shuffledCollections.push(id),
       toggleLibrary = () => {}, toggleLikeTrack = () => {};
   `,
   "./add-to-playlist": "export const closeAddToPlaylist = () => {}, openAddToPlaylist = () => {};",
@@ -130,6 +130,9 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
   context.menu = null;
   context.liked = [];
   context.played = [];
+  context.playedCollections = [];
+  context.shuffledCollections = [];
+  context.deletedPlaylists = [];
   context.removed = [];
   context.deleted = [];
   context.downloaded = [];
@@ -167,6 +170,50 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
 function rightClick(list, row) {
   return list.dispatch("contextmenu", row, { clientX: 30, clientY: 40 });
 }
+
+test("collection context menus provide playback and editable playlist actions", async () => {
+  for (const kind of ["playlist", "generated"]) {
+    const { list } = setup({ open: false, kind });
+    const row = new FakeElement({ collection: "playlist" });
+    assert.equal(rightClick(list, row).defaultPrevented, true);
+    assert.equal(context.menu.anchor, row);
+    assert.deepEqual(context.menu.at, { x: 30, y: 40 });
+    assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true });
+    assert.deepEqual(context.menu.items.map(({ label }) => label), ["Play", "Shuffle", "Rename", "Delete playlist"]);
+    context.menu.items[0].action();
+    context.menu.items[1].action();
+    assert.deepEqual(context.playedCollections, ["playlist"]);
+    assert.deepEqual(context.shuffledCollections, ["playlist"]);
+    context.menu.items[2].action();
+    assert.match(context.elements["library-rows"].innerHTML, /aria-label="Rename playlist"/);
+
+    const input = new HTMLInputElement();
+    input.value = "Renamed";
+    list.dispatch("keydown", input, { key: "Enter" });
+    assert.deepEqual(context.renamed, [{ id: "playlist", name: "Renamed" }]);
+
+    rightClick(list, row);
+    context.menu.items[3].action();
+    await Promise.resolve();
+    assert.deepEqual(context.deletedPlaylists, ["playlist"]);
+  }
+});
+
+test("automatic collections have playback actions without playlist editing", () => {
+  const { list } = setup({ open: false, kind: "artist" });
+  const collection = context.state.collections[0];
+  const row = new FakeElement({ collection: collection.id });
+  rightClick(list, row);
+  assert.deepEqual(context.menu.items.map(({ label }) => label), ["Play", "Shuffle"]);
+
+  collection.trackIds = [];
+  rightClick(list, row);
+  assert.ok(context.menu.items.every(({ disabled }) => disabled));
+
+  context.menu = null;
+  assert.notEqual(rightClick(list, new FakeElement({ collection: "swell" })).defaultPrevented, true);
+  assert.equal(context.menu, null);
+});
 
 test("reopening the library refreshes cached collection rows", () => {
   const { list } = setup({ open: false });

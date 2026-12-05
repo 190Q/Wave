@@ -34,7 +34,7 @@ function mountLongPress(): void {
     if (!(node instanceof Element)) {
       return null;
     }
-    return node.closest<HTMLElement>(".sheet [data-track], .carousel-live .card");
+    return node.closest<HTMLElement>(".sheet [data-track], .sheet .entry[data-collection]:not(.entry-swell), .carousel-live .card");
   };
 
   /** Stops waiting, and gives the row its drag back, whichever way it ended. */

@@ -379,6 +379,14 @@ export function mountLibrary(): void {
     }
   };
 
+  const showCollectionMenu = (anchor: HTMLElement, id: string, at?: MenuPoint): void => {
+    openCollectionMenu(anchor, id, () => {
+      renaming = id;
+      creating = false;
+      render();
+    }, at);
+  };
+
   element("sheet-close")?.addEventListener("click", () => toggleLibrary(false));
   const backToLibrary = (): void => {
     openCollectionId = null;
@@ -484,11 +492,7 @@ export function mountLibrary(): void {
 
     const menuButton = target.closest<HTMLElement>("[data-menu]");
     if (menuButton?.dataset.menu) {
-      openPlaylistMenu(menuButton, menuButton.dataset.menu, () => {
-        renaming = menuButton.dataset.menu ?? null;
-        creating = false;
-        render();
-      });
+      showCollectionMenu(menuButton, menuButton.dataset.menu);
       return;
     }
 
@@ -581,9 +585,16 @@ export function mountLibrary(): void {
   });
 
   list.addEventListener("contextmenu", (event) => {
-    const row = (event.target as HTMLElement).closest<HTMLElement>("[data-track]");
+    const target = event.target as HTMLElement;
+    const row = target.closest<HTMLElement>("[data-track]");
     const trackId = row?.dataset.track;
     if (!row || !trackId || !openCollectionId) {
+      const entry = !openCollectionId ? target.closest<HTMLElement>("[data-collection]") : null;
+      const id = entry?.dataset.collection;
+      if (entry && id && collectionById(id)) {
+        event.preventDefault();
+        showCollectionMenu(entry, id, { x: event.clientX, y: event.clientY });
+      }
       return;
     }
     event.preventDefault();
@@ -1855,11 +1866,23 @@ async function removeTracks(trackIds: string[]): Promise<void> {
   await deleteTracks(trackIds);
 }
 
-function openPlaylistMenu(anchor: HTMLElement, id: string, onRename: () => void): void {
-  openMenu(anchor, [
-    { label: "Rename", action: onRename },
-    { label: "Delete playlist", danger: true, action: () => void removePlaylist(id) },
-  ]);
+function openCollectionMenu(anchor: HTMLElement, id: string, onRename: () => void, at?: MenuPoint): void {
+  const collection = collectionById(id);
+  if (!collection) {
+    return;
+  }
+
+  const items: MenuItem[] = [
+    { label: "Play", disabled: collection.trackIds.length === 0, action: () => playCollection(id) },
+    { label: "Shuffle", disabled: collection.trackIds.length === 0, action: () => shuffleCollection(id) },
+  ];
+  if (isEditable(collection)) {
+    items.push(
+      { label: "Rename", action: onRename },
+      { label: "Delete playlist", danger: true, action: () => void removePlaylist(id) },
+    );
+  }
+  openMenu(anchor, items, at, { fitViewport: true, phoneSheet: true });
 }
 
 async function removePlaylist(id: string): Promise<void> {

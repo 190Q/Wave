@@ -597,6 +597,52 @@ test("desktop song context menus remain anchored", async () => {
   }
 });
 
+test("library collection context menus open on right-click and long-press", async (t) => {
+  for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const touch = viewport.device !== "desktop";
+      const { context, page } = await openApp({ ...viewport, hasTouch: touch });
+      const cdp = touch ? await context.newCDPSession(page) : null;
+      const openContextMenu = async (row) => {
+        if (!cdp) {
+          await row.locator(".entry-text").click({ button: "right" });
+          return;
+        }
+        const box = await row.locator(".entry-text").boundingBox();
+        const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+        await page.waitForTimeout(650);
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      };
+      try {
+        await page.locator("#library-open").click();
+        await openContextMenu(page.locator('#library-rows [data-collection="all"]'));
+        assert.equal(await page.getByRole("menuitem", { name: "Play", exact: true }).count(), 1);
+        assert.equal(await page.getByRole("menuitem", { name: "Shuffle", exact: true }).count(), 1);
+        assert.equal(await page.getByRole("menuitem", { name: "Rename" }).count(), 0);
+        assert.equal(await page.locator(".menu.is-phone-sheet").count(), touch ? 1 : 0);
+        assert.equal(await page.locator("#sheet-back").isVisible(), false);
+        await page.keyboard.press("Escape");
+        if (touch) {
+          await page.locator('#library-rows [data-collection="all"] .entry-text').tap();
+          assert.equal(await page.locator("#sheet-back").isVisible(), true);
+          await page.locator("#sheet-back").click();
+        }
+
+        await page.locator('[data-filter="playlists"]').click();
+        await openContextMenu(page.locator('#library-rows [data-collection="pl-for-you"]'));
+        assert.equal(await page.getByRole("menuitem", { name: "Rename" }).count(), 1);
+        assert.equal(await page.getByRole("menuitem", { name: "Delete playlist" }).count(), 1);
+        assert.equal(await page.locator("#sheet-back").isVisible(), false);
+        await page.getByRole("menuitem", { name: "Rename" }).click();
+        assert.equal(await page.locator('#library-rows [aria-label="Rename playlist"]').isVisible(), true);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("phone library uses redesigned actions and creates playlists in a sheet", async (t) => {
   for (const viewport of [viewports[2], viewports[3], viewports[4], viewports[5]]) {
     await t.test(viewport.name, async () => {

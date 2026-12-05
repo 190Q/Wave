@@ -658,6 +658,46 @@ test("desktop song context menus remain anchored", async () => {
   }
 });
 
+test("playlist detail actions use a bottom sheet on phones", async (t) => {
+  for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const touch = viewport.device !== "desktop";
+      const { context, page } = await openApp({ ...viewport, hasTouch: touch });
+      try {
+        await page.locator("#library-open").click();
+        await page.locator('[data-filter="playlists"]').click();
+        await page.locator('#library-rows [data-collection="pl-late-night"]').click();
+        const button = page.locator('#library-pane [data-menu="pl-late-night"]');
+        if (touch) await button.tap();
+        else await button.click();
+
+        const menu = page.locator(".menu");
+        assert.equal(await menu.count(), 1);
+        assert.deepEqual(await menu.locator(".menu-item").allTextContents(), [
+          "Play", "Shuffle", "Rename", "Delete playlist",
+        ]);
+        assert.equal(await page.locator(".menu.is-phone-sheet").count(), touch ? 1 : 0);
+        assert.equal(await page.locator(".menu-scrim").count(), touch ? 1 : 0);
+        if (touch) {
+          const bounds = await menu.boundingBox();
+          assert.ok(bounds);
+          assert.equal(bounds.x, 0);
+          assert.equal(bounds.width, viewport.width);
+          assert.ok(Math.abs(bounds.y + bounds.height - viewport.height) < 1);
+        }
+
+        await page.getByRole("menuitem", { name: "Rename" }).click();
+        const input = page.locator('#library-pane [aria-label="Rename playlist"]');
+        await input.fill("Renamed playlist");
+        await input.press("Enter");
+        await page.locator("#library-pane .detail-name").getByText("Renamed playlist").waitFor();
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("library collection context menus open on right-click and long-press", async (t) => {
   for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
     await t.test(viewport.name, async () => {

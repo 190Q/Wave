@@ -1,13 +1,28 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { setIcon } from "../assets/icons/index";
-import { isAndroidPlatform } from "../lib/device";
+import { device, isAndroidPlatform } from "../lib/device";
 import { resetWindowGeometry, saveWindowGeometry } from "../lib/ipc";
 import { flushSession, getState, subscribe } from "../lib/state";
 
 const GEOMETRY_SAVE_DELAY_MS = 500;
+const RESIZE_SETTLE_DELAY_MS = 150;
 
 export function mountTitlebar(): void {
+  if (device() === "desktop") {
+    let resizeTimer: number | null = null;
+    window.addEventListener("resize", () => {
+      document.documentElement.classList.add("is-window-resizing");
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+      }
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = null;
+        document.documentElement.classList.remove("is-window-resizing");
+      }, RESIZE_SETTLE_DELAY_MS);
+    });
+  }
+
   const updateVisibility = (): void => {
     const preference = getState().settings.showTitlebar;
     const visibility = preference == null ? "auto" : preference ? "shown" : "hidden";
@@ -30,8 +45,13 @@ export function mountTitlebar(): void {
 
   try {
     const appWindow = getCurrentWindow();
+    let paintedMaximised: boolean | null = null;
 
     const paintMaximise = (maximised: boolean): void => {
+      if (paintedMaximised === maximised) {
+        return;
+      }
+      paintedMaximised = maximised;
       setIcon(maximiseIcon, maximised ? "restore" : "maximise");
       maximise.setAttribute("aria-label", maximised ? "Restore" : "Maximise");
     };

@@ -798,6 +798,34 @@ test("hidden lyric resizes are measured before the sheet is revealed", (t) => {
   assert.equal(layouts, 0);
 });
 
+test("resizing measures all lyric lines before changing their wrapping classes", (t) => {
+  const { context, track } = setup(t, [], "desktop");
+  const operations = [];
+  let selected;
+  document.createRange = () => ({
+    selectNodeContents: (line) => { selected = line; },
+    getClientRects: () => {
+      operations.push("read");
+      return track.lines.indexOf(selected) % 2 === 0 ? [{}, {}] : [{}];
+    },
+  });
+  for (const line of track.lines) {
+    const toggle = line.classList.toggle;
+    line.classList.toggle = (name, enabled) => {
+      if (name === "is-wrapped") operations.push("write");
+      return toggle(name, enabled);
+    };
+  }
+
+  context.resize();
+  assert.deepEqual(operations, [
+    ...Array(track.lines.length).fill("read"),
+    ...Array(track.lines.length).fill("write"),
+  ]);
+  assert.deepEqual(track.lines.map((line) => line.classList.contains("is-wrapped")),
+    track.lines.map((_, index) => index % 2 === 0));
+});
+
 test("rapid sheet reversals cancel catch-up cleanup until the next reveal", (t) => {
   const visibility = createSheetVisibility();
   const { panel, frames, advance } = setup(t, [], "android", visibility);

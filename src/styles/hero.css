@@ -70,6 +70,18 @@
   transition: max-height 0.35s var(--ease), opacity 0.25s ease;
 }
 
+.is-window-resizing .hero {
+  transition: none;
+}
+
+.is-window-resizing .now-cover {
+  transition: opacity 0.3s ease;
+}
+
+.is-window-resizing .now-part {
+  transition: opacity 0.25s ease;
+}
+
 .lyrics {
   position: relative;
   height: 100%;

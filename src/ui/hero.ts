@@ -191,10 +191,11 @@ export function mountHero(visibility?: SheetVisibility): void {
   const markWrapped = (): void => {
     lyricTrack.classList.add("is-fitting", "is-measuring");
     const range = document.createRange();
-    for (const line of lyricLines) {
+    const wrapped = lyricLines.map((line) => {
       range.selectNodeContents(line);
-      line.classList.toggle("is-wrapped", range.getClientRects().length > 1);
-    }
+      return range.getClientRects().length > 1;
+    });
+    lyricLines.forEach((line, index) => line.classList.toggle("is-wrapped", wrapped[index]));
     lyricTrack.classList.remove("is-fitting");
     void lyricTrack.offsetHeight;
     lyricTrack.classList.remove("is-measuring");

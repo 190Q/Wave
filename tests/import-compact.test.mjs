@@ -297,8 +297,8 @@ test("credential forms survive status updates, save and report errors", async ()
   }
 });
 
-test("Android reports the Spotify account sign-in limitation", async () => {
-  const { elements } = setup("android", 800);
+test("Android offers Spotify account sign-in without automatically fetching", async () => {
+  const { context, elements } = setup("android", 800);
   const nav = elements["import-nav"] = new Element();
   const content = { innerHTML: "" };
   elements["import-body"].querySelector = (selector) => selector === "#spotify-account-content" ? content : null;
@@ -306,8 +306,9 @@ test("Android reports the Spotify account sign-in limitation", async () => {
   elements["import-open"].dispatch("click");
   nav.dispatch("click", { target: { closest: () => ({ dataset: { importTab: "spotify-account" } }) } });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.match(content.innerHTML, /sign-in is not available on Android/);
-  assert.match(content.innerHTML, /Public Spotify links/);
+  assert.match(content.innerHTML, /aria-label="Connect Spotify"/);
+  assert.match(content.innerHTML, /aria-label="Load playlists"/);
+  assert.equal(context.actions.some((action) => Array.isArray(action) && action[0] === "spotify-account"), false);
 });
 
 test("late credential loads cannot fill a different service's form", async () => {
@@ -625,7 +626,7 @@ test("service setup replaces the controls in the link section on desktop and pho
 });
 
 test("Spotify account connects without developer setup and imports a selected playlist", async () => {
-  for (const device of ["desktop", "linuxPhone"]) {
+  for (const device of ["desktop", "linuxPhone", "android"]) {
     const { context, elements } = setup(device, 800);
     const nav = elements["import-nav"] = new Element();
     const { content, status, controls } = accountContent();

@@ -2534,9 +2534,9 @@ test("service setup remains editable during status updates on desktop and phones
 });
 
 test("Spotify account shows playlists and imports them through the link flow", async (t) => {
-  for (const viewport of [viewports[0], viewports[1], viewports[5]]) {
+  for (const viewport of [viewports[0], viewports[1], viewports[3], viewports[5]]) {
     await t.test(viewport.name, async () => {
-      const { context, page } = await openApp({ ...viewport, reducedMotion: "no-preference" });
+      const { context, page } = await openApp(viewport);
       try {
         await page.route("https://example.com/spotify-avatar.png", (route) => route.fulfill({
           status: 200, contentType: "image/png",
@@ -2614,6 +2614,7 @@ test("Spotify account shows playlists and imports them through the link flow", a
           window.__savedSpotifyRow = document.querySelector('[data-spotify-playlist="simulated1"]');
           window.__holdSpotifyFetch = true;
         });
+        await page.emulateMedia({ reducedMotion: "no-preference" });
         await page.getByRole("button", { name: "Refresh playlists" }).click();
         const indicator = page.locator("[data-spotify-account-refreshing]");
         await indicator.waitFor({ state: "visible" });

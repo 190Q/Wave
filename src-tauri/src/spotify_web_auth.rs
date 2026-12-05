@@ -144,7 +144,58 @@ pub async fn connect(app: &AppHandle) -> Result<Option<String>, String> {
     }).await.map_err(|_| "Spotify sign-in stopped unexpectedly.".to_string())?
 }
 
-#[cfg(not(desktop))]
+#[cfg(target_os = "android")]
+#[derive(Clone)]
+struct AndroidSignIn(tauri::plugin::PluginHandle<tauri::Wry>);
+
+#[cfg(target_os = "android")]
+pub fn android_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("wave-spotify-sign-in")
+        .setup(|app, api| {
+            let handle = api.register_android_plugin("com.wave.app", "SpotifySignInPlugin")?;
+            app.manage(AndroidSignIn(handle));
+            Ok(())
+        })
+        .build()
+}
+
+#[cfg(target_os = "android")]
+#[derive(serde::Deserialize)]
+struct AndroidSignInResult {
+    cookie: Option<String>,
+}
+
+#[cfg(target_os = "android")]
+pub async fn connect(app: &AppHandle) -> Result<Option<String>, String> {
+    let revision = *SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let handle = app.state::<AndroidSignIn>().inner().clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        handle.0.run_mobile_plugin::<AndroidSignInResult>("start", serde_json::json!({ "revision": revision }))
+    }).await.map_err(|_| "Spotify sign-in stopped unexpectedly.".to_string())?
+        .map_err(|_| "Could not open Spotify sign-in. Check that Android System WebView is up to date.".to_string())?;
+    let Some(cookie) = result.cookie.filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if *SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) != revision {
+        return Ok(None);
+    }
+    crate::spotify_web::WebClient::new(Some(&cookie)).await
+        .map_err(|_| "Spotify sign-in could not be verified. Try connecting again.".to_string())?;
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut current = SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *current != revision {
+            return Ok(None);
+        }
+        *current += 1;
+        app.state::<crate::state::Store>()
+            .update_saved(&app, |state| state.spotify_account = None)?;
+        save(&app, Some(&cookie))?;
+        Ok(Some(cookie))
+    }).await.map_err(|_| "Could not save Spotify sign-in.".to_string())?
+}
+
+#[cfg(all(not(desktop), not(target_os = "android")))]
 pub async fn connect(_app: &AppHandle) -> Result<Option<String>, String> {
     Err("Spotify account sign-in is not available on this device yet. Public Spotify links still work.".to_string())
 }
@@ -156,14 +207,26 @@ pub async fn spotify_connect(app: AppHandle) -> Result<bool, String> {
 
 #[tauri::command]
 pub async fn spotify_cancel_sign_in(app: AppHandle) -> Result<(), String> {
-    *SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) += 1;
+    let _revision = {
+        let mut revision = SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        *revision += 1;
+        *revision
+    };
     #[cfg(desktop)]
     {
         if let Some(window) = app.get_webview_window(WINDOW) {
             window.close().map_err(|_| "Could not close Spotify sign-in.")?;
         }
     }
-    #[cfg(not(desktop))]
+    #[cfg(target_os = "android")]
+    {
+        let handle = app.state::<AndroidSignIn>().inner().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            handle.0.run_mobile_plugin::<serde_json::Value>("cancel", serde_json::json!({ "revision": _revision }))
+        }).await.map_err(|_| "Could not cancel Spotify sign-in.".to_string())?
+            .map_err(|_| "Could not cancel Spotify sign-in.".to_string())?;
+    }
+    #[cfg(all(not(desktop), not(target_os = "android")))]
     let _ = app;
     Ok(())
 }

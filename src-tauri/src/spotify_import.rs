@@ -13,13 +13,7 @@ use crate::spotify::{self, RefKind};
 pub(crate) fn resolve(app: &AppHandle, url: &str, report: &mut Reporter) -> Result<Link, String> {
     let reference = spotify::resolve_ref(url)?;
     report.phase("resolving", "Reading the playlist from Spotify.");
-    #[cfg(not(target_os = "android"))]
     let cookie = crate::spotify_web_auth::read(app).unwrap_or(None);
-    #[cfg(target_os = "android")]
-    let cookie: Option<String> = {
-        let _ = app;
-        None
-    };
     let (name, tracks) = tauri::async_runtime::block_on(async {
         let client = if let Some(cookie) = cookie.as_deref() {
             match crate::spotify_web::WebClient::new(Some(cookie)).await {

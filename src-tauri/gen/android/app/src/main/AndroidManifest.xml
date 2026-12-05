@@ -59,6 +59,13 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".SpotifySignInActivity"
+            android:process=":spotify_sign_in"
+            android:exported="false"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
+            android:screenOrientation="portrait" />
+
         <service
             android:name=".MediaPlaybackService"
             android:exported="true"

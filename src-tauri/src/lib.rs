@@ -345,7 +345,8 @@ pub fn run() {
         .plugin(media_session::init())
         .plugin(library_work::init())
         .plugin(music_library::init())
-        .plugin(apk::init());
+        .plugin(apk::init())
+        .plugin(spotify_web_auth::android_plugin());
 
     let app = builder
         .setup(|app| {

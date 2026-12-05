@@ -208,7 +208,7 @@ export function mountImportDialog(): void {
             <p class="spotify-account-name">${escapeHtml(account.name)}</p>
             <p class="import-hint">Account: ${escapeHtml(account.id)} · ${count} ${count === 1 ? "playlist" : "playlists"}</p>
           </div></div><div class="spotify-account-controls">${accountAction("spotify-account-refresh", "refresh", "Refresh playlists")}
-          ${device() === "android" ? "" : accountAction("spotify-account-connect", "import", "Reconnect Spotify")}
+          ${accountAction("spotify-account-connect", "import", "Reconnect Spotify")}
           ${accountAction("spotify-account-cancel", "close", "Cancel sign-in")}
           ${accountAction("spotify-account-sign-out", "close", "Sign out of Spotify")}</div></div>
           <p class="import-hint spotify-account-status" data-spotify-account-status></p>
@@ -261,13 +261,11 @@ export function mountImportDialog(): void {
       renderedAccount = null;
       content.innerHTML = `<p class="import-hint" role="alert">${escapeHtml(accountError)}</p>
         <div class="spotify-account-controls">${accountAction("spotify-account-refresh", "refresh", "Try again")}
-        ${device() === "android" ? "" : accountAction("spotify-account-connect", "import", "Reconnect Spotify")}
+        ${accountAction("spotify-account-connect", "import", "Reconnect Spotify")}
         ${accountAction("spotify-account-sign-out", "close", "Sign out of Spotify")}</div>`;
     } else if (!spotifyAccount) {
       renderedAccount = null;
-      content.innerHTML = device() === "android"
-        ? `<p class="import-hint">Spotify account sign-in is not available on Android yet. Public Spotify links can still be imported without signing in.</p>`
-        : `<div class="spotify-account-notice"><p class="import-hint">Connect your Spotify account to see its playlists, including private playlists. If already signed in, load your playlists instead.</p>
+      content.innerHTML = `<div class="spotify-account-notice"><p class="import-hint">Connect your Spotify account to see its playlists, including private playlists. If already signed in, load your playlists instead.</p>
         <div class="spotify-account-controls">${accountAction("spotify-account-refresh", "refresh", "Load playlists")}
         ${accountAction("spotify-account-connect", "import", "Connect Spotify")}</div></div>`;
     }

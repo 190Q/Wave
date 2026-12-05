@@ -12,7 +12,7 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use crate::identity;
 use crate::playlists;
 use crate::source::TrackMeta;
-use crate::spotify::SpotifyStatus;
+use crate::spotify::{SpotifyAccount, SpotifyStatus};
 use crate::update::UpdateInfo;
 
 const STATE_FILE: &str = "state.json";
@@ -506,6 +506,7 @@ pub struct PersistedState {
     pub recent_imports: Vec<ImportRecord>,
     /// The last Spotify setup answer, so a restart does not start from nothing.
     pub spotify: Option<SpotifyStatus>,
+    pub spotify_account: Option<SpotifyAccount>,
     /// The newer release last found, offered again without another check.
     pub update: Option<UpdateInfo>,
 }
@@ -1545,6 +1546,40 @@ mod tests {
 
     fn patch(value: Value) -> Map<String, Value> {
         value.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn spotify_account_is_saved_and_old_state_remains_readable() {
+        let dir = scratch();
+        let path = dir.join("state.json");
+        let store = test_store(serde_json::from_str("{}").unwrap());
+        assert!(store.snapshot().spotify_account.is_none());
+        let old: crate::spotify::SpotifyAccount = serde_json::from_value(serde_json::json!({
+            "id": "old", "name": "Old", "playlists": [
+                {"id": "one", "name": "One", "owner": "Old", "tracks": 1}
+            ]
+        })).unwrap();
+        assert!(old.avatar_url.is_none());
+        assert!(old.playlists[0].duration_ms.is_none());
+        store.update_at_path(&path, |state| {
+            state.spotify_account = Some(crate::spotify::SpotifyAccount {
+                id: "listener".into(),
+                name: "Listener".into(),
+                avatar_url: Some("https://i.scdn.co/image/avatar".into()),
+                playlists: vec![crate::spotify::SpotifyPlaylist {
+                    id: "playlist".into(), name: "Saved".into(), owner: "Listener".into(), tracks: Some(2),
+                    duration_ms: Some(123_000),
+                }],
+            });
+        }).unwrap();
+        let saved = Store::load_at_path(&path, false).unwrap().snapshot().spotify_account.unwrap();
+        assert_eq!(saved.id, "listener");
+        assert_eq!(saved.avatar_url.as_deref(), Some("https://i.scdn.co/image/avatar"));
+        assert_eq!(saved.playlists[0].name, "Saved");
+        assert_eq!(saved.playlists[0].duration_ms, Some(123_000));
+        store.update_at_path(&path, |state| state.spotify_account = None).unwrap();
+        assert!(Store::load_at_path(&path, false).unwrap().snapshot().spotify_account.is_none());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

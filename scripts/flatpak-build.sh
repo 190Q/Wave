@@ -22,6 +22,7 @@ install -Dm644 src-tauri/icons/app-icon.svg "$stage/app/files/share/icons/hicolo
 install -Dm644 src-tauri/icons/128x128.png "$stage/app/files/share/icons/hicolor/128x128/apps/com.wave.app.png"
 install -Dm644 src-tauri/icons/128x128@2x.png "$stage/app/files/share/icons/hicolor/256x256/apps/com.wave.app.png"
 install -Dm644 LICENSE "$stage/app/files/share/licenses/com.wave.app/LICENSE"
+install -Dm644 src-tauri/third-party-licenses/spotapi.txt "$stage/app/files/share/licenses/com.wave.app/spotapi.txt"
 
 appstreamcli compose --prefix=/ --origin=com.wave.app \
   --data-dir="$stage/app/files/share/app-info/xmls" \

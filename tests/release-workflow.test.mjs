@@ -12,6 +12,7 @@ const cargo = readFileSync(new URL("../src-tauri/Cargo.toml", import.meta.url), 
 const gui = readFileSync(new URL("../scripts/musl-gui-test.sh", import.meta.url), "utf8");
 const labPicker = readFileSync(new URL("./phone-lab-picker.test.sh", import.meta.url), "utf8");
 const phoneConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.phone.conf.json", import.meta.url), "utf8"));
+const androidConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.android.conf.json", import.meta.url), "utf8"));
 const linuxConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.linux.conf.json", import.meta.url), "utf8"));
 const slimConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.slim.conf.json", import.meta.url), "utf8"));
 const packageScripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
@@ -109,7 +110,9 @@ test("Linux RPMs use fast compression and retain the full and slim package conte
   for (const tool of ["yt-dlp", "ffmpeg", "ffprobe", "deno"]) {
     assert.equal(linuxConfig.bundle.resources[`tools/${tool}`], `tools/${tool}`);
   }
-  assert.equal(slimConfig.bundle.resources, null);
+  assert.deepEqual(slimConfig.bundle.resources, ["third-party-licenses/spotapi.txt"]);
+  assert.deepEqual(phoneConfig.bundle.resources, ["third-party-licenses/spotapi.txt"]);
+  assert.deepEqual(androidConfig.bundle.resources, ["third-party-licenses/spotapi.txt"]);
   assert.match(workflow, /name: Verify Linux RPM packages[\s\S]*rpm --checksig "\$full" "\$slim"/);
   assert.match(workflow, /%\{PAYLOADCOMPRESSOR\}/);
 });

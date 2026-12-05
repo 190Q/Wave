@@ -658,6 +658,7 @@ export interface PersistedState {
   recentImports: ImportRecord[];
   /** The last Spotify setup answer, so a restart does not start from nothing. */
   spotify: SpotifyStatus | null;
+  spotifyAccount: SpotifyAccount | null;
   /** The newer release the last check found, so it is not looked up twice. */
   update: UpdateInfo | null;
 }
@@ -670,6 +671,21 @@ export interface ImportRecord {
   name: string;
   /** A short summary, such as `12 songs`. */
   detail: string;
+}
+
+export interface SpotifyAccount {
+  id: string;
+  name: string;
+  avatarUrl?: string | null;
+  playlists: SpotifyPlaylist[];
+}
+
+export interface SpotifyPlaylist {
+  id: string;
+  name: string;
+  owner: string;
+  tracks: number | null;
+  durationMs?: number | null;
 }
 
 /** What the backend reports about the Spotify credentials and the tools. */

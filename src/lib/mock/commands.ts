@@ -38,6 +38,7 @@ let tracks = buildTracks();
 let persisted = buildFixture(tracks);
 let updateAvailable = false;
 const simulatedCredentials = new Map<string, { clientId: string; clientSecret: string; countryCode: string }>();
+let simulatedSpotifyConnected = false;
 let nowPlayingSong: NowPlaying | null = null;
 let playlistCount = persisted.playlists.length;
 let nextListener = 1;
@@ -355,6 +356,24 @@ const handlers: Record<string, Handler> = {
   import_phone_folder: () => null,
   scan_phone_music: () => importOutcome(["The simulator does not import from disk."]),
   spotify_status: () => spotifyStatus(),
+  spotify_connect: () => { simulatedSpotifyConnected = true; return true; },
+  spotify_cached_account: () => structuredClone(persisted.spotifyAccount),
+  spotify_account: ({ connect }) => {
+    if (flag(connect)) simulatedSpotifyConnected = true;
+    const account = simulatedSpotifyConnected ? {
+      id: "simulated-listener",
+      name: "Simulated listener",
+      avatarUrl: null,
+      playlists: [
+        { id: "simulated1", name: "Favourites", owner: "Simulated listener", tracks: 12, durationMs: 2_940_000 },
+        { id: "simulated2", name: "Evening", owner: "Simulated listener", tracks: 8, durationMs: 1_800_000 },
+      ],
+    } : null;
+    if (account) persisted.spotifyAccount = structuredClone(account);
+    return account;
+  },
+  spotify_sign_out: () => { simulatedSpotifyConnected = false; persisted.spotifyAccount = null; },
+  spotify_cancel_sign_in: () => undefined,
   load_import_credentials: ({ service }) => simulatedCredentials.get(text(service))
     ?? { clientId: "", clientSecret: "", countryCode: "" },
   save_import_credentials: ({ service, clientId, clientSecret, countryCode }) => {
@@ -610,7 +629,7 @@ function spotifyStatus() {
     envPath: `${ROOT}\\..\\config\\.env`,
     redirectUri: "http://127.0.0.1:45678",
     configured: simulatedCredentials.has("spotify"),
-    accepted: false,
+    accepted: simulatedCredentials.has("spotify"),
     ytDlp: false,
     ytDlpSource: "",
     ffmpeg: false,

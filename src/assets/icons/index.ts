@@ -19,6 +19,7 @@ import pause from "./pause.svg?raw";
 import play from "./play.svg?raw";
 import previous from "./previous.svg?raw";
 import queue from "./queue.svg?raw";
+import refresh from "./refresh.svg?raw";
 import repeat from "./repeat.svg?raw";
 import restore from "./restore.svg?raw";
 import search from "./search.svg?raw";
@@ -49,6 +50,7 @@ export const icons = {
   play,
   previous,
   queue,
+  refresh,
   repeat,
   restore,
   search,

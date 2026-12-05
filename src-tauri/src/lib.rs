@@ -51,6 +51,8 @@ mod song_editor;
 mod source;
 mod spotify;
 mod spotify_import;
+mod spotify_web;
+mod spotify_web_auth;
 mod state;
 mod tidal;
 mod tidal_auth;
@@ -520,6 +522,11 @@ pub fn run() {
             source::load_import_credentials,
             source::save_import_credentials,
             spotify::spotify_status,
+            spotify::spotify_account,
+            spotify::spotify_cached_account,
+            spotify_web_auth::spotify_connect,
+            spotify_web_auth::spotify_sign_out,
+            spotify_web_auth::spotify_cancel_sign_in,
             spotify::open_spotify_config,
             spotify_import::spotify_import,
             spotify_import::spotify_plan,

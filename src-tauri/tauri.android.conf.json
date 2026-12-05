@@ -22,6 +22,6 @@
     "android": {
       "debugApplicationIdSuffix": ".dev"
     },
-    "resources": null
+    "resources": ["third-party-licenses/spotapi.txt"]
   }
 }

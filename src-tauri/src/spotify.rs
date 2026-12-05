@@ -58,6 +58,27 @@ pub struct SpotifyStatus {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpotifyAccount {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    #[serde(default)]
+    pub(crate) avatar_url: Option<String>,
+    pub(crate) playlists: Vec<SpotifyPlaylist>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SpotifyPlaylist {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) owner: String,
+    pub(crate) tracks: Option<u64>,
+    #[serde(default)]
+    pub(crate) duration_ms: Option<u64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefKind {
     Playlist,
@@ -225,22 +246,28 @@ pub fn access_token<R: Runtime>(app: &AppHandle<R>, env: &Env) -> Result<String,
         ));
     }
 
-    if let Some(tokens) = read_tokens(app) {
-        if tokens.expires_at_ms > now_ms() + TOKEN_MARGIN_MS && !tokens.access_token.is_empty() {
-            return Ok(tokens.access_token);
-        }
-        if !tokens.refresh_token.is_empty() {
-            // A revoked or stale refresh token just means signing in again.
-            if let Ok(fresh) = refresh(env, &tokens.refresh_token) {
-                write_tokens(app, &fresh);
-                return Ok(fresh.access_token);
-            }
-        }
+    if let Some(tokens) = cached_tokens(app, env) {
+        return Ok(tokens.access_token);
     }
 
     let tokens = authorize(app, env)?;
     write_tokens(app, &tokens);
     Ok(tokens.access_token)
+}
+
+fn cached_tokens<R: Runtime>(app: &AppHandle<R>, env: &Env) -> Option<Tokens> {
+    if let Some(tokens) = read_tokens(app) {
+        if tokens.expires_at_ms > now_ms() + TOKEN_MARGIN_MS && !tokens.access_token.is_empty() {
+            return Some(tokens);
+        }
+        if !tokens.refresh_token.is_empty() {
+            if let Ok(fresh) = refresh(env, &tokens) {
+                write_tokens(app, &fresh);
+                return Some(fresh);
+            }
+        }
+    }
+    None
 }
 
 fn token_path<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
@@ -270,13 +297,13 @@ fn write_tokens<R: Runtime>(app: &AppHandle<R>, tokens: &Tokens) {
     }
 }
 
-fn refresh(env: &Env, refresh_token: &str) -> Result<Tokens, String> {
+fn refresh(env: &Env, previous: &Tokens) -> Result<Tokens, String> {
     let response = client()
         .post(TOKEN_URL)
         .basic_auth(env.client_id.trim(), Some(env.client_secret.trim()))
         .form(&[
             ("grant_type", "refresh_token"),
-            ("refresh_token", refresh_token),
+            ("refresh_token", previous.refresh_token.as_str()),
         ])
         .send()
         .map_err(|e| format!("could not reach Spotify: {e}"))?;
@@ -293,21 +320,7 @@ fn refresh(env: &Env, refresh_token: &str) -> Result<Tokens, String> {
 
     let value: Value =
         serde_json::from_str(&body).map_err(|e| format!("Spotify sent an odd reply: {e}"))?;
-    let access_token = value["access_token"]
-        .as_str()
-        .ok_or_else(|| "Spotify returned no access token".to_string())?
-        .to_string();
-    let expires_in = value["expires_in"].as_u64().unwrap_or(3600);
-
-    Ok(Tokens {
-        access_token,
-        // Spotify only sends a new refresh token when it rotates them.
-        refresh_token: value["refresh_token"]
-            .as_str()
-            .unwrap_or(refresh_token)
-            .to_string(),
-        expires_at_ms: now_ms() + expires_in * 1000,
-    })
+    tokens_from_response(&value, Some(previous))
 }
 
 /// The authorization-code flow: opens the browser, catches the redirect on a
@@ -355,7 +368,7 @@ fn wait_for_code(listener: TcpListener) -> Result<String, String> {
     let refusal = query.as_deref().and_then(|query| param(query, "error"));
 
     let body = if code.is_some() {
-        "<h2>Wave is connected.</h2><p>You can close this tab.</p>"
+        "<h2>Spotify sign-in received.</h2><p>You can close this tab and return to Wave.</p>"
     } else {
         "<h2>Wave could not finish the sign-in.</h2><p>You can close this tab.</p>"
     };
@@ -407,12 +420,20 @@ fn exchange(env: &Env, code: &str) -> Result<Tokens, String> {
     let value: Value =
         serde_json::from_str(&body).map_err(|e| format!("Spotify sent an odd reply: {e}"))?;
 
+    tokens_from_response(&value, None)
+}
+
+fn tokens_from_response(value: &Value, previous: Option<&Tokens>) -> Result<Tokens, String> {
     Ok(Tokens {
         access_token: value["access_token"]
             .as_str()
             .ok_or_else(|| "Spotify returned no access token".to_string())?
             .to_string(),
-        refresh_token: value["refresh_token"].as_str().unwrap_or_default().to_string(),
+        refresh_token: value["refresh_token"]
+            .as_str()
+            .or_else(|| previous.map(|tokens| tokens.refresh_token.as_str()))
+            .unwrap_or_default()
+            .to_string(),
         expires_at_ms: now_ms() + value["expires_in"].as_u64().unwrap_or(3600) * 1000,
     })
 }
@@ -455,10 +476,97 @@ fn get(token: &str, url: &str) -> Result<Value, String> {
     let retry = retry_after(&response);
     let body = response.text().unwrap_or_default();
     if !status.is_success() {
-        return Err(refusal(status.as_u16(), retry, &body));
+        return Err(request_refusal(url, status.as_u16(), retry, &body));
     }
 
     serde_json::from_str(&body).map_err(|e| format!("Spotify sent an odd reply: {e}"))
+}
+
+fn account_with<F>(mut request: F) -> Result<SpotifyAccount, String>
+where
+    F: FnMut(&str) -> Result<Value, String>,
+{
+    let profile = request(&format!("{API}/me"))?;
+    let id = profile["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or("Spotify returned no account ID.")?
+        .to_string();
+    let name = profile["display_name"]
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&id)
+        .to_string();
+    let mut playlists = Vec::new();
+    let mut offset = 0;
+    loop {
+        let page = request(&format!("{API}/me/playlists?limit=50&offset={offset}"))?;
+        let items = page["items"]
+            .as_array()
+            .ok_or("Spotify returned an invalid playlist page.")?;
+        for item in items {
+            let Some(id) = item["id"].as_str().filter(|id| {
+                !id.is_empty() && id.chars().all(|character| character.is_ascii_alphanumeric())
+            }) else {
+                continue;
+            };
+            playlists.push(SpotifyPlaylist {
+                id: id.to_string(),
+                name: item["name"].as_str().unwrap_or("Playlist").to_string(),
+                owner: item["owner"]["display_name"]
+                    .as_str()
+                    .or_else(|| item["owner"]["id"].as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                tracks: item["items"]["total"]
+                    .as_u64()
+                    .or_else(|| item["tracks"]["total"].as_u64()),
+                duration_ms: None,
+            });
+        }
+        let Some(next) = page["next"].as_str().filter(|next| !next.is_empty()) else {
+            break;
+        };
+        let next_offset = next
+            .split_once('?')
+            .and_then(|(_, query)| param(query, "offset"))
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(offset + items.len());
+        if next_offset <= offset {
+            return Err("Spotify returned an invalid next playlist page.".to_string());
+        }
+        offset = next_offset;
+    }
+    let avatar_url = profile["images"].as_array()
+        .and_then(|images| images.first())
+        .and_then(|image| image["url"].as_str()).map(str::to_string);
+    Ok(SpotifyAccount { id, name, avatar_url, playlists })
+}
+
+#[tauri::command]
+pub fn spotify_cached_account(store: tauri::State<'_, Store>) -> Option<SpotifyAccount> {
+    store.snapshot().spotify_account
+}
+
+#[tauri::command]
+pub async fn spotify_account(app: AppHandle, connect: bool) -> Result<Option<SpotifyAccount>, String> {
+    if connect && crate::spotify_web_auth::connect(&app).await?.is_none() {
+        return Ok(None);
+    }
+    let read_app = app.clone();
+    let (revision, cookie) = tauri::async_runtime::spawn_blocking(move || crate::spotify_web_auth::account_session(&read_app))
+        .await.map_err(|_| "Could not read Spotify sign-in.")??;
+    match cookie {
+        Some(cookie) => {
+            let account = crate::spotify_web::WebClient::new(Some(&cookie)).await?.account().await?;
+            let saved = account.clone();
+            let valid = tauri::async_runtime::spawn_blocking(move || {
+                crate::spotify_web_auth::save_account(&app, revision, saved)
+            }).await.map_err(|_| "Could not save Spotify playlists.")??;
+            if valid { Ok(Some(account)) } else { Ok(None) }
+        }
+        None => Ok(None),
+    }
 }
 
 fn refusal(status: u16, retry: Option<u64>, body: &str) -> String {
@@ -478,6 +586,43 @@ fn refusal(status: u16, retry: Option<u64>, body: &str) -> String {
             error_message(body)
         ),
     }
+}
+
+fn request_refusal(url: &str, status: u16, retry: Option<u64>, body: &str) -> String {
+    if status == 403 && body.to_ascii_lowercase().contains(
+        "active premium subscription required for the owner of the app",
+    ) {
+        return "Spotify requires an active Premium subscription for the developer app's owner (403). \
+                If the subscription changed recently, Spotify may take a few hours to update."
+            .to_string();
+    }
+
+    let endpoint = match url.strip_prefix(API) {
+        Some("/me") => Some(("profile", "/v1/me")),
+        Some(path) if path.starts_with("/me/playlists?") => Some(("playlists", "/v1/me/playlists")),
+        _ => None,
+    };
+    let Some((name, path)) = endpoint else {
+        return refusal(status, retry, body);
+    };
+
+    let detail = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|value| value["error"]["message"].as_str().map(str::to_string))
+        .filter(|message| !message.is_empty())
+        .map(|message| format!(" Spotify: {}.", message.trim_end_matches('.').chars().take(200).collect::<String>()))
+        .unwrap_or_default();
+    let advice = match status {
+        403 => " If the Spotify app is in development mode, check that this account is listed \
+                in the app's User Management in the Spotify Developer Dashboard and that the \
+                app owner has Premium.",
+        401 => " Reconnect your Spotify account.",
+        _ => "",
+    };
+    if status == 429 {
+        return format!("Could not load Spotify {name} ({path}). {}", rate_limited(retry));
+    }
+    format!("Spotify refused your {name} request ({path}, {status}).{detail}{advice}")
 }
 
 /// The playlist's name and every track in it, following the paging links.
@@ -626,6 +771,80 @@ pub async fn spotify_status(app: AppHandle) -> Result<SpotifyStatus, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_sign_ins_and_refresh_tokens_remain_usable() {
+        let legacy: Tokens = serde_json::from_value(serde_json::json!({
+            "accessToken": "legacy", "refreshToken": "refresh", "expiresAtMs": 123
+        })).unwrap();
+        assert_eq!(legacy.access_token, "legacy");
+        let refreshed =
+            tokens_from_response(&serde_json::json!({ "access_token": "fresh" }), Some(&legacy)).unwrap();
+        assert_eq!(refreshed.refresh_token, "refresh");
+    }
+
+    #[test]
+    fn reads_account_and_all_playlist_pages() {
+        let mut urls = Vec::new();
+        let account = account_with(|url| {
+            urls.push(url.to_string());
+            Ok(match urls.len() {
+                1 => serde_json::json!({ "id": "listener", "display_name": "Listener" }),
+                2 => serde_json::json!({
+                    "items": [{ "id": "abc123", "name": "First", "owner": { "display_name": "Listener" }, "tracks": { "total": 12 } }],
+                    "next": "https://api.spotify.com/v1/users/listener/playlists?offset=50&limit=50"
+                }),
+                3 => serde_json::json!({
+                    "items": [],
+                    "next": "https://api.spotify.com/v1/users/listener/playlists?offset=100&limit=50"
+                }),
+                _ => serde_json::json!({
+                    "items": [{ "id": "def456", "name": "Second", "owner": { "id": "friend" }, "items": { "total": 5 } }, null],
+                    "next": null
+                }),
+            })
+        }).unwrap();
+        assert_eq!(account.id, "listener");
+        assert_eq!(account.name, "Listener");
+        assert_eq!(account.playlists.len(), 2);
+        assert_eq!(account.playlists[0].tracks, Some(12));
+        assert_eq!(account.playlists[1].owner, "friend");
+        assert_eq!(account.playlists[1].tracks, Some(5));
+        assert_eq!(urls[2], format!("{API}/me/playlists?limit=50&offset=50"));
+        assert_eq!(urls[3], format!("{API}/me/playlists?limit=50&offset=100"));
+    }
+
+    #[test]
+    fn account_refusals_identify_the_endpoint_and_development_mode_requirements() {
+        let profile = request_refusal(
+            &format!("{API}/me"),
+            403,
+            None,
+            r#"{"error":{"message":"User not registered"}}"#,
+        );
+        assert!(profile.contains("/v1/me, 403"));
+        assert!(profile.contains("User not registered"));
+        assert!(profile.contains("User Management"));
+        assert!(profile.contains("app owner has Premium"));
+        assert!(!profile.contains("someone else"));
+
+        let playlists = request_refusal(&format!("{API}/me/playlists?limit=50&offset=0"), 403, None, "");
+        assert!(playlists.contains("/v1/me/playlists, 403"));
+        assert!(request_refusal(&format!("{API}/me"), 429, Some(10), "").contains("rate limiting"));
+        assert!(request_refusal(&format!("{API}/playlists/abc"), 403, None, "").contains("someone else"));
+    }
+
+    #[test]
+    fn premium_restriction_is_reported_for_account_and_links() {
+        let body = "Active premium subscription required for the owner of the app. \
+                    When the subscription status changes, it can take a few hours before requests are allowed again.";
+        for url in [format!("{API}/me"), format!("{API}/playlists/abc")] {
+            let message = request_refusal(&url, 403, None, body);
+            assert!(message.contains("active Premium subscription for the developer app's owner"));
+            assert!(message.contains("few hours"));
+            assert!(!message.contains("someone else"));
+        }
+    }
 
     #[test]
     fn reads_every_link_shape() {

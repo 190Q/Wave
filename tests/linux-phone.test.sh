@@ -70,6 +70,7 @@ cp "$root/install.sh" "$work/archive/install.sh"
 cp "$root/src-tauri/icons/app-icon.svg" "$work/archive/wave.svg"
 cp "$root/src-tauri/icons/128x128.png" "$work/archive/wave-128.png"
 cp "$root/src-tauri/icons/128x128@2x.png" "$work/archive/wave-256.png"
+cp "$root/src-tauri/third-party-licenses/spotapi.txt" "$work/archive/spotapi-licence.txt"
 printf '1.2.3\n' > "$work/archive/VERSION"
 cat > "$work/archive/wave-bin" <<'MOCK'
 #!/bin/sh
@@ -77,7 +78,7 @@ printf '%s\n' "$@" > "$HOME/launched"
 printf '%s\n' "${GTK_USE_PORTAL-unset}" > "$HOME/portal"
 MOCK
 chmod +x "$work/archive/wave" "$work/archive/wave-bin"
-tar -czf "$MOCK_ARCHIVE" -C "$work/archive" wave wave-bin wave-webkit.py install.sh VERSION wave.svg wave-128.png wave-256.png
+tar -czf "$MOCK_ARCHIVE" -C "$work/archive" wave wave-bin wave-webkit.py install.sh VERSION wave.svg wave-128.png wave-256.png spotapi-licence.txt
 cat > "$MOCK_JSON" <<'JSON'
 {"browser_download_url": "https://example.test/Wave_1.2.3_aarch64_musl.tar.gz"}
 {"browser_download_url": "https://example.test/Wave_1.2.3_aarch64.AppImage"}
@@ -97,6 +98,7 @@ grep -Fxq 'X-Purism-FormFactor=Workstation;Mobile;' "$HOME/.local/share/applicat
 cmp "$work/archive/wave.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/wave-bin.svg"
 cmp "$work/archive/wave-128.png" "$HOME/.local/share/icons/hicolor/128x128/apps/wave-bin.png"
 cmp "$work/archive/wave-256.png" "$HOME/.local/share/icons/hicolor/256x256/apps/wave-bin.png"
+cmp "$work/archive/spotapi-licence.txt" "$HOME/.local/share/wave/spotapi-licence.txt"
 ! grep -Fq "warning: Running as root:" "$work/default.err"
 MOCK_DEPS_INSTALLED=1 sh "$work/archive/install.sh" --local > "$work/default.log" 2> "$work/default.err"
 grep -Fxq "Wave 1.2.3 installed to $HOME/.local/bin/wave" "$work/default.log"
@@ -107,6 +109,7 @@ MOCK_UID=0 MOCK_DEPS_INSTALLED=1 sh "$work/archive/install.sh" --local > "$work/
 grep -Fq "warning: Running as root: the desktop entry and default install use $HOME." "$work/root.err"
 sh "$root/install.sh" --uninstall
 [ ! -e "$HOME/.local/bin/wave" ] && [ ! -e "$HOME/.local/bin/wave-bin" ] && [ ! -e "$HOME/.local/bin/wave-webkit.py" ]
+[ ! -e "$HOME/.local/share/wave/spotapi-licence.txt" ]
 [ ! -e "$HOME/.local/share/applications/wave.desktop" ]
 [ ! -e "$HOME/.local/share/applications/wave-bin.desktop" ]
 [ ! -e "$HOME/.local/share/icons/hicolor/scalable/apps/wave-bin.svg" ]

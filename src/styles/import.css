@@ -2,6 +2,11 @@
   width: min(48rem, 94vw);
 }
 
+.spotify-account-controls {
+  display: flex;
+  gap: 0.375rem;
+}
+
 :is([data-device="android"], [data-device="linuxPhone"]) .import-nav {
   flex: 1;
   width: auto;
@@ -41,10 +46,6 @@
 
 :is([data-device="android"], [data-device="linuxPhone"]) .import-title:not(:first-child) {
   margin-top: 1.25rem;
-}
-
-:is([data-device="android"], [data-device="linuxPhone"]) .import-dialog.is-service #import-panel-link > .import-section > .import-title {
-  display: none;
 }
 
 .import-group {
@@ -105,6 +106,140 @@
 
 .import-more {
   margin: 0.25rem 0;
+}
+
+.spotify-account-heading,
+.spotify-account-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.spotify-account-identity,
+.spotify-account-notice > p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.spotify-account-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.spotify-account-details {
+  min-width: 0;
+}
+
+.spotify-account-avatar {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--raise);
+  font-weight: 700;
+}
+
+.spotify-account-avatar img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.spotify-account-name {
+  font-size: 1rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.spotify-account-action {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0.375rem;
+  border: 0;
+  border-radius: 0.6rem;
+  background: var(--raise);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.spotify-account-action:hover {
+  background: var(--raise-strong);
+}
+
+.spotify-account-action[hidden] {
+  display: none;
+}
+
+.spotify-account-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.spotify-account-status:not([hidden]) {
+  margin-top: 0.5rem;
+}
+
+.spotify-account-refreshing {
+  display: flex;
+  justify-content: center;
+  margin-top: 0.75rem;
+}
+
+.spotify-account-refreshing[hidden] {
+  display: none;
+}
+
+.spotify-account-spinner {
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 0.15rem solid var(--raise-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spotify-account-spin 0.8s linear infinite;
+}
+
+@keyframes spotify-account-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spotify-account-spinner { animation: none; }
+}
+
+:root.is-reduced-motion .spotify-account-spinner {
+  animation: none;
+}
+
+.spotify-account-action:focus-visible {
+  outline: 0.125rem solid var(--accent);
+}
+
+.spotify-account-action svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.spotify-playlists-title {
+  margin-top: 1rem;
+}
+
+#spotify-account-content .import-row-label,
+#spotify-account-content .import-row-hint {
+  overflow-wrap: anywhere;
+}
+
+.import-row:disabled {
+  opacity: 0.5;
 }
 
 .import-more summary,

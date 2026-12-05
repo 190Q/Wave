@@ -7,28 +7,36 @@ use crate::import_source::{self, ImportPlan, Kind, Link};
 #[cfg(any(desktop, target_os = "android"))]
 use crate::progress::Output;
 use crate::progress::Reporter;
-use crate::source::read_env;
 use crate::spotify::{self, RefKind};
 
 /// Reads the link and asks Spotify what it holds.
 pub(crate) fn resolve(app: &AppHandle, url: &str, report: &mut Reporter) -> Result<Link, String> {
-    let env = read_env(app);
     let reference = spotify::resolve_ref(url)?;
-
-    report.phase(
-        "authorising",
-        "Checking your Spotify sign-in. The first one opens a browser window.",
-    );
-    let token = spotify::access_token(app, &env)?;
-
     report.phase("resolving", "Reading the playlist from Spotify.");
-    let (name, tracks) = match reference.kind {
-        RefKind::Playlist => spotify::playlist_tracks(&token, &reference.id)?,
-        RefKind::Track => {
-            let track = spotify::single_track(&token, &reference.id)?;
-            (import_source::track_label(&track), vec![track])
-        }
+    #[cfg(not(target_os = "android"))]
+    let cookie = crate::spotify_web_auth::read(app).unwrap_or(None);
+    #[cfg(target_os = "android")]
+    let cookie: Option<String> = {
+        let _ = app;
+        None
     };
+    let (name, tracks) = tauri::async_runtime::block_on(async {
+        let client = if let Some(cookie) = cookie.as_deref() {
+            match crate::spotify_web::WebClient::new(Some(cookie)).await {
+                Ok(client) => client,
+                Err(_) => crate::spotify_web::WebClient::new(None).await?,
+            }
+        } else {
+            crate::spotify_web::WebClient::new(None).await?
+        };
+        match reference.kind {
+            RefKind::Playlist => client.playlist(&reference.id).await,
+            RefKind::Track => {
+                let track = client.track(&reference.id).await?;
+                Ok((import_source::track_label(&track), vec![track]))
+            }
+        }
+    })?;
 
     if tracks.is_empty() {
         return Err("that Spotify link has no tracks in it".to_string());

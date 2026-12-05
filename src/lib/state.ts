@@ -220,6 +220,26 @@ export function loadImportCredentials(service: "spotify" | "tidal") {
   return ipc.loadImportCredentials(service);
 }
 
+export function loadSpotifyAccount(connect: boolean) {
+  return ipc.spotifyAccount(connect);
+}
+
+export function loadCachedSpotifyAccount() {
+  return ipc.cachedSpotifyAccount();
+}
+
+export function connectSpotify() {
+  return ipc.spotifyConnect();
+}
+
+export function signOutSpotify() {
+  return ipc.spotifySignOut();
+}
+
+export function cancelSpotifySignIn() {
+  return ipc.spotifyCancelSignIn();
+}
+
 export async function saveImportCredentials(
   service: "spotify" | "tidal",
   clientId: string,

@@ -22,6 +22,6 @@
     ]
   },
   "bundle": {
-    "resources": null
+    "resources": ["third-party-licenses/spotapi.txt"]
   }
 }

@@ -11,7 +11,7 @@ const mocks = {
     };
   `,
   "../lib/device": "export const device = () => globalThis.__importTest.device;",
-  "../lib/format": "export const escapeHtml = (value) => value; export const formatTotalDuration = () => '';",
+  "../lib/format": "export const escapeHtml = (value) => value; export const formatTotalDuration = (ms) => `${Math.round(ms / 60000)} min`;",
   "../lib/search": "export const scoreItems = () => [];",
   "../lib/state": `
     const context = () => globalThis.__importTest;
@@ -53,6 +53,28 @@ const mocks = {
     export const loadImportCredentials = (service) => context().loadCredentials
       ? context().loadCredentials(service)
       : Promise.resolve(context().credentials?.[service] ?? { clientId: "", clientSecret: "", countryCode: "" });
+    export const loadCachedSpotifyAccount = async () => context().cachedAccount ?? null;
+    export const loadSpotifyAccount = async (connect) => {
+      context().actions.push(["spotify-account", connect]);
+      if (context().accountError) throw new Error(context().accountError);
+      const revision = context().cacheRevision ?? 0;
+      const account = context().loadAccount ? await context().loadAccount(connect)
+        : connect ? context().connectedAccount : context().account ?? null;
+      if (account && revision === (context().cacheRevision ?? 0)) context().cachedAccount = account;
+      return account;
+    };
+    export const connectSpotify = async () => {
+      context().actions.push("spotify-connect");
+      const connected = context().connectAccount ? await context().connectAccount() : true;
+      if (connected) context().account = context().connectedAccount;
+      return connected;
+    };
+    export const cancelSpotifySignIn = async () => { context().actions.push("spotify-cancel"); };
+    export const signOutSpotify = async () => {
+      context().actions.push("spotify-sign-out");
+      context().cacheRevision = (context().cacheRevision ?? 0) + 1;
+      context().cachedAccount = null;
+    };
     export const saveImportCredentials = async (...args) => {
       context().actions.push(["save-credentials", ...args]);
       if (context().saveError) throw new Error(context().saveError);
@@ -136,6 +158,17 @@ class Events {
   }
 }
 
+function accountContent() {
+  const content = new Element();
+  const status = new Element();
+  const refreshing = new Element();
+  const controls = Object.fromEntries(["refresh", "connect", "cancel", "sign-out"].map((action) => [action, new Element()]));
+  content.querySelector = (selector) => selector === "[data-spotify-account-status]" ? status
+    : selector === "[data-spotify-account-refreshing]" ? refreshing
+    : controls[selector.match(/spotify-account-(refresh|connect|cancel|sign-out)/)?.[1]] ?? null;
+  return { content, status, refreshing, controls };
+}
+
 class Element extends Events {
   constructor() {
     super();
@@ -158,6 +191,7 @@ class Element extends Events {
   removeAttribute(name) { delete this[name]; }
   contains(node) { return node === this; }
   querySelector() { return null; }
+  querySelectorAll() { return []; }
   getBoundingClientRect() {
     return { left: 20, right: 120, top: 20, bottom: 60, width: 100, height: 40 };
   }
@@ -220,7 +254,7 @@ test("credential forms survive status updates, save and report errors", async ()
     const result = { textContent: "" };
     const button = { disabled: false };
     elements["import-body"].querySelector = (selector) => ({
-      "#import-setup": guide,
+      [`#import-setup-${service}`]: guide,
       "#import-client-id": id,
       "#import-client-secret": secret,
       "#import-country-code": service === "tidal" ? country : null,
@@ -263,17 +297,31 @@ test("credential forms survive status updates, save and report errors", async ()
   }
 });
 
+test("Android reports the Spotify account sign-in limitation", async () => {
+  const { elements } = setup("android", 800);
+  const nav = elements["import-nav"] = new Element();
+  const content = { innerHTML: "" };
+  elements["import-body"].querySelector = (selector) => selector === "#spotify-account-content" ? content : null;
+  mountImportDialog();
+  elements["import-open"].dispatch("click");
+  nav.dispatch("click", { target: { closest: () => ({ dataset: { importTab: "spotify-account" } }) } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(content.innerHTML, /sign-in is not available on Android/);
+  assert.match(content.innerHTML, /Public Spotify links/);
+});
+
 test("late credential loads cannot fill a different service's form", async () => {
   const { context, elements } = setup("desktop", 800);
   const requests = {};
   context.loadCredentials = (service) => new Promise((resolve) => { requests[service] = resolve; });
-  const guide = { innerHTML: "" };
+  const guides = { spotify: { innerHTML: "" }, tidal: { innerHTML: "" } };
   const id = { value: "", disabled: false };
   const secret = { value: "", disabled: false };
   const result = { textContent: "" };
   const button = { disabled: false };
   elements["import-body"].querySelector = (selector) => ({
-    "#import-setup": guide,
+    "#import-setup-spotify": guides.spotify,
+    "#import-setup-tidal": guides.tidal,
     "#import-client-id": id,
     "#import-client-secret": secret,
     "[data-setup-result]": result,
@@ -304,7 +352,7 @@ test("checking saves edited credentials and leaves unchanged credentials alone",
     const button = { disabled: false };
     const check = { disabled: false };
     elements["import-body"].querySelector = (selector) => ({
-      "#import-setup": guide,
+      [`#import-setup-${service}`]: guide,
       "#import-client-id": id,
       "#import-client-secret": secret,
       "#import-country-code": service === "tidal" ? country : null,
@@ -349,15 +397,6 @@ test("checking saves edited credentials and leaves unchanged credentials alone",
     assert.equal(context.actions.at(-1), `${service}-check`);
     assert.equal(context.actions.filter((action) => Array.isArray(action)).length, 2);
 
-    clickImport(elements, `setup-${service}`);
-    clickImport(elements, `setup-${service}`);
-    id.value = "";
-    secret.value = "";
-    await Promise.resolve();
-    assert.equal(id.value, "new-id");
-    assert.equal(secret.value, "new-secret");
-    if (service === "tidal") assert.equal(country.value, "GB");
-
     context.state[`${service}Checking`] = true;
     context.state[service] = { message: "Old status" };
     context.subscribers.forEach((handler) => handler());
@@ -390,7 +429,7 @@ test("desktop compact import shows local actions and a link panel", () => {
     elements["import-open"].dispatch("click");
     assert.equal(dialog.open, false);
     assert.equal(elements["import-toggle"].classList.contains("is-open"), true);
-    assert.deepEqual(actions(elements["import-drop-list"].innerHTML), ["folder", "files", "wavelist", "link-panel"]);
+    assert.deepEqual(actions(elements["import-drop-list"].innerHTML), ["folder", "files", "wavelist", "link-panel", "all-imports"]);
     elements["import-drop-list"].dispatch("click", {
       target: { closest: () => ({ dataset: { import: action } }) },
     });
@@ -442,13 +481,12 @@ test("the full desktop import panel still offers all fetch sections", () => {
   }
   assert.doesNotMatch(elements["import-body"].innerHTML, /playlists import up to 500 videos/i);
   assert.match(elements["import-body"].innerHTML, /YouTube mixes import up to 50 videos/);
-  assert.match(elements["import-body"].innerHTML, /Spotify and Tidal links also need their own developer credentials/);
-  assert.doesNotMatch(elements["import-body"].innerHTML, /need nothing else|without signing in/);
+  assert.match(elements["import-body"].innerHTML, /Public Spotify links need no sign-in or developer credentials/);
 });
 
 test("phone back navigation keeps link and credential fields mounted", async () => {
   const { context, elements, dialog } = setup("android", 800);
-  const names = ["local", "link", "tools"];
+  const names = ["local", "link", "spotify-setup", "tools"];
   const panels = Object.fromEntries(names.map((name) => [name, { hidden: true }]));
   const nav = elements["import-nav"] = new Element();
   const back = elements["import-back"] = new Element();
@@ -480,9 +518,10 @@ test("phone back navigation keeps link and credential fields mounted", async () 
   body.querySelector = (selector) => ({
     '[data-import-panel="local"]': panels.local,
     '[data-import-panel="link"]': panels.link,
+    '[data-import-panel="spotify-setup"]': panels["spotify-setup"],
     '[data-import-panel="tools"]': panels.tools,
     "#import-link-url": field,
-    "#import-setup": guide,
+    "#import-setup-spotify": guide,
     "#import-client-id": id,
     "#import-client-secret": secret,
     "[data-setup-result]": result,
@@ -502,10 +541,10 @@ test("phone back navigation keeps link and credential fields mounted", async () 
   assert.equal(dialog.classList.contains("is-detail"), false);
   select("link");
   field.value = "https://youtu.be/example";
+  body.scrollTop = 83;
   clickImport(elements, "setup-spotify");
   await Promise.resolve();
   secret.value = "unsaved-secret";
-  body.scrollTop = 83;
 
   context.swipe("right");
   select("tools");
@@ -545,25 +584,233 @@ test("Linux phone import dialog follows folder progress", () => {
 test("Spotify and Tidal setup are available without a link", () => {
   const { context, elements } = setup("desktop", 800);
   const status = { innerHTML: "" };
-  const guide = { innerHTML: "" };
+  const guides = { spotify: { innerHTML: "" }, tidal: { innerHTML: "" } };
   context.service = "spotify";
   context.state.spotify = null;
   elements["import-body"].querySelector = (selector) =>
-    selector === "#import-link-state" ? status : selector === "#import-setup" ? guide : null;
+    selector === "#import-link-state" ? status
+      : selector === "#import-setup-spotify" ? guides.spotify
+        : selector === "#import-setup-tidal" ? guides.tidal : null;
   mountImportDialog();
   elements["import-open"].dispatch("click");
-  assert.match(elements["import-body"].innerHTML, /data-import="setup-spotify"/);
-  assert.match(elements["import-body"].innerHTML, /data-import="setup-tidal"/);
+  assert.match(elements["import-body"].innerHTML, /id="import-setup-spotify"/);
+  assert.match(elements["import-body"].innerHTML, /id="import-setup-tidal"/);
   clickImport(elements, "setup-spotify");
 
-  assert.match(guide.innerHTML, /Spotify links require your own developer app/);
-  assert.match(guide.innerHTML, /Client ID and Client Secret/);
-  assert.match(guide.innerHTML, /SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET/);
+  assert.match(guides.spotify.innerHTML, /do not require developer credentials/);
+  assert.doesNotMatch(guides.spotify.innerHTML, /app owner to have Premium/);
+  assert.match(guides.spotify.innerHTML, /Client ID and Client Secret/);
+  assert.match(guides.spotify.innerHTML, /SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET/);
   clickImport(elements, "setup-tidal");
-  assert.match(guide.innerHTML, /Tidal links require your own developer app/);
-  assert.match(guide.innerHTML, /TIDAL_CLIENT_ID and TIDAL_CLIENT_SECRET/);
-  assert.match(guide.innerHTML, /id="import-country-code"/);
+  assert.match(guides.tidal.innerHTML, /Tidal links require your own developer app/);
+  assert.match(guides.tidal.innerHTML, /TIDAL_CLIENT_ID and TIDAL_CLIENT_SECRET/);
+  assert.match(guides.tidal.innerHTML, /id="import-country-code"/);
   assert.deepEqual(context.actions, ["spotify-check", "tidal-check"]);
+});
+
+test("service setup replaces the controls in the link section on desktop and phone", () => {
+  for (const device of ["desktop", "android"]) {
+    const { elements } = setup(device, 800);
+    elements["import-nav"] = new Element();
+    mountImportDialog();
+    elements["import-open"].dispatch("click");
+    const html = elements["import-body"].innerHTML;
+    const link = html.match(/data-import-panel="link"[\s\S]*?<\/section>/)[0];
+    assert.doesNotMatch(link, /import-setup|tidal-auth|setup-spotify|setup-tidal|phone-spotify|phone-tidal/);
+    assert.match(html, /data-import-panel="spotify-account"/);
+    assert.match(html, /data-import-panel="spotify-setup"/);
+    assert.match(html, /data-import-panel="tidal-setup"/);
+    assert.match(html, /data-tidal-auth-status/);
+  }
+});
+
+test("Spotify account connects without developer setup and imports a selected playlist", async () => {
+  for (const device of ["desktop", "linuxPhone"]) {
+    const { context, elements } = setup(device, 800);
+    const nav = elements["import-nav"] = new Element();
+    const { content, status, controls } = accountContent();
+    const progress = { innerHTML: "" };
+    const setupPanel = { hidden: true };
+    const accountPanel = { hidden: true };
+    const body = elements["import-body"];
+    body.querySelector = (selector) => ({
+      "#spotify-account-content": content,
+      "#spotify-account-progress": progress,
+      '[data-import-panel="spotify-setup"]': setupPanel,
+      '[data-import-panel="spotify-account"]': accountPanel,
+    })[selector] ?? null;
+    const select = (tab) => nav.dispatch("click", {
+      target: { closest: () => ({ dataset: { importTab: tab } }) },
+    });
+    context.state.spotify = { configured: false, accepted: false };
+    context.connectedAccount = {
+      id: "listener", name: "Listener", avatarUrl: "https://example.com/avatar.jpg",
+      playlists: [{ id: "abc123", name: "Favourites", owner: "Listener", tracks: 2, durationMs: 420000 }],
+    };
+    context.plan = { name: "Favourites", total: 2, duplicates: 1, examples: ["Song"] };
+    mountImportDialog();
+    elements["import-open"].dispatch("click");
+    select("spotify-account");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(content.innerHTML, /Connect your Spotify account/);
+    assert.doesNotMatch(content.innerHTML, /class="pill/);
+    assert.ok(!context.actions.some((action) => Array.isArray(action) && action[0] === "spotify-account"));
+    clickImport(elements, "spotify-account-connect");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(content.innerHTML, /Listener/);
+    assert.match(content.innerHTML, /Account: listener · 1 playlist/);
+    assert.match(content.innerHTML, /Favourites/);
+    assert.match(content.innerHTML, /2 songs · 7 min/);
+    assert.match(content.innerHTML, /src="https:\/\/example\.com\/avatar\.jpg"/);
+    assert.match(content.innerHTML, /aria-label="Refresh playlists"/);
+    assert.match(content.innerHTML, /<svg/);
+    assert.doesNotMatch(content.innerHTML, /class="pill/);
+
+    body.dispatch("click", {
+      target: { closest: (selector) => selector === "[data-spotify-playlist]"
+        ? { dataset: { spotifyPlaylist: "abc123" }, disabled: false } : null },
+    });
+    await Promise.resolve();
+    assert.equal(elements["confirm-dialog"].open, true);
+    elements["confirm-accept"].dispatch("click");
+    await new Promise((resolve) => setTimeout(resolve, 230));
+    assert.deepEqual(context.actions.slice(-2), [
+      ["planLink", "https://open.spotify.com/playlist/abc123"],
+      ["importLink", "https://open.spotify.com/playlist/abc123", true],
+    ]);
+    context.state.importing = {
+      phase: "downloading", done: 1, total: 2, label: "Song",
+      message: "Downloading songs.", failures: [], reused: 0, startedAt: Date.now(),
+    };
+    context.subscribers.forEach((handler) => handler());
+    assert.match(progress.innerHTML, /1 of 2 - Song/);
+    context.accountError = "Spotify is unavailable.";
+    clickImport(elements, "spotify-account-refresh");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(status.textContent, /Spotify is unavailable/);
+    assert.match(content.innerHTML, /Favourites/);
+    assert.equal(controls.connect.hidden, false);
+    context.accountError = null;
+    clickImport(elements, "spotify-account-connect");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(content.innerHTML, /Favourites/);
+    clickImport(elements, "spotify-account-sign-out");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(content.innerHTML, /Connect your Spotify account/);
+    assert.ok(context.actions.includes("spotify-sign-out"));
+  }
+});
+
+test("Spotify shows playlist fetching after sign-in and skips it when cancelled", async () => {
+  const { context, elements } = setup("desktop", 800);
+  const nav = elements["import-nav"] = new Element();
+  const { content } = accountContent();
+  elements["import-body"].querySelector = (selector) => selector === "#spotify-account-content" ? content : null;
+  mountImportDialog();
+  elements["import-open"].dispatch("click");
+  nav.dispatch("click", { target: { closest: () => ({ dataset: { importTab: "spotify-account" } }) } });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  let finishSignIn;
+  let finishLoading;
+  context.connectAccount = () => new Promise((resolve) => { finishSignIn = resolve; });
+  context.loadAccount = () => new Promise((resolve) => { finishLoading = resolve; });
+  clickImport(elements, "spotify-account-connect");
+  assert.match(content.innerHTML, /Sign in in the Spotify window/);
+  assert.match(content.innerHTML, /Cancel sign-in/);
+  finishSignIn(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(content.innerHTML, /Fetching your Spotify account and playlists/);
+  assert.doesNotMatch(content.innerHTML, /Cancel sign-in/);
+  assert.deepEqual(context.actions.at(-1), ["spotify-account", false]);
+  finishLoading({ id: "listener", name: "Listener", playlists: [] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(content.innerHTML, /Listener/);
+
+  clickImport(elements, "spotify-account-connect");
+  clickImport(elements, "spotify-account-cancel");
+  const requests = context.actions.filter((action) => Array.isArray(action) && action[0] === "spotify-account").length;
+  finishSignIn(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(context.actions.filter((action) => Array.isArray(action) && action[0] === "spotify-account").length, requests);
+});
+
+test("an existing Spotify sign-in can load playlists without reconnecting", async () => {
+  const { context, elements } = setup("desktop", 800);
+  const nav = elements["import-nav"] = new Element();
+  const { content } = accountContent();
+  elements["import-body"].querySelector = (selector) => selector === "#spotify-account-content" ? content : null;
+  context.account = { id: "listener", name: "Listener", playlists: [] };
+  mountImportDialog();
+  elements["import-open"].dispatch("click");
+  nav.dispatch("click", { target: { closest: () => ({ dataset: { importTab: "spotify-account" } }) } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(content.innerHTML, /aria-label="Load playlists"/);
+  assert.equal(context.actions.filter((action) => Array.isArray(action) && action[0] === "spotify-account").length, 0);
+  clickImport(elements, "spotify-account-refresh");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(content.innerHTML, /Listener/);
+  assert.ok(!context.actions.includes("spotify-connect"));
+});
+
+test("Spotify keeps saved playlists visible until a manual refresh completes or fails", async () => {
+  const { context, elements } = setup("desktop", 800);
+  const nav = elements["import-nav"] = new Element();
+  const { content, status, refreshing, controls } = accountContent();
+  elements["import-body"].querySelector = (selector) => selector === "#spotify-account-content" ? content : null;
+  const select = (tab) => nav.dispatch("click", {
+    target: { closest: () => ({ dataset: { importTab: tab } }) },
+  });
+  context.cachedAccount = {
+    id: "listener", name: "Listener",
+    playlists: [{ id: "old", name: "Saved playlist", owner: "Listener", tracks: 1 }],
+  };
+  mountImportDialog();
+  await new Promise((resolve) => setImmediate(resolve));
+  elements["import-open"].dispatch("click");
+  select("spotify-account");
+  assert.match(content.innerHTML, /Saved playlist/);
+  assert.match(content.innerHTML, /1 song · Duration unavailable/);
+  select("local");
+  select("spotify-account");
+  assert.equal(context.actions.filter((action) => Array.isArray(action) && action[0] === "spotify-account").length, 0);
+
+  let finishRefresh;
+  context.loadAccount = () => new Promise((resolve) => { finishRefresh = resolve; });
+  const oldMarkup = content.innerHTML;
+  clickImport(elements, "spotify-account-refresh");
+  assert.equal(content.innerHTML, oldMarkup);
+  assert.equal(status.textContent, "");
+  assert.equal(refreshing.hidden, false);
+  assert.equal(controls.refresh.disabled, true);
+  clickImport(elements, "spotify-account-refresh");
+  assert.equal(context.actions.filter((action) => Array.isArray(action) && action[0] === "spotify-account").length, 1);
+  elements["import-close"].dispatch("click");
+  finishRefresh({ id: "listener", name: "Listener", playlists: [
+    { id: "new", name: "Updated playlist", owner: "Listener", tracks: 2 },
+  ] });
+  await new Promise((resolve) => setImmediate(resolve));
+  elements["import-open"].dispatch("click");
+  select("spotify-account");
+  assert.match(content.innerHTML, /Updated playlist/);
+  assert.equal(refreshing.hidden, true);
+  assert.equal(context.cachedAccount.playlists[0].name, "Updated playlist");
+  assert.equal(context.actions.filter((action) => Array.isArray(action) && action[0] === "spotify-account").length, 1);
+
+  context.accountError = "Offline";
+  clickImport(elements, "spotify-account-refresh");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(content.innerHTML, /Updated playlist/);
+  assert.match(status.textContent, /Offline/);
+  assert.equal(refreshing.hidden, true);
+  context.accountError = null;
+  clickImport(elements, "spotify-account-refresh");
+  clickImport(elements, "spotify-account-sign-out");
+  await new Promise((resolve) => setImmediate(resolve));
+  finishRefresh({ id: "listener", name: "Listener", playlists: [] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(content.innerHTML, /Connect your Spotify account/);
+  assert.equal(context.cachedAccount, null);
 });
 
 test("pasting a Tidal link repaints its status independently of setup", () => {
@@ -580,14 +827,14 @@ test("pasting a Tidal link repaints its status independently of setup", () => {
     selector === "#import-link-state" ? status : selector === "#import-link-url" ? field : null;
   mountImportDialog();
   elements["import-open"].dispatch("click");
-  assert.match(status.innerHTML, /Spotify: Developer credentials have not been checked/);
+  assert.match(status.innerHTML, /Spotify: Download tools have not been checked/);
   assert.match(status.innerHTML, /Tidal: Developer credentials have not been checked/);
 
   field.value = "https://tidal.com/browse/playlist/example";
   context.service = "tidal";
   elements["import-body"].dispatch("input", { target: field });
   assert.match(status.innerHTML, /Tidal: Developer credentials have not been checked/);
-  assert.doesNotMatch(status.innerHTML, /Spotify: Developer credentials have not been checked/);
+  assert.doesNotMatch(status.innerHTML, /Spotify: Download tools have not been checked/);
   clickImport(elements, "recheck");
   assert.deepEqual(context.actions, ["tidal-check"]);
 });
@@ -672,7 +919,7 @@ test("an empty link shows both service statuses and keeps import progress separa
   elements["import-body"].querySelector = (selector) => selector === "#import-link-state" ? status : null;
   mountImportDialog();
   elements["import-open"].dispatch("click");
-  assert.match(status.innerHTML, /Spotify is set up/);
+  assert.match(status.innerHTML, /Public Spotify links do not require sign-in/);
   assert.match(status.innerHTML, /Tidal developer credentials accepted/);
   assert.equal((status.innerHTML.match(/import-dot is-ok/g) ?? []).length, 2);
 
@@ -698,13 +945,13 @@ test("an empty link shows both service statuses and keeps import progress separa
     phase: "failed", done: 0, total: 0, label: "", message: "Import failed.", failures: [], reused: 0, startedAt: Date.now(),
   };
   context.subscribers.forEach((handler) => handler());
-  assert.match(status.innerHTML, /Spotify is set up/);
+  assert.match(status.innerHTML, /Public Spotify links do not require sign-in/);
   assert.match(status.innerHTML, /Tidal: Credentials are missing/);
   assert.equal((status.innerHTML.match(/Import failed/g) ?? []).length, 1);
 
   context.state.importing.phase = "resolving";
   context.subscribers.forEach((handler) => handler());
-  assert.doesNotMatch(status.innerHTML, /Spotify is set up|Tidal: Credentials are missing/);
+  assert.doesNotMatch(status.innerHTML, /Public Spotify links do not require sign-in|Tidal: Credentials are missing/);
   assert.equal((status.innerHTML.match(/Import failed/g) ?? []).length, 1);
 });
 
@@ -822,7 +1069,7 @@ test("desktop Spotify and Deezer readiness depends on YouTube tools, not Tidal s
     selector === "#import-link-state" ? status : selector === "#import-link-url" ? field : null;
   mountImportDialog();
   elements["import-open"].dispatch("click");
-  assert.match(status.innerHTML, /Deno not found/);
+  assert.match(status.innerHTML, /Deno was not found/);
   assert.match(status.innerHTML, /import-dot is-warn/);
 
   context.state.spotify.deno = true;
@@ -969,8 +1216,8 @@ test("Android full import offers Spotify and Tidal without desktop tools", () =>
   assert.equal(dialog.open, true);
   const html = elements["import-body"].innerHTML;
   assert.match(html, /aria-label="Spotify, Tidal or YouTube link"/);
-  assert.match(html, /data-import="setup-spotify"/);
-  assert.match(html, /data-import="setup-tidal"/);
+  assert.match(html, /id="import-setup-spotify"/);
+  assert.match(html, /id="import-setup-tidal"/);
   assert.doesNotMatch(html, /playlists import up to 500 videos/i);
   assert.match(html, /mixes import up to 50 videos/);
   assert.doesNotMatch(html, /without signing in/);
@@ -1011,7 +1258,7 @@ test("Android compact import keeps the fetch actions and disables them without c
   elements["import-open"].dispatch("click");
 
   const html = elements["import-drop-list"].innerHTML;
-  assert.deepEqual(actions(html), ["files", "phone-folder", "wavelist", "link-panel", "phone", "fix", "lyrics", "covers", "genres"]);
+  assert.deepEqual(actions(html), ["files", "phone-folder", "wavelist", "link-panel", "phone", "fix", "all-imports", "lyrics", "covers", "genres"]);
   for (const action of ["lyrics", "covers", "genres"]) {
     assert.match(html, new RegExp(`data-import="${action}"[^>]* disabled`));
   }

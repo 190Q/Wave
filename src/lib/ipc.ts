@@ -32,6 +32,7 @@ import type {
   Session,
   Settings,
   SnapPart,
+  SpotifyAccount,
   SpotifyStatus,
   SwellBucket,
   SwellSummary,
@@ -327,6 +328,26 @@ export function importFolder(
 /** Reads the config and asks Spotify whether the credentials work. */
 export function spotifyStatus(): Promise<SpotifyStatus> {
   return invoke("spotify_status");
+}
+
+export function spotifyAccount(connect: boolean): Promise<SpotifyAccount | null> {
+  return invoke("spotify_account", { connect });
+}
+
+export function cachedSpotifyAccount(): Promise<SpotifyAccount | null> {
+  return invoke("spotify_cached_account");
+}
+
+export function spotifyConnect(): Promise<boolean> {
+  return invoke("spotify_connect");
+}
+
+export function spotifySignOut(): Promise<void> {
+  return invoke("spotify_sign_out");
+}
+
+export function spotifyCancelSignIn(): Promise<void> {
+  return invoke("spotify_cancel_sign_in");
 }
 
 export function loadImportCredentials(

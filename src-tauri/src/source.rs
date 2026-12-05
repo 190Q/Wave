@@ -111,15 +111,12 @@ fn env_template() -> String {
 ";
     format!(
         "\
-# Spotify and Tidal credentials for the Import dialog and download tool overrides.
+# Tidal credentials and download tool overrides.
 #
-# 1. Create an app at https://developer.spotify.com/dashboard
-# 2. In that app, add this to Redirect URIs, exactly as written:
+# Spotify link imports do not need developer credentials. The fields below are
+# kept for existing Spotify developer setups. Their Redirect URI is:
 #
 #      {}
-#
-#    Spotify refuses the sign-in if it does not match character for character.
-# 3. Paste the app's Client ID and Client Secret below.
 #
 # Tidal links need a developer app from https://developer.tidal.com/dashboard.
 # Paste its Client ID and Client Secret below. TIDAL_COUNTRY_CODE selects the

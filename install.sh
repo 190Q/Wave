@@ -87,6 +87,7 @@ remove_appimage() {
   if [ -f "$PREFIX/share/wave/musl-install" ]; then
     rm -f "$PREFIX/bin/wave-bin" "$PREFIX/share/wave/musl-install"
     rm -f "$PREFIX/bin/wave-webkit.py"
+    rm -f "$PREFIX/share/wave/spotapi-licence.txt"
   fi
   rm -f "$DATA_HOME/applications/wave.desktop" "$DATA_HOME/applications/wave-bin.desktop"
   rm -f "$DATA_HOME/icons/hicolor/scalable/apps/wave-bin.svg" \
@@ -216,7 +217,7 @@ if [ "$MUSL" -eq 1 ]; then
   if [ "$LOCAL" -eq 1 ]; then
     [ -f "$local_dir/wave" ] && [ ! -L "$local_dir/wave" ] || die "the phone package is missing wave"
     cp "$local_dir/wave" "$TMP/wave"
-    for file in wave-bin wave-webkit.py wave.svg wave-128.png wave-256.png; do
+    for file in wave-bin wave-webkit.py wave.svg wave-128.png wave-256.png spotapi-licence.txt; do
       if [ -e "$local_dir/$file" ] || [ -L "$local_dir/$file" ]; then
         [ -f "$local_dir/$file" ] && [ ! -L "$local_dir/$file" ] || die "the phone package contains an invalid $file"
         cp "$local_dir/$file" "$TMP/$file"
@@ -226,7 +227,7 @@ if [ "$MUSL" -eq 1 ]; then
     [ -n "$musl" ] || die "the v$VERSION release has no aarch64 musl package"
     fetch "$musl" "$TMP/wave.tar.gz"
     tar -xzf "$TMP/wave.tar.gz" -C "$TMP" wave || die "the musl archive does not contain wave"
-    for file in wave-bin wave-webkit.py wave.svg wave-128.png wave-256.png; do
+    for file in wave-bin wave-webkit.py wave.svg wave-128.png wave-256.png spotapi-licence.txt; do
       if tar -tzf "$TMP/wave.tar.gz" | grep -Fxq "$file"; then
         tar -xzf "$TMP/wave.tar.gz" -C "$TMP" "$file" || die "could not extract $file"
         [ -f "$TMP/$file" ] && [ ! -L "$TMP/$file" ] || die "the musl archive contains an invalid $file"
@@ -316,6 +317,9 @@ if [ "$MUSL" -eq 1 ]; then
   fi
   mv -f "$BIN_STAGE/wave" "$PREFIX/bin/wave"
   : > "$PREFIX/share/wave/musl-install"
+  if [ -f "$TMP/spotapi-licence.txt" ]; then
+    cp "$TMP/spotapi-licence.txt" "$PREFIX/share/wave/spotapi-licence.txt"
+  fi
   for icon in scalable:wave.svg 128x128:wave-128.png 256x256:wave-256.png; do
     size="${icon%%:*}"
     file="${icon#*:}"

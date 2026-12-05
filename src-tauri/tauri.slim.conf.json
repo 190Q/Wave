@@ -4,6 +4,6 @@
     "beforeBuildCommand": "npm run build"
   },
   "bundle": {
-    "resources": null
+    "resources": ["third-party-licenses/spotapi.txt"]
   }
 }

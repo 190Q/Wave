@@ -731,10 +731,6 @@ test("phone import overview stays visible without tabs or expandable history", a
           assert.equal(await page.locator("#import-nav").isVisible(), false);
           assert.equal(await page.locator("#import-dialog [role=tablist]").count(), 0);
           if (section === "link") {
-            await page.locator('[data-import="phone-tidal"]').click();
-            assert.equal(await page.locator("#import-phone-tidal").isVisible(), true);
-            assert.equal(await page.locator("#import-dialog [role=tablist]").count(), 0);
-            await page.locator("#import-back").click();
             await page.evaluate(async () => {
               const state = await import("/src/lib/state.ts");
               state.getState().recentImports = [{ source: "files", name: "New <song>", detail: "1 song" }];
@@ -2485,16 +2481,10 @@ test("service setup remains editable during status updates on desktop and phones
       try {
         const panel = await openPanel(page, "#import-open", "#import-dialog", "#import-toggle");
         if (panel !== "#import-dialog") {
-          await page.locator('[data-import="link-panel"]').click();
+          await page.locator('[data-import="all-imports"]').click();
         }
-        await selectImportSection(page, "link");
         for (const service of ["spotify", "tidal"]) {
-          if (viewport.device === "desktop") {
-            await page.locator(`[data-import="setup-${service}"]`).click();
-          } else {
-            await page.locator(`[data-import="phone-${service}"]`).click();
-            if (service === "tidal") await page.locator('[data-import="setup-tidal"]').click();
-          }
+          await selectImportSection(page, `${service}-setup`);
           const id = page.locator("#import-client-id");
           const secret = page.locator("#import-client-secret");
           await id.fill("example-id");
@@ -2509,14 +2499,8 @@ test("service setup remains editable during status updates on desktop and phones
           await page.waitForFunction(() => document.querySelector("[data-setup-result]")?.textContent.includes("Credentials saved"));
           assert.equal(await id.inputValue(), "example-id");
           assert.equal(await secret.inputValue(), "example-secret");
-          if (viewport.device === "desktop") {
-            await page.locator(`[data-import="setup-${service}"]`).click();
-            await page.locator(`[data-import="setup-${service}"]`).click();
-          } else {
-            await page.locator("#import-back").click();
-            if (service === "tidal") await page.locator('[data-import="setup-tidal"]').click();
-            else await page.locator('[data-import="phone-spotify"]').click();
-          }
+          await selectImportSection(page, service === "spotify" ? "tidal-setup" : "spotify-setup");
+          await selectImportSection(page, `${service}-setup`);
           await page.waitForFunction(() => document.querySelector("#import-client-id")?.value === "example-id");
           assert.equal(await secret.inputValue(), "example-secret");
           assert.equal(await secret.getAttribute("type"), "password");
@@ -2541,11 +2525,135 @@ test("service setup remains editable during status updates on desktop and phones
           await toggle.press("Enter");
           assert.equal(await secret.getAttribute("type"), "password");
           assert.equal(await toggle.getAttribute("aria-pressed"), "false");
-          if (viewport.device !== "desktop") {
-            await page.locator("#import-back").click();
-            if (service === "tidal") await page.locator("#import-back").click();
-          }
         }
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("Spotify account shows playlists and imports them through the link flow", async (t) => {
+  for (const viewport of [viewports[0], viewports[1], viewports[5]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, reducedMotion: "no-preference" });
+      try {
+        await page.route("https://example.com/spotify-avatar.png", (route) => route.fulfill({
+          status: 200, contentType: "image/png",
+          body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=", "base64"),
+        }));
+        await page.evaluate(() => {
+          const internals = window.__TAURI_INTERNALS__;
+          const invoke = internals.invoke;
+          window.__spotifyImportCalls = [];
+          window.__spotifyFetchCalls = 0;
+          internals.invoke = (command, ...args) => {
+            if (command === "spotify_plan" || command === "spotify_import") {
+              window.__spotifyImportCalls.push([command, args[0].url]);
+            }
+            if (command === "spotify_connect") {
+              if (!window.__spotifyRefused) {
+                window.__spotifyRefused = true;
+                return Promise.reject("Spotify sign-in was interrupted.");
+              }
+              window.__holdSpotifyFetch = true;
+              return new Promise((resolve) => { window.__finishSpotifySignIn = () => resolve(invoke(command, ...args)); });
+            }
+            if (command === "spotify_account") {
+              window.__spotifyFetchCalls += 1;
+              const fetchAccount = () => Promise.resolve(invoke(command, ...args)).then((account) => {
+                if (account) {
+                  account.avatarUrl = "https://example.com/spotify-avatar.png";
+                  account.playlists[0].name = "longplaylistname".repeat(20);
+                }
+                return account;
+              });
+              if (window.__holdSpotifyFetch) {
+                return new Promise((resolve, reject) => {
+                  window.__finishSpotifyFetch = () => { window.__holdSpotifyFetch = false; resolve(fetchAccount()); };
+                  window.__failSpotifyFetch = () => { window.__holdSpotifyFetch = false; reject("Spotify is offline."); };
+                });
+              }
+              return fetchAccount();
+            }
+            return invoke(command, ...args);
+          };
+        });
+        const panel = await openPanel(page, "#import-open", "#import-dialog", "#import-toggle");
+        if (panel !== "#import-dialog") await page.locator('[data-import="all-imports"]').click();
+        await selectImportSection(page, "spotify-account");
+        assert.equal(await page.evaluate(() => window.__spotifyFetchCalls), 0);
+        await page.locator('[aria-label="Connect Spotify"]').click();
+        await page.getByRole("alert").waitFor({ state: "visible" });
+        assert.match(await page.getByRole("alert").innerText(), /sign-in was interrupted/);
+        for (const label of ["Try again", "Reconnect Spotify"]) {
+          const button = page.getByRole("button", { name: label });
+          const sizes = await button.evaluate((element) => ({
+            button: element.getBoundingClientRect().width,
+            icon: element.querySelector("svg").getBoundingClientRect().width,
+            rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+          }));
+          assert.equal(sizes.button, 2 * sizes.rem);
+          assert.equal(sizes.icon, sizes.rem);
+        }
+        await check(page, "#import-dialog");
+        await page.getByRole("button", { name: "Reconnect Spotify" }).click();
+        assert.match(await page.locator("#spotify-account-content").innerText(), /Sign in in the Spotify window/);
+        await page.evaluate(() => window.__finishSpotifySignIn());
+        await page.getByText("Fetching your Spotify account and playlists...").waitFor({ state: "visible" });
+        await check(page, "#import-dialog");
+        await page.evaluate(() => window.__finishSpotifyFetch());
+        await page.locator('[data-spotify-playlist="simulated1"]').waitFor({ state: "visible" });
+        assert.match(await page.locator("#spotify-account-content").innerText(), /Simulated listener/);
+        assert.match(await page.locator('[data-spotify-playlist="simulated1"]').innerText(), /12 songs · 49 min/);
+        await page.waitForFunction(() => document.querySelector("[data-spotify-avatar]")?.naturalWidth > 0);
+        assert.equal(await page.locator("[data-spotify-avatar]").count(), 1);
+        assert.equal(await page.locator('[aria-label="Refresh playlists"] svg').count(), 1);
+        await check(page, "#import-dialog");
+        await page.evaluate(() => {
+          window.__savedSpotifyRow = document.querySelector('[data-spotify-playlist="simulated1"]');
+          window.__holdSpotifyFetch = true;
+        });
+        await page.getByRole("button", { name: "Refresh playlists" }).click();
+        const indicator = page.locator("[data-spotify-account-refreshing]");
+        await indicator.waitFor({ state: "visible" });
+        const spinner = indicator.locator(".spotify-account-spinner");
+        const centred = await indicator.evaluate((element) => {
+          const area = element.getBoundingClientRect();
+          const spinner = element.querySelector(".spotify-account-spinner").getBoundingClientRect();
+          return Math.abs((area.left + area.right - spinner.left - spinner.right) / 2) < 1;
+        });
+        assert.equal(centred, true);
+        assert.equal(await spinner.evaluate((element) => getComputedStyle(element).animationName), "spotify-account-spin");
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        assert.equal(await spinner.evaluate((element) => getComputedStyle(element).animationName), "none");
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+        assert.equal(await page.evaluate(() =>
+          window.__savedSpotifyRow === document.querySelector('[data-spotify-playlist="simulated1"]')), true);
+        assert.equal(await page.getByRole("button", { name: "Refresh playlists" }).isDisabled(), true);
+        await check(page, "#import-dialog");
+        await page.evaluate(() => window.__failSpotifyFetch());
+        await page.getByRole("alert").waitFor({ state: "visible" });
+        assert.match(await page.getByRole("alert").innerText(), /Spotify is offline/);
+        assert.equal(await page.evaluate(() =>
+          window.__savedSpotifyRow === document.querySelector('[data-spotify-playlist="simulated1"]')), true);
+        await page.evaluate(() => { window.__holdSpotifyFetch = true; });
+        await page.getByRole("button", { name: "Refresh playlists" }).click();
+        await page.locator("#import-close").click();
+        await page.locator("#import-dialog").waitFor({ state: "hidden" });
+        await page.evaluate(() => window.__finishSpotifyFetch());
+        await page.waitForFunction(() => !window.__holdSpotifyFetch);
+        const reopened = await openPanel(page, "#import-open", "#import-dialog", "#import-toggle");
+        if (reopened !== "#import-dialog") await page.locator('[data-import="all-imports"]').click();
+        await selectImportSection(page, "spotify-account");
+        await page.locator('[data-spotify-playlist="simulated1"]').waitFor({ state: "visible" });
+        assert.equal(await page.evaluate(() => window.__spotifyFetchCalls), 3);
+        await page.locator('[data-spotify-playlist="simulated1"]').click();
+        await page.waitForFunction(() => window.__spotifyImportCalls.length === 2);
+        assert.deepEqual(await page.evaluate(() => window.__spotifyImportCalls), [
+          ["spotify_plan", "https://open.spotify.com/playlist/simulated1"],
+          ["spotify_import", "https://open.spotify.com/playlist/simulated1"],
+        ]);
       } finally {
         await context.close();
       }
@@ -2578,12 +2686,11 @@ test("phone Tidal sign-in survives navigation and accepts the redirect", async (
           };
         });
         await page.locator("#import-open").click();
-        await selectImportSection(page, "link");
-        await page.locator('[data-import="phone-tidal"]').click();
+        await selectImportSection(page, "tidal-setup");
         await page.locator('[data-import="tidal-auth-start"]').click();
         await page.locator("#tidal-auth-redirect").fill("https://example.com/redirect?code=test");
         await page.locator("#import-back").click();
-        await page.locator('[data-import="phone-tidal"]').click();
+        await selectImportSection(page, "tidal-setup");
         assert.equal(await page.locator("#tidal-auth-redirect").inputValue(), "https://example.com/redirect?code=test");
         await page.locator('[data-import="tidal-auth-finish"]').click();
         await page.waitForFunction(() => document.querySelector("[data-tidal-auth-status]")?.textContent.includes("subscriber signed in"));
@@ -2603,8 +2710,7 @@ test("client secret eye line animates unless motion is reduced", async () => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.waitForFunction(() => !document.documentElement.classList.contains("is-reduced-motion"));
     await page.locator("#import-open").click();
-    await selectImportSection(page, "link");
-    await page.locator('[data-import="setup-spotify"]').click();
+    await selectImportSection(page, "spotify-setup");
     const toggle = page.locator('[data-import="toggle-secret"]');
     const slash = toggle.locator(".eye-slash");
     await slash.evaluate((line) => {

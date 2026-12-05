@@ -127,6 +127,8 @@ test("musl releases archive the launcher and the compiled phone executable", (t)
     copyFileSync(fileURLToPath(new URL(`../scripts/${file}`, import.meta.url)), join(root, "scripts", file));
   }
   mkdirSync(join(root, "src-tauri", "icons"), { recursive: true });
+  mkdirSync(join(root, "src-tauri", "third-party-licenses"), { recursive: true });
+  copyFileSync(fileURLToPath(new URL("../src-tauri/third-party-licenses/spotapi.txt", import.meta.url)), join(root, "src-tauri", "third-party-licenses", "spotapi.txt"));
   for (const file of ["app-icon.svg", "128x128.png", "128x128@2x.png"]) {
     copyFileSync(fileURLToPath(new URL(`../src-tauri/icons/${file}`, import.meta.url)), join(root, "src-tauri", "icons", file));
   }
@@ -161,7 +163,7 @@ test("musl releases archive the launcher and the compiled phone executable", (t)
   assert.equal(result.status, 0, result.stderr);
   assert.match(readFileSync(join(root, "build-command"), "utf8"), /--target aarch64-unknown-linux-musl --config src-tauri\/tauri\.phone\.conf\.json/);
   const archive = JSON.parse(readFileSync(join(root, "archive.json"), "utf8"));
-  assert.deepEqual(archive.args.slice(-8), ["wave", "wave-bin", "wave-webkit.py", "install.sh", "VERSION", "wave.svg", "wave-128.png", "wave-256.png"]);
+  assert.deepEqual(archive.args.slice(-9), ["wave", "wave-bin", "wave-webkit.py", "install.sh", "VERSION", "wave.svg", "wave-128.png", "wave-256.png", "spotapi-licence.txt"]);
   assert.match(archive.args[1], /Wave_1\.2\.3_aarch64_musl\.tar\.gz$/);
   assert.match(archive.launcher, /WAVE_WEBKIT_HELPER_DIR/);
   assert.equal(archive.binary, "compiled binary");

@@ -154,6 +154,7 @@ export function buildFixture(tracks: Track[]): PersistedState {
     windowSlots: [],
     recentImports: buildImports(),
     spotify: null,
+    spotifyAccount: null,
     update: null,
   };
 }

@@ -5,11 +5,12 @@ source_root="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 root="$work/project"
-mkdir -p "$root/scripts" "$root/src-tauri/tools" "$root/src-tauri/icons" "$work/bin" "$work/target/release" "$work/log"
+mkdir -p "$root/scripts" "$root/src-tauri/tools" "$root/src-tauri/icons" "$root/src-tauri/third-party-licenses" "$work/bin" "$work/target/release" "$work/log"
 cp "$source_root/scripts/flatpak-build.sh" "$source_root/scripts/flatpak.desktop" \
   "$source_root/scripts/com.wave.app.metainfo.xml" "$root/scripts/"
 cp "$source_root/src-tauri/icons/app-icon.svg" "$source_root/src-tauri/icons/128x128.png" "$source_root/src-tauri/icons/128x128@2x.png" "$root/src-tauri/icons/"
 cp "$source_root/LICENSE" "$root/LICENSE"
+cp "$source_root/src-tauri/third-party-licenses/spotapi.txt" "$root/src-tauri/third-party-licenses/"
 printf '1.2.3\n' > "$root/VERSION"
 printf 'wave executable\n' > "$work/target/release/wave"
 for tool in yt-dlp ffmpeg ffprobe deno; do
@@ -86,6 +87,7 @@ PY
     cmp src-tauri/icons/128x128.png "$app/files/share/icons/hicolor/128x128/apps/com.wave.app.png"
     cmp src-tauri/icons/128x128@2x.png "$app/files/share/icons/hicolor/256x256/apps/com.wave.app.png"
     cmp LICENSE "$app/files/share/licenses/com.wave.app/LICENSE"
+    cmp src-tauri/third-party-licenses/spotapi.txt "$app/files/share/licenses/com.wave.app/spotapi.txt"
     ;;
   build-export)
     [ "$#" -eq 3 ]

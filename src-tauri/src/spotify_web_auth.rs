@@ -1,0 +1,200 @@
+use tauri::AppHandle;
+use tauri::Manager;
+#[cfg(not(windows))]
+use tauri_plugin_secure_storage::{OptionsRequest, SecureStorageExt};
+
+static SESSION_REVISION: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
+#[cfg(not(windows))]
+const KEY: &str = "spotify-web-session";
+#[cfg(desktop)]
+const WINDOW: &str = "spotify-sign-in";
+#[cfg(desktop)]
+const LOGIN_URL: &str = "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F";
+
+#[cfg(desktop)]
+fn allowed_navigation(url: &reqwest12::Url) -> bool {
+    url.scheme() == "https"
+        && url.domain().is_some_and(|host| host != "localhost" && !host.ends_with(".localhost"))
+}
+
+#[cfg(not(windows))]
+fn options(data: Option<String>) -> OptionsRequest {
+    OptionsRequest {
+        prefixed_key: Some(KEY.to_string()),
+        data,
+        sync: None,
+        keychain_access: None,
+    }
+}
+
+#[cfg(windows)]
+fn path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+    app.path().app_data_dir().map(|path| path.join("spotify-session.bin"))
+        .map_err(|_| "Could not locate the protected Spotify session.".to_string())
+}
+
+pub fn read(app: &AppHandle) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    let data = crate::tidal_windows_storage::read(&path(app)?)
+        .map_err(|error| error.replace("Tidal", "Spotify"))?;
+    #[cfg(not(windows))]
+    let data = app.secure_storage().get_item(app.clone(), options(None))
+        .map_err(|_| "Could not read the protected Spotify session.".to_string())?.data;
+    Ok(data.filter(|value| !value.is_empty()))
+}
+
+fn save(app: &AppHandle, value: Option<&str>) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        crate::tidal_windows_storage::write(&path(app)?, value)
+            .map_err(|error| error.replace("Tidal", "Spotify"))?;
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(value) = value {
+            app.secure_storage().set_item(app.clone(), options(Some(value.to_string())))
+                .map_err(|_| "Could not save the protected Spotify session.".to_string())?;
+        } else {
+            app.secure_storage().remove_item(app.clone(), options(None))
+                .map_err(|_| "Could not remove the protected Spotify session.".to_string())?;
+        }
+        if read(app)?.as_deref() != value {
+            return Err("Could not verify the protected Spotify session.".to_string());
+        }
+    }
+    Ok(())
+}
+
+pub fn account_session(app: &AppHandle) -> Result<(u64, Option<String>), String> {
+    let revision = SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    Ok((*revision, read(app)?))
+}
+
+pub fn save_account(app: &AppHandle, expected: u64, account: crate::spotify::SpotifyAccount) -> Result<bool, String> {
+    let revision = SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if *revision != expected {
+        return Ok(false);
+    }
+    app.state::<crate::state::Store>().update_saved(app, |state| state.spotify_account = Some(account))?;
+    Ok(true)
+}
+
+#[cfg(desktop)]
+pub async fn connect(app: &AppHandle) -> Result<Option<String>, String> {
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+    let revision = *SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if app.get_webview_window(WINDOW).is_some() {
+            return Err("A Spotify sign-in is already open.".to_string());
+        }
+        let url = LOGIN_URL.parse()
+            .map_err(|_| "Could not open Spotify sign-in.")?;
+        let cache = app.path().app_cache_dir()
+            .map_err(|_| "Could not prepare the Spotify sign-in window.")?
+            .join("spotify-sign-in");
+        let window = WebviewWindowBuilder::new(&app, WINDOW, WebviewUrl::External(url))
+            .title("Sign in to Spotify")
+            .inner_size(500.0, 720.0)
+            .data_directory(cache)
+            .incognito(true)
+            .on_navigation(allowed_navigation)
+            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+            .build().map_err(|_| "Could not open the Spotify sign-in window.")?;
+        if *SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) != revision {
+            let _ = window.close();
+            return Ok(None);
+        }
+        let spotify_url: reqwest12::Url = "https://open.spotify.com/".parse()
+            .map_err(|_| "Could not check Spotify sign-in.")?;
+        let started = std::time::Instant::now();
+        while started.elapsed() < std::time::Duration::from_secs(300) {
+            if app.get_webview_window(WINDOW).is_none() {
+                return Ok(None);
+            }
+            if let Ok(cookies) = window.cookies_for_url(spotify_url.clone()) {
+                if let Some(cookie) = cookies.iter().find(|cookie| cookie.name() == "sp_dc")
+                    .map(|cookie| cookie.value().to_string()).filter(|value| !value.is_empty())
+                {
+                    if tauri::async_runtime::block_on(crate::spotify_web::WebClient::new(Some(&cookie))).is_ok() {
+                        if app.get_webview_window(WINDOW).is_none() {
+                            return Ok(None);
+                        }
+                        let mut current = SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if *current != revision || app.get_webview_window(WINDOW).is_none() {
+                            return Ok(None);
+                        }
+                        *current += 1;
+                        let result = app.state::<crate::state::Store>()
+                            .update_saved(&app, |state| state.spotify_account = None)
+                            .and_then(|_| save(&app, Some(&cookie)));
+                        let _ = window.close();
+                        result?;
+                        return Ok(Some(cookie));
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+        let _ = window.close();
+        Err("Spotify sign-in timed out. Try again.".to_string())
+    }).await.map_err(|_| "Spotify sign-in stopped unexpectedly.".to_string())?
+}
+
+#[cfg(not(desktop))]
+pub async fn connect(_app: &AppHandle) -> Result<Option<String>, String> {
+    Err("Spotify account sign-in is not available on this device yet. Public Spotify links still work.".to_string())
+}
+
+#[tauri::command]
+pub async fn spotify_connect(app: AppHandle) -> Result<bool, String> {
+    Ok(connect(&app).await?.is_some())
+}
+
+#[tauri::command]
+pub async fn spotify_cancel_sign_in(app: AppHandle) -> Result<(), String> {
+    *SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) += 1;
+    #[cfg(desktop)]
+    {
+        if let Some(window) = app.get_webview_window(WINDOW) {
+            window.close().map_err(|_| "Could not close Spotify sign-in.")?;
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = app;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn spotify_sign_out(app: AppHandle) -> Result<(), String> {
+    spotify_cancel_sign_in(app.clone()).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut revision = SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        *revision += 1;
+        app.state::<crate::state::Store>().update_saved(&app, |state| state.spotify_account = None)?;
+        save(&app, None)
+    }).await
+        .map_err(|_| "Could not sign out of Spotify.".to_string())?
+}
+
+#[cfg(all(test, desktop))]
+mod tests {
+    #[test]
+    fn sign_in_navigation_excludes_local_origins() {
+        for url in ["http://open.spotify.com", "https://localhost", "https://tauri.localhost", "https://127.0.0.1", "https://[::1]"] {
+            assert!(!super::allowed_navigation(&url.parse().unwrap()));
+        }
+        assert!(super::allowed_navigation(&"https://accounts.spotify.com".parse().unwrap()));
+    }
+
+    #[test]
+    fn sign_in_opens_the_login_page() {
+        let url: reqwest12::Url = super::LOGIN_URL.parse().unwrap();
+        assert_eq!(url.host_str(), Some("accounts.spotify.com"));
+        assert_eq!(url.path(), "/login");
+        assert!(super::allowed_navigation(&url));
+    }
+}

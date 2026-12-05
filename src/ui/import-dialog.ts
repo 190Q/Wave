@@ -6,6 +6,8 @@ import { escapeHtml, formatTotalDuration } from "../lib/format";
 import { scoreItems, type FieldsOf } from "../lib/search";
 import {
   collectionById,
+  cancelSpotifySignIn,
+  connectSpotify,
   fetchCovers,
   fetchGenres,
   fetchLyrics,
@@ -20,7 +22,9 @@ import {
   importWaveList,
   importLink,
   jobRunning,
+  loadCachedSpotifyAccount,
   loadImportCredentials,
+  loadSpotifyAccount,
   openImportLog,
   openSpotifyConfig,
   planLink,
@@ -33,6 +37,7 @@ import {
   serviceOf,
   setNotice,
   signOutTidal,
+  signOutSpotify,
   startTidalAuth,
   subscribe,
   updateSettings,
@@ -43,6 +48,7 @@ import type {
   ImportPlan,
   ImportProgress,
   SearchAlgorithm,
+  SpotifyAccount,
   TidalQuality,
 } from "../types";
 import { choiceDialog, confirmDialog } from "./confirm";
@@ -56,7 +62,7 @@ import { claimPopup, listenForBackdropPress, releasePopup, withPopupOpen } from 
 import { createSelector } from "./selector";
 
 const DIALOG_MS = 220;
-const IMPORT_TABS = ["local", "link", "tools"] as const;
+const IMPORT_TABS = ["local", "link", "spotify-account", "spotify-setup", "tidal-setup", "tools"] as const;
 type ImportTab = typeof IMPORT_TABS[number];
 
 /** How many collections a selector offers at once. */
@@ -71,6 +77,25 @@ let logPath = "";
 /** Opens the import dialog, anchored on the button that asked for it. */
 export function openImport(anchor?: HTMLElement): void {
   openPanel?.(anchor);
+}
+
+function spotifyAccountSection(): string {
+  return section("Spotify account", `<div id="spotify-account-content" aria-live="polite"></div>
+    <div id="spotify-account-progress" aria-live="polite"></div>`);
+}
+
+function accountAction(action: string, icon: IconName, label: string): string {
+  return `<button class="spotify-account-action" type="button" data-import="${action}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${iconMarkup(icon)}</button>`;
+}
+
+function spotifyAvatar(url?: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && !parsed.username && !parsed.password ? parsed.href : null;
+  } catch {
+    return null;
+  }
 }
 
 function tidalStateHtml(state: AppState): string {
@@ -141,8 +166,15 @@ export function mountImportDialog(): void {
   let linkOnly = false;
   let selectedTab: ImportTab = "local";
   let showingDetail = false;
-  let phoneService: "spotify" | "tidal" | "tidal-credentials" | null = null;
   const scrollPositions = new Map<ImportTab, number>();
+  let spotifyAccount: SpotifyAccount | null = null;
+  let accountLoading = false;
+  let accountConnecting = false;
+  let accountSigningOut = false;
+  let accountError = "";
+  let accountRevision = 0;
+  let renderedAccount: SpotifyAccount | null = null;
+  let renderedAccountContent: HTMLElement | null = null;
   let authUrl = "";
   let authBusy = false;
   let authMessage = "";
@@ -161,16 +193,137 @@ export function mountImportDialog(): void {
     dialog.style.transformOrigin = `${x}px ${y}px`;
   };
 
+  const paintAccount = (): void => {
+    const content = body.querySelector<HTMLElement>("#spotify-account-content");
+    if (!content) return;
+    if (spotifyAccount) {
+      const account = spotifyAccount;
+      const count = account.playlists.length;
+      if (renderedAccount !== account || renderedAccountContent !== content) {
+        const avatar = spotifyAvatar(account.avatarUrl);
+        content.innerHTML = `<div class="spotify-account-heading"><div class="spotify-account-identity">
+            <div class="spotify-account-avatar" aria-hidden="true"><span>${escapeHtml(Array.from(account.name.trim())[0]?.toUpperCase() ?? "?")}</span>
+            ${avatar ? `<img src="${escapeHtml(avatar)}" alt="" referrerpolicy="no-referrer" data-spotify-avatar />` : ""}</div>
+            <div class="spotify-account-details">
+            <p class="spotify-account-name">${escapeHtml(account.name)}</p>
+            <p class="import-hint">Account: ${escapeHtml(account.id)} · ${count} ${count === 1 ? "playlist" : "playlists"}</p>
+          </div></div><div class="spotify-account-controls">${accountAction("spotify-account-refresh", "refresh", "Refresh playlists")}
+          ${device() === "android" ? "" : accountAction("spotify-account-connect", "import", "Reconnect Spotify")}
+          ${accountAction("spotify-account-cancel", "close", "Cancel sign-in")}
+          ${accountAction("spotify-account-sign-out", "close", "Sign out of Spotify")}</div></div>
+          <p class="import-hint spotify-account-status" data-spotify-account-status></p>
+          <div class="spotify-account-refreshing" data-spotify-account-refreshing role="status" aria-label="Refreshing playlists" hidden><span class="spotify-account-spinner" aria-hidden="true"></span></div>
+          <h3 class="import-title spotify-playlists-title">Playlists</h3>
+          ${count ? `<div class="import-group">${account.playlists.map((playlist) => {
+            const details = [
+              playlist.owner,
+              playlist.tracks == null ? "Song count unavailable" : `${playlist.tracks} ${playlist.tracks === 1 ? "song" : "songs"}`,
+              playlist.durationMs == null ? "Duration unavailable" : formatTotalDuration(playlist.durationMs),
+            ].filter(Boolean).join(" · ");
+            return `<button class="import-row" type="button" data-spotify-playlist="${escapeHtml(playlist.id)}">
+              <span class="import-row-text"><span class="import-row-label">${escapeHtml(playlist.name)}</span><span class="import-row-hint">${escapeHtml(details)}</span></span>
+              <span class="settings-category-chevron" aria-hidden="true"></span>
+            </button>`;
+          }).join("")}</div>` : `<p class="import-hint">No playlists found on this account.</p>`}`;
+        content.querySelector<HTMLImageElement>("[data-spotify-avatar]")?.addEventListener("error", (event) => {
+          (event.currentTarget as HTMLImageElement).remove();
+        }, { once: true });
+        renderedAccount = account;
+        renderedAccountContent = content;
+      }
+      const refreshing = content.querySelector<HTMLElement>("[data-spotify-account-refreshing]");
+      if (refreshing) refreshing.hidden = !accountLoading || accountConnecting || accountSigningOut;
+      const status = content.querySelector<HTMLElement>("[data-spotify-account-status]");
+      if (status) {
+        status.textContent = accountSigningOut ? "Signing out of Spotify..."
+          : accountConnecting ? "Sign in in the Spotify window, then return to Wave."
+          : accountLoading ? "" : accountError;
+        status.hidden = !status.textContent;
+        if (accountError && !accountLoading) status.setAttribute("role", "alert");
+        else status.removeAttribute("role");
+      }
+      const refresh = content.querySelector<HTMLButtonElement>('[data-import="spotify-account-refresh"]');
+      const reconnect = content.querySelector<HTMLButtonElement>('[data-import="spotify-account-connect"]');
+      const cancel = content.querySelector<HTMLButtonElement>('[data-import="spotify-account-cancel"]');
+      const signOut = content.querySelector<HTMLButtonElement>('[data-import="spotify-account-sign-out"]');
+      if (refresh) refresh.disabled = accountLoading;
+      if (reconnect) {
+        reconnect.hidden = !accountError || accountLoading;
+        reconnect.disabled = accountLoading;
+      }
+      if (cancel) cancel.hidden = !accountConnecting;
+      if (signOut) signOut.disabled = accountSigningOut;
+    } else if (accountLoading) {
+      renderedAccount = null;
+      content.innerHTML = `<div class="spotify-account-notice"><p class="import-hint">${accountSigningOut ? "Signing out of Spotify..." : accountConnecting ? "Sign in in the Spotify window, then return to Wave." : "Fetching your Spotify account and playlists..."}</p>
+        ${accountConnecting ? accountAction("spotify-account-cancel", "close", "Cancel sign-in") : ""}</div>`;
+    } else if (accountError) {
+      renderedAccount = null;
+      content.innerHTML = `<p class="import-hint" role="alert">${escapeHtml(accountError)}</p>
+        <div class="spotify-account-controls">${accountAction("spotify-account-refresh", "refresh", "Try again")}
+        ${device() === "android" ? "" : accountAction("spotify-account-connect", "import", "Reconnect Spotify")}
+        ${accountAction("spotify-account-sign-out", "close", "Sign out of Spotify")}</div>`;
+    } else if (!spotifyAccount) {
+      renderedAccount = null;
+      content.innerHTML = device() === "android"
+        ? `<p class="import-hint">Spotify account sign-in is not available on Android yet. Public Spotify links can still be imported without signing in.</p>`
+        : `<div class="spotify-account-notice"><p class="import-hint">Connect your Spotify account to see its playlists, including private playlists. If already signed in, load your playlists instead.</p>
+        <div class="spotify-account-controls">${accountAction("spotify-account-refresh", "refresh", "Load playlists")}
+        ${accountAction("spotify-account-connect", "import", "Connect Spotify")}</div></div>`;
+    }
+    paintAccountProgress();
+  };
+
+  const paintAccountProgress = (): void => {
+    const state = getState();
+    const progress = body.querySelector<HTMLElement>("#spotify-account-progress");
+    if (progress) progress.innerHTML = state.importing ? progressHtml(state.importing) : "";
+    body.querySelectorAll<HTMLButtonElement>("[data-spotify-playlist]").forEach((button) => {
+      button.disabled = jobRunning(state.importing);
+    });
+  };
+
+  const refreshAccount = async (connect = false): Promise<void> => {
+    const revision = ++accountRevision;
+    accountLoading = true;
+    accountConnecting = connect;
+    accountError = "";
+    paintAccount();
+    try {
+      if (connect) {
+        const connected = await connectSpotify();
+        if (revision !== accountRevision) return;
+        if (!connected) {
+          return;
+        }
+        spotifyAccount = null;
+        accountConnecting = false;
+        paintAccount();
+      }
+      const account = await loadSpotifyAccount(false);
+      if (revision === accountRevision) {
+        if (account) spotifyAccount = account;
+        else accountError = spotifyAccount
+          ? "Spotify sign-in is no longer available. Reconnect your account."
+          : "No Spotify sign-in found. Connect your account to load playlists.";
+      }
+    } catch (error) {
+      if (revision === accountRevision) {
+        accountError = `Could not load Spotify account: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    } finally {
+      if (revision === accountRevision) {
+        accountLoading = false;
+        accountConnecting = false;
+        paintAccount();
+      }
+    }
+  };
+
   const backToCategories = (): void => {
     if (device() === "desktop") return;
     closeCombo();
     bitratePicker.close();
-    if (phoneService) {
-      phoneService = phoneService === "tidal-credentials" ? "tidal" : null;
-      paintNavigation();
-      animateNavigation(body, -1);
-      return;
-    }
     if (!showingDetail || linkOnly) return;
     scrollPositions.set(selectedTab, body.scrollTop);
     showingDetail = false;
@@ -182,14 +335,12 @@ export function mountImportDialog(): void {
   };
 
   const renderSetup = (): void => {
-    const setup = body.querySelector<HTMLElement>("#import-setup");
-    if (setup) {
-      setup.innerHTML = setupService ? setupHtml(setupService) : "";
-      fillIcons(setup);
-    }
     for (const service of ["spotify", "tidal"] as const) {
-      body.querySelector<HTMLElement>(`[data-import="setup-${service}"]`)
-        ?.setAttribute("aria-expanded", String(setupService === service));
+      const setup = body.querySelector<HTMLElement>(`#import-setup-${service}`);
+      if (setup) {
+        setup.innerHTML = setupService === service ? setupHtml(service) : "";
+        fillIcons(setup);
+      }
     }
     paintLink();
   };
@@ -234,7 +385,7 @@ export function mountImportDialog(): void {
   const saveSetup = async (): Promise<void> => {
     const service = setupService;
     const revision = setupRevision;
-    const setup = body.querySelector<HTMLElement>("#import-setup");
+    const setup = service ? body.querySelector<HTMLElement>(`#import-setup-${service}`) : null;
     const id = body.querySelector<HTMLInputElement>("#import-client-id");
     const secret = body.querySelector<HTMLInputElement>("#import-client-secret");
     const country = body.querySelector<HTMLInputElement>("#import-country-code");
@@ -287,6 +438,7 @@ export function mountImportDialog(): void {
     fillIcons(body);
     paintNavigation();
     paintLink();
+    paintAccount();
   };
 
   const linkValue = (): string =>
@@ -422,6 +574,7 @@ export function mountImportDialog(): void {
       genres.innerHTML = state.genresProgress ? progressHtml(state.genresProgress) : "";
     }
     paintAuth();
+    paintAccountProgress();
   };
 
   /** Puts the log's path in the hint, once the backend has said where it is. */
@@ -548,24 +701,17 @@ export function mountImportDialog(): void {
 
   const paintNavigation = (): void => {
     const localLabel = device() === "android" ? "This phone" : "Local";
-    const labels: Record<ImportTab, string> = { local: localLabel, link: "Link", tools: "Tools" };
+    const labels: Record<ImportTab, string> = {
+      local: localLabel, link: "Link", "spotify-account": "Spotify account",
+      "spotify-setup": "Spotify setup", "tidal-setup": "Tidal setup", tools: "Tools",
+    };
     const phone = device() !== "desktop";
     if (heading) heading.textContent = labels[selectedTab];
-    if (title) title.textContent = phoneService === "spotify" ? "Spotify credentials"
-      : phoneService === "tidal" ? "Tidal"
-      : phoneService === "tidal-credentials" ? "Tidal credentials"
-      : phone && showingDetail && !linkOnly ? labels[selectedTab] : "Import";
-    if (backButton) backButton.hidden = !phone || (!phoneService && (!showingDetail || linkOnly));
+    if (title) title.textContent = phone && showingDetail && !linkOnly ? labels[selectedTab] : "Import";
+    if (backButton) backButton.hidden = !phone || !showingDetail || linkOnly;
     dialog.classList.toggle("is-detail", phone && showingDetail);
     dialog.classList.toggle("is-link-only", linkOnly);
-    dialog.classList.toggle("is-service", phoneService !== null);
     if (nav) nav.hidden = linkOnly;
-    const linkMain = body.querySelector<HTMLElement>("#import-phone-link");
-    const tidal = body.querySelector<HTMLElement>("#import-phone-tidal");
-    const setup = body.querySelector<HTMLElement>("#import-setup");
-    if (linkMain) linkMain.hidden = phoneService !== null;
-    if (tidal) tidal.hidden = phoneService !== "tidal";
-    if (linkMain && setup) setup.hidden = phoneService !== "spotify" && phoneService !== "tidal-credentials";
     if (nav) {
       nav.querySelectorAll<HTMLElement>("[data-import-local-label]").forEach((label) => {
         label.textContent = localLabel;
@@ -594,10 +740,21 @@ export function mountImportDialog(): void {
     const entering = !showingDetail;
     selectedTab = next;
     showingDetail = true;
-    phoneService = null;
     paintNavigation();
     if (next === "link" && getState().spotify === null && !getState().spotifyChecking) {
       void refreshSpotifyStatus();
+    }
+    if (next === "spotify-setup" || next === "tidal-setup") {
+      const service = next === "spotify-setup" ? "spotify" : "tidal";
+      if (setupService !== service) {
+        setupRevision += 1;
+        setupService = service;
+        setupSaved = { clientId: "", clientSecret: "", countryCode: "" };
+        renderSetup();
+        void loadSetup(service, setupRevision);
+        if (service === "spotify") void refreshSpotifyStatus();
+        else void refreshTidalStatus();
+      }
     }
     body.scrollTop = scrollPositions.get(next) ?? 0;
     const panel = body.querySelector<HTMLElement>(`[data-import-panel="${next}"]`);
@@ -613,7 +770,7 @@ export function mountImportDialog(): void {
   nav?.addEventListener("click", tabClick);
   onHorizontalSwipe(dialog, (direction) => {
     if (direction === "right") backToCategories();
-  }, () => device() !== "desktop" && showingDetail && dialog.open && !dialog.classList.contains("is-closed") && (!linkOnly || phoneService !== null) && !!nav);
+  }, () => device() !== "desktop" && showingDetail && dialog.open && !dialog.classList.contains("is-closed") && !linkOnly && !!nav);
 
   const open = (from?: HTMLElement, onlyLink = false): void => {
     // Already up: reopening would only replay the pop.
@@ -628,7 +785,6 @@ export function mountImportDialog(): void {
     linkOnly = onlyLink;
     selectedTab = onlyLink ? "link" : "local";
     showingDetail = device() === "desktop" || onlyLink || !backButton;
-    phoneService = null;
     scrollPositions.clear();
     setupService = null;
     authUrl = "";
@@ -659,12 +815,20 @@ export function mountImportDialog(): void {
     bitratePicker.close();
     setupRevision += 1;
     authRevision += 1;
+    if (accountConnecting) {
+      accountRevision += 1;
+      void cancelSpotifySignIn();
+      accountConnecting = false;
+      accountLoading = false;
+    }
     authUrl = "";
     authMessage = "";
     setupService = null;
     setupSaved = { clientId: "", clientSecret: "", countryCode: "" };
-    const setup = body.querySelector<HTMLElement>("#import-setup");
-    if (setup) setup.innerHTML = "";
+    for (const service of ["spotify", "tidal"]) {
+      const setup = body.querySelector<HTMLElement>(`#import-setup-${service}`);
+      if (setup) setup.innerHTML = "";
+    }
     setOrigin();
     dialog.classList.add("is-closed");
     closeTimer = window.setTimeout(() => {
@@ -761,6 +925,13 @@ export function mountImportDialog(): void {
   body.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
 
+    const playlist = target.closest<HTMLButtonElement>("[data-spotify-playlist]");
+    const playlistId = playlist?.dataset.spotifyPlaylist;
+    if (playlistId && !playlist?.disabled && spotifyAccount?.playlists.some((item) => item.id === playlistId)) {
+      void startLinkImport(`https://open.spotify.com/playlist/${playlistId}`);
+      return;
+    }
+
     const bitrate = target.closest<HTMLButtonElement>("#tidal-quality-bitrate");
     if (bitrate && !bitrate.disabled) {
       bitrateScrollTop = body.scrollTop;
@@ -841,6 +1012,9 @@ export function mountImportDialog(): void {
       case "link-panel":
         open(fallback, true);
         return;
+      case "all-imports":
+        open(fallback);
+        return;
       case "link": {
         const field = body.querySelector<HTMLInputElement>("#import-link-url");
         if (field) {
@@ -848,44 +1022,47 @@ export function mountImportDialog(): void {
         }
         return;
       }
-      case "phone-spotify":
-        runImportAction("setup-spotify");
+      case "spotify-account-connect":
+        if (!accountLoading) void refreshAccount(true);
         return;
-      case "phone-tidal":
-        phoneService = "tidal";
-        paintNavigation();
-        body.scrollTop = 0;
-        animateNavigation(body, 1);
+      case "spotify-account-refresh":
+        if (!accountLoading) void refreshAccount();
         return;
-      case "setup-spotify":
-      case "setup-tidal": {
-        const service = action === "setup-spotify" ? "spotify" : "tidal";
-        if (device() !== "desktop" && backButton && body.querySelector("#import-phone-link")) {
-          const changed = setupService !== service;
-          if (changed) {
-            setupRevision += 1;
-            setupService = service;
-            setupSaved = { clientId: "", clientSecret: "", countryCode: "" };
-            renderSetup();
-            void loadSetup(service, setupRevision);
-            if (service === "spotify") void refreshSpotifyStatus();
-            else void refreshTidalStatus();
+      case "spotify-account-cancel":
+        accountRevision += 1;
+        accountLoading = false;
+        accountConnecting = false;
+        void cancelSpotifySignIn();
+        paintAccount();
+        return;
+      case "spotify-account-sign-out": {
+        if (accountSigningOut) return;
+        const revision = ++accountRevision;
+        accountLoading = true;
+        accountConnecting = false;
+        accountSigningOut = true;
+        accountError = "";
+        paintAccount();
+        void signOutSpotify().then(() => {
+          if (revision === accountRevision) {
+            spotifyAccount = null;
+            accountError = "";
           }
-          phoneService = service === "spotify" ? "spotify" : "tidal-credentials";
-          paintNavigation();
-          body.scrollTop = 0;
-          animateNavigation(body, 1);
-          return;
-        }
-        setupRevision += 1;
-        setupService = setupService === service ? null : service;
-        setupSaved = { clientId: "", clientSecret: "", countryCode: "" };
-        renderSetup();
-        if (setupService) void loadSetup(setupService, setupRevision);
-        if (setupService === "spotify") void refreshSpotifyStatus();
-        if (setupService === "tidal") void refreshTidalStatus();
+        }).catch((error: unknown) => {
+          if (revision === accountRevision) accountError = error instanceof Error ? error.message : String(error);
+        }).finally(() => {
+          if (revision === accountRevision) {
+            accountLoading = false;
+            accountSigningOut = false;
+            paintAccount();
+          }
+        });
         return;
       }
+      case "setup-spotify":
+      case "setup-tidal":
+        selectTab(action === "setup-spotify" ? "spotify-setup" : "tidal-setup");
+        return;
       case "save-setup":
         void saveSetup();
         return;
@@ -1137,7 +1314,7 @@ export function mountImportDialog(): void {
       closeCombo();
       return;
     }
-    if (device() !== "desktop" && (phoneService !== null || (showingDetail && !linkOnly))) {
+    if (device() !== "desktop" && showingDetail && !linkOnly) {
       backToCategories();
       return;
     }
@@ -1150,6 +1327,18 @@ export function mountImportDialog(): void {
   });
   window.addEventListener("resize", () => closeCombo());
 
+  void loadCachedSpotifyAccount().then((account) => {
+    if (accountRevision === 0) {
+      spotifyAccount = account;
+      paintAccount();
+    }
+  }).catch((error: unknown) => {
+    if (accountRevision === 0) {
+      accountError = `Could not load saved Spotify playlists: ${error instanceof Error ? error.message : String(error)}`;
+      paintAccount();
+    }
+  });
+
   // A status check, a progress update or a finished import all land here.
   subscribe(() => {
     if (dialog.open && !dialog.classList.contains("is-closed")) {
@@ -1159,20 +1348,29 @@ export function mountImportDialog(): void {
 }
 
 function sectionsHtml(state: AppState, picked: Map<string, string>, navigable: boolean): string {
+  const spotifyAccount = spotifyAccountSection();
+  const spotifySetup = section("Spotify setup", `<div id="import-setup-spotify"></div>`);
+  const tidalSetup = section("Tidal setup", `<div id="import-setup-tidal"></div>${tidalAuthHtml()}`);
   if (navigable && device() !== "desktop") {
     return [
       importPanel("local", phoneLocalSection()),
       importPanel("link", phoneLinkSection()),
+      importPanel("spotify-account", spotifyAccount),
+      importPanel("spotify-setup", spotifySetup),
+      importPanel("tidal-setup", tidalSetup),
       importPanel("tools", phoneToolsSection(state, picked)),
     ].join("");
   }
   const local = `${localSection()}${historySection()}`;
   const link = linkSection();
   const tools = FETCH_SECTIONS.map((spec) => fetchSection(spec, state, picked)).join("");
-  if (!navigable) return `${local}${link}${tools}`;
+  if (!navigable) return `${local}${link}${spotifyAccount}${spotifySetup}${tidalSetup}${tools}`;
   return [
     importPanel("local", local),
     importPanel("link", link),
+    importPanel("spotify-account", spotifyAccount),
+    importPanel("spotify-setup", spotifySetup),
+    importPanel("tidal-setup", tidalSetup),
     importPanel("tools", tools),
   ].join("");
 }
@@ -1217,7 +1415,6 @@ function phoneLinkSection(): string {
   const android = device() === "android";
   const services = android ? "Spotify, Tidal or YouTube" : "Spotify, Deezer, Tidal or YouTube";
   return section("Import from a link", `
-    <div id="import-phone-link">
     <div class="import-link-form">
       <input class="import-input" id="import-link-url" type="text" placeholder="Paste a ${services} link" aria-label="${services} link" spellcheck="false" autocomplete="off" />
       ${tidalQualityHtml()}
@@ -1226,20 +1423,7 @@ function phoneLinkSection(): string {
     <div id="import-link-state"></div>
     <details class="import-more"><summary>How link imports work</summary>
       <p class="import-hint">${android ? "Spotify provides" : "Spotify and Deezer provide"} track information; Wave searches YouTube for matching audio. Tidal links use subscriber audio and require developer credentials for metadata. Lossless availability depends on subscriber access. YouTube links download the specified videos directly; mixes import up to 50 videos.</p>
-    </details>
-    <h3 class="import-title">Services</h3>
-    <div class="import-group">
-      ${importRow("phone-spotify", "library", "Spotify", "Track information")}
-      ${importRow("phone-tidal", "library", "Tidal", "Subscriber audio and link metadata")}
-    </div>
-    </div>
-    <div id="import-phone-tidal" hidden>
-      <h3 class="import-title">Metadata</h3>
-      <div class="import-group">${importRow("setup-tidal", "settings", "Developer credentials", "Used for link metadata")}</div>
-      <h3 class="import-title">Subscriber audio</h3>
-      ${tidalAuthHtml()}
-    </div>
-    <div id="import-setup" hidden></div>`);
+    </details>`);
 }
 
 function phoneToolsSection(state: AppState, picked: Map<string, string>): string {
@@ -1304,7 +1488,7 @@ function linkSection(): string {
   const label = android ? "Spotify, Tidal or YouTube link" : "Spotify, Deezer, Tidal or YouTube link";
   return section(
     "Import from a link",
-    `<p class="import-hint">${hint} ${android ? "Spotify provides" : "Spotify and Deezer provide"} track information; Wave searches YouTube for matching audio. Tidal links use Tidal subscriber audio. Spotify and Tidal links also need their own developer credentials for metadata. YouTube links download the specified videos directly. YouTube mixes import up to 50 videos and may differ from YouTube.</p>
+    `<p class="import-hint">${hint} ${android ? "Spotify provides" : "Spotify and Deezer provide"} track information; Wave searches YouTube for matching audio. Public Spotify links need no sign-in or developer credentials. Tidal links use Tidal subscriber audio and require developer credentials for metadata. YouTube links download the specified videos directly. YouTube mixes import up to 50 videos and may differ from YouTube.</p>
     <p class="import-hint">For Tidal imports, lossless availability depends on subscriber access. Songs reused from your library can remain lossy.</p>
     <div class="import-field">
       <input
@@ -1326,13 +1510,7 @@ function linkSection(): string {
       </button>
     </div>
     ${tidalQualityHtml()}
-    <div id="import-link-state"></div>
-    <div class="import-actions import-setup-actions">
-      <button class="pill" type="button" data-import="setup-spotify" aria-expanded="false">Set up Spotify</button>
-      <button class="pill" type="button" data-import="setup-tidal" aria-expanded="false">Set up Tidal</button>
-    </div>
-    <div id="import-setup"></div>
-    ${tidalAuthHtml()}`,
+    <div id="import-link-state"></div>`,
   );
 }
 
@@ -1392,11 +1570,14 @@ function spotifyStateHtml(state: AppState): string {
 
 function statusHtml(state: AppState): string {
   const status = state.spotify;
-  const ready = status?.configured === true && status.accepted &&
-    (device() === "android" || (status.ytDlp && status.ffmpeg && status.deno));
+  const ready = device() === "android" || !!(status?.ytDlp && status.ffmpeg && status.deno);
   const message = state.spotifyChecking
-    ? "Checking the Spotify setup..."
-    : status?.message ?? "Developer credentials have not been checked yet.";
+    ? "Checking download tools..."
+    : device() === "android" || ready ? "Public Spotify links do not require sign-in or developer credentials."
+      : !status ? "Download tools have not been checked yet."
+      : !status.ytDlp ? "yt-dlp was not found. Install it or set YTDLP_PATH."
+      : !status.ffmpeg ? "FFmpeg was not found. Install it or set FFMPEG_PATH."
+      : "Deno was not found. Install it or set DENO_PATH.";
   const dot = state.spotifyChecking || status === null ? "" : ready ? " is-ok" : " is-warn";
   return `
     <div class="import-status">
@@ -1412,7 +1593,7 @@ function setupHtml(service: "spotify" | "tidal"): string {
   const prefix = spotify ? "SPOTIFY" : "TIDAL";
   return `
     <div class="import-setup">
-      <p class="import-hint">${name} links require your own developer app for metadata.${spotify ? "" : " Tidal subscriber sign-in for audio is separate."}</p>
+      <p class="import-hint">${spotify ? "Spotify links and account playlists do not require developer credentials. These fields are kept for older Spotify developer setups." : `${name} links require your own developer app for metadata. Tidal subscriber sign-in for audio is separate.`}</p>
       <ol class="import-steps">
         <li>Create an app at <code class="import-uri">developer.${service}.com/dashboard</code>.</li>
         ${spotify ? `<li>Add this to that app's Redirect URIs, exactly as written:
@@ -1439,7 +1620,6 @@ function setupHtml(service: "spotify" | "tidal"): string {
       <p class="import-hint" data-setup-result aria-live="polite"></p>
       <p class="import-hint" data-setup-status aria-live="polite"></p>
       <p class="import-hint">Credentials are saved in the local config .env as plain text.</p>
-      ${spotify && android ? `<p class="import-hint">When importing, sign in through your browser, then return to Wave.</p>` : ""}
       ${android ? "" : `<p class="import-hint">Alternatively, add ${prefix}_CLIENT_ID and ${prefix}_CLIENT_SECRET to the config .env${spotify ? "" : "; TIDAL_COUNTRY_CODE is optional"}.</p>
       <p class="import-path" data-setup-path></p>
       <div class="import-actions"><button class="pill" type="button" data-import="config">Open the config folder</button></div>`}
@@ -1687,6 +1867,7 @@ function dropRowsHtml(state: AppState): string {
 
   return [
     ...local,
+    dropRow("all-imports", "settings", "More import options"),
     ...(device() === "desktop"
       ? []
       : [

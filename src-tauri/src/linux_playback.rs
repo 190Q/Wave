@@ -760,7 +760,7 @@ pub(crate) mod runtime {
     use tauri::{AppHandle, Emitter, Manager, State};
     use zbus::blocking::{Connection, Proxy};
 
-    use super::{Effect, NativeAudioCut, NativeTrack, Queue, STATE_EVENT, Status, Sync, loudness_gain, milliseconds};
+    use super::{Effect, NativeAudioCut, NativeTrack, Queue, STATE_EVENT, Status, Sync, loudness_gain, media_type_for_row, milliseconds};
     use crate::analytics::{Analytics, PlayRecord, TrackSnapshot};
     use crate::api::player::{Command, Report};
     use crate::catalog::{Catalog, TrackRow};
@@ -2551,6 +2551,35 @@ pub(crate) mod runtime {
     mod tests {
         use super::*;
         use super::super::MAX_GAIN;
+
+        #[test]
+        fn native_track_applies_media_type_and_normalisation_settings() {
+            let catalog = Catalog::in_memory().unwrap();
+            let row = TrackRow {
+                id: "book".into(),
+                rel_path: "books/story.m4b".into(),
+                genre: Some("Podcast".into()),
+                lufs: Some(-8.0),
+                ..TrackRow::default()
+            };
+            let mut state = PersistedState::default();
+            state.settings.normalize_volume = true;
+            state.settings.audiobook_ignore_normalisation = true;
+
+            let book = native_track(&catalog, &state, &row).unwrap();
+            assert_eq!(book.media_type, "audiobook");
+            assert_eq!(book.gain, 1.0);
+
+            state.settings.audiobook_ignore_normalisation = false;
+            let normalised_book = native_track(&catalog, &state, &row).unwrap();
+            assert!(normalised_book.gain < 1.0);
+
+            state.settings.audiobook_ignore_normalisation = true;
+            state.settings.audiobook_extensions.clear();
+            let podcast = native_track(&catalog, &state, &row).unwrap();
+            assert_eq!(podcast.media_type, "podcast");
+            assert_eq!(podcast.gain, normalised_book.gain);
+        }
 
         #[test]
         fn audiobook_pause_rewinds_once() {

@@ -1,0 +1,58 @@
+name: Linux backend tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_ref:
+        required: false
+        type: string
+      check_only:
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux backend (${{ matrix.platform }})
+    runs-on: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(inputs.check_only && '["ubuntu-22.04"]' || '["ubuntu-22.04","ubuntu-22.04-arm"]') }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential \
+            libxdo-dev libssl-dev libdbus-1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libgstreamer1.0-dev libunwind-dev
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+      - run: npm run build
+      - name: Check the production backend
+        run: cargo --config 'profile.dev.package."*".opt-level=0' check --manifest-path src-tauri/Cargo.toml --locked --bin wave
+      - name: Test Linux playback
+        if: ${{ !inputs.check_only }}
+        run: |
+          cargo --config 'profile.dev.package."*".opt-level=0' test --manifest-path src-tauri/Cargo.toml --locked --lib linux_playback::

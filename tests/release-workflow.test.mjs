@@ -6,6 +6,7 @@ const workflow = readFileSync(new URL("../.github/workflows/release.yml", import
 const recovery = readFileSync(new URL("../.github/workflows/release-phone.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const flatpakRecovery = readFileSync(new URL("../.github/workflows/release-flatpak.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const phoneTests = readFileSync(new URL("../.github/workflows/linux-phone.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+const linuxBackend = readFileSync(new URL("../.github/workflows/linux-backend.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const musl = readFileSync(new URL("../scripts/musl-build.sh", import.meta.url), "utf8");
 const runtime = readFileSync(new URL("../scripts/musl-runtime-test.sh", import.meta.url), "utf8");
 const cargo = readFileSync(new URL("../src-tauri/Cargo.toml", import.meta.url), "utf8");
@@ -17,9 +18,22 @@ const linuxConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.linux.co
 const slimConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.slim.conf.json", import.meta.url), "utf8"));
 const packageScripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
 
+test("Linux backend compilation and playback tests run on changes and before release preparation", () => {
+  for (const trigger of ["push", "pull_request", "workflow_dispatch", "workflow_call"]) {
+    assert.match(linuxBackend, new RegExp(`^  ${trigger}:`, "m"));
+  }
+  assert.match(linuxBackend, /inputs\.check_only && '\["ubuntu-22\.04"\]' \|\| '\["ubuntu-22\.04","ubuntu-22\.04-arm"\]'/);
+  assert.match(linuxBackend, /ref: \$\{\{ inputs\.source_ref \|\| github\.sha \}\}/);
+  assert.match(linuxBackend, /cargo --config 'profile\.dev\.package\."\*"\.opt-level=0' check .*--locked --bin wave/);
+  assert.match(linuxBackend, /if: \$\{\{ !inputs\.check_only \}\}\n        run: \|\n          cargo --config 'profile\.dev\.package\."\*"\.opt-level=0' test .*--locked --lib linux_playback::/);
+  assert.match(workflow, /resolve-source:[\s\S]*ref: \$\{\{ inputs\.source_ref \|\| inputs\.tag \}\}[\s\S]*git rev-parse HEAD/);
+  assert.match(workflow, /linux-backend:\n    name: Linux backend preflight\n    needs: resolve-source\n    uses: \.\/\.github\/workflows\/linux-backend\.yml\n    with:\n      source_ref: \$\{\{ needs\.resolve-source\.outputs\.sha \}\}\n      check_only: true/);
+  assert.match(workflow, /prepare:\n    name: prepare release\n    needs: \[resolve-source, linux-backend\]/);
+});
+
 test("release builds run after signing checks and publish only after every platform succeeds", () => {
   const prepare = workflow.split("\n  prepare:\n")[1].split("\n  build:\n")[0];
-  assert.match(prepare, /ref: \$\{\{ inputs\.source_ref \|\| inputs\.tag \}\}/);
+  assert.match(prepare, /ref: \$\{\{ needs\.resolve-source\.outputs\.sha \}\}/);
   assert.match(prepare, /id: source[\s\S]*git rev-parse HEAD/);
   assert.match(prepare, /npm ci[\s\S]*playwright install --with-deps chromium[\s\S]*WAVE_RELEASE_PREFLIGHT: "1"[\s\S]*npm test[\s\S]*npm run build[\s\S]*Create the draft release/);
   assert.match(prepare, /Check out current release tooling[\s\S]*if: steps\.source\.outputs\.sha != github\.sha[\s\S]*ref: \$\{\{ github\.sha \}\}[\s\S]*Test current release tooling[\s\S]*working-directory: \.release-tools[\s\S]*npm test[\s\S]*Create the draft release/);

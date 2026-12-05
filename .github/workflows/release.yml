@@ -26,8 +26,30 @@ env:
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
 
 jobs:
+  resolve-source:
+    name: resolve release source
+    runs-on: ubuntu-22.04
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_ref || inputs.tag }}
+      - name: Record the release source
+        id: source
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  linux-backend:
+    name: Linux backend preflight
+    needs: resolve-source
+    uses: ./.github/workflows/linux-backend.yml
+    with:
+      source_ref: ${{ needs.resolve-source.outputs.sha }}
+      check_only: true
+
   prepare:
     name: prepare release
+    needs: [resolve-source, linux-backend]
     runs-on: ubuntu-22.04
     outputs:
       release_id: ${{ steps.release.outputs.id }}
@@ -35,7 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.source_ref || inputs.tag }}
+          ref: ${{ needs.resolve-source.outputs.sha }}
 
       - name: Record the release source
         id: source

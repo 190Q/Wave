@@ -45,7 +45,7 @@
   transition: color 0.2s, background 0.2s;
 }
 
-.update-toast-close:hover {
+:where(:root:not([data-touch="true"])) .update-toast-close:hover {
   color: var(--text);
   background: var(--raise);
 }

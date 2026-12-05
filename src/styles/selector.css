@@ -14,7 +14,7 @@
   transition: background 0.2s, border-color 0.2s;
 }
 
-.selector-trigger:hover:not(:disabled) {
+:where(:root:not([data-touch="true"])) .selector-trigger:hover:not(:disabled) {
   background: var(--raise-strong);
 }
 
@@ -85,7 +85,7 @@
   border-radius: 0.5rem;
 }
 
-.selector-option:hover,
+:where(:root:not([data-touch="true"])) .selector-option:hover,
 .selector-option.is-highlighted {
   background: var(--raise-strong);
 }

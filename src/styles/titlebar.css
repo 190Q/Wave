@@ -50,12 +50,12 @@
   height: 0.85rem;
 }
 
-.titlebar-button:hover {
+:where(:root:not([data-touch="true"])) .titlebar-button:hover {
   background: var(--raise);
   color: var(--text);
 }
 
-.titlebar-button.is-close:hover {
+:where(:root:not([data-touch="true"])) .titlebar-button.is-close:hover {
   background: #c42b1c;
   color: #fff;
 }

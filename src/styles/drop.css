@@ -32,7 +32,7 @@
   background: none;
 }
 
-.drop-toggle .pill:hover:not(:disabled) {
+:where(:root:not([data-touch="true"])) .drop-toggle .pill:hover:not(:disabled) {
   background: var(--raise);
 }
 
@@ -62,6 +62,6 @@
   transition: color 0.15s;
 }
 
-.drop-item:hover:not(:disabled) {
+:where(:root:not([data-touch="true"])) .drop-item:hover:not(:disabled) {
   color: var(--text);
 }

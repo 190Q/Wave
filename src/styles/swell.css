@@ -103,7 +103,7 @@
   cursor: pointer;
 }
 
-.swell-rank.is-action:hover,
+:where(:root:not([data-touch="true"])) .swell-rank.is-action:hover,
 .swell-rank.is-action:focus-visible {
   background: var(--raise);
 }

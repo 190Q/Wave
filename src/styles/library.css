@@ -151,7 +151,7 @@
   pointer-events: none;
 }
 
-.entry:hover,
+:where(:root:not([data-touch="true"])) .entry:hover,
 .entry:focus-visible {
   background: var(--raise);
 }
@@ -190,16 +190,16 @@
   letter-spacing: 0.05em;
 }
 
-.entry:hover .row-more,
-.track-row:hover .row-more,
-.track-row:hover .track-add,
+:where(:root:not([data-touch="true"])) .entry:hover .row-more,
+:where(:root:not([data-touch="true"])) .track-row:hover .row-more,
+:where(:root:not([data-touch="true"])) .track-row:hover .track-add,
 .row-more:focus-visible,
 .track-add:focus-visible {
   opacity: 1;
 }
 
-.row-more:hover,
-.track-add:hover {
+:where(:root:not([data-touch="true"])) .row-more:hover,
+:where(:root:not([data-touch="true"])) .track-add:hover {
   color: var(--text);
 }
 

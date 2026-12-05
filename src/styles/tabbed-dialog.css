@@ -86,7 +86,7 @@
   transition: background 0.2s;
 }
 
-.tabbed-nav-item:hover,
+:where(:root:not([data-touch="true"])) .tabbed-nav-item:hover,
 .tabbed-nav-item[aria-current="page"] {
   background: var(--raise);
 }

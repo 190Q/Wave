@@ -256,7 +256,7 @@
   transition: background 0.2s;
 }
 
-.add-to-new-button:hover {
+:where(:root:not([data-touch="true"])) .add-to-new-button:hover {
   background: var(--raise);
 }
 
@@ -303,7 +303,7 @@
   transition: background 0.2s;
 }
 
-.add-to-row:hover {
+:where(:root:not([data-touch="true"])) .add-to-row:hover {
   background: var(--raise);
 }
 

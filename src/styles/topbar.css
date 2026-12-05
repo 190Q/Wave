@@ -99,7 +99,7 @@
   transition: transform 0.3s var(--ease);
 }
 
-#settings-open:hover .btn-icon,
+:where(:root:not([data-touch="true"])) #settings-open:hover .btn-icon,
 #settings-open.is-open .btn-icon,
 #settings-toggle.is-open > .settings-button .btn-icon {
   transform: rotate(90deg);

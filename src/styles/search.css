@@ -104,7 +104,7 @@
   padding: 0.5rem 0.6rem;
 }
 
-.result:hover {
+:where(:root:not([data-touch="true"])) .result:hover {
   background: var(--raise);
 }
 

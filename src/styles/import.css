@@ -70,7 +70,7 @@
   border-top: 0.0625rem solid rgb(255 255 255 / 0.1);
 }
 
-.import-row:hover {
+:where(:root:not([data-touch="true"])) .import-row:hover {
   background: var(--raise);
 }
 
@@ -172,7 +172,7 @@
   cursor: pointer;
 }
 
-.spotify-account-action:hover {
+:where(:root:not([data-touch="true"])) .spotify-account-action:hover {
   background: var(--raise-strong);
 }
 
@@ -449,7 +449,7 @@
   cursor: pointer;
 }
 
-.import-secret-toggle:hover {
+:where(:root:not([data-touch="true"])) .import-secret-toggle:hover {
   color: var(--text);
 }
 
@@ -536,7 +536,7 @@
   transition: background 0.2s, border-color 0.2s;
 }
 
-.import-combo:hover {
+:where(:root:not([data-touch="true"])) .import-combo:hover {
   background: var(--raise-strong);
 }
 

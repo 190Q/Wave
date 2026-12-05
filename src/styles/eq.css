@@ -82,8 +82,8 @@
   grid-template-columns: 1.4rem 5.6rem minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 2rem;
 }
 
-.eq-band:hover,
-.eq-band.is-hovered {
+:where(:root:not([data-touch="true"])) .eq-band:hover,
+:where(:root:not([data-touch="true"])) .eq-band.is-hovered {
   background: var(--raise);
   box-shadow: inset 0 0 0 0.0625rem var(--eq-band-colour, var(--accent));
 }
@@ -251,7 +251,7 @@
   padding: 0.3rem 0;
 }
 
-.eq-preset-name:hover {
+:where(:root:not([data-touch="true"])) .eq-preset-name:hover {
   color: var(--accent);
 }
 

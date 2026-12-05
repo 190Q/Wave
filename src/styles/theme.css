@@ -17,7 +17,7 @@
   margin: 0.3rem 0;
 }
 
-.theme-drop .theme-swatch:hover {
+:where(:root:not([data-touch="true"])) .theme-drop .theme-swatch:hover {
   background: none;
 }
 
@@ -26,7 +26,7 @@
 }
 
 /* Hovering a colour only lightens the colour itself. */
-.theme-drop .theme-swatch:hover .swatch {
+:where(:root:not([data-touch="true"])) .theme-drop .theme-swatch:hover .swatch {
   filter: brightness(1.35);
 }
 
@@ -139,7 +139,7 @@
   text-align: left;
 }
 
-.theme-swatch:hover {
+:where(:root:not([data-touch="true"])) .theme-swatch:hover {
   background: var(--raise);
 }
 

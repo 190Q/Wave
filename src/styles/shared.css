@@ -10,7 +10,7 @@
   transition: background 0.2s, color 0.2s;
 }
 
-.pill:hover:not(:disabled) {
+:where(:root:not([data-touch="true"])) .pill:hover:not(:disabled) {
   background: var(--raise-strong);
 }
 
@@ -29,7 +29,7 @@
   background: var(--danger);
 }
 
-.pill-danger:hover:not(:disabled) {
+:where(:root:not([data-touch="true"])) .pill-danger:hover:not(:disabled) {
   background: var(--danger);
   filter: brightness(1.08);
 }
@@ -60,9 +60,9 @@
   background: none;
 }
 
-.icon-pill:hover:not(:disabled),
+:where(:root:not([data-touch="true"])) .icon-pill:hover:not(:disabled),
 .icon-pill.is-on,
-.icon-pill.is-on:hover:not(:disabled) {
+:where(:root:not([data-touch="true"])) .icon-pill.is-on:hover:not(:disabled) {
   background: none;
 }
 
@@ -112,8 +112,8 @@ input[type="number"]::-webkit-inner-spin-button {
   transition: background 0.2s;
 }
 
-.switch:hover,
-.switch.is-hovered {
+:where(:root:not([data-touch="true"])) .switch:hover,
+:where(:root:not([data-touch="true"])) .switch.is-hovered {
   background: var(--raise-strong);
 }
 

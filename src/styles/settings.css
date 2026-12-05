@@ -119,7 +119,7 @@
   transition: color 0.2s;
 }
 
-.segment:hover {
+:where(:root:not([data-touch="true"])) .segment:hover {
   color: var(--text);
 }
 
@@ -147,7 +147,7 @@
   transition: background 0.2s;
 }
 
-.choice:hover {
+:where(:root:not([data-touch="true"])) .choice:hover {
   background: var(--raise);
 }
 
@@ -243,7 +243,7 @@
   border-radius: 0.5rem;
 }
 
-.slot-option:hover {
+:where(:root:not([data-touch="true"])) .slot-option:hover {
   background: var(--raise);
 }
 

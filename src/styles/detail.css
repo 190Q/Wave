@@ -77,12 +77,12 @@
   cursor: pointer;
 }
 
-.track-row:hover {
+:where(:root:not([data-touch="true"])) .track-row:hover {
   background: var(--raise);
 }
 
 .track-row.is-selected,
-.track-row.is-selected:hover {
+:where(:root:not([data-touch="true"])) .track-row.is-selected:hover {
   background: var(--accent-soft);
 }
 
@@ -120,7 +120,7 @@
   height: 0.9rem;
 }
 
-.track-row:hover .track-grip {
+:where(:root:not([data-touch="true"])) .track-row:hover .track-grip {
   color: var(--text);
 }
 
@@ -145,7 +145,7 @@
   height: 0.95rem;
 }
 
-.track-like:hover {
+:where(:root:not([data-touch="true"])) .track-like:hover {
   color: var(--text);
 }
 
@@ -221,12 +221,12 @@
   transition: opacity 0.15s, color 0.15s;
 }
 
-.track-row:hover .track-download,
+:where(:root:not([data-touch="true"])) .track-row:hover .track-download,
 .track-download:focus-visible {
   opacity: 1;
 }
 
-.track-download:hover {
+:where(:root:not([data-touch="true"])) .track-download:hover {
   color: var(--text);
 }
 

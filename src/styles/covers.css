@@ -59,15 +59,15 @@
   transition: opacity 0.18s, transform 0.18s, background 0.18s;
 }
 
-.entry-cover:hover .cover-play,
-.crate-cover:hover .cover-play,
-.detail-cover:hover .cover-play,
+:where(:root:not([data-touch="true"])) .entry-cover:hover .cover-play,
+:where(:root:not([data-touch="true"])) .crate-cover:hover .cover-play,
+:where(:root:not([data-touch="true"])) .detail-cover:hover .cover-play,
 .cover-play:focus-visible {
   opacity: 1;
   transform: none;
 }
 
-.cover-play:hover {
+:where(:root:not([data-touch="true"])) .cover-play:hover {
   background: var(--accent-dark);
 }
 

@@ -4,7 +4,9 @@ import { randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
+import { ensureDockerRunning } from "./docker.mjs";
 
+await ensureDockerRunning();
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const image = process.env.WAVE_WEBKIT_TEST_IMAGE ?? "alpine:3.22";
 const platform = process.env.WAVE_WEBKIT_TEST_PLATFORM ?? "linux/arm64";

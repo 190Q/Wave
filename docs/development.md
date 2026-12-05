@@ -27,6 +27,12 @@ chromium`, then run `npm run test:ui`. The checks cover desktop and portrait
 phone views and popups. To use an existing Chromium browser instead, set
 `WAVE_TEST_BROWSER` to its executable path.
 
+The WebKit phone release test requires Docker. On Windows and macOS, it starts
+Docker Desktop automatically when using its local Docker context. Docker
+Desktop 4.37 or newer is required for automatic startup. To keep the dashboard
+closed, disable "Open Docker Dashboard when Docker Desktop starts" in Docker
+Desktop settings.
+
 With Node.js 22 or newer, run `npm run benchmark:eq` to compare native
 playback with the disabled equaliser graph in a muted, headless Chromium
 browser. Set `WAVE_BENCHMARK_BROWSER` to the executable if the default is not

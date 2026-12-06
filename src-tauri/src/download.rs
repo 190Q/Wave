@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -24,7 +24,7 @@ const AUDIO_STEM: &str = "audio";
 /// not to be the song are looked past before it is given up on. A look-up is a
 /// request of its own, so a search full of wrong answers stops early.
 const HITS: usize = 12;
-const LOOK_PAST: usize = 5;
+const LOOK_PAST: usize = 8;
 
 /// How far a hit's length may sit from the source's and still be the same
 /// recording. Two services rarely agree to the second, and an upload can carry
@@ -32,8 +32,7 @@ const LOOK_PAST: usize = 5;
 /// the lyrics are matched in.
 const LENGTH_WINDOW_MS: u64 = 10_000;
 
-/// A hit this close to the source's length is the recording, so there is
-/// nothing to gain by looking at any more of them.
+/// A length difference small enough to give a match the highest length score.
 const CLOSE_ENOUGH_MS: u64 = 2_000;
 
 /// What the mp3 encoder can add to the length of what it was given.
@@ -43,13 +42,8 @@ const FILE_SLACK_MS: u64 = 1_000;
 /// search is called off. Each one is a look-up of its own.
 const FALLBACKS: usize = 4;
 
-/// The points a hit needs before it is taken without looking at any more of
-/// them. It takes the artist's own upload, or a catalogue song, to reach this
-/// on the name and the length alone.
-const GOOD_ENOUGH: i32 = 17;
-
 /// The fields a look-up asks for, in the order they are read back.
-const FIELDS: &str = "%(duration)s\t%(title)s\t%(channel,uploader)s\t%(artist)s\t%(album)s\t%(is_live)s\t%(channel_is_verified)s";
+const FIELDS: &str = "%(duration)s\t%(title)s\t%(channel,uploader)s\t%(artist)s\t%(album)s\t%(is_live)s\t%(channel_is_verified)s\t%(track)s";
 
 /// The words that mark a hit as another recording of the song, or as something
 /// that is not the song at all. A song whose own title carries the word is not
@@ -72,6 +66,7 @@ const STRAYS: [&str; 16] = [
     "tutorial",
     "8d",
 ];
+const EXPLICIT: [&str; 3] = ["explicit", "uncensored", "uncut"];
 
 /// The words that name an edition or a credit of the song, which a hit is free
 /// to leave out of its title. Every word in `STRAYS` counts as one of these
@@ -97,17 +92,12 @@ const EDITIONS: [&str; 18] = [
     "reissue",
 ];
 
-const EDITED: [&str; 10] = [
+const EDITED: [&str; 5] = [
     "clean",
     "censored",
     "bleeped",
     "bleep",
     "edited",
-    "swearing",
-    "profanity",
-    "family",
-    "friendly",
-    "kidz",
 ];
 
 const PARTS: [&str; 5] = ["part", "pt", "vol", "volume", "chapter"];
@@ -264,6 +254,7 @@ impl Candidate {
 struct Found {
     duration_ms: u64,
     title: String,
+    track: String,
     channel: String,
     artist: String,
     album: String,
@@ -455,23 +446,37 @@ fn candidates(tools: &Tools, meta: &TrackMeta) -> Result<Vec<Candidate>, String>
 }
 
 fn choose(tools: &Tools, meta: &TrackMeta) -> Result<Vec<Candidate>, String> {
+    choose_with(meta, search(tools, meta)?, |candidate| look_up(tools, candidate))
+}
+
+fn choose_with(
+    meta: &TrackMeta,
+    candidates: Vec<Candidate>,
+    mut lookup: impl FnMut(&Candidate) -> Option<Found>,
+) -> Result<Vec<Candidate>, String> {
     let mut passed: Vec<(i32, usize, Candidate)> = Vec::new();
     let mut closest: Option<u64> = None;
     let mut wrong = 0usize;
+    let mut edited = false;
 
-    for (order, candidate) in search(tools, meta)?.into_iter().enumerate() {
+    for (order, candidate) in candidates.into_iter().enumerate() {
         if wrong >= LOOK_PAST || passed.len() >= FALLBACKS {
             break;
         }
 
-        if settled(meta, &candidate) {
-            return Ok(vec![candidate]);
+        if edited_upload(meta, &candidate, &Found::default()) {
+            edited = true;
+            continue;
         }
 
-        let Some(seen) = look_up(tools, &candidate) else {
+        let Some(seen) = lookup(&candidate) else {
             wrong += 1;
             continue;
         };
+        if edited_upload(meta, &candidate, &seen) {
+            edited = true;
+            continue;
+        }
         if seen.live || !answers(meta, &candidate, &seen) {
             wrong += 1;
             continue;
@@ -486,17 +491,14 @@ fn choose(tools: &Tools, meta: &TrackMeta) -> Result<Vec<Candidate>, String> {
             continue;
         }
 
-        let points = points(meta, &candidate, &seen);
-        if gap.is_some_and(|gap| gap <= CLOSE_ENOUGH_MS) && points >= GOOD_ENOUGH {
-            return Ok(vec![candidate]);
-        }
-        passed.push((points, order, candidate));
+        passed.push((points(meta, &candidate, &seen), order, candidate));
     }
 
     if passed.is_empty() {
-        return Err(match closest {
-            Some(gap) => format!("no YouTube match; the closest was {} off", seconds(gap)),
-            None => "no YouTube match".to_string(),
+        return Err(match (edited, closest) {
+            (true, _) => "no uncensored YouTube match found".to_string(),
+            (_, Some(gap)) => format!("no YouTube match; the closest was {} off", seconds(gap)),
+            _ => "no YouTube match".to_string(),
         });
     }
 
@@ -551,11 +553,32 @@ fn search_results(
         });
     }
 
-    let mut seen = HashSet::new();
-    hits.retain(|hit| seen.insert(hit.id.clone()));
+    let mut positions = HashMap::new();
+    let mut unique: Vec<Candidate> = Vec::new();
+    for hit in hits {
+        if let Some(&position) = positions.get(&hit.id) {
+            let previous = &mut unique[position];
+            let previous_edited = edited_upload(meta, previous, &Found::default());
+            let hit_edited = edited_upload(meta, &hit, &Found::default());
+            if (!previous_edited && hit_edited)
+                || (!previous_edited && !hit_edited
+                    && !explicit_title(meta, &previous.title) && explicit_title(meta, &hit.title))
+            {
+                previous.title = hit.title.clone();
+            }
+            if previous.channel.is_empty() || (hit_edited && !previous_edited && !hit.channel.is_empty()) {
+                previous.channel = hit.channel;
+            }
+            previous.duration_ms = previous.duration_ms.or(hit.duration_ms);
+            previous.song |= hit.song;
+        } else {
+            positions.insert(hit.id.clone(), unique.len());
+            unique.push(hit);
+        }
+    }
 
-    hits.sort_by_key(|hit| std::cmp::Reverse(rank(meta, hit)));
-    Ok(hits)
+    unique.sort_by_key(|hit| std::cmp::Reverse(rank(meta, hit)));
+    Ok(unique)
 }
 
 pub(crate) fn recovery_candidates(tools: &Tools, meta: &TrackMeta) -> Result<Vec<String>, String> {
@@ -914,6 +937,7 @@ fn found_in(stdout: &str) -> Option<Found> {
     Some(Found {
         duration_ms: (seconds * 1000.0) as u64,
         title: field(1),
+        track: field(7),
         channel: field(2),
         artist: field(3),
         album: field(4),
@@ -937,9 +961,13 @@ fn answers(meta: &TrackMeta, candidate: &Candidate, seen: &Found) -> bool {
     let title = title_of(candidate, seen);
     if !carries(&meta.title, title)
         || stray_aside(title, &meta.title)
+        || other_take(title, &meta.title)
         || stray_name(&seen.channel)
         || stray_name(&seen.artist)
         || stray_name(&candidate.channel)
+        || (!seen.track.is_empty()
+            && (name_words(&seen.track) != name_words(&meta.title)
+                || stray_aside(&seen.track, &meta.title)))
     {
         return false;
     }
@@ -949,7 +977,9 @@ fn answers(meta: &TrackMeta, candidate: &Candidate, seen: &Found) -> bool {
 
 #[cfg(any(target_os = "android", test))]
 pub(crate) fn phone_search_title(meta: &TrackMeta, title: &str) -> bool {
-    carries(&meta.title, title) && !stray_aside(title, &meta.title)
+    carries(&meta.title, title)
+        && !stray_aside(title, &meta.title)
+        && !other_take(title, &meta.title)
 }
 
 #[cfg(any(target_os = "android", test))]
@@ -959,6 +989,7 @@ pub(crate) fn phone_match_score(
     channel: &str,
     duration_ms: Option<u64>,
     live: bool,
+    recovery: bool,
 ) -> Option<i32> {
     let mut normalized = meta.clone();
     normalized.artists = meta.artists.iter()
@@ -983,6 +1014,7 @@ pub(crate) fn phone_match_score(
         ..Found::default()
     };
     if live || !answers(&normalized, &candidate, &seen)
+        || (!recovery && edited_upload(&normalized, &candidate, &seen))
         || duration_ms.filter(|length| *length > 0)
             .zip(meta.duration_ms.filter(|length| *length > 0))
             .is_some_and(|(found, wanted)| found.abs_diff(wanted) > LENGTH_WINDOW_MS)
@@ -1026,13 +1058,11 @@ fn points(meta: &TrackMeta, candidate: &Candidate, seen: &Found) -> i32 {
     if candidate.song {
         score += 1;
     }
-    // An upload that says it is the edited version comes last of all.
-    if edited_upload(meta, candidate, seen) {
-        score -= 10;
-    }
-    // And one that leaves out the take the song names waits behind the rest.
-    if other_take(title_of(candidate, seen), &meta.title) {
-        score -= 6;
+    if explicit_title(meta, &candidate.title)
+        || explicit_title(meta, title_of(candidate, seen))
+        || explicit_title(meta, &seen.track)
+    {
+        score += 4;
     }
 
     score + length_points(gap_of(meta, seen))
@@ -1062,6 +1092,7 @@ fn album_here(meta: &TrackMeta, album: &str) -> bool {
 /// not say how long the song is, which is nothing to judge a hit by.
 fn gap_of(meta: &TrackMeta, seen: &Found) -> Option<u64> {
     meta.duration_ms
+        .filter(|wanted| *wanted > 0 && seen.duration_ms > 0)
         .map(|wanted| seen.duration_ms.abs_diff(wanted))
 }
 
@@ -1119,34 +1150,62 @@ fn stray_name(text: &str) -> bool {
 }
 
 fn edited_upload(meta: &TrackMeta, candidate: &Candidate, seen: &Found) -> bool {
-    let title = title_of(candidate, seen);
+    let artists = artist_words(meta);
+    let mut album = artists.clone();
+    album.push(name_words(&meta.album));
 
-    edited_aside(title, &meta.title)
-        || edited_name(&seen.channel)
-        || edited_name(&seen.artist)
-        || edited_name(&candidate.channel)
+    edited_title(meta, &candidate.title)
+        || edited_title(meta, &seen.title)
+        || edited_title(meta, &seen.track)
+        || edited_in(&seen.album, &album)
+        || edited_in(&seen.channel, &artists)
+        || edited_in(&seen.artist, &artists)
+        || edited_in(&candidate.channel, &artists)
 }
 
-fn edited_aside(title: &str, song: &str) -> bool {
-    let mine = edited_words(song);
-
-    edited_words(title)
-        .into_iter()
-        .any(|word| !mine.contains(&word))
+fn edited_title(meta: &TrackMeta, title: &str) -> bool {
+    let mut names = artist_words(meta);
+    names.push(name_words(&meta.title));
+    edited_in(title, &names)
 }
 
-fn edited_words(title: &str) -> HashSet<String> {
-    groups(title)
-        .into_iter()
-        .flat_map(|group| words(&group))
-        .filter(|word| EDITED.contains(&word.as_str()))
-        .collect()
+fn artist_words(meta: &TrackMeta) -> Vec<Vec<String>> {
+    meta.artists.iter().flat_map(|artist| artist.split([',', ';'])).map(words).collect()
 }
 
-fn edited_name(text: &str) -> bool {
-    words(text)
-        .iter()
-        .any(|word| EDITED.contains(&word.as_str()))
+fn remaining_words(text: &str, names: &[Vec<String>]) -> Vec<String> {
+    let mut found = words(text);
+    for name in names {
+        if !name.is_empty() {
+            if let Some(start) = found.windows(name.len()).position(|window| window == name) {
+                found.drain(start..start + name.len());
+            }
+        }
+    }
+    found
+}
+
+fn edited_in(text: &str, names: &[Vec<String>]) -> bool {
+    let found = remaining_words(text, names);
+    found.iter().enumerate().any(|(index, word)| {
+        if EDITED.contains(&word.as_str()) {
+            return !index.checked_sub(1).and_then(|previous| found.get(previous))
+                .is_some_and(|previous| matches!(previous.as_str(), "not" | "no" | "un" | "never"));
+        }
+        let next = found.get(index + 1).map(String::as_str);
+        matches!((word.as_str(), next),
+            ("radio", Some("edit" | "version" | "mix"))
+                | ("family" | "kid" | "kids", Some("friendly"))
+                | ("kidz", Some("bop"))
+                | ("no" | "without", Some("swearing" | "profanity" | "cursing"))
+                | ("swear" | "profanity", Some("free")))
+    })
+}
+
+fn explicit_title(meta: &TrackMeta, title: &str) -> bool {
+    let mut names = artist_words(meta);
+    names.push(name_words(&meta.title));
+    remaining_words(title, &names).iter().any(|word| EXPLICIT.contains(&word.as_str()))
 }
 
 /// The artist a topic channel is named after, when it is one.
@@ -1178,30 +1237,11 @@ fn same_artist(meta: &TrackMeta, name: &str) -> bool {
     !name.is_empty() && meta.artists.iter().any(|artist| fold(artist.trim()) == name)
 }
 
-fn settled(meta: &TrackMeta, candidate: &Candidate) -> bool {
-    let Some(gap) = meta
-        .duration_ms
-        .zip(candidate.duration_ms)
-        .map(|(wanted, found)| found.abs_diff(wanted))
-    else {
-        return false;
-    };
-
-    gap <= CLOSE_ENOUGH_MS
-        && (artist_here(meta, &candidate.title) || artist_here(meta, &candidate.channel))
-        && official_channel(meta, &candidate.channel)
-        && !edited_aside(&candidate.title, &meta.title)
-        && !edited_name(&candidate.channel)
-}
-
-/// Whether the hit is the artist's own upload, or one YouTube itself vouches
-/// for, rather than somebody else's copy of the song. A topic channel named
-/// after somebody else is that somebody's, however well YouTube thinks of it,
-/// so an eight-bit emulation filed under its own name is not the artist's.
+/// Whether the hit is from the artist's own or verified channel.
 fn own_upload(meta: &TrackMeta, candidate: &Candidate, seen: &Found) -> bool {
     official_channel(meta, &seen.channel)
         || official_channel(meta, &candidate.channel)
-        || (seen.verified && topic_channel(&seen.channel).is_none())
+        || (seen.verified && topic_channel(&seen.channel).is_none() && artist_here(meta, &seen.channel))
 }
 
 /// The words of the song's own name. The parts that name an edition or a credit
@@ -1239,7 +1279,7 @@ fn asides(title: &str) -> HashSet<String> {
 }
 
 fn is_edition(word: &str) -> bool {
-    EDITIONS.contains(&word) || STRAYS.contains(&word)
+    EDITIONS.contains(&word) || STRAYS.contains(&word) || EDITED.contains(&word) || EXPLICIT.contains(&word)
 }
 
 /// Every bracketed group in a title, and a trailing part after a dash.
@@ -1302,9 +1342,10 @@ fn rank(meta: &TrackMeta, candidate: &Candidate) -> i32 {
     if candidate.song {
         score += 3;
     }
-    // A hit that says it is the edited version waits behind the rest.
-    if edited_aside(&candidate.title, &meta.title) || edited_name(&candidate.channel) {
-        score -= 6;
+    if edited_upload(meta, candidate, &Found::default()) {
+        score -= 20;
+    } else if explicit_title(meta, &candidate.title) {
+        score += 4;
     }
 
     score
@@ -1733,6 +1774,22 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_search_results_keep_edition_labels() {
+        let song = meta("Duality", &["Slipknot"], 252);
+        let catalogue = Candidate { song: true, ..hit("abcdefghijk", "Duality") };
+        let video = Candidate { channel: "Slipknot".into(), ..hit("abcdefghijk", "Slipknot - Duality (Clean)") };
+        let results = search_results(&song, Ok(vec![catalogue.clone()]), Ok(vec![video]), false).unwrap();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].song);
+        assert!(edited_upload(&song, &results[0], &Found::default()));
+        assert_eq!(choose_with(&song, results, |_| panic!("labelled edits need no lookup")).unwrap_err(),
+            "no uncensored YouTube match found");
+        let explicit = hit("abcdefghijk", "Slipknot - Duality (Explicit)");
+        let results = search_results(&song, Ok(vec![catalogue]), Ok(vec![explicit]), false).unwrap();
+        assert!(explicit_title(&song, &results[0].title));
+    }
+
+    #[test]
     fn passes_over_a_hit_with_nothing_to_go_on() {
         // A hit with no id, or no name, is not one that can be downloaded.
         assert!(parse_hits(br#"{"title": "Hey Jude"}"#, false).is_empty());
@@ -1743,13 +1800,15 @@ mod tests {
 
     #[test]
     fn reads_the_fields_a_look_up_printed() {
-        let found = found_in("252.5\tDuality\tSlipknot - Topic\tSlipknot\tVol. 3\tFalse").unwrap();
+        let found = found_in("252.5\tDuality\tSlipknot - Topic\tSlipknot\tVol. 3\tFalse\tTrue\tDuality").unwrap();
 
         assert_eq!(found.duration_ms, 252_500);
         assert_eq!(found.title, "Duality");
         assert_eq!(found.channel, "Slipknot - Topic");
         assert_eq!(found.artist, "Slipknot");
         assert_eq!(found.album, "Vol. 3");
+        assert_eq!(found.track, "Duality");
+        assert!(found.verified);
         assert!(!found.live);
 
         // A live stream says how long it is by not saying at all.
@@ -1772,12 +1831,16 @@ mod tests {
         let song = meta("Bang!", &["AJR, Guest"], 180);
         assert!(phone_search_title(&song, "Bang! (Official Audio)"));
         assert!(!phone_search_title(&song, "Another Song"));
-        assert!(phone_match_score(&song, "Bang! (Official Audio)", "AJR - Topic", Some(180_000), false).is_some());
-        assert!(phone_match_score(&song, "Bang! (Cover)", "AJR - Topic", Some(180_000), false).is_none());
-        assert!(phone_match_score(&song, "Bang!", "Another Artist", Some(180_000), false).is_none());
-        assert!(phone_match_score(&song, "Bang!", "AJR - Topic", Some(200_000), false).is_none());
-        assert!(phone_match_score(&song, "Bang!", "AJR - Topic", Some(180_000), true).is_none());
-        assert!(phone_match_score(&song, "Bang!", "AJR - Topic", None, false).is_some());
+        assert!(phone_match_score(&song, "Bang! (Official Audio)", "AJR - Topic", Some(180_000), false, false).is_some());
+        assert!(phone_match_score(&song, "Bang! (Cover)", "AJR - Topic", Some(180_000), false, false).is_none());
+        assert!(phone_match_score(&song, "Bang!", "Another Artist", Some(180_000), false, false).is_none());
+        assert!(phone_match_score(&song, "Bang!", "AJR - Topic", Some(200_000), false, false).is_none());
+        assert!(phone_match_score(&song, "Bang!", "AJR - Topic", Some(180_000), true, false).is_none());
+        assert!(phone_match_score(&song, "Bang!", "AJR - Topic", None, false, false).is_some());
+        assert!(phone_match_score(&song, "Bang! (Clean)", "AJR - Topic", Some(180_000), false, false).is_none());
+        assert!(phone_match_score(&song, "Bang! (Clean)", "AJR - Topic", Some(180_000), false, true).is_some());
+        assert!(phone_match_score(&song, "Bang! (Explicit)", "AJR - Topic", Some(180_000), false, false)
+            > phone_match_score(&song, "Bang!", "AJR - Topic", Some(180_000), false, false));
     }
 
     #[test]
@@ -1936,7 +1999,7 @@ mod tests {
 
         assert_eq!(gap_of(&song, &seen(252, "Slipknot")), Some(0));
         assert_eq!(gap_of(&song, &seen(253, "Slipknot")), Some(1000));
-        assert_eq!(gap_of(&song, &seen(0, "Slipknot")), Some(252_000));
+        assert_eq!(gap_of(&song, &seen(0, "Slipknot")), None);
         assert_eq!(gap_of(&TrackMeta::default(), &seen(252, "Slipknot")), None);
     }
 
@@ -1957,23 +2020,35 @@ mod tests {
 
     #[test]
     fn an_edited_upload_is_recognised_by_its_title() {
-        assert!(edited_aside("Hey Jude (Clean)", "Hey Jude"));
-        assert!(edited_aside("Hey Jude [Clean Version]", "Hey Jude"));
-        assert!(edited_aside("Hey Jude - Censored", "Hey Jude"));
-        assert!(edited_aside("Hey Jude (No Swearing)", "Hey Jude"));
-
-        // A song that says it of itself is not held to it.
-        assert!(!edited_aside("Hey Jude (Clean)", "Hey Jude (Clean)"));
-        // And an ordinary title says nothing of the sort.
-        assert!(!edited_aside("The Beatles - Hey Jude (Remastered)", "Hey Jude"));
+        let song = meta("Hey Jude", &["The Beatles"], 431);
+        for title in [
+            "Hey Jude (Clean)", "Hey Jude [Clean Version]", "Hey Jude - Censored",
+            "Hey Jude CLEAN", "Hey Jude Radio Edit", "Hey Jude (No Swearing)",
+            "Hey Jude (Family Friendly)", "Hey Jude (Kidz Bop)",
+        ] {
+            assert!(edited_title(&song, title), "{title}");
+        }
+        for title in ["Hey Jude (Uncensored)", "Hey Jude (Not Censored)", "Hey Jude (Remastered)"] {
+            assert!(!edited_title(&song, title), "{title}");
+        }
+        let named = meta("Clean", &["Clean Bandit"], 180);
+        assert!(!edited_title(&named, "Clean Bandit - Clean (Official Audio)"));
+        assert!(edited_title(&named, "Clean Bandit - Clean (Censored)"));
+        assert!(edited_title(&named, "Clean Bandit - Clean (Clean)"));
+        assert!(edited_title(&meta("Symphony", &["Clean Bandit"], 240), "Symphony (Clean)"));
+        let explicitly_clean = meta("Hey Jude (Clean)", &["The Beatles"], 431);
+        assert!(edited_title(&explicitly_clean, "Hey Jude (Clean)"));
+        assert!(carries(&explicitly_clean.title, "Hey Jude (Explicit)"));
     }
 
     #[test]
     fn a_channel_that_only_posts_clean_audio_is_recognised() {
-        assert!(edited_name("Kidz Bop Kids"));
-        assert!(edited_name("Clean Radio Hits"));
-        assert!(!edited_name("The Beatles"));
-        assert!(!edited_name("Radiohead - Topic"));
+        let song = meta("Hey Jude", &["The Beatles"], 431);
+        for channel in ["Kidz Bop Kids", "Clean Radio Hits"] {
+            assert!(edited_upload(&song, &Candidate { channel: channel.into(), ..hit("one", "Hey Jude") }, &Found::default()));
+        }
+        let band = meta("Symphony", &["Clean Bandit"], 240);
+        assert!(!edited_upload(&band, &Candidate { channel: "Clean Bandit - Topic".into(), ..hit("two", "Symphony") }, &Found::default()));
     }
 
     #[test]
@@ -2019,13 +2094,14 @@ mod tests {
         };
         assert!(own_upload(&song, &hit("one", "Duality"), &own));
 
-        // YouTube vouching for the channel is enough on its own.
         let vouched = Found {
-            channel: "Some Channel".to_string(),
+            channel: "Slipknot Official".to_string(),
             verified: true,
             ..seen(252, "Slipknot")
         };
         assert!(own_upload(&song, &hit("two", "Duality"), &vouched));
+        let unrelated = Found { channel: "Some Channel".into(), ..vouched };
+        assert!(!own_upload(&song, &hit("two", "Slipknot - Duality"), &unrelated));
 
         let theirs = Found {
             channel: "Lyrics Videos".to_string(),
@@ -2035,45 +2111,46 @@ mod tests {
     }
 
     #[test]
-    fn the_search_alone_can_settle_a_hit() {
+    fn checks_full_metadata_and_compares_multiple_matches() {
         let song = meta("Duality", &["Slipknot"], 252);
-
-        let own = Candidate {
-            id: "one".to_string(),
-            title: "Duality".to_string(),
-            channel: "Slipknot - Topic".to_string(),
+        let candidate = |id: &str, title: &str| Candidate {
+            channel: "Slipknot - Topic".into(),
             duration_ms: Some(252_000),
-            url: None,
-            song: false,
+            ..hit(id, title)
         };
-        assert!(settled(&song, &own));
+        let choices = vec![
+            candidate("clean", "Duality"),
+            candidate("wrong", "Duality"),
+            candidate("plain", "Duality"),
+            candidate("explicit", "Duality (Explicit)"),
+        ];
+        let mut looked_up = Vec::new();
+        let found = choose_with(&song, choices, |candidate| {
+            looked_up.push(candidate.id.clone());
+            Some(Found {
+                title: candidate.title.clone(),
+                track: if candidate.id == "wrong" { "Different Song" } else { "Duality" }.into(),
+                album: if candidate.id == "clean" { "Vol. 3 (Clean)" } else { "Vol. 3" }.into(),
+                channel: "Slipknot - Topic".into(),
+                ..seen(252, "Slipknot")
+            })
+        }).unwrap();
+        assert_eq!(looked_up, ["clean", "wrong", "plain", "explicit"]);
+        assert_eq!(found.iter().map(|candidate| candidate.id.as_str()).collect::<Vec<_>>(), ["explicit", "plain"]);
 
-        // Somebody else's upload is not settled, however close it runs.
-        let theirs = Candidate {
-            channel: "Lyrics Videos".to_string(),
-            ..own.clone()
-        };
-        assert!(!settled(&song, &theirs));
-
-        // Nor is one that runs to another length.
-        let off = Candidate {
-            duration_ms: Some(270_000),
-            ..own.clone()
-        };
-        assert!(!settled(&song, &off));
-
-        // Nor an edited one, and a length alone is not enough either.
-        let edited = Candidate {
-            title: "Duality (Clean)".to_string(),
-            ..own.clone()
-        };
-        assert!(!settled(&song, &edited));
-
-        let unmeasured = Candidate {
-            duration_ms: None,
-            ..own.clone()
-        };
-        assert!(!settled(&song, &unmeasured));
+        let only_clean = vec![candidate("clean", "Duality (Radio Edit)")];
+        assert_eq!(choose_with(&song, only_clean, |_| panic!("labelled edits need no lookup")).unwrap_err(),
+            "no uncensored YouTube match found");
+        let hidden_clean = vec![candidate("clean", "Duality")];
+        assert!(choose_with(&song, hidden_clean, |_| Some(Found {
+            album: "Vol. 3 (Clean)".into(), ..seen(252, "Slipknot")
+        })).is_err());
+        let hidden_track = vec![candidate("clean", "Duality")];
+        assert!(choose_with(&song, hidden_track, |_| Some(Found {
+            track: "Duality (Clean)".into(), ..seen(252, "Slipknot")
+        })).is_err());
+        assert!(points(&song, &candidate("explicit", "Duality (Explicit)"), &seen(252, "Slipknot"))
+            > points(&song, &candidate("plain", "Duality"), &seen(252, "Slipknot")));
     }
 
     #[test]

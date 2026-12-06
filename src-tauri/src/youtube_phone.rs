@@ -388,13 +388,11 @@ async fn search_matches(yt: &PhoneYoutube, meta: &TrackMeta, recovery: bool) -> 
             video.uploader.as_deref().unwrap_or_default(),
             video.duration.map(|duration| duration.as_millis() as u64),
             video.is_live,
+            recovery,
         );
         if let Some(score) = score {
-            let close = video.duration.map(|duration| duration.as_millis() as u64)
-                .zip(meta.duration_ms.filter(|length| *length > 0))
-                .is_some_and(|(found, wanted)| found.abs_diff(wanted) <= 2_000);
             matches.push((score, video));
-            if matches.len() >= SEARCH_MATCHES || (!recovery && score >= 17 && close) {
+            if matches.len() >= SEARCH_MATCHES * 2 {
                 break;
             }
         }
@@ -403,6 +401,7 @@ async fn search_matches(yt: &PhoneYoutube, meta: &TrackMeta, recovery: bool) -> 
         return Err("YouTube did not return details for every possible source. Try again later.".to_string());
     }
     matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    matches.truncate(SEARCH_MATCHES);
     if matches.is_empty() {
         return Err("No matching YouTube audio was found.".to_string());
     }

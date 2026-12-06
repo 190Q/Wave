@@ -42,6 +42,7 @@ import { mountSeekTime, openSeekTime } from "./ui/seek-time";
 import { createSheetVisibility } from "./ui/sheet-visibility";
 import { mountSettings, openSettings } from "./ui/settings";
 import { mountStartup } from "./ui/startup";
+import { listenForSwipeUp } from "./ui/swipe-dismiss";
 import { mountTheme } from "./ui/theme";
 import { mountTitlebar } from "./ui/titlebar";
 import { focusSearch, mountTopbar } from "./ui/topbar";
@@ -111,9 +112,21 @@ function mountStatus(): void {
 
   let shown: string | null = null;
   let timer: number | null = null;
+  let standing: string | null = null;
+  let dismissedStanding: string | null = null;
 
   const render = (): void => {
     const { analysing, folderImport, notice, ready, scanning, tracks } = getState();
+
+    standing = folderImport !== null ? "folderImport"
+      : scanning ? "scanning"
+        : analysing ? "analysing"
+          : !ready ? "starting"
+            : tracks.length === 0 ? "empty"
+              : null;
+    if (dismissedStanding !== standing) {
+      dismissedStanding = null;
+    }
 
     const message =
       notice ??
@@ -141,8 +154,17 @@ function mountStatus(): void {
     }
 
     status.textContent = message ?? "";
-    status.hidden = message === null;
+    status.hidden = message === null || (notice === null && standing !== null && standing === dismissedStanding);
   };
+
+  listenForSwipeUp(status, () => {
+    if (getState().notice !== null) {
+      setNotice(null);
+    } else if (standing !== null) {
+      dismissedStanding = standing;
+      render();
+    }
+  });
 
   subscribe(render);
   render();

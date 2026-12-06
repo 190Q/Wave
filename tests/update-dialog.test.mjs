@@ -46,7 +46,7 @@ const vite = await createServer({
     name: "update-test-mocks",
     enforce: "pre",
     resolveId(source, importer) {
-      if (importer && /[\\/]src[\\/]ui[\\/]update\.ts$/.test(importer) && source in mocks) {
+      if (importer && /[\\/]src[\\/]ui[\\/](update|swipe-dismiss)\.ts$/.test(importer) && source in mocks) {
         return `\0update-test:${source}`;
       }
     },
@@ -244,4 +244,33 @@ test("system update notifications explain where to find update options", async (
     title: "Wave 0.3.0 is available",
     body: "Open Wave to see what's new and your update options.",
   }]);
+});
+
+test("phone update notices can be swiped away without opening the dialog", () => {
+  for (const device of ["android", "linuxPhone", "desktop"]) {
+    const { context, elements } = setup(device);
+    mountUpdate();
+    const toast = elements["update-toast"];
+    const start = { identifier: 1, clientX: 50, clientY: 100 };
+    let prevented = false;
+    toast.dispatch("touchstart", { touches: [start] });
+    toast.dispatch("touchend", {
+      touches: [],
+      changedTouches: [{ ...start, clientY: 40 }],
+      preventDefault: () => { prevented = true; },
+    });
+
+    assert.equal(toast.hidden, device !== "desktop");
+    assert.equal(prevented, device !== "desktop");
+    assert.equal(elements["update-dialog"].open, false);
+    if (device !== "desktop") {
+      context.notify();
+      assert.equal(toast.hidden, true);
+      context.state.update.version = "0.4.0";
+      context.notify();
+      assert.equal(toast.hidden, false);
+    }
+    elements["update-toast-open"].dispatch("click");
+    assert.equal(elements["update-dialog"].open, true);
+  }
 });

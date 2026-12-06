@@ -75,6 +75,53 @@ async function openApp(viewport) {
   return { context, page };
 }
 
+test("phone notices dismiss on an upward swipe while long messages can scroll", async (t) => {
+  for (const viewport of [viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: true });
+      const session = await context.newCDPSession(page);
+      const swipe = async (selector) => {
+        const box = await page.locator(selector).boundingBox();
+        assert.ok(box);
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+        await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - 70 }] });
+        await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      };
+
+      try {
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).setNotice("A short notice"));
+        await page.locator("#status").waitFor();
+        await swipe("#status");
+        assert.equal(await page.locator("#status").isHidden(), true);
+        assert.equal(await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().notice), null);
+
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).setNotice("A long notice. ".repeat(100)));
+        await page.locator("#status").waitFor();
+        await swipe("#status");
+        assert.equal(await page.locator("#status").isVisible(), true);
+        assert.ok(await page.locator("#status").evaluate((element) => element.scrollTop) > 0);
+        await page.locator("#status").evaluate((element) => { element.scrollTop = element.scrollHeight; });
+        await swipe("#status");
+        assert.equal(await page.locator("#status").isHidden(), true);
+
+        await page.evaluate(async () => {
+          const { getState, setNotice } = await import("/src/lib/state.ts");
+          getState().update = { version: "99.0.0", features: [], automatic: false, assetName: "", url: "" };
+          setNotice(null);
+        });
+        await page.locator("#update-toast").waitFor();
+        await swipe("#update-toast-open");
+        assert.equal(await page.locator("#update-toast").isHidden(), true);
+        assert.equal(await page.locator("#update-dialog").evaluate((dialog) => dialog.open), false);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("history only plays from its cover button", async (t) => {
   for (const viewport of [viewports[0], { ...viewports[0], name: "touch desktop", hasTouch: true }]) {
     await t.test(viewport.name, async () => {

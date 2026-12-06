@@ -12,6 +12,7 @@ import { reduceMotionActive } from "../lib/motion";
 import { getState, installUpdate, setNotice, subscribe } from "../lib/state";
 import type { UpdateInfo, UpdateProgress } from "../types";
 import { claimPopup, listenForBackdropPress, releasePopup } from "./popups";
+import { listenForSwipeUp } from "./swipe-dismiss";
 
 /** Matches the dialog's open/close transition in the stylesheet. */
 const DIALOG_MS = 220;
@@ -199,10 +200,12 @@ export function mountUpdate(): void {
 
   toastOpen.addEventListener("click", openDialog);
 
-  toastClose.addEventListener("click", () => {
+  const dismissNotice = (): void => {
     dismissed = getState().update?.version ?? "";
     paintNotice();
-  });
+  };
+  toastClose.addEventListener("click", dismissNotice);
+  listenForSwipeUp(toast, dismissNotice);
 
   void getCurrentWindow()
     .onFocusChanged(({ payload: focused }) => {

@@ -55,7 +55,6 @@ export function mountLyricsSheet(visibility?: SheetVisibility): LyricsSheet | nu
   let paintedTravel = 0;
   let height = 0;
   let open = false;
-  let wantedOpen = false;
   /** True while the dock's drag is the sheet's rather than the seek bar's. */
   let owns = false;
   let dragging = false;
@@ -77,8 +76,7 @@ export function mountLyricsSheet(visibility?: SheetVisibility): LyricsSheet | nu
   const room = (): number => height;
   const measureRoom = (): void => { height = panel.clientHeight; };
 
-  /** The sheet only exists while the current song has lyrics to show. */
-  const wanted = (): boolean => getState().lyrics.length > 0;
+  const hasLyrics = (): boolean => getState().lyrics.length > 0;
 
   const paint = (): void => {
     visibility?.update(travel, height);
@@ -182,14 +180,11 @@ export function mountLyricsSheet(visibility?: SheetVisibility): LyricsSheet | nu
     settleFrame = requestAnimationFrame(animateSettle);
   };
 
-  const settleTo = (next: boolean, velocity = 0, remember = true): void => {
+  const settleTo = (next: boolean, velocity = 0): void => {
     stopDragPaint();
     stopSettle();
     measureRoom();
     open = next;
-    if (remember) {
-      wantedOpen = next;
-    }
     paintOpen();
     if (reduceMotionActive() || travel === (next ? room() : 0)) {
       finishSettle();
@@ -230,7 +225,7 @@ export function mountLyricsSheet(visibility?: SheetVisibility): LyricsSheet | nu
 
   const press = (event: PointerEvent): void => {
     suppressOpenClick = false;
-    if (open || !wanted()) {
+    if (open || !hasLyrics()) {
       return;
     }
     measureRoom();
@@ -248,7 +243,7 @@ export function mountLyricsSheet(visibility?: SheetVisibility): LyricsSheet | nu
       dragVelocity.sample(travel);
       return;
     }
-    if (open || !wanted()) {
+    if (open || !hasLyrics()) {
       return;
     }
 
@@ -286,7 +281,7 @@ export function mountLyricsSheet(visibility?: SheetVisibility): LyricsSheet | nu
       suppressOpenClick = false;
       return;
     }
-    if (!open && wanted()) {
+    if (!open && hasLyrics()) {
       settleTo(true);
       if (event.detail === 0) {
         grab.focus({ preventScroll: true });
@@ -350,7 +345,7 @@ export function mountLyricsSheet(visibility?: SheetVisibility): LyricsSheet | nu
     }
     if (open) {
       settleTo(false);
-      if (event.detail === 0 && wanted()) {
+      if (event.detail === 0 && hasLyrics()) {
         dockGrab.focus({ preventScroll: true });
       }
     }
@@ -385,23 +380,17 @@ export function mountLyricsSheet(visibility?: SheetVisibility): LyricsSheet | nu
 
   const followLyrics = (): void => {
     if (!currentTrack()) {
-      wantedOpen = false;
       if (!open && !dragging && !owns && travel === 0) {
         return;
       }
       dragging = false;
       owns = false;
       interrupted = false;
-      settleTo(false, 0, false);
-    } else if (!getState().lyricsLoading) {
-      if (!wanted() && (open || dragging || owns)) {
-        dragging = false;
-        owns = false;
-        interrupted = false;
-        settleTo(false, 0, false);
-      } else if (wanted() && wantedOpen && !open) {
-        settleTo(true, 0, false);
-      }
+      settleTo(false);
+    } else if (!hasLyrics() && !open && owns) {
+      owns = false;
+      interrupted = false;
+      settleTo(false);
     }
   };
 

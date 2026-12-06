@@ -93,6 +93,7 @@ class Element {
     return event;
   }
   set innerHTML(html) {
+    this._textContent = html.replace(/<[^>]*>/g, "");
     let top = 0;
     this.lines = [...html.matchAll(/<p class="lyric">/g)].map((_, index) => {
       const line = new Element();
@@ -101,6 +102,11 @@ class Element {
       top += line.offsetHeight;
       return line;
     });
+  }
+  get textContent() { return this._textContent ?? ""; }
+  set textContent(text) {
+    this._textContent = text;
+    this.lines = [];
   }
   querySelectorAll(selector) {
     if (selector === "[id]") return this.clonedTrack ? [this.clonedTrack] : [];
@@ -553,6 +559,92 @@ test("phone swipes follow the finger and continue into synchronised song slides"
   }
 });
 
+test("phone swipes navigate from an empty lyrics drawer in both directions", (t) => {
+  for (const device of ["android", "linuxPhone"]) {
+    const { context, elements, panel, track, advance } = setup(t, [], device);
+    panel.inert = false;
+    loadOnTrackChange(context);
+    changeTrack(context, "second", 1, 1);
+    finishLoading(context, []);
+    context.animations.length = 0;
+
+    for (const [x, direction, expected] of [[100, 1, "third"], [300, -1, "second"]]) {
+      panel.dispatch("pointerdown");
+      assert.equal(track.style.transform, "translateY(-24px)");
+      advance(40);
+      panel.dispatch("pointermove", { clientX: x });
+      advance(16);
+      assert.equal(elements["lyrics-page"].style.transform, `translateX(${x - 200}px)`);
+      panel.dispatch("pointerup", { clientX: x });
+      assert.equal(context.steps.at(-1), direction);
+      assert.equal(context.track.id, expected);
+      assert.equal(panel.hasPointerCapture(1), false);
+      advance(50);
+      finishLoading(context, []);
+      assert.equal(context.animations.at(-1).element, elements["lyrics-page"]);
+      assert.equal(context.animations.at(-1).keyframes[0].transform,
+        `translateX(${x - 200 + direction * 360}px)`);
+    }
+    assert.deepEqual(context.seeks, []);
+  }
+});
+
+test("the empty message behaves like a single lyric without seeking playback", (t) => {
+  const { context, panel, track, frames, advance } = setup(t);
+  finishLoading(context, []);
+  assert.equal(track.lines.length, 1);
+  assert.equal(track.lines[0].classList.contains("is-active"), true);
+  assert.equal(track.style.transform, "translateY(-24px)");
+  for (const y of [400, 300]) {
+    panel.dispatch("pointerdown");
+    panel.dispatch("pointermove", { clientY: y });
+    panel.dispatch("pointerup", { clientY: y });
+    advance(1000);
+    assert.equal(track.style.transform, "translateY(-24px)");
+    assert.equal(panel.hasPointerCapture(1), false);
+    assert.equal(panel.classList.contains("is-scrubbing"), false);
+    assert.equal(frames.size, 0);
+  }
+  assert.deepEqual(context.seeks, []);
+  assert.deepEqual(context.steps, []);
+});
+
+test("the empty message starts centred without inheriting the previous lyric scroll", (t) => {
+  const { context, panel, track } = setup(t);
+  panel.inert = false;
+  context.progress(context.state.lyrics[7].timeMs);
+  assert.equal(track.style.transform, "translateY(-360px)");
+  loadOnTrackChange(context);
+  changeTrack(context, "second", 1, 1);
+
+  const writes = [];
+  let transform = track.style.transform;
+  Object.defineProperty(track.style, "transform", {
+    get: () => transform,
+    set: (value) => {
+      transform = value;
+      writes.push({ transform, transition: track.style.transition });
+    },
+  });
+  finishLoading(context, []);
+  assert.equal(transform, "translateY(-24px)");
+  assert.ok(writes.length > 0 && writes.every((write) => write.transition === "none"));
+  assert.equal(track.style.transition, "");
+});
+
+test("hiding an empty drawer releases a held gesture", (t) => {
+  const visibility = createSheetVisibility();
+  visibility.update(1, 720);
+  const { context, panel } = setup(t, [], "android", visibility);
+  finishLoading(context, []);
+  panel.dispatch("pointerdown");
+  assert.equal(panel.hasPointerCapture(1), true);
+  visibility.update(0, 720);
+  assert.equal(panel.hasPointerCapture(1), false);
+  panel.dispatch("pointerup", { clientX: 80 });
+  assert.deepEqual(context.steps, []);
+});
+
 test("a deliberate right swipe plays the previous song", (t) => {
   const { context, panel, advance } = setup(t);
   panel.inert = false;
@@ -998,17 +1090,35 @@ test("rapid track changes discard old slides and animate the latest lyrics", (t)
   assert.equal(context.animations[2].keyframes[0].transform, "translateX(100%)");
 });
 
-test("a missing lyric result does not slide in stale content", (t) => {
+test("a missing lyric result slides in the empty message rather than stale content", (t) => {
   const { context, panel } = setup(t);
   panel.inert = false;
   loadOnTrackChange(context);
   changeTrack(context, "second", 1, 1);
   finishLoading(context, []);
   assert.equal(panel.hidden, false);
-  assert.equal(context.animations.length, 1);
+  assert.equal(context.animations.length, 2);
   context.state.lyrics = [{ timeMs: 0, text: "edited lyric" }];
   context.render();
-  assert.equal(context.animations.length, 1);
+  assert.equal(context.animations.length, 2);
+});
+
+test("phones show an empty message only after lyrics finish loading", (t) => {
+  for (const device of ["android", "linuxPhone", "desktop"]) {
+    const { context, panel, track } = setup(t, [], device);
+    loadOnTrackChange(context);
+    changeTrack(context, "second", 1, 1);
+    assert.equal(track.textContent, "");
+
+    finishLoading(context, []);
+    assert.equal(panel.hidden, device === "desktop");
+    assert.equal(track.textContent, device === "desktop" ? "" : "No lyrics available");
+    assert.equal(track.lines.length, device === "desktop" ? 0 : 1);
+
+    finishLoading(context);
+    assert.equal(track.textContent, "new lyric");
+    assert.equal(track.lines.length, 1);
+  }
 });
 
 test("closed sheets, desktop layouts and reduced motion do not slide", (t) => {

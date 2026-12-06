@@ -37,6 +37,7 @@ const SWIPE_MIN_PX = 25;
 const SWIPE_SHARE = 0.25;
 const SWIPE_PROJECTION_SEC = 0.2;
 const SWIPE_EDGE_RESISTANCE = 0.3;
+const NO_LYRICS: LyricLine[] = [{ timeMs: 0, text: "No lyrics available" }];
 
 export function mountHero(visibility?: SheetVisibility): void {
   const hero = document.getElementById("hero");
@@ -237,7 +238,7 @@ export function mountHero(visibility?: SheetVisibility): void {
   /** Moves playback onto a line, so the clock and the dock follow the lyrics. */
   const seekToLine = (index: number): void => {
     const lyrics = renderedLyrics ?? [];
-    if (lyrics.length === 0 || index < 0 || index === seekedLine) {
+    if (lyrics.length === 0 || lyrics === NO_LYRICS || index < 0 || index === seekedLine) {
       return;
     }
     seekedLine = index;
@@ -315,7 +316,7 @@ export function mountHero(visibility?: SheetVisibility): void {
       window.cancelAnimationFrame(swipeFrame);
       swipeFrame = null;
     }
-    if (dragAxis !== "horizontal") {
+    if (dragAxis !== "horizontal" && lyricLines.length > 0 && renderedLyrics !== NO_LYRICS) {
       return;
     }
     lyricPage.style.transform = "";
@@ -533,15 +534,15 @@ export function mountHero(visibility?: SheetVisibility): void {
   );
 
   panel.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || event.isPrimary === false || dragging || lyricLines.length === 0) {
+    if (event.button !== 0 || event.isPrimary === false || dragging || (!phone && lyricLines.length === 0)) {
       return;
     }
     // The sheet's own handle is what moves the sheet, not the lyrics.
     if ((event.target as HTMLElement).closest(".lyrics-grab")) {
       return;
     }
-    dragBeforeFirst = shownLine < 0 && activeLine === null;
-    if (!scrubbing) {
+    dragBeforeFirst = lyricLines.length > 0 && shownLine < 0 && activeLine === null;
+    if (lyricLines.length > 0 && !scrubbing) {
       const transform = getComputedStyle(lyricTrack).transform;
       const offset = transform === "none" ? 0 : -new DOMMatrixReadOnly(transform).m42;
       shownLine = clampLine(lineAt(offset));
@@ -564,12 +565,14 @@ export function mountHero(visibility?: SheetVisibility): void {
       swipeWidth = panel.clientWidth;
       swipeVelocity.reset(0);
     }
-    scrubbing = true;
-    panel.classList.add("is-scrubbing");
-    if (dragBeforeFirst) {
-      applyTransform(shownLine);
-    } else {
-      paintLine(shownLine);
+    if (lyricLines.length > 0) {
+      scrubbing = true;
+      panel.classList.add("is-scrubbing");
+      if (dragBeforeFirst) {
+        applyTransform(shownLine);
+      } else {
+        paintLine(shownLine);
+      }
     }
     panel.setPointerCapture(event.pointerId);
   });
@@ -618,7 +621,7 @@ export function mountHero(visibility?: SheetVisibility): void {
     }
 
     if (dragAxis === "vertical") {
-      dragTo(event.clientY);
+      if (lyricLines.length > 0) dragTo(event.clientY);
       return;
     }
 
@@ -693,6 +696,10 @@ export function mountHero(visibility?: SheetVisibility): void {
       settleSwipe();
       return;
     }
+    if (lyricLines.length === 0) {
+      dragAxis = "pending";
+      return;
+    }
     if (dragAxis === "pending") {
       if (event.type !== "pointercancel") {
         dragTo(event.clientY);
@@ -728,10 +735,13 @@ export function mountHero(visibility?: SheetVisibility): void {
 
   const renderLyrics = (): void => {
     const { lyrics, lyricsLoading } = getState();
+    const available = lyrics.length > 0;
+    const lines = available ? lyrics : phone && !lyricsLoading ? NO_LYRICS : null;
 
-    if (lyrics.length === 0) {
-      panel.hidden = !phone;
-      hero.classList.remove("has-lyrics");
+    panel.hidden = !phone && !available;
+    hero.classList.toggle("has-lyrics", available);
+
+    if (!lines) {
       if (renderedLyrics !== null) {
         clearLines();
       }
@@ -742,14 +752,11 @@ export function mountHero(visibility?: SheetVisibility): void {
       return;
     }
 
-    panel.hidden = false;
-    hero.classList.add("has-lyrics");
-
-    if (lyrics !== renderedLyrics) {
+    if (lines !== renderedLyrics) {
       resetScrub();
       if (phone) lyricTrack.style.transition = "none";
-      renderedLyrics = lyrics;
-      lyricTrack.innerHTML = lyrics
+      renderedLyrics = lines;
+      lyricTrack.innerHTML = lines
         .map((line) => `<p class="lyric">${escapeHtml(line.text)}</p>`)
         .join("");
       lyricLines = Array.from(lyricTrack.querySelectorAll<HTMLElement>(".lyric"));

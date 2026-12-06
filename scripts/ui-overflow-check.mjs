@@ -115,6 +115,97 @@ test("history only plays from its cover button", async (t) => {
   }
 });
 
+test("phones keep an empty lyrics drawer open until it is collapsed", async (t) => {
+  for (const viewport of [viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        await page.evaluate(() => window.__WAVE_SIM__.setLyricsAvailable(true));
+        await page.reload();
+        await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().lyrics.length > 0);
+        await page.locator("#dock-grab").click();
+        await page.waitForFunction(() => document.querySelector("#dock-grab").getAttribute("aria-expanded") === "true");
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).player.seek(2000));
+        await page.locator("#lyrics .lyric.is-active").waitFor();
+        const appearance = (element) => {
+          const style = getComputedStyle(element);
+          return [style.fontFamily, style.fontSize, style.fontWeight, style.color, style.lineHeight];
+        };
+        const lyricAppearance = await page.locator("#lyrics .lyric.is-active").evaluate(appearance);
+
+        await page.evaluate(async () => {
+          window.__WAVE_SIM__.setLyricsAvailable(false);
+          (await import("/src/lib/state.ts")).player.next();
+        });
+        await page.waitForFunction(() => document.querySelector("#lyrics").textContent === "No lyrics available");
+        assert.equal(await page.locator("#lyrics-grab").isVisible(), true);
+        assert.equal(await page.locator("#lyrics-panel").evaluate((panel) => panel.inert), false);
+        assert.deepEqual(await page.locator("#lyrics .lyric.is-active").evaluate(appearance), lyricAppearance);
+        const centreGap = await page.locator("#lyrics").evaluate((lyrics) => {
+          const text = lyrics.getBoundingClientRect();
+          const panel = document.querySelector("#lyrics-panel").getBoundingClientRect();
+          return Math.abs((text.top + text.bottom - panel.top - panel.bottom) / 2);
+        });
+        assert.ok(centreGap < 1, `Empty message is ${centreGap}px from the centre`);
+
+        const cursor = await page.evaluate(async () => (await import("/src/lib/state.ts")).player.snapshot().cursor);
+        const panel = await page.locator("#lyrics-panel").boundingBox();
+        for (const [from, to, expected] of [[0.75, 0.25, cursor + 1], [0.25, 0.75, cursor]]) {
+          await page.mouse.move(panel.width * from, panel.y + panel.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(panel.width * to, panel.y + panel.height / 2, { steps: 4 });
+          await page.mouse.up();
+          await page.waitForFunction(async (index) =>
+            (await import("/src/lib/state.ts")).player.snapshot().cursor === index, expected);
+          await page.waitForFunction(() => document.querySelector("#lyrics").textContent === "No lyrics available");
+        }
+
+        await page.locator("#lyrics-grab").click();
+        await page.waitForFunction(() => document.querySelector("#lyrics-panel").inert);
+        assert.equal(await page.locator("#dock-grab").isHidden(), true);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("empty lyrics start centred after a scrolled song", async (t) => {
+  for (const viewport of [viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        await page.evaluate(() => window.__WAVE_SIM__.setLyricsAvailable(true));
+        await page.reload();
+        await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().lyrics.length > 0);
+        await page.locator("#dock-grab").click();
+        await page.waitForFunction(() => document.querySelector("#dock-grab").getAttribute("aria-expanded") === "true");
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+        await page.waitForFunction(() => !document.documentElement.classList.contains("is-reduced-motion"));
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).player.seek(38000));
+        await page.locator("#lyrics").evaluate((track) =>
+          Promise.all(track.getAnimations().map((animation) => animation.finished)));
+        assert.ok(await page.locator("#lyrics").evaluate((track) =>
+          new DOMMatrixReadOnly(getComputedStyle(track).transform).m42) < -100);
+
+        await page.evaluate(async () => {
+          window.__WAVE_SIM__.setLyricsAvailable(false);
+          (await import("/src/lib/state.ts")).player.next();
+        });
+        await page.waitForFunction(() => document.querySelector("#lyrics").textContent === "No lyrics available");
+        const centreGap = await page.locator("#lyrics .lyric").evaluate((line) => {
+          const text = line.getBoundingClientRect();
+          const panel = document.querySelector("#lyrics-panel").getBoundingClientRect();
+          return Math.abs((text.top + text.bottom - panel.top - panel.bottom) / 2);
+        });
+        assert.ok(centreGap < 1, `Empty message inherited a ${centreGap}px scroll offset`);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("phones keep history out of the top bar without losing it", async (t) => {
   for (const viewport of [viewports[2], viewports[4]]) {
     await t.test(viewport.name, async () => {

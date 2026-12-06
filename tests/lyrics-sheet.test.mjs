@@ -371,7 +371,9 @@ test("disappearing lyrics cancel a queued drag paint", (t) => {
   sheet.move(pointer("pointermove", 400));
   assert.equal(frames.size, 1);
   context.state.lyrics = [];
+  context.state.lyricsLoading = true;
   context.stateChanged();
+  assert.equal(sheet.owned(), false);
   assert.equal(frames.size, 1);
   advance(1000);
   assert.equal(travel(), 0);
@@ -518,8 +520,8 @@ test("reduced motion keeps direct dragging but settles immediately", (t) => {
   assert.equal(frames.size, 0);
 });
 
-test("cancelled drags and disappearing lyrics do not leave the sheet stuck", (t) => {
-  const { context, sheet, pointer, frames, travel, advance } = setup(t);
+test("an open sheet stays open without lyrics and can still be collapsed", (t) => {
+  const { context, sheet, panel, grab, dockGrab, pointer, frames, travel, advance } = setup(t);
   sheet.press(pointer("pointerdown", 600));
   advance(20);
   sheet.move(pointer("pointermove", 400));
@@ -538,16 +540,23 @@ test("cancelled drags and disappearing lyrics do not leave the sheet stuck", (t)
   context.state.lyricsLoading = false;
   context.stateChanged();
   advance(1000);
-  assert.equal(travel(), 0);
+  assert.equal(travel(), 600);
   assert.equal(frames.size, 0);
 
-  context.state.lyricsLoading = true;
-  context.stateChanged();
-  context.state.lyrics = [{ text: "new line" }];
-  context.state.lyricsLoading = false;
-  context.stateChanged();
+  grab.dispatch("pointerdown", { clientY: 0 });
+  grab.dispatch("pointermove", { clientY: 300 });
+  grab.dispatch("pointerup", { clientY: 300 });
   advance(1000);
-  assert.equal(travel(), 600);
+  assert.equal(travel(), 0);
+  assert.equal(panel.inert, true);
+
+  dockGrab.dispatch("click");
+  sheet.press(pointer("pointerdown", 600));
+  sheet.move(pointer("pointermove", 300));
+  sheet.release(pointer("pointerup", 300));
+  advance(1000);
+  assert.equal(travel(), 0);
+  assert.equal(sheet.owned(), false);
 });
 
 test("manual closing while lyrics load prevents automatic reopening", (t) => {
@@ -578,18 +587,15 @@ test("a sheet that was never opened stays closed when lyrics return", (t) => {
   assert.equal(travel(), 0);
 });
 
-test("lyrics returning during automatic closing reverse the sheet smoothly", (t) => {
+test("lyrics returning keep an open sheet open", (t) => {
   const { context, dockGrab, travel, advance } = setup(t);
   dockGrab.dispatch("click");
   advance(1000);
   context.state.lyrics = [];
   context.stateChanged();
-  advance(100);
-  const closing = travel();
-  assert.ok(closing > 0 && closing < 600);
+  assert.equal(travel(), 600);
   context.state.lyrics = [{ text: "new line" }];
   context.stateChanged();
-  assert.equal(travel(), closing);
   advance(1000);
   assert.equal(travel(), 600);
 });

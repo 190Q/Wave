@@ -130,7 +130,9 @@ internal object WaveWidgets {
       views.setOnClickPendingIntent(R.id.widget_root, open)
       for ((id, action) in listOf(
         R.id.widget_previous to "previous",
+        R.id.widget_rewind to "rewind",
         R.id.widget_play to "toggle",
+        R.id.widget_forward to "forward",
         R.id.widget_next to "next"
       )) {
         val button = if (action == "toggle" && song?.playing == true) "pause" else action
@@ -140,6 +142,8 @@ internal object WaveWidgets {
         views.setContentDescription(id, context.getString(when {
           !controls -> R.string.widget_open
           action == "previous" -> R.string.widget_previous
+          action == "rewind" -> R.string.widget_rewind
+          action == "forward" -> R.string.widget_forward
           action == "next" -> R.string.widget_next
           song?.playing == true -> R.string.widget_pause
           else -> R.string.widget_play
@@ -165,14 +169,22 @@ internal object WaveWidgets {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-  private fun control(context: Context, action: String): PendingIntent =
-    PendingIntent.getBroadcast(
-      context, when (action) { "previous" -> 1; "next" -> 2; else -> 3 },
-      Intent(context, MediaActionReceiver::class.java)
-        .setAction(MediaPlayback.ACTION_CONTROL)
-        .putExtra(MediaPlayback.EXTRA_PRESS, action),
+  private fun control(context: Context, action: String): PendingIntent {
+    val offset = when (action) {
+      "rewind" -> -MediaSeek.STEP_MS
+      "forward" -> MediaSeek.STEP_MS
+      else -> null
+    }
+    val intent = Intent(context, MediaActionReceiver::class.java)
+      .setAction("${MediaPlayback.ACTION_CONTROL}.WIDGET")
+      .putExtra(MediaPlayback.EXTRA_PRESS, if (offset == null) action else "seekBy")
+    if (offset != null) intent.putExtra(MediaPlayback.EXTRA_VALUE, offset)
+    return PendingIntent.getBroadcast(
+      context, when (action) { "previous" -> 1; "next" -> 2; "rewind" -> 4; "forward" -> 5; else -> 3 },
+      intent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
+  }
 
   private fun accent(value: String?): Int {
     val colour = try {
@@ -236,13 +248,15 @@ internal object WaveWidgets {
   }
 
   private fun button(context: Context, action: String, accent: Int, style: Style): Bitmap {
-    val play = action != "previous" && action != "next"
+    val play = action == "toggle" || action == "pause"
     val compact = style.layout == R.layout.widget_compact
     val filled = style.circle || play
     val width = when {
-      style.circle && !play -> 40
+      style.circle && !play -> 32
+      style.circle -> 48
       play && !compact -> 68
-      play -> 48
+      compact && play -> 32
+      compact -> 24
       else -> 36
     }
     val height = when {
@@ -265,6 +279,8 @@ internal object WaveWidgets {
     }
     val icon = ContextCompat.getDrawable(context, when (action) {
       "previous" -> R.drawable.ic_wave_previous
+      "rewind" -> R.drawable.ic_wave_rewind
+      "forward" -> R.drawable.ic_wave_forward
       "next" -> R.drawable.ic_wave_next
       "pause" -> R.drawable.ic_wave_pause
       else -> R.drawable.ic_wave_play

@@ -66,17 +66,25 @@
 
                 <ImageView
                     android:id="@+id/widget_previous"
-                    android:layout_width="40dp"
+                    android:layout_width="32dp"
                     android:layout_height="48dp"
                     android:contentDescription="@string/widget_previous"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_wave_previous" />
 
                 <ImageView
-                    android:id="@+id/widget_play"
-                    android:layout_width="68dp"
+                    android:id="@+id/widget_rewind"
+                    android:layout_width="32dp"
                     android:layout_height="48dp"
-                    android:layout_marginHorizontal="6dp"
+                    android:contentDescription="@string/widget_rewind"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_wave_rewind" />
+
+                <ImageView
+                    android:id="@+id/widget_play"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginHorizontal="4dp"
                     android:background="@drawable/widget_button_placeholder"
                     android:contentDescription="@string/widget_play"
                     android:padding="12dp"
@@ -84,8 +92,16 @@
                     android:src="@drawable/ic_wave_play" />
 
                 <ImageView
+                    android:id="@+id/widget_forward"
+                    android:layout_width="32dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="@string/widget_forward"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_wave_forward" />
+
+                <ImageView
                     android:id="@+id/widget_next"
-                    android:layout_width="40dp"
+                    android:layout_width="32dp"
                     android:layout_height="48dp"
                     android:contentDescription="@string/widget_next"
                     android:scaleType="centerInside"

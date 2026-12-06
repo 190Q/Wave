@@ -120,7 +120,21 @@ class WaveWidgetsTest {
         for (view in views) {
           assertEquals("Wave", view.findViewById<TextView>(R.id.widget_artist).text)
           assertEquals("Play", view.findViewById<ImageView>(R.id.widget_play).contentDescription)
+          assertEquals("Rewind 10 seconds", view.findViewById<ImageView>(R.id.widget_rewind).contentDescription)
+          assertEquals("Forward 10 seconds", view.findViewById<ImageView>(R.id.widget_forward).contentDescription)
         }
+      }
+      for (view in views) {
+        instrumentation.runOnMainSync {
+          assertTrue(view.findViewById<ImageView>(R.id.widget_forward).performClick())
+        }
+        assertTrue(waitFor { state.get().optLong("positionMs") == 11_000L })
+        instrumentation.runOnMainSync {
+          assertTrue(view.findViewById<ImageView>(R.id.widget_rewind).performClick())
+        }
+        assertTrue(waitFor { state.get().optLong("positionMs") == 1_000L })
+      }
+      instrumentation.runOnMainSync {
         assertTrue(views[0].findViewById<ImageView>(R.id.widget_play).performClick())
       }
       assertTrue(waitFor { state.get().optBoolean("playing") })
@@ -155,9 +169,11 @@ class WaveWidgetsTest {
             View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
           view.layout(0, 0, width, height)
           for ((id, buttonWidth, buttonHeight) in listOf(
-            Triple(R.id.widget_previous, if (index == 0) 40 else 36, if (index == 0) 48 else if (index == 2) 32 else 36),
-            Triple(R.id.widget_play, if (index == 2) 48 else 68, if (index == 2) 32 else 48),
-            Triple(R.id.widget_next, if (index == 0) 40 else 36, if (index == 0) 48 else if (index == 2) 32 else 36)
+            Triple(R.id.widget_previous, if (index == 0) 32 else if (index == 2) 24 else 36, if (index == 0) 48 else if (index == 2) 32 else 36),
+            Triple(R.id.widget_rewind, if (index == 0) 32 else if (index == 2) 24 else 36, if (index == 0) 48 else if (index == 2) 32 else 36),
+            Triple(R.id.widget_play, if (index == 0) 48 else if (index == 2) 32 else 68, if (index == 2) 32 else 48),
+            Triple(R.id.widget_forward, if (index == 0) 32 else if (index == 2) 24 else 36, if (index == 0) 48 else if (index == 2) 32 else 36),
+            Triple(R.id.widget_next, if (index == 0) 32 else if (index == 2) 24 else 36, if (index == 0) 48 else if (index == 2) 32 else 36)
           )) {
             val button = view.findViewById<ImageView>(id)
             val bitmap = (button.drawable as BitmapDrawable).bitmap
@@ -196,12 +212,28 @@ class WaveWidgetsTest {
               View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
             view.layout(0, 0, width, height)
           }
-          if (index == 2) {
+          if (index == 0 || index == 2) {
+            if (index == 2) {
+              view.measure(View.MeasureSpec.makeMeasureSpec((130 * density).toInt(), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec((60 * density).toInt(), View.MeasureSpec.EXACTLY))
+              view.layout(0, 0, (130 * density).toInt(), (60 * density).toInt())
+            }
+            val buttons = listOf(R.id.widget_previous, R.id.widget_rewind, R.id.widget_play,
+              R.id.widget_forward, R.id.widget_next).map { view.findViewById<ImageView>(it) }
+            assertTrue(buttons.all { it.width > 0 && it.height > 0 })
+            assertTrue(buttons.zipWithNext().all { (left, right) -> left.right <= right.left })
+          }
+          if (index == 1) {
             val previous = view.findViewById<ImageView>(R.id.widget_previous)
-            val play = view.findViewById<ImageView>(R.id.widget_play)
+            val rewind = view.findViewById<ImageView>(R.id.widget_rewind)
+            val progress = view.findViewById<View>(R.id.widget_progress)
+            val forward = view.findViewById<ImageView>(R.id.widget_forward)
             val next = view.findViewById<ImageView>(R.id.widget_next)
-            assertTrue(previous.width > 0 && play.width > 0 && next.width > 0 && play.height > 0)
-            assertTrue(previous.right <= play.left && play.right <= next.left)
+            assertTrue(previous.right <= rewind.left && rewind.right <= progress.left)
+            assertTrue(progress.width > 0 && progress.right <= forward.left && forward.right <= next.left)
+          }
+          if (index == 2) {
+            val play = view.findViewById<ImageView>(R.id.widget_play)
             val matrix = FloatArray(9)
             play.imageMatrix.getValues(matrix)
             val compactWidth = play.drawable.intrinsicWidth * matrix[Matrix.MSCALE_X]
@@ -211,8 +243,8 @@ class WaveWidgetsTest {
             play.imageMatrix.getValues(matrix)
             val expandedWidth = play.drawable.intrinsicWidth * matrix[Matrix.MSCALE_X]
             assertEquals(matrix[Matrix.MSCALE_X], matrix[Matrix.MSCALE_Y], 0.001f)
-            assertTrue(expandedWidth <= 48 * density + 1f)
-            assertTrue(expandedWidth <= compactWidth * 1.2f + 1f)
+            assertTrue(expandedWidth <= 32 * density + 1f)
+            assertTrue(expandedWidth <= compactWidth * 1.5f + 1f)
           }
         }
         assertTrue(views[2].findViewById<ImageView>(R.id.widget_previous).performClick())
@@ -257,7 +289,10 @@ class WaveWidgetsTest {
       assertTrue(waitFor {
         var disabled = false
         instrumentation.runOnMainSync {
-          disabled = views.all { it.findViewById<ImageView>(R.id.widget_play)?.contentDescription == "Open Wave" }
+          disabled = views.all { view ->
+            listOf(R.id.widget_previous, R.id.widget_rewind, R.id.widget_play, R.id.widget_forward, R.id.widget_next)
+              .all { view.findViewById<ImageView>(it)?.contentDescription == "Open Wave" }
+          }
         }
         disabled
       })

@@ -91,6 +91,17 @@
         android:src="@drawable/ic_wave_previous" />
 
     <ImageView
+        android:id="@+id/widget_rewind"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_toEndOf="@id/widget_previous"
+        android:layout_alignParentBottom="true"
+        android:layout_marginBottom="9dp"
+        android:contentDescription="@string/widget_rewind"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_wave_rewind" />
+
+    <ImageView
         android:id="@+id/widget_next"
         android:layout_width="36dp"
         android:layout_height="36dp"
@@ -102,6 +113,17 @@
         android:scaleType="centerInside"
         android:src="@drawable/ic_wave_next" />
 
+    <ImageView
+        android:id="@+id/widget_forward"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_toStartOf="@id/widget_next"
+        android:layout_alignParentBottom="true"
+        android:layout_marginBottom="9dp"
+        android:contentDescription="@string/widget_forward"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_wave_forward" />
+
     <ProgressBar
         android:id="@+id/widget_progress"
         style="?android:attr/progressBarStyleHorizontal"
@@ -111,8 +133,8 @@
         android:layout_marginStart="8dp"
         android:layout_marginEnd="8dp"
         android:layout_marginBottom="25dp"
-        android:layout_toStartOf="@id/widget_next"
-        android:layout_toEndOf="@id/widget_previous"
+        android:layout_toStartOf="@id/widget_forward"
+        android:layout_toEndOf="@id/widget_rewind"
         android:max="1000"
         android:progress="380"
         android:progressDrawable="@drawable/widget_progress" />

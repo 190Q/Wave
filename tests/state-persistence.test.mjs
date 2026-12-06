@@ -215,6 +215,45 @@ test("Android settings include the local API but not Discord presence", () => {
   assert.equal(app.getState().settings.localApiEnabled, false);
 });
 
+test("library updates cancel before startup and resume without retrying completed checks", async () => {
+  const first = deferred();
+  const calls = [];
+  let cancellations = 0;
+  globalThis.__testIpc.updateLibrary = (retry) => {
+    calls.push(retry);
+    return first.promise;
+  };
+  globalThis.__testIpc.cancelLibraryUpdate = async () => ++cancellations > 1;
+  app.getState().libraryUpdateStatus = { version: 1, latestVersion: 2, linked: 2, eligible: 2, pending: 2 };
+  const running = app.updateLibrary();
+  await app.cancelLibraryUpdate();
+  assert.equal(cancellations, 1);
+  assert.equal(app.getState().libraryUpdateCancelling, true);
+  listeners.get("library-update-progress")({ payload: { done: 0, total: 2, found: 0, title: "", startedAt: Date.now() } });
+  await tick();
+  assert.equal(cancellations, 2);
+  const remaining = { version: 1, latestVersion: 2, linked: 2, eligible: 2, pending: 1 };
+  first.resolve({ found: 0, unresolved: 1, failed: 0, errors: [], cancelled: true, status: remaining });
+  await running;
+  assert.equal(app.getState().libraryUpdateProgress, null);
+  assert.equal(app.getState().libraryUpdateCancelling, false);
+  assert.equal(app.getState().libraryUpdateResult.cancelled, true);
+  assert.deepEqual(app.getState().libraryUpdateStatus, remaining);
+
+  const complete = { version: 2, latestVersion: 2, linked: 2, eligible: 2, pending: 0 };
+  globalThis.__testIpc.updateLibrary = async (retry) => {
+    calls.push(retry);
+    return { found: 0, unresolved: 1, failed: 0, errors: [], cancelled: false, status: complete };
+  };
+  await app.updateLibrary();
+  await app.updateLibrary();
+  assert.deepEqual(calls, [false, false, true]);
+  delete globalThis.__testIpc.updateLibrary;
+  delete globalThis.__testIpc.cancelLibraryUpdate;
+  app.getState().libraryUpdateStatus = null;
+  app.getState().libraryUpdateResult = null;
+});
+
 test("Android applies library changes made through the local API", async () => {
   const track = { id: "api-track", title: "API track", path: "api-track", durationMs: 1000, artist: null, album: null, genre: null };
   listeners.get("library-changed")({ payload: { changed: [track], removed: [], root: "", skipped: 0, errors: [] } });

@@ -22,6 +22,9 @@ import type {
   ImportProgress,
   ImportRecord,
   LibraryInfo,
+  LibraryUpdateOutcome,
+  LibraryUpdateProgress,
+  LibraryUpdateStatus,
   LinuxNativePlaybackStatus,
   LyricLine,
   NativePlaybackTrack,
@@ -143,6 +146,11 @@ export interface AppState {
   scanErrors: string[];
   /** What the library holds on disk, `null` when it could not be read. */
   libraryInfo: LibraryInfo | null;
+  libraryUpdateStatus: LibraryUpdateStatus | null;
+  libraryUpdateProgress: LibraryUpdateProgress | null;
+  libraryUpdateCancelling: boolean;
+  libraryUpdateResult: LibraryUpdateOutcome | null;
+  libraryUpdateError: string | null;
   likes: Set<string>;
   playlists: Playlist[];
   /** Pending entries by id, so a row can be drawn before it is downloaded. */
@@ -339,6 +347,11 @@ const state: AppState = {
   skipped: 0,
   scanErrors: [],
   libraryInfo: null,
+  libraryUpdateStatus: null,
+  libraryUpdateProgress: null,
+  libraryUpdateCancelling: false,
+  libraryUpdateResult: null,
+  libraryUpdateError: null,
   likes: new Set(),
   playlists: [],
   pendingById: new Map(),
@@ -2060,6 +2073,68 @@ async function readLibraryInfo(): Promise<void> {
   }
 }
 
+export async function refreshLibraryUpdateStatus(): Promise<void> {
+  try {
+    state.libraryUpdateStatus = await ipc.libraryUpdateStatus();
+    state.libraryUpdateError = null;
+  } catch (error) {
+    state.libraryUpdateStatus = null;
+    state.libraryUpdateError = describe(error);
+  }
+  emit();
+}
+
+let libraryUpdateStarted = false;
+let cancelLibraryUpdateOnStart = false;
+
+export async function updateLibrary(): Promise<void> {
+  if (state.libraryUpdateProgress) return;
+  const status = state.libraryUpdateStatus;
+  const retryChecked = !!status && status.pending === 0 && status.version >= status.latestVersion && status.eligible > 0;
+  libraryUpdateStarted = false;
+  cancelLibraryUpdateOnStart = false;
+  state.libraryUpdateCancelling = false;
+  state.libraryUpdateProgress = { done: 0, total: 0, found: 0, title: "", startedAt: Date.now() };
+  state.libraryUpdateResult = null;
+  state.libraryUpdateError = null;
+  emit();
+  try {
+    const outcome = await ipc.updateLibrary(retryChecked);
+    state.libraryUpdateStatus = outcome.status;
+    state.libraryUpdateResult = outcome;
+    setNotice(`Library update ${outcome.cancelled ? "cancelled" : "finished"}: ${plural(outcome.found, "source")} found, ${plural(outcome.unresolved, "song")} unmatched${outcome.failed ? `, ${plural(outcome.failed, "song")} could not be checked` : ""}.`);
+  } catch (error) {
+    state.libraryUpdateError = describe(error);
+    setNotice(`Could not finish the library update: ${state.libraryUpdateError}`);
+    try {
+      state.libraryUpdateStatus = await ipc.libraryUpdateStatus();
+    } catch {
+      state.libraryUpdateStatus = null;
+    }
+  } finally {
+    state.libraryUpdateProgress = null;
+    state.libraryUpdateCancelling = false;
+    cancelLibraryUpdateOnStart = false;
+    emit();
+  }
+}
+
+export async function cancelLibraryUpdate(): Promise<void> {
+  if (!state.libraryUpdateProgress || state.libraryUpdateCancelling) return;
+  state.libraryUpdateCancelling = true;
+  emit();
+  try {
+    if (!(await ipc.cancelLibraryUpdate()) && state.libraryUpdateProgress) {
+      if (libraryUpdateStarted) await ipc.cancelLibraryUpdate();
+      else cancelLibraryUpdateOnStart = true;
+    }
+  } catch (error) {
+    state.libraryUpdateCancelling = false;
+    state.libraryUpdateError = `Could not cancel the library update: ${describe(error)}`;
+    emit();
+  }
+}
+
 let scanSequence = 0;
 let loudnessDuringScan: Map<string, { lufs: number; peak: number | null }> | null = null;
 let landedDuringScan: Map<string, Track> | null = null;
@@ -3654,6 +3729,21 @@ let configTimer: number | null = null;
 
 /** Follows the link import and the config file, for the dialog. */
 function watchSources(): void {
+  void listen<LibraryUpdateProgress>("library-update-progress", (event) => {
+    if (state.libraryUpdateProgress) {
+      libraryUpdateStarted = true;
+      state.libraryUpdateProgress = event.payload;
+      if (cancelLibraryUpdateOnStart) {
+        cancelLibraryUpdateOnStart = false;
+        void ipc.cancelLibraryUpdate().catch((error) => {
+          state.libraryUpdateCancelling = false;
+          state.libraryUpdateError = `Could not cancel the library update: ${describe(error)}`;
+          emit();
+        });
+      }
+      scheduleEmit();
+    }
+  }).catch(() => {});
   void listen<string>(FOLDER_PROGRESS_EVENT, (event) => {
     if (state.folderImport !== null) {
       state.folderImport = event.payload;

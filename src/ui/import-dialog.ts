@@ -3,6 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { visibleCollections } from "../lib/collections";
 import { device } from "../lib/device";
 import { escapeHtml, formatTotalDuration } from "../lib/format";
+import { remainingLabel } from "../lib/progress";
 import { scoreItems, type FieldsOf } from "../lib/search";
 import {
   collectionById,
@@ -1694,29 +1695,6 @@ function progressHtml(progress: ImportProgress): string {
       ${reused ? `<p class="import-hint">${escapeHtml(reused)}</p>` : ""}
       ${failuresHtml(progress.failures)}
     </div>`;
-}
-
-/** How much longer the job has, from the pace so far. Empty until it can tell. */
-function remainingLabel(progress: ImportProgress): string {
-  const { done, total, startedAt } = progress;
-  if (done <= 0 || done >= total || startedAt <= 0) {
-    return "";
-  }
-
-  const elapsed = Date.now() - startedAt;
-  // A few songs in, the pace means something; before that it is guesswork.
-  if (elapsed < 5_000) {
-    return "";
-  }
-
-  const left = (elapsed / done) * (total - done);
-  if (left < 45_000) {
-    return "Less than a minute left.";
-  }
-
-  const perMinute = done / (elapsed / 60_000);
-  const rate = perMinute >= 1 ? `, about ${Math.round(perMinute)} a minute` : "";
-  return `About ${formatTotalDuration(left)} left${rate}.`;
 }
 
 /** The question asked when a link overlaps with what is already in the library. */

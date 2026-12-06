@@ -33,6 +33,7 @@ const PLAYBACK_YIELD: Duration = Duration::from_millis(40);
 const LONG_FORM_MS: u64 = 30 * 60 * 1_000;
 const SAMPLE_COUNT: u64 = 12;
 const SAMPLE_SECONDS: u64 = 5;
+const FINGERPRINT_DIFFERENCE: f64 = 0.07;
 
 #[cfg(any(target_os = "android", test))]
 #[derive(Default)]
@@ -228,6 +229,126 @@ fn open_audio(path: &Path) -> Result<Audio, String> {
         .map_err(|e| format!("could not decode {}: {e}", path.display()))?;
 
     Ok(Audio { bytes, format, decoder, track_id })
+}
+
+#[cfg(test)]
+pub(crate) fn audio_digest(path: &Path) -> Result<blake3::Hash, String> {
+    audio_signature_with(path, || Ok(())).map(|audio| audio.digest)
+}
+
+pub(crate) struct AudioSignature {
+    digest: blake3::Hash,
+    fingerprint: Vec<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum AudioMatch {
+    Different,
+    Recording,
+    Exact,
+}
+
+impl AudioSignature {
+    pub(crate) fn compare(&self, other: &Self) -> AudioMatch {
+        if self.digest == other.digest {
+            return AudioMatch::Exact;
+        }
+        let longest = self.fingerprint.len().max(other.fingerprint.len());
+        if self.fingerprint.is_empty() || other.fingerprint.is_empty() || longest > 16_000 {
+            return AudioMatch::Different;
+        }
+        // Repeated sections can make the aligner choose the wrong starting point.
+        let overlap = self.fingerprint.len().min(other.fingerprint.len());
+        let aligned_error: u64 = self.fingerprint.iter().zip(&other.fingerprint)
+            .map(|(left, right)| u64::from((left ^ right).count_ones()))
+            .sum();
+        let aligned_difference = ((longest - overlap) as f64 + aligned_error as f64 / 32.0) / longest as f64;
+        if aligned_difference <= FINGERPRINT_DIFFERENCE {
+            return AudioMatch::Recording;
+        }
+        let config = rusty_chromaprint::Configuration::preset_test2();
+        let Ok(segments) = rusty_chromaprint::match_fingerprints(&self.fingerprint, &other.fingerprint, &config) else {
+            return AudioMatch::Different;
+        };
+        let matched: usize = segments.iter().map(|segment| segment.items_count).sum();
+        let error: f64 = segments.iter().map(|segment| segment.items_count as f64 * segment.score / 32.0).sum();
+        let difference = (longest.saturating_sub(matched) as f64 + error) / longest as f64;
+        if difference <= FINGERPRINT_DIFFERENCE { AudioMatch::Recording } else { AudioMatch::Different }
+    }
+}
+
+pub(crate) fn audio_signature_with(path: &Path, mut checkpoint: impl FnMut() -> Result<(), String>) -> Result<AudioSignature, String> {
+    let Audio { mut format, mut decoder, track_id, .. } = open_audio(path)?;
+    let mut hasher = blake3::Hasher::new();
+    let config = rusty_chromaprint::Configuration::preset_test2();
+    let mut fingerprinter = None;
+    let mut buffer: Option<SampleBuffer<f32>> = None;
+    let mut shape = None;
+    let mut samples_read = 0usize;
+    let mut audible_samples = 0usize;
+    let mut audible = false;
+    loop {
+        checkpoint()?;
+        let packet = match format.next_packet() {
+            Ok(packet) => packet,
+            Err(DecodeError::IoError(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(error) => return Err(format!("could not read audio: {error}")),
+        };
+        if packet.track_id() != track_id {
+            continue;
+        }
+        let decoded = decoder.decode(&packet).map_err(|error| format!("could not decode audio: {error}"))?;
+        let spec = *decoded.spec();
+        let current = (spec.rate, spec.channels.count());
+        if shape.is_some_and(|previous| previous != current) {
+            return Err("the audio format changes within the song".to_string());
+        }
+        if shape.is_none() {
+            hasher.update(&spec.rate.to_le_bytes());
+            hasher.update(&(spec.channels.count() as u64).to_le_bytes());
+            shape = Some(current);
+            let mut printer = rusty_chromaprint::Fingerprinter::new(&config);
+            if printer.start(spec.rate, current.1 as u32).is_ok() {
+                fingerprinter = Some(printer);
+            }
+        }
+        if buffer.as_ref().is_none_or(|samples| samples.capacity() < decoded.capacity() * current.1) {
+            buffer = Some(SampleBuffer::new(decoded.capacity() as u64, spec));
+        }
+        let samples = buffer.as_mut().expect("sample buffer was created");
+        samples.copy_interleaved_ref(decoded);
+        let mut bytes = Vec::with_capacity(samples.samples().len() * 4);
+        for sample in samples.samples() {
+            audible |= sample.abs() > 0.0001;
+            audible_samples += usize::from(sample.abs() > 0.001);
+            bytes.extend_from_slice(&sample.to_bits().to_le_bytes());
+        }
+        if let Some(printer) = &mut fingerprinter {
+            let pcm: Vec<i16> = samples.samples().iter()
+                .map(|sample| (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16)
+                .collect();
+            printer.consume(&pcm);
+        }
+        samples_read += samples.samples().len();
+        hasher.update(&bytes);
+    }
+    if samples_read == 0 || !audible {
+        return Err("the audio has no audible samples to compare".to_string());
+    }
+    let mut fingerprint = Vec::new();
+    if let (Some(mut printer), Some((rate, channels))) = (fingerprinter, shape) {
+        if samples_read as u64 >= u64::from(rate) * channels as u64 * 20
+            && audible_samples >= samples_read / 20
+        {
+            checkpoint()?;
+            printer.finish();
+            let values = printer.fingerprint();
+            if values.iter().copied().collect::<HashSet<_>>().len() >= 10 {
+                fingerprint.extend_from_slice(values);
+            }
+        }
+    }
+    Ok(AudioSignature { digest: hasher.finalize(), fingerprint })
 }
 
 fn measure_with(path: &Path, mut checkpoint: impl FnMut()) -> Result<Measurement, String> {
@@ -738,6 +859,91 @@ mod tests {
         file.extend_from_slice(&data);
 
         fs::write(path, &file).unwrap();
+    }
+
+    #[cfg(desktop)]
+    fn write_music(path: &Path, seed: usize, repeating: bool) {
+        const RATE: u32 = 16_000;
+        const SECONDS: u32 = 45;
+        let size = RATE * SECONDS * 2;
+        let mut file = Vec::with_capacity(size as usize + 44);
+        file.extend_from_slice(b"RIFF");
+        file.extend_from_slice(&(size + 36).to_le_bytes());
+        file.extend_from_slice(b"WAVEfmt ");
+        file.extend_from_slice(&16u32.to_le_bytes());
+        file.extend_from_slice(&1u16.to_le_bytes());
+        file.extend_from_slice(&1u16.to_le_bytes());
+        file.extend_from_slice(&RATE.to_le_bytes());
+        file.extend_from_slice(&(RATE * 2).to_le_bytes());
+        file.extend_from_slice(&2u16.to_le_bytes());
+        file.extend_from_slice(&16u16.to_le_bytes());
+        file.extend_from_slice(b"data");
+        file.extend_from_slice(&size.to_le_bytes());
+        let notes = [196.0f32, 220.0, 247.0, 262.0, 294.0, 330.0, 349.0, 392.0, 440.0, 494.0, 523.0];
+        let mut state = seed as u32 + 1;
+        let sequence: Vec<_> = (0..SECONDS * 2).map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            notes[(state >> 16) as usize % notes.len()]
+        }).collect();
+        for frame in 0..RATE * SECONDS {
+            let section = frame as usize / 8_000;
+            let note = if repeating { notes[(section * 7 + section / 3) % notes.len()] } else { sequence[section] };
+            let time = frame as f32 / RATE as f32;
+            let angle = std::f32::consts::TAU * note * time;
+            let envelope = 0.35 + 0.15 * (time * 2.3).sin();
+            let sample = (envelope * (angle.sin() + 0.3 * (angle * 2.0).sin()) * f32::from(i16::MAX)) as i16;
+            file.extend_from_slice(&sample.to_le_bytes());
+        }
+        fs::write(path, file).unwrap();
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn recording_fingerprints_match_reencodes_but_not_other_or_truncated_audio() {
+        let Some(ffmpeg) = crate::tools::find_tool("ffmpeg") else { return };
+        let root = tempfile::tempdir().unwrap();
+        let original = root.path().join("original.wav");
+        let different = root.path().join("different.wav");
+        let repeating = root.path().join("repeating.wav");
+        let repeating_mp3 = root.path().join("repeating.mp3");
+        let mp3 = root.path().join("encoded.mp3");
+        let aac = root.path().join("encoded.m4a");
+        let truncated = root.path().join("truncated.mp3");
+        write_music(&original, 0, false);
+        write_music(&different, 4, false);
+        write_music(&repeating, 0, true);
+        for (input, path, extra) in [
+            (&original, &mp3, vec!["-ac", "2", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "128k"]),
+            (&original, &aac, vec!["-c:a", "aac", "-b:a", "96k"]),
+            (&original, &truncated, vec!["-t", "30", "-c:a", "libmp3lame", "-b:a", "128k"]),
+            (&repeating, &repeating_mp3, vec!["-ac", "2", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "128k"]),
+        ] {
+            let status = std::process::Command::new(&ffmpeg)
+                .args(["-nostdin", "-loglevel", "error", "-i"]).arg(input)
+                .args(extra).arg(path).status().unwrap();
+            assert!(status.success());
+        }
+        let signature = |path: &Path| audio_signature_with(path, || Ok(())).unwrap();
+        let saved = signature(&original);
+        assert_eq!(saved.compare(&signature(&original)), AudioMatch::Exact);
+        let encoded = signature(&mp3);
+        let segments = rusty_chromaprint::match_fingerprints(&saved.fingerprint, &encoded.fingerprint, &rusty_chromaprint::Configuration::preset_test2()).unwrap();
+        assert_eq!(saved.compare(&encoded), AudioMatch::Recording, "fingerprint lengths: {} and {}; segments: {segments:?}", saved.fingerprint.len(), encoded.fingerprint.len());
+        let encoded_aac = signature(&aac);
+        let segments = rusty_chromaprint::match_fingerprints(&saved.fingerprint, &encoded_aac.fingerprint, &rusty_chromaprint::Configuration::preset_test2()).unwrap();
+        assert_eq!(saved.compare(&encoded_aac), AudioMatch::Recording, "fingerprint lengths: {} and {}; segments: {segments:?}", saved.fingerprint.len(), encoded_aac.fingerprint.len());
+        assert_eq!(saved.compare(&signature(&different)), AudioMatch::Different);
+        assert_eq!(saved.compare(&signature(&truncated)), AudioMatch::Different);
+        assert_eq!(signature(&repeating).compare(&signature(&repeating_mp3)), AudioMatch::Recording);
+        let short = root.path().join("short.wav");
+        write_sine(&short, 0.5, 2.0);
+        assert!(signature(&short).fingerprint.is_empty());
+        let silent = root.path().join("silent.wav");
+        write_sine(&silent, 0.0, 25.0);
+        assert!(audio_signature_with(&silent, || Ok(())).is_err());
+        let quiet = root.path().join("quiet.wav");
+        write_sine(&quiet, 0.0002, 25.0);
+        assert!(signature(&quiet).fingerprint.is_empty());
     }
 
     fn row(id: &str, bytes: u64, measured: Option<u64>) -> TrackRow {

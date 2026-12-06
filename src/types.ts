@@ -851,6 +851,31 @@ export interface LibraryInfo {
   dbBytes: number;
 }
 
+export interface LibraryUpdateStatus {
+  version: number;
+  latestVersion: number;
+  linked: number;
+  eligible: number;
+  pending: number;
+}
+
+export interface LibraryUpdateProgress {
+  done: number;
+  total: number;
+  found: number;
+  title: string;
+  startedAt: number;
+}
+
+export interface LibraryUpdateOutcome {
+  found: number;
+  unresolved: number;
+  failed: number;
+  errors: { title: string; message: string }[];
+  cancelled: boolean;
+  status: LibraryUpdateStatus;
+}
+
 export interface ImportOutcome {
   songs: number;
   images: number;

@@ -348,6 +348,13 @@ const handlers: Record<string, Handler> = {
   // Left null, so the panels that read it take their own "could not be read" path.
   library_info: () => null,
 
+  library_update_status: () => ({ version: 2, latestVersion: 2, linked: 0, eligible: 0, pending: 0 }),
+  update_library: () => ({
+    found: 0, unresolved: 0, failed: 0, errors: [], cancelled: false,
+    status: { version: 2, latestVersion: 2, linked: 0, eligible: 0, pending: 0 },
+  }),
+  cancel_library_update: () => false,
+
   open_library_folder: () => undefined,
   analyse_loudness: (): LoudnessOutcome => ({ measured: 0, skipped: 0, failures: [] }),
 

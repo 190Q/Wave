@@ -75,7 +75,14 @@ const mocks = {
     export const fixTagsAndCovers = async () => {};
     export const jobRunning = () => false;
     export const refreshAnalytics = async () => context().transfer.push('refresh');
+    export const refreshLibraryUpdateStatus = async () => {};
     export const rescanLibrary = async () => {};
+    export const updateLibrary = async () => { context().libraryUpdates += 1; };
+    export const cancelLibraryUpdate = async () => {
+      context().libraryCancels += 1;
+      context().state.libraryUpdateCancelling = true;
+      context().notify();
+    };
     export const setNotice = (value) => { context().notice = value; };
   `,
   "./drop": `
@@ -264,6 +271,8 @@ function setup(device = "desktop", androidPlatform = false) {
     saved: [],
     updateChecks: 0,
     updateOpens: 0,
+    libraryUpdates: 0,
+    libraryCancels: 0,
     transfer: [],
     importPath: null,
     exportPath: null,
@@ -299,6 +308,70 @@ const { mountSettings, openSettings } = await vite.ssrLoadModule("/src/ui/settin
 const { mountConfirm } = await vite.ssrLoadModule("/src/ui/confirm.ts");
 const { claimPopup, releasePopup } = await vite.ssrLoadModule("/src/ui/popups.ts");
 const { setAndroidPlatform } = await vite.ssrLoadModule("\0settings-test:../lib/device");
+
+test("library updates explain the version, progress and unresolved sources", async () => {
+  const { body, context } = setup();
+  context.state.libraryUpdateStatus = { version: 1, latestVersion: 2, linked: 4, eligible: 3, pending: 3 };
+  mountSettings();
+  openSettings();
+  assert.match(body.innerHTML, /Library update version 1 of 2/);
+  assert.match(body.innerHTML, /original length/);
+  assert.match(body.innerHTML, /temporary downloads/);
+  assert.match(body.innerHTML, /confidently matched re-encodings/);
+  assert.match(body.innerHTML, /original upload cannot always be confirmed/);
+  assert.match(body.innerHTML, /4 song have a YouTube source; 3 song need checking/);
+  assert.match(body.innerHTML, /data-command="update-library">Update library/);
+  const button = new Element();
+  button.dataset.command = "update-library";
+  body.dispatch("click", { target: button });
+  await Promise.resolve();
+  assert.equal(context.libraryUpdates, 1);
+
+  context.state.libraryUpdateProgress = { done: 1, total: 3, found: 1, title: "A song", startedAt: Date.now() - 30_000 };
+  context.notify();
+  assert.match(body.innerHTML, /Checking 1 of 3/);
+  assert.match(body.innerHTML, /About 1 min left/);
+  assert.match(body.innerHTML, /data-command="update-library" disabled>Updating/);
+  assert.match(body.innerHTML, /data-command="cancel-library-update">Cancel/);
+  const cancel = new Element();
+  cancel.dataset.command = "cancel-library-update";
+  body.dispatch("click", { target: cancel });
+  await Promise.resolve();
+  assert.equal(context.libraryCancels, 1);
+  assert.match(body.innerHTML, /Stopping after the current request or download/);
+  assert.match(body.innerHTML, /data-command="cancel-library-update" disabled>Cancelling/);
+  context.state.libraryUpdateProgress = null;
+  context.state.libraryUpdateCancelling = false;
+  context.state.libraryUpdateStatus = { version: 1, latestVersion: 2, linked: 5, eligible: 2, pending: 1 };
+  context.state.libraryUpdateResult = { found: 1, unresolved: 1, failed: 0, errors: [], cancelled: true, status: context.state.libraryUpdateStatus };
+  context.notify();
+  assert.match(body.innerHTML, /Update cancelled/);
+  assert.match(body.innerHTML, /data-command="update-library">Resume update/);
+  context.state.libraryUpdateStatus = { version: 2, latestVersion: 2, linked: 5, eligible: 2, pending: 0 };
+  context.state.libraryUpdateResult = { found: 1, unresolved: 2, failed: 0, errors: [], cancelled: false, status: context.state.libraryUpdateStatus };
+  context.notify();
+  assert.match(body.innerHTML, /1 source found; 2 song could not be matched/);
+  assert.match(body.innerHTML, /data-command="update-library">Retry missing sources/);
+});
+
+test("library update errors group affected songs and distinguish failed checks", () => {
+  const { body, context } = setup();
+  context.state.libraryUpdateStatus = { version: 1, latestVersion: 2, linked: 7, eligible: 3, pending: 2 };
+  context.state.libraryUpdateResult = {
+    found: 7, unresolved: 1, failed: 2, cancelled: false, status: context.state.libraryUpdateStatus,
+    errors: [
+      { title: "Hutt", message: "YouTube did not provide a usable audio format. Try again later." },
+      { title: "Kismat", message: "YouTube did not provide a usable audio format. Try again later." },
+    ],
+  };
+  mountSettings();
+  openSettings();
+  assert.match(body.innerHTML, /7 source found; 1 song could not be matched\. 2 song could not be fully checked and can be retried/);
+  assert.match(body.innerHTML, /no reliable audio match is found or more than one possible source matches/);
+  assert.match(body.innerHTML, /usable audio format\. Try again later\.<br>Hutt, Kismat/);
+  assert.equal(body.innerHTML.match(/usable audio format/g)?.length, 1);
+  assert.match(body.innerHTML, /data-command="update-library">Resume update/);
+});
 
 test("automatic collections are shown by default and the toggle saves both choices", async () => {
   const { body, context } = setup();

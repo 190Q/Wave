@@ -32,6 +32,7 @@ tauri-plugin-notification = "2"
 notify = "8.2.0"
 ebur128 = "0.1.10"
 symphonia = { version = "0.5", features = ["mp3", "aac", "isomp4", "alac", "aiff"] }
+rusty-chromaprint = "0.3"
 rusqlite = { version = "0.40.2", features = ["bundled"], default-features = false }
 uuid = { version = "1", features = ["v4", "v5"] }
 blake3 = "1"

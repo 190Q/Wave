@@ -234,6 +234,10 @@ fn player_args() -> [&'static str; 2] {
     ["--extractor-args", "youtube:player_client=android,ios,web_safari"]
 }
 
+fn recovery_player_args() -> [&'static str; 4] {
+    ["--extractor-args", "youtube:player_client=default", "--format", "bestaudio/best"]
+}
+
 /// One search hit: the video it points at, and what it calls itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Candidate {
@@ -505,9 +509,32 @@ fn choose(tools: &Tools, meta: &TrackMeta) -> Result<Vec<Candidate>, String> {
 /// somebody made of it, and the plain search for what the catalogue does not
 /// carry.
 fn search(tools: &Tools, meta: &TrackMeta) -> Result<Vec<Candidate>, String> {
-    let catalogue = song_hits(tools, meta);
-    let videos = youtube_hits(tools, meta);
+    search_with(tools, meta, false, || Ok(()))
+}
 
+fn search_with(tools: &Tools, meta: &TrackMeta, complete: bool, checkpoint: impl Fn() -> Result<(), String>) -> Result<Vec<Candidate>, String> {
+    checkpoint()?;
+    let catalogue = song_hits(tools, meta, complete);
+    checkpoint()?;
+    let videos = youtube_hits(tools, meta, complete);
+    checkpoint()?;
+    search_results(meta, catalogue, videos, complete)
+}
+
+fn search_results(
+    meta: &TrackMeta,
+    catalogue: Result<Vec<Candidate>, String>,
+    videos: Result<Vec<Candidate>, String>,
+    complete: bool,
+) -> Result<Vec<Candidate>, String> {
+    if complete {
+        if let Err(error) = &catalogue {
+            return Err(error.clone());
+        }
+        if let Err(error) = &videos {
+            return Err(error.clone());
+        }
+    }
     let mut hits = Vec::new();
     if let Ok(found) = &catalogue {
         hits.extend(usable(found.clone(), meta));
@@ -529,6 +556,65 @@ fn search(tools: &Tools, meta: &TrackMeta) -> Result<Vec<Candidate>, String> {
 
     hits.sort_by_key(|hit| std::cmp::Reverse(rank(meta, hit)));
     Ok(hits)
+}
+
+pub(crate) fn recovery_candidates(tools: &Tools, meta: &TrackMeta) -> Result<Vec<String>, String> {
+    let mut found = Vec::new();
+    let candidates = match search_with(tools, meta, true, crate::library_update::checkpoint) {
+        Err(error) if error == "no YouTube match" => return Ok(found),
+        result => result?,
+    };
+    let mut incomplete = false;
+    for candidate in candidates {
+        crate::library_update::checkpoint()?;
+        let Some(seen) = look_up(tools, &candidate) else {
+            incomplete = true;
+            continue;
+        };
+        crate::library_update::checkpoint()?;
+        if seen.live || !answers(meta, &candidate, &seen) || seen.duration_ms == 0
+            || meta.duration_ms.is_none_or(|duration| duration.abs_diff(seen.duration_ms) > LENGTH_WINDOW_MS)
+        {
+            continue;
+        }
+        found.push(candidate.id);
+        if found.len() == 6 {
+            break;
+        }
+    }
+    if incomplete {
+        return Err("YouTube did not return details for every possible source. Try again later.".to_string());
+    }
+    Ok(found)
+}
+
+pub(crate) fn recovery_download(tools: &Tools, id: &str, target: &Path) -> Result<PathBuf, String> {
+    let candidate = Candidate {
+        id: crate::youtube::video_id(id).ok_or("Invalid YouTube video ID.")?,
+        title: String::new(),
+        channel: String::new(),
+        duration_ms: None,
+        url: None,
+        song: false,
+    };
+    let first = pull_with_clients(tools, &candidate, target, false);
+    retry_unavailable_format(first, crate::library_update::checkpoint, || {
+        pull_with_clients(tools, &candidate, target, true)
+    }).map_err(|error| friendly(&error, tools))
+}
+
+fn retry_unavailable_format<T>(
+    result: Result<T, String>,
+    checkpoint: impl FnOnce() -> Result<(), String>,
+    retry: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    match result {
+        Err(error) if format_unavailable(&error) => {
+            checkpoint()?;
+            retry()
+        }
+        result => result,
+    }
 }
 
 /// The hits that could be the song: a video, named the way the song is, that
@@ -556,18 +642,18 @@ fn video_id(id: &str) -> bool {
 
 /// YouTube Music, restricted to its songs section: what comes back is the song
 /// as the catalogue lists it, not a video somebody made.
-fn song_hits(tools: &Tools, meta: &TrackMeta) -> Result<Vec<Candidate>, String> {
+fn song_hits(tools: &Tools, meta: &TrackMeta, complete: bool) -> Result<Vec<Candidate>, String> {
     let query = encode(&music_query(meta));
     let target = format!("https://music.youtube.com/search?q={query}#songs");
 
-    Ok(parse_hits(&run_search(tools, &target)?, true))
+    Ok(parse_hits(&run_search(tools, &target, complete)?, true))
 }
 
 /// A plain YouTube search, for the songs the catalogue does not carry.
-fn youtube_hits(tools: &Tools, meta: &TrackMeta) -> Result<Vec<Candidate>, String> {
+fn youtube_hits(tools: &Tools, meta: &TrackMeta, complete: bool) -> Result<Vec<Candidate>, String> {
     let target = format!("ytsearch{HITS}:{} (audio)", video_query(meta));
 
-    Ok(parse_hits(&run_search(tools, &target)?, false))
+    Ok(parse_hits(&run_search(tools, &target, complete)?, false))
 }
 
 /// The name comes first, which is the order a music catalogue answers best in.
@@ -583,7 +669,7 @@ fn video_query(meta: &TrackMeta) -> String {
 }
 
 /// A search, which reads the results rather than downloading anything.
-fn run_search(tools: &Tools, target: &str) -> Result<Vec<u8>, String> {
+fn run_search(tools: &Tools, target: &str, complete: bool) -> Result<Vec<u8>, String> {
     let mut command = yt_dlp_command(&tools.yt_dlp);
     command.args(cookie_args(tools));
     command.args(js_args(tools));
@@ -603,7 +689,18 @@ fn run_search(tools: &Tools, target: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("could not run yt-dlp: {e}"))?;
     note(tools, "search", "", &command, &output);
 
+    if complete && (!output.status.success() || String::from_utf8_lossy(&output.stderr)
+        .lines().any(|line| line.trim_start().starts_with("ERROR:")))
+    {
+        let reason = failure_reason(&output.stderr, &output.stdout)
+            .map(|line| friendly(&line, tools))
+            .unwrap_or_else(|| "YouTube did not return all search results. Try again later.".to_string());
+        return Err(reason);
+    }
     if output.stdout.iter().all(u8::is_ascii_whitespace) {
+        if output.status.success() && failure_reason(&output.stderr, &output.stdout).is_none() {
+            return Ok(Vec::new());
+        }
         let reason = failure_reason(&output.stderr, &output.stdout)
             .map(|line| friendly(&line, tools))
             .unwrap_or_else(|| "the search found nothing".to_string());
@@ -1240,6 +1337,10 @@ fn is_year(word: &str) -> bool {
 
 /// Downloads one hit to where the song is going.
 fn pull(tools: &Tools, candidate: &Candidate, target: &Path) -> Result<PathBuf, String> {
+    pull_with_clients(tools, candidate, target, false).map_err(|error| friendly(&error, tools))
+}
+
+fn pull_with_clients(tools: &Tools, candidate: &Candidate, target: &Path, automatic: bool) -> Result<PathBuf, String> {
     let template = output_template(target);
 
     let mut command = yt_dlp_command(&tools.yt_dlp);
@@ -1260,8 +1361,13 @@ fn pull(tools: &Tools, candidate: &Candidate, target: &Path) -> Result<PathBuf, 
         .arg("--fragment-retries")
         .arg("5")
         .arg("--concurrent-fragments")
-        .arg("4")
-        .args(player_args())
+        .arg("4");
+    if automatic {
+        command.args(recovery_player_args());
+    } else {
+        command.args(player_args());
+    }
+    command
         .arg("--print")
         .arg("after_move:filepath")
         .arg("-o")
@@ -1285,7 +1391,6 @@ fn pull(tools: &Tools, candidate: &Candidate, target: &Path) -> Result<PathBuf, 
         None if target.is_file() => target.to_path_buf(),
         None => {
             let reason = failure_reason(&output.stderr, &output.stdout)
-                .map(|line| friendly(&line, tools))
                 .unwrap_or_else(|| "no file was produced".to_string());
             return Err(reason);
         }
@@ -1406,6 +1511,21 @@ fn failure_reason(stderr: &[u8], stdout: &[u8]) -> Option<String> {
 }
 
 fn friendly(reason: &str, tools: &Tools) -> String {
+    if format_unavailable(reason) {
+        return "YouTube did not provide a usable audio format. Try again later, or update Wave and any configured yt-dlp and Deno tools.".to_string();
+    }
+    let lower = reason.to_ascii_lowercase();
+    if lower.contains("http error 429") || lower.contains("too many requests") {
+        return "YouTube is limiting requests. Wait a while, then try again.".to_string();
+    }
+    if lower.contains("timed out") || lower.contains("network is unreachable")
+        || lower.contains("temporary failure in name resolution")
+    {
+        return "YouTube could not be reached. Check your internet connection, then try again.".to_string();
+    }
+    if lower.contains("video unavailable") {
+        return "This YouTube video is unavailable or restricted. Try again later.".to_string();
+    }
     let walled = reason.contains("Sign in to confirm your age")
         || reason.contains("cookies for the authentication");
     if !walled || tools.cookies.is_some() || tools.browser.is_some() {
@@ -1414,6 +1534,11 @@ fn friendly(reason: &str, tools: &Tools) -> String {
     "YouTube wants a sign-in for this one. Set YTDLP_COOKIES_FROM_BROWSER or YTDLP_COOKIES in the \
      config .env, then download it again."
         .to_string()
+}
+
+fn format_unavailable(reason: &str) -> bool {
+    let reason = reason.to_ascii_lowercase();
+    reason.contains("requested format is not available") || reason.contains("no video formats found")
 }
 
 fn cover_bytes(local: Option<&Path>, url: Option<&str>) -> Option<Vec<u8>> {
@@ -1596,6 +1721,15 @@ mod tests {
 
         // What the catalogue answered with is a song rather than a video.
         assert!(parse_hits(stdout, true).iter().all(|hit| hit.song));
+    }
+
+    #[test]
+    fn recovery_requires_both_searches_but_accepts_empty_results() {
+        let song = meta("Hey Jude", &["The Beatles"], 431);
+        let candidate = hit("abcdefghijk", "The Beatles - Hey Jude");
+        assert!(search_results(&song, Err("temporary failure".into()), Ok(vec![candidate.clone()]), true).is_err());
+        assert_eq!(search_results(&song, Err("temporary failure".into()), Ok(vec![candidate.clone()]), false).unwrap(), vec![candidate]);
+        assert_eq!(search_results(&song, Ok(Vec::new()), Ok(Vec::new()), true).unwrap_err(), "no YouTube match");
     }
 
     #[test]
@@ -2106,10 +2240,36 @@ mod tests {
         assert!(advice.contains("YTDLP_COOKIES_FROM_BROWSER"), "{advice}");
 
         // Anything else is left as yt-dlp said it.
-        assert_eq!(friendly("ERROR: Video unavailable", &tools(None, None)), "ERROR: Video unavailable");
+        assert_eq!(friendly("ERROR: unknown failure", &tools(None, None)), "ERROR: unknown failure");
 
         // With cookies set, the refusal is passed through so it can be read.
         assert_eq!(friendly(wall, &tools(None, Some("firefox"))), wall);
+    }
+
+    #[test]
+    fn retries_unavailable_formats_with_default_clients() {
+        let error = "ERROR: [youtube] gbzYFh4W6kw: Requested format is not available. Use --list-formats for a list of available formats";
+        assert_eq!(recovery_player_args(), ["--extractor-args", "youtube:player_client=default", "--format", "bestaudio/best"]);
+        let mut retries = 0;
+        let result = retry_unavailable_format::<&str>(Err(error.into()), || Ok(()), || {
+            retries += 1;
+            Ok("audio")
+        });
+        assert_eq!(result.unwrap(), "audio");
+        assert_eq!(retries, 1);
+        assert!(friendly(error, &tools(None, None)).contains("usable audio format"));
+        assert!(!friendly(error, &tools(None, None)).contains("--list-formats"));
+        assert!(friendly("HTTP Error 429", &tools(None, None)).contains("Wait"));
+        assert!(friendly("ERROR: Video unavailable", &tools(None, None)).contains("unavailable or restricted"));
+
+        let result = retry_unavailable_format::<&str>(Err("network error".into()), || Ok(()), || {
+            panic!("unrelated errors should not retry");
+        });
+        assert_eq!(result.unwrap_err(), "network error");
+        let result = retry_unavailable_format::<&str>(Err(error.into()), || Err("cancelled".into()), || {
+            panic!("cancelled updates should not retry");
+        });
+        assert_eq!(result.unwrap_err(), "cancelled");
     }
 
     #[test]

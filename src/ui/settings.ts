@@ -13,6 +13,7 @@ import {
   type DiagnosticView,
 } from "../lib/diagnostics";
 import { escapeHtml, formatTotalDuration, plural } from "../lib/format";
+import { remainingLabel } from "../lib/progress";
 import { FONT_OPTIONS, fontCandidates, importFont, importedFontName, subscribeFonts, type FontCandidate } from "../lib/fonts";
 import {
   analyticsStats,
@@ -30,15 +31,18 @@ import { KEYBIND_GROUPS, SLOT_ACTIONS, SLOT_COUNT, slotLabel } from "../lib/keyb
 import { SEARCH_ALGORITHMS } from "../lib/search";
 import {
   captureWindowSlot,
+  cancelLibraryUpdate,
   checkForUpdates,
   exportCollection,
   fixTagsAndCovers,
   getState,
   jobRunning,
   refreshAnalytics,
+  refreshLibraryUpdateStatus,
   rescanLibrary,
   setNotice,
   subscribe,
+  updateLibrary,
   updateSettings,
   type AppState,
 } from "../lib/state";
@@ -413,6 +417,7 @@ export function mountSettings(): void {
     body.scrollTop = 0;
     paintNavigation();
     render();
+    if (next === "library") void refreshLibraryUpdateStatus();
     if (device() !== "desktop") {
       animateNavigation(body, 1);
       backButton?.focus({ preventScroll: true });
@@ -792,6 +797,12 @@ export function mountSettings(): void {
       }
       case "rescan":
         await rescanLibrary();
+        return;
+      case "update-library":
+        await updateLibrary();
+        return;
+      case "cancel-library-update":
+        await cancelLibraryUpdate();
         return;
       case "fix-tags":
         closeDialog();
@@ -1203,7 +1214,6 @@ function libraryHtml(state: AppState, settings: Settings, exportId: string): str
         .map((error) => `<li>${escapeHtml(error)}</li>`)
         .join("")}</ul>`
     : "";
-
   const info = state.libraryInfo;
   const storage = info
     ? `<p class="settings-hint">${escapeHtml(storageLine(info))}</p>`
@@ -1246,6 +1256,54 @@ function libraryHtml(state: AppState, settings: Settings, exportId: string): str
           role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" spellcheck="false" />
         <button class="pill" type="button" data-command="export-playlist"${collection?.entries.length ? "" : " disabled"}>Export</button>
       </div>
+    </div>`,
+  ) + libraryUpdateHtml(state);
+}
+
+function libraryUpdateHtml(state: AppState): string {
+  const status = state.libraryUpdateStatus;
+  const progress = state.libraryUpdateProgress;
+  const result = state.libraryUpdateResult;
+  const version = status
+    ? `Library update version ${status.version} of ${status.latestVersion}.`
+    : "Checking the library update version...";
+  const coverage = status
+    ? `${plural(status.linked, "song")} ${status.linked === 1 ? "has" : "have"} a YouTube source; ${plural(status.pending, "song")} ${status.pending === 1 ? "needs" : "need"} checking; ${plural(status.eligible - status.pending, "song")} checked without a match.`
+    : "";
+  const left = progress && !state.libraryUpdateCancelling ? remainingLabel(progress) : "";
+  const report = progress
+    ? `${state.libraryUpdateCancelling ? "Stopping after the current request or download." : `Checking ${progress.done} of ${progress.total}.`} ${plural(progress.found, "source")} found.${progress.title ? ` ${progress.title}` : ""}`
+    : result
+      ? `${result.cancelled ? "Update cancelled. " : ""}${plural(result.found, "source")} found; ${plural(result.unresolved, "song")} could not be matched.${result.failed ? ` ${plural(result.failed, "song")} could not be fully checked and can be retried.` : ""}`
+      : "";
+  const errorGroups = new Map<string, string[]>();
+  for (const error of result?.errors ?? []) {
+    const titles = errorGroups.get(error.message) ?? [];
+    titles.push(error.title);
+    errorGroups.set(error.message, titles);
+  }
+  const errors = [
+    ...(state.libraryUpdateError ? [escapeHtml(state.libraryUpdateError)] : []),
+    ...[...errorGroups].map(([message, titles]) => `${escapeHtml(message)}<br>${escapeHtml(titles.join(", "))}`),
+  ];
+  const disabled = !status || !!progress || state.scanning || (status.version >= status.latestVersion && status.eligible === 0);
+  const label = progress ? "Updating..." : status && status.pending > 0 && (result?.cancelled || status.pending < status.eligible) ? "Resume update"
+    : status && status.pending > 0 && status.version >= status.latestVersion ? "Update remaining songs"
+    : status && status.version >= status.latestVersion ? "Retry missing sources" : "Update library";
+  return section(
+    "Library updates",
+    `<div class="settings-row is-stacked">
+      <span class="settings-label">Version 2: YouTube sources</span>
+      <p class="settings-hint">${escapeHtml(version)} ${escapeHtml(coverage)}</p>
+      <p class="settings-hint">New imports remember their YouTube video. This update skips songs already checked and searches the rest using their title, artist and original length, then compares temporary downloads with the saved audio. It may use considerable time, data and temporary storage.</p>
+      <p class="settings-hint">Only matching audio is linked, including confidently matched re-encodings. Different uploads can contain the same recording, so the original upload cannot always be confirmed, including for locally imported songs. Very short, ambiguous, unavailable and Tidal songs may remain unmatched. Audio, playlists, likes and listening history are not changed.</p>
+      ${report ? `<p class="settings-hint" role="status">${escapeHtml(report)}</p>` : ""}
+      ${left ? `<p class="settings-hint">${escapeHtml(left)}</p>` : ""}
+      ${result?.unresolved ? `<p class="settings-hint">A song is left unlinked when no reliable audio match is found or more than one possible source matches.</p>` : ""}
+      ${errors.length ? `<ul class="settings-errors">${errors.map((error) => `<li>${error}</li>`).join("")}</ul>` : ""}
+      ${result && result.failed > result.errors.length ? `<p class="settings-hint">Showing the first ${result.errors.length} songs with errors.</p>` : ""}
+      <div class="settings-actions"><button class="pill" type="button" data-command="update-library"${disabled ? " disabled" : ""}>${escapeHtml(label)}</button>
+      ${progress ? `<button class="pill" type="button" data-command="cancel-library-update"${state.libraryUpdateCancelling ? " disabled" : ""}>${state.libraryUpdateCancelling ? "Cancelling..." : "Cancel"}</button>` : ""}</div>
     </div>`,
   );
 }

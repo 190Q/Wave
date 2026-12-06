@@ -495,6 +495,23 @@ impl Catalog {
             .map_err(|e| format!("could not record {key}: {e}"))
     }
 
+    pub fn library_source_checks(&self) -> Result<HashMap<String, String>, String> {
+        let connection = self.guard();
+        let mut statement = connection.prepare(
+            "SELECT substr(key, 22), value FROM meta WHERE key GLOB 'library-source-check:*'",
+        ).map_err(|e| format!("could not read library update checks: {e}"))?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| format!("could not read library update checks: {e}"))?;
+        rows.collect::<rusqlite::Result<HashMap<_, _>>>()
+            .map_err(|e| format!("could not read library update checks: {e}"))
+    }
+
+    pub fn clear_library_source_checks(&self) -> Result<(), String> {
+        self.guard().execute("DELETE FROM meta WHERE key GLOB 'library-source-check:*'", [])
+            .map(|_| ())
+            .map_err(|e| format!("could not reset library update checks: {e}"))
+    }
+
     pub fn editor_cuts(&self, id: &str) -> Result<Option<EditorCutRecord>, String> {
         Ok(self.track(id)?.and_then(|row| row.editor_cuts))
     }
@@ -898,7 +915,7 @@ impl Catalog {
 
         for id in ids {
             transaction
-                .execute("DELETE FROM meta WHERE key IN ('youtube:' || ?1, 'tidal:' || ?1, 'download-source:' || ?1, 'edited-audio:' || ?1, 'editor-cuts:' || ?1, 'loudness-attempt:' || ?1, 'loudness-estimate:' || ?1)", params![id])
+                .execute("DELETE FROM meta WHERE key IN ('youtube:' || ?1, 'tidal:' || ?1, 'download-source:' || ?1, 'edited-audio:' || ?1, 'editor-cuts:' || ?1, 'loudness-attempt:' || ?1, 'loudness-estimate:' || ?1, 'library-source-check:' || ?1)", params![id])
                 .map_err(|e| format!("could not remove the song details: {e}"))?;
             transaction
                 .execute("DELETE FROM playlist_tracks WHERE track_id = ?1", params![id])

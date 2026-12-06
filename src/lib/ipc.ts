@@ -15,6 +15,8 @@ import type {
   ImportOutcome,
   ImportPlan,
   LibraryInfo,
+  LibraryUpdateOutcome,
+  LibraryUpdateStatus,
   LinuxNativePlaybackStatus,
   LinuxNativePlaybackSync,
   LoadedEditorCuts,
@@ -305,6 +307,18 @@ export function rereadTags(): Promise<ScanSummary> {
 /** What the library holds on disk, for the settings panel. */
 export function libraryInfo(): Promise<LibraryInfo> {
   return invoke("library_info");
+}
+
+export function libraryUpdateStatus(): Promise<LibraryUpdateStatus> {
+  return invoke("library_update_status");
+}
+
+export function updateLibrary(retryChecked: boolean): Promise<LibraryUpdateOutcome> {
+  return invoke("update_library", { retryChecked });
+}
+
+export function cancelLibraryUpdate(): Promise<boolean> {
+  return invoke("cancel_library_update");
 }
 
 /** Opens the library folder in the file manager of whatever system this is. */

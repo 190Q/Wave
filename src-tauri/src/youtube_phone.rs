@@ -347,20 +347,24 @@ fn video_meta(video: &VideoInfo) -> TrackMeta {
     }
 }
 
-async fn search_matches(yt: &PhoneYoutube, meta: &TrackMeta) -> Result<Vec<VideoInfo>, String> {
+async fn search_matches(yt: &PhoneYoutube, meta: &TrackMeta, recovery: bool) -> Result<Vec<VideoInfo>, String> {
+    if recovery { crate::library_update::checkpoint()?; }
     let artist = meta.artists.first().map(|name| name.split([',', ';']).next().unwrap_or(name)).unwrap_or("");
     let query = format!("ytsearch:{artist} {} audio", meta.title);
     let media = yt.resolve(&query).await
         .map_err(|error| format!("Could not search YouTube: {error}"))?;
+    if recovery { crate::library_update::checkpoint()?; }
     let MediaInfo::Collection(collection) = media else {
         return Err("YouTube did not return search results.".to_string());
     };
     let mut entries = collection.entries.take(SEARCH_HITS);
     let mut matches = Vec::new();
+    let mut incomplete = false;
     while let Some(entry) = entries.next().await {
+        if recovery { crate::library_update::checkpoint()?; }
         let entry = match entry {
             Ok(entry) => entry,
-            Err(_) if !matches.is_empty() => break,
+            Err(_) if !matches.is_empty() && !recovery => break,
             Err(error) => return Err(format!("Could not read YouTube search results: {error}")),
         };
         if entry.id.len() != 11
@@ -370,9 +374,14 @@ async fn search_matches(yt: &PhoneYoutube, meta: &TrackMeta) -> Result<Vec<Video
             continue;
         }
         let url = format!("https://www.youtube.com/watch?v={}", entry.id);
-        let Ok(MediaInfo::Single(video)) = yt.resolve(&url).await else {
-            continue;
+        let video = match yt.resolve(&url).await {
+            Ok(MediaInfo::Single(video)) => video,
+            _ => {
+                incomplete |= recovery;
+                continue;
+            }
         };
+        if recovery { crate::library_update::checkpoint()?; }
         let score = download::phone_match_score(
             meta,
             &video.title,
@@ -385,10 +394,13 @@ async fn search_matches(yt: &PhoneYoutube, meta: &TrackMeta) -> Result<Vec<Video
                 .zip(meta.duration_ms.filter(|length| *length > 0))
                 .is_some_and(|(found, wanted)| found.abs_diff(wanted) <= 2_000);
             matches.push((score, video));
-            if matches.len() >= SEARCH_MATCHES || (score >= 17 && close) {
+            if matches.len() >= SEARCH_MATCHES || (!recovery && score >= 17 && close) {
                 break;
             }
         }
+    }
+    if incomplete {
+        return Err("YouTube did not return details for every possible source. Try again later.".to_string());
     }
     matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
     if matches.is_empty() {
@@ -404,7 +416,7 @@ pub(crate) fn fetch_matching(yt: &PhoneYoutube, job: &Job<'_>) -> Result<downloa
     if job.meta.youtube_id.is_some() || job.meta.source_url.is_some() {
         return Err("The YouTube video ID is invalid.".to_string());
     }
-    let matches = tauri::async_runtime::block_on(search_matches(yt, job.meta))?;
+    let matches = tauri::async_runtime::block_on(search_matches(yt, job.meta, false))?;
     let cover = job.cover.as_deref().and_then(|path| fs::read(path).ok())
         .or_else(|| download::fetch_cover(job.meta.cover_url.as_deref()))
         .or_else(|| crate::cover_fetch::look_up(
@@ -426,6 +438,33 @@ pub(crate) fn fetch_matching(yt: &PhoneYoutube, job: &Job<'_>) -> Result<downloa
         }
     }
     Err(failure.unwrap_or_else(|| "No matching YouTube audio was found.".to_string()))
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn recovery_candidates(yt: &PhoneYoutube, meta: &TrackMeta) -> Result<Vec<String>, String> {
+    let found = match tauri::async_runtime::block_on(search_matches(yt, meta, true)) {
+        Err(error) if error == "No matching YouTube audio was found." => return Ok(Vec::new()),
+        result => result?,
+    };
+    Ok(found
+        .into_iter()
+        .filter(|video| video.duration.map(|duration| duration.as_millis() as u64)
+            .zip(meta.duration_ms).is_some_and(|(found, wanted)| found.abs_diff(wanted) <= 10_000))
+        .map(|video| video.id)
+        .collect())
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn recovery_download(
+    yt: &PhoneYoutube,
+    id: &str,
+    meta: &TrackMeta,
+    dir: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    let mut direct = meta.clone();
+    direct.youtube_id = Some(id.to_string());
+    let job = Job { key: 0, meta: &direct, dir: dir.to_path_buf(), cover: None };
+    fetch(yt, &job).map(|file| file.path)
 }
 
 fn fetch_video(yt: &PhoneYoutube, job: &Job<'_>, video: &VideoInfo, cover: Option<Vec<u8>>) -> Result<download::Downloaded, String> {

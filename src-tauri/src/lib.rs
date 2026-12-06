@@ -26,6 +26,7 @@ mod identity;
 mod import;
 mod import_source;
 mod library;
+mod library_update;
 #[cfg(target_os = "android")]
 mod library_work;
 #[cfg(any(target_os = "linux", test))]
@@ -213,6 +214,9 @@ fn open_catalog(app: &tauri::AppHandle) -> Result<catalog::Catalog, String> {
         Err(error) => eprintln!("the library could not be upgraded: {error}"),
     }
     library::recover_metadata_edits(&root, &catalog);
+    if let Err(error) = library_update::initialise(&catalog) {
+        eprintln!("the library update version could not be initialised: {error}");
+    }
     Ok(catalog)
 }
 
@@ -491,6 +495,9 @@ pub fn run() {
             #[cfg(desktop)]
             song_editor::editor_waveform,
             library::library_info,
+            library_update::library_update_status,
+            library_update::update_library,
+            library_update::cancel_library_update,
             library::open_library_folder,
             library::delete_tracks,
             loudness::analyse_loudness,

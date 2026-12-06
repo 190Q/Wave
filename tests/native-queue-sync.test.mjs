@@ -252,3 +252,19 @@ test("native queue is reclassified when identification settings change", async (
   await app.updateSettings({ audiobookExtensions: [] });
   assert.equal(queueMessages().at(-1).tracks[0].mediaType, "music");
 });
+
+test("native queue classifies linked Android audio by its saved extension", async () => {
+  const state = app.getState();
+  const track = {
+    ...state.tracksById.get("track-0"),
+    path: "content://media/external/audio/media/123",
+    relativePath: "songs/track-0/audio.wave-link",
+    audioExtension: "m4a",
+  };
+  state.tracksById = new Map(state.tracksById).set(track.id, track);
+  messages.length = 0;
+  await app.updateSettings({ audiobookExtensions: ["m4a"], audiobookIdentifyByGenre: false });
+  assert.equal(queueMessages().at(-1).tracks[0].mediaType, "audiobook");
+  await app.updateSettings({ audiobookExtensions: [] });
+  assert.equal(queueMessages().at(-1).tracks[0].mediaType, "music");
+});

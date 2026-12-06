@@ -202,6 +202,7 @@ pub struct Track {
     pub id: String,
     pub path: String,
     pub relative_path: String,
+    pub audio_extension: Option<String>,
     pub title: String,
     /// `None` when the file carries no artist tag.
     pub artist: Option<String>,
@@ -994,7 +995,12 @@ fn write_cover(dir: &Path, data: &[u8], extension: &str) -> Option<PathBuf> {
 }
 
 pub fn to_track(row: &TrackRow, root: &Path) -> Track {
-    let playback_path = audio_reference(root, row).ok().flatten()
+    let link = read_audio_link(root, row).ok().flatten();
+    let audio_name = link.as_ref().map(|link| link.name.as_str()).unwrap_or(&row.rel_path);
+    let audio_extension = (!is_audio_link(Path::new(audio_name)))
+        .then(|| Path::new(audio_name).extension().and_then(|value| value.to_str()).map(str::to_lowercase))
+        .flatten();
+    let playback_path = link.map(|link| link.source)
         .unwrap_or_else(|| root.join(&row.rel_path).to_string_lossy().into_owned());
     let cuts = match &row.editor_cuts {
         Some(_) if !audio_file(root, row).and_then(|path| identity::stamp_of(&path))
@@ -1014,6 +1020,7 @@ pub fn to_track(row: &TrackRow, root: &Path) -> Track {
         id: row.id.clone(),
         path: playback_path,
         relative_path: row.rel_path.clone(),
+        audio_extension,
         title: row.title.clone(),
         artist: row.artist.clone(),
         album: row.album.clone(),
@@ -1607,6 +1614,37 @@ fn delete_track_files(root: &Path, row: &TrackRow) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn track_audio_extension_follows_link_names_and_replaced_audio() {
+        let root = tempfile::tempdir().unwrap();
+        let id = identity::new_id();
+        let dir = track_dir(root.path(), &id);
+        fs::create_dir_all(&dir).unwrap();
+        let link_path = dir.join("audio.wave-link");
+        let mut row = TrackRow {
+            id,
+            rel_path: relative(root.path(), &link_path).unwrap(),
+            original_name: "old.flac".into(),
+            ..TrackRow::default()
+        };
+        for (name, source, extension) in [
+            ("Chapter.M4B", root.path().join("Chapter.M4B").to_string_lossy().into_owned(), "m4b"),
+            ("Chapter.m4a", "content://media/external/audio/media/123".into(), "m4a"),
+            ("Chapter.mp3", "content://documents/document/456".into(), "mp3"),
+        ] {
+            fs::write(&link_path, serde_json::to_vec(&AudioLink { source, name: name.into() }).unwrap()).unwrap();
+            let track = to_track(&row, root.path());
+            assert_eq!(track.audio_extension.as_deref(), Some(extension));
+            assert_eq!(serde_json::to_value(track).unwrap()["audioExtension"], extension);
+        }
+        row.rel_path = "songs/book/audio.wav".into();
+        row.original_name = "previous.m4b".into();
+        assert_eq!(to_track(&row, root.path()).audio_extension.as_deref(), Some("wav"));
+        row.rel_path = relative(root.path(), &link_path).unwrap();
+        fs::remove_file(link_path).unwrap();
+        assert_eq!(to_track(&row, root.path()).audio_extension, None);
+    }
 
     fn editable_song(original_name: &str) -> (PathBuf, Catalog, TrackRow) {
         let root = std::env::temp_dir().join(format!("wave-edit-{}", identity::new_id()));

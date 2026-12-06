@@ -23,6 +23,7 @@ export interface Track {
   lyricsPath: string | null;
   hasEmbeddedArt: boolean;
   relativePath: string;
+  audioExtension: string | null;
   /** Loudness in LUFS, possibly estimated, or `null` until measured. */
   lufs: number | null;
   /** True peak, linear, or `null` when unknown. */

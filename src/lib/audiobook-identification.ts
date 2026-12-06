@@ -25,7 +25,9 @@ export function mediaTypeOf(track: Track, settings: IdentificationSettings = DEF
   const path = track.relativePath || track.path;
   const name = path.split(/[\\/]/).pop() ?? "";
   const dot = name.lastIndexOf(".");
-  const extension = dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
+  const extension = (track.audioExtension === undefined
+    ? (dot < 0 ? "" : name.slice(dot + 1))
+    : track.audioExtension ?? "").toLowerCase();
   const genre = (track.genre ?? "").toLowerCase();
   if (settings.audiobookExtensions.includes(extension) ||
       (settings.audiobookIdentifyByGenre && genre.includes("audiobook")) ||

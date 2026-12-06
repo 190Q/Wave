@@ -347,6 +347,7 @@ Songs are returned in one shape, the same one `wave list --json` prints. Every f
   "id": "6f0a3c1e-2b9d-4f7a-9c31-8d5e0a4b7c12",
   "path": "C:\\Users\\you\\AppData\\Roaming\\com.wave.app\\library\\songs\\6f0a3c1e-2b9d-4f7a-9c31-8d5e0a4b7c12\\audio.mp3",
   "relativePath": "songs/6f0a3c1e-2b9d-4f7a-9c31-8d5e0a4b7c12/audio.mp3",
+  "audioExtension": "mp3",
   "title": "Duality",
   "artist": "Slipknot",
   "album": "Vol. 3: (The Subliminal Verses)",
@@ -367,7 +368,7 @@ Songs are returned in one shape, the same one `wave list --json` prints. Every f
 }
 ```
 
-`lufs` and `peak` are the loudness measurement, and are `null` until the song has been measured.
+`audioExtension` is the audio file's lowercase extension, or `null` when unavailable. For linked files, it comes from the original filename rather than the library's link file. `lufs` and `peak` are the loudness measurement, and are `null` until the song has been measured.
 
 ### GET /api/library
 

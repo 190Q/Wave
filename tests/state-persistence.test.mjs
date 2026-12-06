@@ -1031,7 +1031,8 @@ test("audiobook normalisation responds to settings and identification changes du
     audiobookIdentifyByLength: false,
   });
   const track = {
-    id: "book-processing", title: "Book", path: "book.m4b", relativePath: "book.m4b",
+    id: "book-processing", title: "Book", path: "book.m4b",
+    relativePath: "songs/book-processing/audio.wave-link", audioExtension: "m4b",
     durationMs: 120000, artist: null, album: null, genre: null, lufs: -8, peak: null,
   };
   app.getState().tracksById.set(track.id, track);

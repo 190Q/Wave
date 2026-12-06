@@ -574,6 +574,7 @@ function trackFromPending(entry: PendingTrack): Track {
     lyricsPath: null,
     hasEmbeddedArt: false,
     relativePath: `${entry.album}\\${entry.title}.mp3`,
+    audioExtension: "mp3",
     lufs: null,
     peak: null,
     addedAt: Date.now(),

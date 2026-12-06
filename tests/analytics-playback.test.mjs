@@ -90,6 +90,10 @@ test("listens follow real media progress through background gaps and boundaries"
     const track = { id: "book", path: "/book.mp3", relativePath: "book.mp3", genre: null, durationMs: 300000 };
     await analytics.rememberTracks([track]);
     assert.equal(snapshots.at(-1)[0].mediaType, "audiobook");
+    await analytics.rememberTracks([{
+      ...track, path: "content://media/123", relativePath: "songs/book/audio.wave-link", audioExtension: "mp3",
+    }]);
+    assert.equal(snapshots.at(-1)[0].mediaType, "audiobook");
     identification = { ...identification, audiobookExtensions: [] };
     await analytics.rememberTracks([track]);
     assert.equal(snapshots.at(-1)[0].mediaType, "music");

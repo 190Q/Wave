@@ -228,6 +228,7 @@ mod tests {
             id: id.to_string(),
             path: String::new(),
             relative_path: String::new(),
+            audio_extension: None,
             title: title.to_string(),
             artist: Some(artist.to_string()),
             album: Some(album.to_string()),

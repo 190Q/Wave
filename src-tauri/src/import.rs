@@ -1241,6 +1241,7 @@ mod tests {
         let row = catalog.track(&id).unwrap().unwrap();
         assert!(library::is_audio_link(Path::new(&row.rel_path)));
         assert_eq!(library::audio_file(library.path(), &row).unwrap(), audio);
+        assert_eq!(library::to_track(&row, library.path()).audio_extension.as_deref(), Some("wav"));
         assert_eq!(fs::read(cover_path(library.path(), &id, "jpg")).unwrap(), b"cover");
         assert_eq!(fs::read_to_string(lyrics_path(library.path(), &id)).unwrap(), "[00:01]words");
         assert!(!fs::read_dir(library::track_dir(library.path(), &id)).unwrap()
@@ -1282,6 +1283,7 @@ mod tests {
         assert!(matches!(placed, Placed::Added { lyrics: true, .. }));
         let row = catalog.track(&id).unwrap().unwrap();
         assert_eq!(library::audio_reference(root.path(), &row).unwrap().as_deref(), Some(uri));
+        assert_eq!(library::to_track(&row, root.path()).audio_extension.as_deref(), Some("wav"));
         assert_eq!(row.content_hash.as_deref(), Some(identity::content_hash(&source).unwrap().as_str()));
         assert_eq!(row.bytes, fs::metadata(&source).unwrap().len());
         assert!(!selected.exists());

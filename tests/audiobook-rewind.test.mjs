@@ -58,6 +58,27 @@ test("identification combines extension, genre and optional minimum length rules
   assert.equal(mediaTypeOf({ ...book, relativePath: "episode.mp3", genre: "Podcast" }, length), "podcast");
 });
 
+test("linked audio uses its actual extension rather than the library link or Android URI", () => {
+  const configured = { ...settings, audiobookExtensions: ["m4b", "m4a", "mp3"], audiobookIdentifyByGenre: false };
+  const linked = { ...book, relativePath: "songs/book/audio.wave-link", genre: null };
+  for (const [path, audioExtension] of [
+    ["C:\\Books\\chapter.M4B", "m4b"],
+    ["/books/chapter.m4a", "m4a"],
+    ["content://media/external/audio/media/123", "mp3"],
+  ]) {
+    const track = { ...linked, path, audioExtension };
+    assert.equal(mediaTypeOf(track, configured), "audiobook");
+    assert.equal(audiobookRewindMs(track, configured), 30000);
+  }
+  assert.equal(mediaTypeOf({ ...linked, path: "content://media/123", audioExtension: "flac" }, configured), "music");
+  assert.equal(mediaTypeOf({ ...linked, path: "content://media/123", audioExtension: "flac", genre: "Audiobook" },
+    { ...configured, audiobookIdentifyByGenre: true }), "audiobook");
+  assert.equal(mediaTypeOf({ ...linked, audioExtension: null },
+    { ...configured, audiobookExtensions: ["wave-link"] }), "music");
+  assert.equal(mediaTypeOf({ ...book, relativePath: "audio.wav", audioExtension: "wav" },
+    { ...configured, audiobookExtensions: ["m4b"] }), "music");
+});
+
 function stepFrame(time) {
   now = time;
   const queued = [...frames.values()];

@@ -17,22 +17,16 @@ pub(crate) fn resolve(app: &AppHandle, url: &str, report: &mut Reporter) -> Resu
     } else {
         "Reading the playlist from Spotify."
     });
-    let cookie = if reference.kind == RefKind::LikedSongs {
-        crate::spotify_web_auth::read(app)?
-    } else {
-        crate::spotify_web_auth::read(app).unwrap_or(None)
-    };
     let (name, tracks) = tauri::async_runtime::block_on(async {
         let client = if reference.kind == RefKind::LikedSongs {
-            let cookie = cookie.as_deref().ok_or("Connect your Spotify account to import liked songs.")?;
-            crate::spotify_web::WebClient::new(Some(cookie)).await?
-        } else if let Some(cookie) = cookie.as_deref() {
-            match crate::spotify_web::WebClient::new(Some(cookie)).await {
-                Ok(client) => client,
-                Err(_) => crate::spotify_web::WebClient::new(None).await?,
-            }
+            crate::spotify_web_auth::saved_client(app).await?
+                .map(|(_, client)| client)
+                .ok_or("Connect your Spotify account to import liked songs.")?
         } else {
-            crate::spotify_web::WebClient::new(None).await?
+            match crate::spotify_web_auth::saved_client(app).await {
+                Ok(Some((_, client))) => client,
+                _ => crate::spotify_web::WebClient::new(None).await?,
+            }
         };
         match reference.kind {
             RefKind::Playlist => client.playlist(&reference.id).await,

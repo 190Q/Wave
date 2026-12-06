@@ -5,6 +5,7 @@ use futures::{stream, StreamExt};
 use reqwest12::{Client, redirect::Policy};
 use serde_json::{Value, json};
 use spotapi::hash_finder::HashFinder;
+use tauri::AppHandle;
 use tokio::sync::OnceCell;
 
 use crate::source::TrackMeta;
@@ -18,10 +19,45 @@ pub struct WebClient {
     access_token: String,
     client_token: String,
     version: String,
+    renewed_cookie: Option<String>,
+}
+
+fn renewed_cookie(headers: &reqwest12::header::HeaderMap, previous: Option<&str>) -> Option<String> {
+    let previous = previous?;
+    headers.get_all(reqwest12::header::SET_COOKIE).iter().filter_map(|header| {
+        let cookie = cookie::Cookie::parse(header.to_str().ok()?).ok()?;
+        let domain_matches = cookie.domain().is_none_or(|domain| {
+            domain.eq_ignore_ascii_case("spotify.com") || domain.eq_ignore_ascii_case("open.spotify.com")
+        });
+        let path_matches = cookie.path().is_none_or(|path| {
+            path == "/" || path == "/api" || path == "/api/token"
+        });
+        let not_expired = match cookie.max_age() {
+            Some(age) => age.whole_seconds() > 0,
+            None => cookie.expires_datetime().is_none_or(|expiry| {
+                expiry.unix_timestamp() > (crate::source::now_ms() / 1000) as i64
+            }),
+        };
+        (cookie.name() == "sp_dc" && !cookie.value().is_empty()
+            && cookie.value() != previous && domain_matches && path_matches && not_expired)
+            .then(|| cookie.value().to_string())
+    }).last()
 }
 
 impl WebClient {
     pub async fn new(cookie: Option<&str>) -> Result<Self, String> {
+        Self::build(cookie, None).await
+    }
+
+    pub async fn from_saved(app: &AppHandle, revision: u64, cookie: &str) -> Result<Self, String> {
+        Self::build(Some(cookie), Some((app.clone(), revision))).await
+    }
+
+    pub fn renewed_cookie(&self) -> Option<&str> {
+        self.renewed_cookie.as_deref()
+    }
+
+    async fn build(cookie: Option<&str>, saved: Option<(AppHandle, u64)>) -> Result<Self, String> {
         let http = Client::builder()
             .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
             .timeout(Duration::from_secs(20))
@@ -59,6 +95,7 @@ impl WebClient {
         if !response.status().is_success() {
             return Err("Spotify could not start a web-player session.".to_string());
         }
+        let renewed_cookie = renewed_cookie(response.headers(), cookie);
         let session: Value = response.json().await
             .map_err(|_| "Spotify returned an unreadable web-player session.")?;
         if cookie.is_some() && session["isAnonymous"].as_bool() != Some(false) {
@@ -70,6 +107,15 @@ impl WebClient {
         let client_id = session["clientId"].as_str()
             .filter(|value| !value.is_empty())
             .ok_or("Spotify returned no web-player client ID.")?;
+        if let (Some((app, revision)), Some(previous), Some(renewed)) =
+            (saved, cookie, renewed_cookie.as_ref())
+        {
+            let previous = previous.to_string();
+            let renewed = renewed.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                crate::spotify_web_auth::save_renewed_cookie(&app, revision, &previous, &renewed)
+            }).await.map_err(|_| "Could not save the renewed Spotify session.")??;
+        }
         let response = http.post("https://clienttoken.spotify.com/v1/clienttoken")
             .header("accept", "application/json")
             .json(&json!({
@@ -93,7 +139,7 @@ impl WebClient {
         let client_token = body["granted_token"]["token"].as_str()
             .filter(|value| !value.is_empty())
             .ok_or("Spotify returned no web-player client token.")?.to_string();
-        Ok(Self { http, access_token, client_token, version })
+        Ok(Self { http, access_token, client_token, version, renewed_cookie })
     }
 
     async fn query(&self, operation: &str, variables: Value) -> Result<Value, String> {
@@ -413,6 +459,27 @@ fn normalise_track(track: &Value) -> Option<TrackMeta> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_valid_replacement_session_cookies_are_used() {
+        let mut headers = reqwest12::header::HeaderMap::new();
+        headers.append(reqwest12::header::SET_COOKIE, "other=ignored; Path=/".parse().unwrap());
+        headers.append(reqwest12::header::SET_COOKIE, "sp_dc=new; Domain=.spotify.com; Path=/; Max-Age=3600".parse().unwrap());
+        assert_eq!(renewed_cookie(&headers, Some("old")).as_deref(), Some("new"));
+        assert!(renewed_cookie(&headers, None).is_none());
+        assert!(renewed_cookie(&headers, Some("new")).is_none());
+        for value in [
+            "sp_dc=; Path=/",
+            "sp_dc=deleted; Max-Age=0",
+            "sp_dc=expired; Expires=Wed, 21 Oct 2015 07:28:00 GMT",
+            "sp_dc=wrong; Domain=example.com",
+            "sp_dc=wrong; Path=/other",
+        ] {
+            let mut headers = reqwest12::header::HeaderMap::new();
+            headers.append(reqwest12::header::SET_COOKIE, value.parse().unwrap());
+            assert!(renewed_cookie(&headers, Some("old")).is_none());
+        }
+    }
 
     #[test]
     fn web_track_metadata_is_normalised() {

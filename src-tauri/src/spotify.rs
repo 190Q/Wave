@@ -568,12 +568,9 @@ pub async fn spotify_account(app: AppHandle, connect: bool) -> Result<Option<Spo
     if connect && crate::spotify_web_auth::connect(&app).await?.is_none() {
         return Ok(None);
     }
-    let read_app = app.clone();
-    let (revision, cookie) = tauri::async_runtime::spawn_blocking(move || crate::spotify_web_auth::account_session(&read_app))
-        .await.map_err(|_| "Could not read Spotify sign-in.")??;
-    match cookie {
-        Some(cookie) => {
-            let account = crate::spotify_web::WebClient::new(Some(&cookie)).await?.account().await?;
+    match crate::spotify_web_auth::saved_client(&app).await? {
+        Some((revision, client)) => {
+            let account = client.account().await?;
             let saved = account.clone();
             let valid = tauri::async_runtime::spawn_blocking(move || {
                 crate::spotify_web_auth::save_account(&app, revision, saved)

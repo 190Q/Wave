@@ -4,6 +4,7 @@ use tauri::Manager;
 use tauri_plugin_secure_storage::{OptionsRequest, SecureStorageExt};
 
 static SESSION_REVISION: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+static SESSION_CLIENT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[cfg(not(windows))]
 const KEY: &str = "spotify-web-session";
@@ -72,6 +73,30 @@ pub fn account_session(app: &AppHandle) -> Result<(u64, Option<String>), String>
     Ok((*revision, read(app)?))
 }
 
+fn can_save_renewed_cookie(revision: u64, expected: u64, current: Option<&str>, previous: &str) -> bool {
+    revision == expected && current == Some(previous)
+}
+
+pub fn save_renewed_cookie(app: &AppHandle, expected: u64, previous: &str, renewed: &str) -> Result<(), String> {
+    let revision = SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if can_save_renewed_cookie(*revision, expected, read(app)?.as_deref(), previous) {
+        save(app, Some(renewed))?;
+    }
+    Ok(())
+}
+
+pub async fn saved_client(app: &AppHandle) -> Result<Option<(u64, crate::spotify_web::WebClient)>, String> {
+    let _guard = SESSION_CLIENT_LOCK.lock().await;
+    let read_app = app.clone();
+    let (revision, cookie) = tauri::async_runtime::spawn_blocking(move || account_session(&read_app))
+        .await.map_err(|_| "Could not read Spotify sign-in.")??;
+    let Some(cookie) = cookie else {
+        return Ok(None);
+    };
+    let client = crate::spotify_web::WebClient::from_saved(app, revision, &cookie).await?;
+    Ok(Some((revision, client)))
+}
+
 pub fn save_account(app: &AppHandle, expected: u64, account: crate::spotify::SpotifyAccount) -> Result<bool, String> {
     let revision = SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if *revision != expected {
@@ -119,7 +144,8 @@ pub async fn connect(app: &AppHandle) -> Result<Option<String>, String> {
                 if let Some(cookie) = cookies.iter().find(|cookie| cookie.name() == "sp_dc")
                     .map(|cookie| cookie.value().to_string()).filter(|value| !value.is_empty())
                 {
-                    if tauri::async_runtime::block_on(crate::spotify_web::WebClient::new(Some(&cookie))).is_ok() {
+                    if let Ok(client) = tauri::async_runtime::block_on(crate::spotify_web::WebClient::new(Some(&cookie))) {
+                        let cookie = client.renewed_cookie().unwrap_or(&cookie).to_string();
                         if app.get_webview_window(WINDOW).is_none() {
                             return Ok(None);
                         }
@@ -179,8 +205,9 @@ pub async fn connect(app: &AppHandle) -> Result<Option<String>, String> {
     if *SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) != revision {
         return Ok(None);
     }
-    crate::spotify_web::WebClient::new(Some(&cookie)).await
+    let client = crate::spotify_web::WebClient::new(Some(&cookie)).await
         .map_err(|_| "Spotify sign-in could not be verified. Try connecting again.".to_string())?;
+    let cookie = client.renewed_cookie().unwrap_or(&cookie).to_string();
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut current = SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -243,8 +270,17 @@ pub async fn spotify_sign_out(app: AppHandle) -> Result<(), String> {
         .map_err(|_| "Could not sign out of Spotify.".to_string())?
 }
 
-#[cfg(all(test, desktop))]
+#[cfg(test)]
 mod tests {
+    #[test]
+    fn renewal_cannot_restore_a_signed_out_or_replaced_session() {
+        assert!(super::can_save_renewed_cookie(1, 1, Some("old"), "old"));
+        assert!(!super::can_save_renewed_cookie(2, 1, Some("old"), "old"));
+        assert!(!super::can_save_renewed_cookie(1, 1, None, "old"));
+        assert!(!super::can_save_renewed_cookie(1, 1, Some("new account"), "old"));
+    }
+
+    #[cfg(desktop)]
     #[test]
     fn sign_in_navigation_excludes_local_origins() {
         for url in ["http://open.spotify.com", "https://localhost", "https://tauri.localhost", "https://127.0.0.1", "https://[::1]"] {
@@ -253,6 +289,7 @@ mod tests {
         assert!(super::allowed_navigation(&"https://accounts.spotify.com".parse().unwrap()));
     }
 
+    #[cfg(desktop)]
     #[test]
     fn sign_in_opens_the_login_page() {
         let url: reqwest12::Url = super::LOGIN_URL.parse().unwrap();

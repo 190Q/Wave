@@ -364,6 +364,15 @@ pub fn run() {
             }
             prepare(app.handle()).map_err(std::io::Error::other)?;
 
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                let _ = tidal_auth::session(&handle);
+                tauri::async_runtime::block_on(async {
+                    let _ = spotify_web_auth::saved_client(&handle).await;
+                });
+                std::thread::sleep(std::time::Duration::from_secs(12 * 60 * 60));
+            });
+
             #[cfg(target_os = "linux")]
             screen::start(app.handle());
 

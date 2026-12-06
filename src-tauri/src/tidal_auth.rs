@@ -119,9 +119,23 @@ fn response_session(value: &serde_json::Value, previous: Option<&Session>) -> Re
 pub(crate) fn session(app: &AppHandle) -> Result<Session, String> {
     let _guard = SESSION_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let session = read(app)?.ok_or("Sign in to a Tidal subscriber account first.")?;
+    ensure_session(session, refresh, |refreshed| save(app, Some(refreshed)))
+}
+
+fn ensure_session(
+    session: Session,
+    refresh: impl FnOnce(&Session) -> Result<Session, String>,
+    save: impl FnOnce(&Session) -> Result<(), String>,
+) -> Result<Session, String> {
     if session.expires_at_ms > now_ms().saturating_add(MARGIN_MS) {
         return Ok(session);
     }
+    let refreshed = refresh(&session)?;
+    save(&refreshed)?;
+    Ok(refreshed)
+}
+
+fn refresh(session: &Session) -> Result<Session, String> {
     let config = credentials()?;
     let response = crate::tidal::client()?.post(TOKEN_URL)
         .timeout(Duration::from_secs(30))
@@ -133,9 +147,7 @@ pub(crate) fn session(app: &AppHandle) -> Result<Session, String> {
     }
     let value: serde_json::Value = response.json()
         .map_err(|_| "Tidal returned an unreadable subscriber session.")?;
-    let refreshed = response_session(&value, Some(&session))?;
-    save(app, Some(&refreshed))?;
-    Ok(refreshed)
+    response_session(&value, Some(session))
 }
 
 #[tauri::command]
@@ -198,7 +210,6 @@ fn finish(app: &AppHandle, redirect: &str) -> Result<bool, String> {
 #[tauri::command]
 pub async fn tidal_auth_status(app: AppHandle) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = SESSION_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         Ok(read(&app)?.is_some())
     }).await.map_err(|_| "Could not check the Tidal session.".to_string())?
 }
@@ -234,5 +245,32 @@ mod tests {
         }), Some(&refreshed)).unwrap();
         assert_eq!(rotated.refresh_token, "new");
         assert!(response_session(&json!({"access_token": "missing"}), None).is_err());
+    }
+
+    #[test]
+    fn expired_sessions_are_saved_after_refresh_and_kept_on_failure() {
+        let saved = Session {
+            access_token: "old access".into(),
+            refresh_token: "old refresh".into(),
+            country: "GB".into(),
+            expires_at_ms: 0,
+        };
+        let mut persisted = None;
+        let refreshed = ensure_session(saved.clone(), |previous| {
+            response_session(&json!({
+                "access_token": "new access", "refresh_token": "new refresh", "expires_in": 3600
+            }), Some(previous))
+        }, |session| {
+            persisted = Some(session.clone());
+            Ok(())
+        }).unwrap();
+        assert_eq!(refreshed.refresh_token, "new refresh");
+        assert_eq!(persisted.unwrap().refresh_token, "new refresh");
+
+        let result = ensure_session(saved, |_| Err("offline".into()), |_| {
+            panic!("a failed refresh must not replace the saved session")
+        });
+        assert!(result.is_err());
+        ensure_session(refreshed, |_| panic!("a valid session must not refresh"), |_| Ok(())).unwrap();
     }
 }

@@ -18,6 +18,15 @@ const linuxConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.linux.co
 const slimConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.slim.conf.json", import.meta.url), "utf8"));
 const packageScripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
 
+test("Windows updates preserve the app data holding streaming sessions", () => {
+  const installer = readFileSync(new URL("../src-tauri/nsis/installer.nsi", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+  const updater = readFileSync(new URL("../src-tauri/src/update.rs", import.meta.url), "utf8");
+  const config = JSON.parse(readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
+  assert.equal(config.identifier, "com.wave.app");
+  assert.match(updater, /\.args\(\["\/S", "\/UPDATE", "\/R"\]\)/);
+  assert.match(installer, /\$\{If\} \$DeleteAppDataCheckboxState = 1\n  \$\{AndIf\} \$UpdateMode <> 1[\s\S]*?RmDir \/r "\$APPDATA\\\$\{BUNDLEID\}"[\s\S]*?RmDir \/r "\$LOCALAPPDATA\\\$\{BUNDLEID\}"/);
+});
+
 test("Linux backend compilation and playback tests run on changes and before release preparation", () => {
   for (const trigger of ["push", "pull_request", "workflow_dispatch", "workflow_call"]) {
     assert.match(linuxBackend, new RegExp(`^  ${trigger}:`, "m"));

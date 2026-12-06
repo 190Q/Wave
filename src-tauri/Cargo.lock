@@ -7060,6 +7060,7 @@ dependencies = [
  "base64 0.23.1",
  "blake3",
  "brotli",
+ "cookie",
  "discord-rich-presence",
  "ebur128",
  "futures",

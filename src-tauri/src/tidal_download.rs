@@ -76,7 +76,7 @@ fn matches_codec(value: &str, codec: AudioCodec) -> bool {
     }
 }
 
-fn get(session: &Session, path: &str, params: &[(&str, &str)]) -> Result<Value, String> {
+pub(crate) fn get(session: &Session, path: &str, params: &[(&str, &str)]) -> Result<Value, String> {
     let response = crate::tidal::client()?.get(format!("{API}{path}"))
         .bearer_auth(&session.access_token)
         .query(&[("countryCode", session.country.as_str())])
@@ -84,7 +84,7 @@ fn get(session: &Session, path: &str, params: &[(&str, &str)]) -> Result<Value, 
         .timeout(Duration::from_secs(30))
         .send().map_err(|_| "Could not reach Tidal.".to_string())?;
     if !response.status().is_success() {
-        return Err(format!("Tidal could not provide the requested track (HTTP {}).", response.status().as_u16()));
+        return Err(format!("Tidal could not provide the requested information (HTTP {}).", response.status().as_u16()));
     }
     response.json().map_err(|_| "Tidal returned an unreadable response.".to_string())
 }

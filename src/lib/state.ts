@@ -2697,6 +2697,10 @@ export function startTidalAuth(): Promise<string> {
   return ipc.tidalAuthStart();
 }
 
+export function loadTidalAccount(): ReturnType<typeof ipc.tidalAccount> {
+  return ipc.tidalAccount();
+}
+
 export async function finishTidalAuth(redirectUrl: string): Promise<boolean> {
   const signedIn = await ipc.tidalAuthFinish(redirectUrl);
   tidalAuthRequest += 1;

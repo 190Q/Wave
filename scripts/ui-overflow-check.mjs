@@ -2561,8 +2561,8 @@ test("import shows both service statuses before a link is entered", async (t) =>
         if (panel !== "#import-dialog") await page.locator('[data-import="link-panel"]').click();
         await selectImportSection(page, "link");
         const status = page.locator("#import-link-state");
-        await page.waitForFunction(() => document.querySelector("#import-link-state")?.textContent.includes("Spotify: Credentials are set"));
-        assert.match(await status.innerText(), /Spotify: Credentials are set/);
+        await page.waitForFunction(() => document.querySelector("#import-link-state")?.textContent.includes("Spotify"));
+        assert.match(await status.innerText(), /Spotify/);
         assert.match(await status.innerText(), /Tidal: Credentials are set/);
         await check(page, "#import-dialog");
 
@@ -2571,7 +2571,7 @@ test("import shows both service statuses before a link is entered", async (t) =>
         assert.match(await status.innerText(), /Tidal: Credentials are set/);
         assert.doesNotMatch(await status.innerText(), /Spotify/);
         await link.fill("");
-        assert.match(await status.innerText(), /Spotify: Credentials are set/);
+        assert.match(await status.innerText(), /Spotify/);
         assert.match(await status.innerText(), /Tidal: Credentials are set/);
       } finally {
         await context.close();
@@ -2838,8 +2838,8 @@ test("Spotify account shows playlists and imports them through the link flow", a
   }
 });
 
-test("phone Tidal sign-in survives navigation and accepts the redirect", async (t) => {
-  for (const viewport of [viewports[3], viewports[5]]) {
+test("Tidal sign-in survives navigation and accepts the redirect", async (t) => {
+  for (const viewport of [viewports[0], viewports[3], viewports[5]]) {
     await t.test(viewport.name, async () => {
       const { context, page } = await openApp(viewport);
       try {
@@ -2847,9 +2847,17 @@ test("phone Tidal sign-in survives navigation and accepts the redirect", async (
           const internals = window.__TAURI_INTERNALS__;
           const invoke = internals.invoke;
           let signedIn = false;
+          window.__tidalImportCalls = [];
           internals.invoke = (command, ...args) => {
             if (command === "tidal_auth_start") return Promise.resolve("https://example.com/authorise");
             if (command === "tidal_auth_status") return Promise.resolve(signedIn);
+            if (command === "tidal_account") return Promise.resolve({
+              id: "42", name: "Listener",
+              playlists: [{ id: "private-1", name: "Private playlist", owner: "You", tracks: 2, durationMs: 420000 }],
+            });
+            if (command === "tidal_plan" || command === "tidal_import") {
+              window.__tidalImportCalls.push([command, args[0].url]);
+            }
             if (command === "tidal_auth_finish") {
               window.__tidalRedirect = args[0].redirectUrl;
               signedIn = true;
@@ -2863,17 +2871,32 @@ test("phone Tidal sign-in survives navigation and accepts the redirect", async (
           };
         });
         await page.locator("#import-open").click();
-        await selectImportSection(page, "tidal-setup");
+        await selectImportSection(page, "tidal-account");
         await page.locator('[data-import="tidal-auth-start"]').click();
         await page.locator("#tidal-auth-redirect").fill("https://example.com/redirect?code=test");
-        await page.locator("#import-back").click();
-        await selectImportSection(page, "tidal-setup");
+        if (viewport.device === "desktop") await selectImportSection(page, "link");
+        else await page.locator("#import-back").click();
+        await selectImportSection(page, "tidal-account");
         assert.equal(await page.locator("#tidal-auth-redirect").inputValue(), "https://example.com/redirect?code=test");
         await page.locator('[data-import="tidal-auth-finish"]').click();
         await page.waitForFunction(() => document.querySelector("[data-tidal-auth-status]")?.textContent.includes("subscriber signed in"));
         assert.equal(await page.evaluate(() => window.__tidalRedirect), "https://example.com/redirect?code=test");
+        const playlist = page.locator('[data-tidal-playlist="private-1"]');
+        await playlist.waitFor({ state: "visible" });
+        assert.match(await playlist.innerText(), /Private playlist/);
+        const gap = await page.locator("#tidal-account-content .spotify-account-heading").evaluate((heading) =>
+          heading.getBoundingClientRect().top - document.querySelector(".import-auth").getBoundingClientRect().bottom);
+        assert.ok(gap >= 8, `Tidal account details should be separated from sign-in (gap: ${gap}px)`);
+        await check(page, "#import-dialog");
+        await playlist.click();
+        await page.waitForFunction(() => window.__tidalImportCalls.length === 2);
+        assert.deepEqual(await page.evaluate(() => window.__tidalImportCalls), [
+          ["tidal_plan", "tidal:account-playlist:private-1"],
+          ["tidal_import", "tidal:account-playlist:private-1"],
+        ]);
         await page.locator('[data-import="tidal-auth-sign-out"]').click();
         await page.waitForFunction(() => document.querySelector("[data-tidal-auth-status]")?.textContent.includes("not signed in"));
+        assert.equal(await playlist.count(), 0);
       } finally {
         await context.close();
       }

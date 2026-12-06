@@ -26,6 +26,7 @@ import {
   loadCachedSpotifyAccount,
   loadImportCredentials,
   loadSpotifyAccount,
+  loadTidalAccount,
   openImportLog,
   openSpotifyConfig,
   planLink,
@@ -50,6 +51,7 @@ import type {
   ImportProgress,
   SearchAlgorithm,
   SpotifyAccount,
+  TidalAccount,
   TidalQuality,
 } from "../types";
 import { choiceDialog, confirmDialog } from "./confirm";
@@ -63,7 +65,7 @@ import { claimPopup, listenForBackdropPress, releasePopup, withPopupOpen } from 
 import { createSelector } from "./selector";
 
 const DIALOG_MS = 220;
-const IMPORT_TABS = ["local", "link", "spotify-account", "spotify-setup", "tidal-setup", "tools"] as const;
+const IMPORT_TABS = ["local", "link", "spotify-account", "tidal-account", "spotify-setup", "tidal-setup", "tools"] as const;
 type ImportTab = typeof IMPORT_TABS[number];
 
 /** How many collections a selector offers at once. */
@@ -83,6 +85,12 @@ export function openImport(anchor?: HTMLElement): void {
 function spotifyAccountSection(): string {
   return section("Spotify account", `<div id="spotify-account-content" aria-live="polite"></div>
     <div id="spotify-account-progress" aria-live="polite"></div>`);
+}
+
+function tidalAccountSection(): string {
+  return section("Tidal account", `${tidalAuthHtml()}
+    <div id="tidal-account-content" aria-live="polite"></div>
+    <div id="tidal-account-progress" aria-live="polite"></div>`);
 }
 
 function accountAction(action: string, icon: IconName, label: string): string {
@@ -176,6 +184,12 @@ export function mountImportDialog(): void {
   let accountRevision = 0;
   let renderedAccount: SpotifyAccount | null = null;
   let renderedAccountContent: HTMLElement | null = null;
+  let tidalAccount: TidalAccount | null = null;
+  let tidalAccountLoading = false;
+  let tidalAccountError = "";
+  let tidalAccountRevision = 0;
+  let renderedTidalContent: HTMLElement | null = null;
+  let renderedTidalState = "";
   let authUrl = "";
   let authBusy = false;
   let authMessage = "";
@@ -192,6 +206,72 @@ export function mountImportDialog(): void {
     const x = rect.left + rect.width / 2 - dialogRect.left;
     const y = rect.top + rect.height / 2 - dialogRect.top;
     dialog.style.transformOrigin = `${x}px ${y}px`;
+  };
+
+  const paintTidalAccount = (): void => {
+    const content = body.querySelector<HTMLElement>("#tidal-account-content");
+    if (!content) return;
+    const view = `${getState().tidalAuth === true}:${tidalAccountRevision}:${tidalAccountLoading}:${tidalAccountError}`;
+    if (renderedTidalContent === content && renderedTidalState === view) {
+      paintAccountProgress();
+      return;
+    }
+    renderedTidalContent = content;
+    renderedTidalState = view;
+    if (getState().tidalAuth !== true) {
+      content.innerHTML = `<p class="import-hint">Sign in above to browse your Tidal playlists, including private and saved playlists.</p>`;
+    } else if (tidalAccount) {
+      const account = tidalAccount;
+      const count = account.playlists.length;
+      content.innerHTML = `<div class="spotify-account-heading"><div class="spotify-account-identity">
+          <div class="spotify-account-avatar" aria-hidden="true">${escapeHtml(Array.from(account.name.trim())[0]?.toUpperCase() ?? "?")}</div>
+          <div class="spotify-account-details"><p class="spotify-account-name">${escapeHtml(account.name)}</p>
+          <p class="import-hint">Account: ${escapeHtml(account.id)} · ${count} ${count === 1 ? "playlist" : "playlists"}</p></div>
+        </div><div class="spotify-account-controls">${accountAction("tidal-account-refresh", "refresh", "Refresh playlists")}</div></div>
+        ${tidalAccountLoading ? `<p class="import-hint" role="status">Refreshing playlists...</p>` : ""}
+        ${tidalAccountError ? `<p class="import-hint" role="alert">${escapeHtml(tidalAccountError)}</p>` : ""}
+        <h3 class="import-title spotify-playlists-title">Playlists</h3>
+        <p class="import-hint">Downloads use the Tidal audio quality selected under Link.</p>
+        ${count ? `<div class="import-group">${account.playlists.map((playlist) => {
+          const details = [
+            playlist.owner,
+            playlist.tracks == null ? "Song count unavailable" : `${playlist.tracks} ${playlist.tracks === 1 ? "song" : "songs"}`,
+            playlist.durationMs == null ? "Duration unavailable" : formatTotalDuration(playlist.durationMs),
+          ].filter(Boolean).join(" · ");
+          return `<button class="import-row" type="button" data-tidal-playlist="${escapeHtml(playlist.id)}">
+            <span class="import-row-text"><span class="import-row-label">${escapeHtml(playlist.name)}</span><span class="import-row-hint">${escapeHtml(details)}</span></span>
+            <span class="settings-category-chevron" aria-hidden="true"></span></button>`;
+        }).join("")}</div>` : `<p class="import-hint">No playlists found on this account.</p>`}`;
+      const refresh = content.querySelector<HTMLButtonElement>('[data-import="tidal-account-refresh"]');
+      if (refresh) refresh.disabled = tidalAccountLoading;
+    } else if (tidalAccountLoading) {
+      content.innerHTML = `<p class="import-hint" role="status">Fetching your Tidal account and playlists...</p>`;
+    } else {
+      content.innerHTML = `<div class="spotify-account-notice"><p class="import-hint"${tidalAccountError ? ' role="alert"' : ""}>${escapeHtml(tidalAccountError || "Load your Tidal playlists.")}</p>
+        <div class="spotify-account-controls">${accountAction("tidal-account-refresh", "refresh", "Load playlists")}</div></div>`;
+    }
+    paintAccountProgress();
+  };
+
+  const refreshTidalAccount = async (): Promise<void> => {
+    if (tidalAccountLoading || authBusy || getState().tidalAuth !== true) return;
+    const revision = ++tidalAccountRevision;
+    tidalAccountLoading = true;
+    tidalAccountError = "";
+    paintTidalAccount();
+    try {
+      const account = await loadTidalAccount();
+      if (revision === tidalAccountRevision) tidalAccount = account;
+    } catch (error) {
+      if (revision === tidalAccountRevision) {
+        tidalAccountError = `Could not load Tidal account: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    } finally {
+      if (revision === tidalAccountRevision) {
+        tidalAccountLoading = false;
+        paintTidalAccount();
+      }
+    }
   };
 
   const paintAccount = (): void => {
@@ -278,6 +358,11 @@ export function mountImportDialog(): void {
     const progress = body.querySelector<HTMLElement>("#spotify-account-progress");
     if (progress) progress.innerHTML = state.importing ? progressHtml(state.importing) : "";
     body.querySelectorAll<HTMLButtonElement>("[data-spotify-playlist]").forEach((button) => {
+      button.disabled = jobRunning(state.importing);
+    });
+    const tidalProgress = body.querySelector<HTMLElement>("#tidal-account-progress");
+    if (tidalProgress) tidalProgress.innerHTML = state.importing ? progressHtml(state.importing) : "";
+    body.querySelectorAll<HTMLButtonElement>("[data-tidal-playlist]").forEach((button) => {
       button.disabled = jobRunning(state.importing);
     });
   };
@@ -438,6 +523,7 @@ export function mountImportDialog(): void {
     paintNavigation();
     paintLink();
     paintAccount();
+    paintTidalAccount();
   };
 
   const linkValue = (): string =>
@@ -701,7 +787,7 @@ export function mountImportDialog(): void {
   const paintNavigation = (): void => {
     const localLabel = device() === "android" ? "This phone" : "Local";
     const labels: Record<ImportTab, string> = {
-      local: localLabel, link: "Link", "spotify-account": "Spotify account",
+      local: localLabel, link: "Link", "spotify-account": "Spotify account", "tidal-account": "Tidal account",
       "spotify-setup": "Spotify setup", "tidal-setup": "Tidal setup", tools: "Tools",
     };
     const phone = device() !== "desktop";
@@ -742,6 +828,9 @@ export function mountImportDialog(): void {
     paintNavigation();
     if (next === "link" && getState().spotify === null && !getState().spotifyChecking) {
       void refreshSpotifyStatus();
+    }
+    if (next === "tidal-account" && getState().tidalAuth === true && !tidalAccount && !tidalAccountError) {
+      void refreshTidalAccount();
     }
     if (next === "spotify-setup" || next === "tidal-setup") {
       const service = next === "spotify-setup" ? "spotify" : "tidal";
@@ -901,8 +990,12 @@ export function mountImportDialog(): void {
           authMessage = "Tidal sign-in was not completed. Start sign-in again.";
         }
       } else {
+        tidalAccountRevision += 1;
+        tidalAccountLoading = false;
         await signOutTidal();
         if (authRevision !== revision) return;
+        tidalAccount = null;
+        tidalAccountError = "";
         authUrl = "";
         authMessage = "Signed out of Tidal.";
       }
@@ -918,6 +1011,8 @@ export function mountImportDialog(): void {
     } finally {
       authBusy = false;
       paintAuth();
+      paintTidalAccount();
+      if (action === "finish" && getState().tidalAuth === true && !tidalAccount) void refreshTidalAccount();
     }
   };
 
@@ -928,6 +1023,13 @@ export function mountImportDialog(): void {
     const playlistId = playlist?.dataset.spotifyPlaylist;
     if (playlistId && !playlist?.disabled && spotifyAccount?.playlists.some((item) => item.id === playlistId)) {
       void startLinkImport(`https://open.spotify.com/playlist/${playlistId}`);
+      return;
+    }
+
+    const tidalPlaylist = target.closest<HTMLButtonElement>("[data-tidal-playlist]");
+    const tidalPlaylistId = tidalPlaylist?.dataset.tidalPlaylist;
+    if (tidalPlaylistId && !tidalPlaylist?.disabled && tidalAccount?.playlists.some((item) => item.id === tidalPlaylistId)) {
+      void startLinkImport(`tidal:account-playlist:${tidalPlaylistId}`);
       return;
     }
 
@@ -1026,6 +1128,9 @@ export function mountImportDialog(): void {
         return;
       case "spotify-account-refresh":
         if (!accountLoading) void refreshAccount();
+        return;
+      case "tidal-account-refresh":
+        void refreshTidalAccount();
         return;
       case "spotify-account-cancel":
         accountRevision += 1;
@@ -1340,21 +1445,33 @@ export function mountImportDialog(): void {
 
   // A status check, a progress update or a finished import all land here.
   subscribe(() => {
+    if (getState().tidalAuth !== true && (tidalAccount || tidalAccountLoading || tidalAccountError)) {
+      tidalAccountRevision += 1;
+      tidalAccount = null;
+      tidalAccountLoading = false;
+      tidalAccountError = "";
+    }
     if (dialog.open && !dialog.classList.contains("is-closed")) {
       paintLink();
+      paintTidalAccount();
+      if (selectedTab === "tidal-account" && getState().tidalAuth === true && !tidalAccount && !tidalAccountError) {
+        void refreshTidalAccount();
+      }
     }
   });
 }
 
 function sectionsHtml(state: AppState, picked: Map<string, string>, navigable: boolean): string {
   const spotifyAccount = spotifyAccountSection();
+  const tidalAccount = tidalAccountSection();
   const spotifySetup = section("Spotify setup", `<div id="import-setup-spotify"></div>`);
-  const tidalSetup = section("Tidal setup", `<div id="import-setup-tidal"></div>${tidalAuthHtml()}`);
+  const tidalSetup = section("Tidal setup", `<div id="import-setup-tidal"></div>`);
   if (navigable && device() !== "desktop") {
     return [
       importPanel("local", phoneLocalSection()),
       importPanel("link", phoneLinkSection()),
       importPanel("spotify-account", spotifyAccount),
+      importPanel("tidal-account", tidalAccount),
       importPanel("spotify-setup", spotifySetup),
       importPanel("tidal-setup", tidalSetup),
       importPanel("tools", phoneToolsSection(state, picked)),
@@ -1363,11 +1480,12 @@ function sectionsHtml(state: AppState, picked: Map<string, string>, navigable: b
   const local = `${localSection()}${historySection()}`;
   const link = linkSection();
   const tools = FETCH_SECTIONS.map((spec) => fetchSection(spec, state, picked)).join("");
-  if (!navigable) return `${local}${link}${spotifyAccount}${spotifySetup}${tidalSetup}${tools}`;
+  if (!navigable) return `${local}${link}${spotifyAccount}${tidalAccount}${spotifySetup}${tidalSetup}${tools}`;
   return [
     importPanel("local", local),
     importPanel("link", link),
     importPanel("spotify-account", spotifyAccount),
+    importPanel("tidal-account", tidalAccount),
     importPanel("spotify-setup", spotifySetup),
     importPanel("tidal-setup", tidalSetup),
     importPanel("tools", tools),
@@ -1537,7 +1655,7 @@ function tidalQualityHtml(): string {
 
 function tidalAuthHtml(): string {
   return `<div class="import-setup import-auth">
-      <p class="import-hint">Tidal imports and retries need subscriber sign-in, separate from the developer credentials used for Tidal link metadata. Other imports do not need it.</p>
+      <p class="import-hint">Sign in to browse and download your Tidal playlists. This sign-in also provides audio for Tidal imports and retries.</p>
       <div class="import-status" role="status">
         <span class="import-dot" data-tidal-auth-dot aria-hidden="true"></span>
         <span class="import-status-text" data-tidal-auth-status></span>

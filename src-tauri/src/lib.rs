@@ -56,6 +56,7 @@ mod spotify_web;
 mod spotify_web_auth;
 mod state;
 mod tidal;
+mod tidal_account;
 mod tidal_auth;
 mod tidal_download;
 #[cfg(windows)]
@@ -441,6 +442,7 @@ pub fn run() {
             tidal_auth::tidal_auth_finish,
             tidal_auth::tidal_auth_status,
             tidal_auth::tidal_auth_sign_out,
+            tidal_account::tidal_account,
             diagnostics::diagnostic_status,
             diagnostics::diagnostic_start,
             diagnostics::diagnostic_stop,

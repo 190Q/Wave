@@ -137,12 +137,15 @@ log. To use your own copies instead of bundled tools, set `YTDLP_PATH`,
 
 ## Tidal setup
 
-Tidal link imports and retries from those imports use Tidal subscriber audio.
-In **Import**, choose **Sign in to Tidal** and authorise in the browser. Copy
-the final redirect URL from the browser's address bar and paste it into Wave,
-even if the redirect page does not load, then choose **Complete sign-in**. If
+Tidal account playlists, link imports and retries from those imports use Tidal
+subscriber audio. In **Import → Tidal account**, choose **Sign in to Tidal**
+and authorise in the browser. Copy the final redirect URL from the browser's
+address bar and paste it into Wave, even if the redirect page does not load,
+then choose **Complete sign-in**. If
 the browser does not open, copy the displayed authorisation URL into it. Use
-**Sign out** in the same section to remove the subscriber sign-in.
+**Sign out** in the same section to remove the subscriber sign-in. Once signed
+in, select one of your own or saved playlists to import it, including private
+playlists. Account playlist imports do not need developer credentials.
 
 Signing in does not verify that a particular track or lossless audio is
 available to the account. Availability depends on subscriber access, matching
@@ -153,9 +156,9 @@ imports do not use it.
 
 When importing a Tidal link, choose Low (96 or 320 kbps AAC), High (up to
 16-bit, 44.1 kHz FLAC) or Max (up to 24-bit, 192 kHz FLAC). Wave remembers
-the limit for Tidal retries and missing Tidal songs in Wave playlists. Tidal
-may provide a lower quality when the selected one is unavailable; songs
-already in the library are reused unchanged.
+the limit for account playlists, Tidal retries and missing Tidal songs in Wave
+playlists. Tidal may provide a lower quality when the selected one is
+unavailable; songs already in the library are reused unchanged.
 
 Tidal links also need a separate Tidal developer app for catalogue metadata.
 Create an app in the [Tidal developer dashboard](https://developer.tidal.com/dashboard),

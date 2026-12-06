@@ -40,6 +40,7 @@ enum RefKind {
     Track,
     Album,
     Playlist,
+    AccountPlaylist,
 }
 
 #[derive(Debug)]
@@ -49,9 +50,9 @@ struct Reference {
 }
 
 #[derive(Debug, Default)]
-struct Skipped {
-    non_track: usize,
-    unavailable: usize,
+pub(crate) struct Skipped {
+    pub(crate) non_track: usize,
+    pub(crate) unavailable: usize,
 }
 
 fn reference(input: &str) -> Result<Reference, String> {
@@ -112,6 +113,7 @@ fn reference(input: &str) -> Result<Reference, String> {
         "track" | "tracks" => RefKind::Track,
         "album" | "albums" => RefKind::Album,
         "playlist" | "playlists" => RefKind::Playlist,
+        "account-playlist" if input.starts_with("tidal:account-playlist:") => RefKind::AccountPlaylist,
         _ => return Err("Tidal links must point to a track, album or playlist.".to_string()),
     };
     if id.is_empty()
@@ -445,6 +447,7 @@ fn resolve_with(
         RefKind::Track => "tracks",
         RefKind::Album => "albums",
         RefKind::Playlist => "playlists",
+        RefKind::AccountPlaylist => return Err("Use the Tidal subscriber account to read this playlist.".to_string()),
     };
     let mut url = api.url(&format!("{group}/{}", reference.id))?;
     if reference.kind == RefKind::Track {
@@ -576,6 +579,19 @@ fn resolve_with(
 
 pub(crate) fn resolve(app: &AppHandle, input: &str, report: &mut Reporter) -> Result<Link, String> {
     let reference = reference(input)?;
+    if reference.kind == RefKind::AccountPlaylist {
+        report.phase("authorising", "Checking the Tidal subscriber sign-in.");
+        let session = crate::tidal_auth::session(app)?;
+        report.phase("resolving", "Reading the playlist from your Tidal account.");
+        let (link, skipped) = crate::tidal_account::playlist(&session, &reference.id)?;
+        if skipped.non_track > 0 {
+            report.fail(format!("{} non-track items in the Tidal playlist could not be imported.", skipped.non_track));
+        }
+        if skipped.unavailable > 0 {
+            report.fail(format!("{} tracks in the Tidal playlist had incomplete metadata and could not be imported.", skipped.unavailable));
+        }
+        return Ok(link);
+    }
     let env = read_env(app);
     report.phase("authorising", "Checking the Tidal developer credentials.");
     let api = Catalogue {
@@ -775,12 +791,14 @@ mod tests {
                 .kind,
             RefKind::Playlist
         );
+        assert_eq!(reference("tidal:account-playlist:abc-def").unwrap().kind, RefKind::AccountPlaylist);
         for link in [
             "https://tidal.com.example.org/track/123",
             "https://tidal.com@evil.example/track/123",
             "http://tidal.com/track/123",
             "https://tidal.com/artist/123",
             "https://tidal.com/track/123/other",
+            "https://tidal.com/account-playlist/abc-def",
         ] {
             assert!(reference(link).is_err(), "{link}");
         }

@@ -38,6 +38,7 @@ import type {
   SpotifyStatus,
   SwellBucket,
   SwellSummary,
+  TidalAccount,
   TidalStatus,
   TopSong,
   Track,
@@ -446,6 +447,10 @@ export function tidalAuthStatus(): Promise<boolean> {
 
 export function tidalAuthSignOut(): Promise<void> {
   return invoke("tidal_auth_sign_out");
+}
+
+export function tidalAccount(): Promise<TidalAccount> {
+  return invoke("tidal_account");
 }
 
 export function tidalPlan(url: string): Promise<ImportPlan> {

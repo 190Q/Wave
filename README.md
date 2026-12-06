@@ -126,11 +126,12 @@ also use Tidal for missing songs recorded as Tidal downloads. When importing a
 Tidal link, choose a maximum audio quality; the choice also applies to retries
 and missing Tidal songs in Wave playlists.
 
-Sign in through **Import → Sign in to Tidal**, then copy the final browser
-redirect URL back into Wave. Spotify and Tidal links also need their respective
-developer credentials for metadata; see [Spotify setup](docs/guides.md#spotify-setup)
-and [Tidal setup](docs/guides.md#tidal-setup). Deezer and Tidal playlists must
-be public. Non-track playlist items are not imported.
+Sign in through **Import → Tidal account**, then copy the final browser
+redirect URL back into Wave. From that section you can import your own and
+saved Tidal playlists, including private playlists, without developer
+credentials. Pasted Tidal links still need developer credentials for metadata;
+see [Tidal setup](docs/guides.md#tidal-setup). Deezer and pasted Tidal playlists
+must be public. Non-track playlist items are not imported.
 
 ### Playlists and listening history
 

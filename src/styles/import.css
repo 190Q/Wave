@@ -233,8 +233,12 @@
   margin-top: 1rem;
 }
 
-#spotify-account-content .import-row-label,
-#spotify-account-content .import-row-hint {
+#tidal-account-content {
+  margin-top: 0.75rem;
+}
+
+:is(#spotify-account-content, #tidal-account-content) .import-row-label,
+:is(#spotify-account-content, #tidal-account-content) .import-row-hint {
   overflow-wrap: anywhere;
 }
 

@@ -681,6 +681,8 @@ export interface SpotifyAccount {
   playlists: SpotifyPlaylist[];
 }
 
+export type TidalAccount = SpotifyAccount;
+
 export interface SpotifyPlaylist {
   id: string;
   name: string;

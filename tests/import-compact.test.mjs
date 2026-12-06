@@ -32,6 +32,11 @@ const mocks = {
     export const refreshSpotifyStatus = () => { context().actions.push("spotify-check"); }, refreshYoutubeStatus = () => {};
     export const refreshTidalStatus = () => { context().actions.push("tidal-check"); };
     export const refreshTidalAuthStatus = () => {};
+    export const loadTidalAccount = async () => {
+      context().actions.push("tidal-account");
+      if (context().tidalAccountError) throw new Error(context().tidalAccountError);
+      return context().loadTidalAccount ? context().loadTidalAccount() : context().tidalAccount;
+    };
     export const startTidalAuth = async () => {
       context().actions.push("tidal-auth-start");
       if (context().startError) throw new Error(context().startError);
@@ -619,6 +624,7 @@ test("service setup replaces the controls in the link section on desktop and pho
     const link = html.match(/data-import-panel="link"[\s\S]*?<\/section>/)[0];
     assert.doesNotMatch(link, /import-setup|tidal-auth|setup-spotify|setup-tidal|phone-spotify|phone-tidal/);
     assert.match(html, /data-import-panel="spotify-account"/);
+    assert.match(html, /data-import-panel="tidal-account"/);
     assert.match(html, /data-import-panel="spotify-setup"/);
     assert.match(html, /data-import-panel="tidal-setup"/);
     assert.match(html, /data-tidal-auth-status/);
@@ -1034,6 +1040,75 @@ test("Tidal subscriber sign-in accepts the redirect and handles failures and sig
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(status.textContent, /not signed in/);
   assert.equal(start.hidden, false);
+});
+
+test("Tidal account imports private playlists and clears them on sign-out", async () => {
+  for (const device of ["desktop", "linuxPhone", "android"]) {
+    const { context, elements } = setup(device, 800);
+    const nav = elements["import-nav"] = new Element();
+    const content = new Element();
+    const progress = { innerHTML: "" };
+    const body = elements["import-body"];
+    body.querySelector = (selector) => selector === "#tidal-account-content" ? content
+      : selector === "#tidal-account-progress" ? progress : null;
+    context.state.tidalAuth = true;
+    context.service = "tidal";
+    context.tidalAccount = {
+      id: "42", name: "Listener",
+      playlists: [{ id: "private-1", name: "Private", owner: "You", tracks: 2, durationMs: 420000 }],
+    };
+    mountImportDialog();
+    elements["import-open"].dispatch("click");
+    nav.dispatch("click", { target: { closest: () => ({ dataset: { importTab: "tidal-account" } }) } });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(content.innerHTML, /Private/);
+    assert.match(content.innerHTML, /2 songs · 7 min/);
+    assert.ok(context.actions.includes("tidal-account"));
+    body.dispatch("click", {
+      target: { closest: (selector) => selector === "[data-tidal-playlist]"
+        ? { dataset: { tidalPlaylist: "private-1" }, disabled: false } : null },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(context.actions.slice(-2), [
+      ["planLink", "tidal:account-playlist:private-1"],
+      ["importLink", "tidal:account-playlist:private-1", false],
+    ]);
+    let finishRefresh;
+    context.loadTidalAccount = () => new Promise((resolve) => { finishRefresh = resolve; });
+    clickImport(elements, "tidal-account-refresh");
+    clickImport(elements, "tidal-auth-sign-out");
+    await new Promise((resolve) => setImmediate(resolve));
+    finishRefresh(context.tidalAccount);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(content.innerHTML, /Sign in above/);
+    assert.doesNotMatch(content.innerHTML, /data-tidal-playlist/);
+  }
+});
+
+test("Tidal account data is replaced when the sign-in changes while the dialog is closed", async () => {
+  const { context, elements, dialog } = setup("desktop", 800);
+  const nav = elements["import-nav"] = new Element();
+  const content = new Element();
+  elements["import-body"].querySelector = (selector) => selector === "#tidal-account-content" ? content : null;
+  context.state.tidalAuth = true;
+  context.tidalAccount = { id: "42", name: "First", playlists: [] };
+  mountImportDialog();
+  elements["import-open"].dispatch("click");
+  nav.dispatch("click", { target: { closest: () => ({ dataset: { importTab: "tidal-account" } }) } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(content.innerHTML, /First/);
+
+  dialog.classList.add("is-closed");
+  context.state.tidalAuth = false;
+  context.subscribers.forEach((handler) => handler());
+  context.tidalAccount = { id: "43", name: "Second", playlists: [] };
+  context.state.tidalAuth = true;
+  context.subscribers.forEach((handler) => handler());
+  dialog.classList.remove("is-closed");
+  context.subscribers.forEach((handler) => handler());
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(content.innerHTML, /Second/);
+  assert.doesNotMatch(content.innerHTML, /First/);
 });
 
 test("direct YouTube readiness does not depend on Tidal subscriber sign-in", () => {

@@ -413,6 +413,7 @@ const handlers: Record<string, Handler> = {
   tidal_auth_finish: () => false,
   tidal_auth_status: () => false,
   tidal_auth_sign_out: () => undefined,
+  tidal_account: () => { throw new Error("Tidal subscriber sign-in is not available in the simulator."); },
   tidal_plan: () => plan(),
   tidal_import: () => importOutcome(["The simulator does not download."]),
   youtube_plan: () => plan(),

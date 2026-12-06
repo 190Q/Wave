@@ -244,7 +244,7 @@ class WaveWidgetsTest {
             val expandedWidth = play.drawable.intrinsicWidth * matrix[Matrix.MSCALE_X]
             assertEquals(matrix[Matrix.MSCALE_X], matrix[Matrix.MSCALE_Y], 0.001f)
             assertTrue(expandedWidth <= 32 * density + 1f)
-            assertTrue(expandedWidth <= compactWidth * 1.5f + 1f)
+            assertTrue(compactWidth > 0 && expandedWidth >= compactWidth)
           }
         }
         assertTrue(views[2].findViewById<ImageView>(R.id.widget_previous).performClick())

@@ -23,11 +23,6 @@
   background-repeat: no-repeat;
 }
 
-[data-device="linuxPhone"] .crates.is-no-room {
-  visibility: hidden;
-  overflow: hidden;
-}
-
 /* The hero takes no room of its own, so its children join the stage's
    column. The lyrics panel is the one that stays. */
 :is([data-device="android"], [data-device="linuxPhone"]) .hero {

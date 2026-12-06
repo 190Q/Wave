@@ -76,10 +76,13 @@ async function openApp(viewport) {
 }
 
 test("history only plays from its cover button", async (t) => {
-  for (const viewport of [viewports[0], { ...viewports[4], hasTouch: true }]) {
+  for (const viewport of [viewports[0], { ...viewports[0], name: "touch desktop", hasTouch: true }]) {
     await t.test(viewport.name, async () => {
       const { context, page } = await openApp(viewport);
       try {
+        if (viewport.hasTouch) {
+          await page.evaluate(() => { document.documentElement.dataset.touch = "true"; });
+        }
         await page.evaluate(async () => {
           const { getState, openCollection, player } = await import("/src/lib/state.ts");
           openCollection("pl-late-night");
@@ -105,6 +108,32 @@ test("history only plays from its cover button", async (t) => {
         else await button.click();
         assert.equal(await page.evaluate(async () =>
           (await import("/src/lib/state.ts")).player.snapshot().sourceId), "pl-late-night");
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("phones keep history out of the top bar without losing it", async (t) => {
+  for (const viewport of [viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: true });
+      try {
+        await page.evaluate(async () => {
+          const { openCollection } = await import("/src/lib/state.ts");
+          openCollection("pl-focus");
+        });
+        assert.equal(await page.locator("#recents .crate").count(), 0);
+        assert.equal(await page.locator("#recents").getAttribute("aria-hidden"), "true");
+        assert.equal(await page.evaluate(async () =>
+          (await import("/src/lib/state.ts")).getState().recents[0]), "pl-focus");
+
+        await page.setViewportSize({ width: viewport.height, height: viewport.width });
+        assert.equal(await page.locator("#recents .crate").count(), 0);
+        assert.equal(await page.locator("#library-open").isVisible(), true);
+        await page.locator("#search-open").click();
+        assert.equal(await page.locator("#search").isVisible(), true);
       } finally {
         await context.close();
       }

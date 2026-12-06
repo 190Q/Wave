@@ -74,6 +74,7 @@ class Element {
     this.offsetHeight = 0;
     this.value = "";
     this.innerHTML = "";
+    this.attributes = {};
   }
   addEventListener(type, callback) {
     const handlers = this.listeners.get(type) ?? [];
@@ -84,8 +85,8 @@ class Element {
   closest() { return null; }
   contains(node) { return node === this; }
   querySelectorAll() { return []; }
-  setAttribute() {}
-  removeAttribute() {}
+  setAttribute(name, value) { this.attributes[name] = value; }
+  removeAttribute(name) { delete this.attributes[name]; }
   getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0 }; }
   get scrollWidth() {
     if (this.hiddenForMini) return 0;
@@ -95,7 +96,7 @@ class Element {
   }
 }
 
-function setup(kind, withObserver = true) {
+function setup(kind) {
   const collections = ["first", "second", "third"].map((id) => ({ id, name: id, subtitle: "", trackIds: ["song"] }));
   const context = {
     kind,
@@ -119,100 +120,52 @@ function setup(kind, withObserver = true) {
     getElementById: (id) => elements[id] ?? null,
     addEventListener() {},
   };
-  globalThis.ResizeObserver = withObserver ? class {
+  globalThis.ResizeObserver = class {
     constructor(callback) { context.resize = callback; }
     observe() {}
-  } : undefined;
+  };
   return { context, elements, windowEvents };
 }
 
 const { mountTopbar } = await vite.ssrLoadModule("/src/ui/topbar.ts");
 
 test("only the history cover's play button starts its collection", () => {
-  for (const kind of ["desktop", "linuxPhone"]) {
-    const { context, elements } = setup(kind);
-    mountTopbar();
-    const recents = elements.recents;
-    assert.match(recents.innerHTML, /<div class="crate" data-collection="first">/);
-    assert.match(recents.innerHTML, /<button class="cover-play" type="button" data-play="first" aria-label="Play first">/);
-    assert.doesNotMatch(recents.innerHTML, /<button class="crate"/);
-
-    const card = { dataset: { collection: "first" } };
-    recents.dispatch("click", { closest: (selector) => selector === "[data-collection]" ? card : null });
-    assert.deepEqual(context.opened, []);
-    assert.deepEqual(context.played, []);
-
-    const button = { dataset: { play: "second" } };
-    recents.dispatch("click", { closest: (selector) => selector === "[data-play]" ? button : null });
-    assert.deepEqual(context.opened, []);
-    assert.deepEqual(context.played, ["second"]);
-
-    context.state.collections[0].trackIds = [];
-    context.render();
-    assert.doesNotMatch(recents.innerHTML, /data-play="first"/);
-  }
-});
-
-test("Linux phone history hides when the compact row does not fit and returns on resize", () => {
-  const { context, elements } = setup("linuxPhone");
+  const { context, elements } = setup("desktop");
   mountTopbar();
   const recents = elements.recents;
-  assert.equal(recents.classList.contains("is-no-room"), true);
-  assert.equal(recents.classList.contains("is-compact"), true);
+  assert.match(recents.innerHTML, /<div class="crate" data-collection="first">/);
+  assert.match(recents.innerHTML, /<button class="cover-play" type="button" data-play="first" aria-label="Play first">/);
+  assert.doesNotMatch(recents.innerHTML, /<button class="crate"/);
 
-  recents.clientWidth = 128;
-  context.resize();
-  assert.equal(recents.classList.contains("is-no-room"), false);
-  assert.equal(recents.classList.contains("is-compact"), true);
+  const card = { dataset: { collection: "first" } };
+  recents.dispatch("click", { closest: (selector) => selector === "[data-collection]" ? card : null });
+  assert.deepEqual(context.opened, []);
+  assert.deepEqual(context.played, []);
 
-  recents.clientWidth = 400;
-  context.resize();
-  assert.equal(recents.classList.contains("is-no-room"), false);
-  assert.equal(recents.classList.contains("is-compact"), false);
+  const button = { dataset: { play: "second" } };
+  recents.dispatch("click", { closest: (selector) => selector === "[data-play]" ? button : null });
+  assert.deepEqual(context.opened, []);
+  assert.deepEqual(context.played, ["second"]);
 
-  recents.clientWidth = 84;
-  context.resize();
-  assert.equal(recents.classList.contains("is-no-room"), true);
+  context.state.collections[0].trackIds = [];
+  context.render();
+  assert.doesNotMatch(recents.innerHTML, /data-play="first"/);
 });
 
-test("Linux phone history follows changes to the number of recent collections", () => {
-  const { context, elements } = setup("linuxPhone");
-  mountTopbar();
-  assert.equal(elements.recents.classList.contains("is-no-room"), true);
-
-  context.state.recents = ["first"];
-  context.render();
-  assert.equal(elements.recents.classList.contains("is-no-room"), false);
-
-  context.state.recents = ["first", "second", "third"];
-  context.render();
-  assert.equal(elements.recents.classList.contains("is-no-room"), true);
-
-  context.state.recents = [];
-  context.render();
-  assert.equal(elements.recents.classList.contains("is-no-room"), false);
-});
-
-test("Linux phone history follows window resize without ResizeObserver", () => {
-  const { elements, windowEvents } = setup("linuxPhone", false);
-  mountTopbar();
-  assert.equal(elements.recents.classList.contains("is-no-room"), true);
-  elements.recents.clientWidth = 128;
-  windowEvents.dispatch("resize");
-  assert.equal(elements.recents.classList.contains("is-no-room"), false);
-});
-
-test("desktop and Android retain their existing history behavior", () => {
-  for (const kind of ["desktop", "android"]) {
-    const { context, elements } = setup(kind);
+test("phones do not render history, even after updates and resizing", () => {
+  for (const kind of ["linuxPhone", "android"]) {
+    const { context, elements, windowEvents } = setup(kind);
     mountTopbar();
-    assert.equal(elements.recents.classList.contains("is-no-room"), false);
-    if (kind === "desktop") {
-      assert.equal(elements.recents.classList.contains("is-compact"), true);
-      assert.ok(context.resize);
-    } else {
-      assert.equal(elements.recents.innerHTML, "");
-    }
+    assert.equal(elements.recents.innerHTML, "");
+    assert.equal(elements.recents.attributes["aria-hidden"], "true");
+    assert.equal(context.resize, undefined);
+
+    context.state.recents = ["third", "first"];
+    context.render();
+    elements.recents.clientWidth = 400;
+    windowEvents.dispatch("resize");
+    assert.equal(elements.recents.innerHTML, "");
+    assert.deepEqual(context.state.recents, ["third", "first"]);
   }
 });
 
@@ -258,17 +211,6 @@ test("history changes while hidden are remeasured when the mini player closes", 
   recents.clientWidth = 600;
   context.resize();
   assert.equal(recents.classList.contains("is-compact"), false);
-});
-
-test("hidden history keeps its layout space but cannot be seen", async () => {
-  const css = parse(await readFile(new URL("../src/styles/android.css", import.meta.url), "utf8"));
-  const rule = css.nodes.find((node) =>
-    node.type === "rule" && node.selector === '[data-device="linuxPhone"] .crates.is-no-room',
-  );
-  assert.ok(rule);
-  const declarations = Object.fromEntries(rule.nodes.map((node) => [node.prop, node.value]));
-  assert.equal(declarations.visibility, "hidden");
-  assert.equal(declarations.overflow, "hidden");
 });
 
 test("history play controls remain visible on touch devices", async () => {

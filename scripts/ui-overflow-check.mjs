@@ -2920,6 +2920,10 @@ test("Spotify account shows playlists and imports them through the link flow", a
         await page.locator('[data-spotify-playlist="simulated1"]').waitFor({ state: "visible" });
         assert.match(await page.locator("#spotify-account-content").innerText(), /Simulated listener/);
         assert.match(await page.locator('[data-spotify-playlist="simulated1"]').innerText(), /12 songs · 49 min/);
+        assert.match(await page.locator("[data-spotify-liked]").innerText(), /25 songs · 1 hr 30 min/);
+        const likedSongsGap = await page.locator("[data-spotify-liked]").evaluate((row) =>
+          row.getBoundingClientRect().top - document.querySelector("#spotify-account-content .spotify-account-heading").getBoundingClientRect().bottom);
+        assert.ok(likedSongsGap >= 8, `Liked songs should be separated from the account heading (gap: ${likedSongsGap}px)`);
         await page.waitForFunction(() => document.querySelector("[data-spotify-avatar]")?.naturalWidth > 0);
         assert.equal(await page.locator("[data-spotify-avatar]").count(), 1);
         assert.equal(await page.locator('[aria-label="Refresh playlists"] svg').count(), 1);

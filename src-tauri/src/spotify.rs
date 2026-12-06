@@ -19,6 +19,7 @@ use crate::tools;
 const AUTH_URL: &str = "https://accounts.spotify.com/authorize";
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 const API: &str = "https://api.spotify.com/v1";
+pub(crate) const LIKED_SONGS_URI: &str = "spotify:collection:tracks";
 
 /// The port the sign-in comes back on. Out of the way of anything registered,
 /// and below the ephemeral range so the OS will not hand it out from under us.
@@ -65,7 +66,16 @@ pub struct SpotifyAccount {
     pub(crate) name: String,
     #[serde(default)]
     pub(crate) avatar_url: Option<String>,
+    #[serde(default)]
+    pub(crate) liked_songs: Option<SpotifyPlaylistSummary>,
     pub(crate) playlists: Vec<SpotifyPlaylist>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SpotifyPlaylistSummary {
+    pub(crate) tracks: Option<u64>,
+    pub(crate) duration_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,6 +93,7 @@ pub(crate) struct SpotifyPlaylist {
 pub enum RefKind {
     Playlist,
     Track,
+    LikedSongs,
 }
 
 #[derive(Debug, Clone)]
@@ -442,6 +453,10 @@ fn tokens_from_response(value: &Value, previous: Option<&Tokens>) -> Result<Toke
 pub fn resolve_ref(input: &str) -> Result<SpotifyRef, String> {
     let trimmed = input.trim();
 
+    if trimmed == LIKED_SONGS_URI {
+        return Ok(SpotifyRef { kind: RefKind::LikedSongs, id: "liked-songs".to_string() });
+    }
+
     for (needle, kind) in [("playlist", RefKind::Playlist), ("track", RefKind::Track)] {
         if let Some(at) = trimmed.find(needle) {
             let rest = &trimmed[at + needle.len()..];
@@ -540,7 +555,7 @@ where
     let avatar_url = profile["images"].as_array()
         .and_then(|images| images.first())
         .and_then(|image| image["url"].as_str()).map(str::to_string);
-    Ok(SpotifyAccount { id, name, avatar_url, playlists })
+    Ok(SpotifyAccount { id, name, avatar_url, liked_songs: None, playlists })
 }
 
 #[tauri::command]
@@ -861,6 +876,10 @@ mod tests {
         let track = resolve_ref("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT").unwrap();
         assert_eq!(track.kind, RefKind::Track);
         assert_eq!(track.id, "4cOdK2wGLETKBW3PvgPWqT");
+
+        let liked = resolve_ref(LIKED_SONGS_URI).unwrap();
+        assert_eq!(liked.kind, RefKind::LikedSongs);
+        assert_eq!(liked.id, "liked-songs");
 
         // A locale in the path does not hide the kind.
         let localised = resolve_ref("https://open.spotify.com/intl-de/track/4cOdK2wGLETKBW3PvgPWqT");

@@ -631,7 +631,7 @@ test("service setup replaces the controls in the link section on desktop and pho
   }
 });
 
-test("Spotify account connects without developer setup and imports a selected playlist", async () => {
+test("Spotify account imports playlists and liked songs without developer setup", async () => {
   for (const device of ["desktop", "linuxPhone", "android"]) {
     const { context, elements } = setup(device, 800);
     const nav = elements["import-nav"] = new Element();
@@ -652,6 +652,7 @@ test("Spotify account connects without developer setup and imports a selected pl
     context.state.spotify = { configured: false, accepted: false };
     context.connectedAccount = {
       id: "listener", name: "Listener", avatarUrl: "https://example.com/avatar.jpg",
+      likedSongs: { tracks: 3, durationMs: 600000 },
       playlists: [{ id: "abc123", name: "Favourites", owner: "Listener", tracks: 2, durationMs: 420000 }],
     };
     context.plan = { name: "Favourites", total: 2, duplicates: 1, examples: ["Song"] };
@@ -667,6 +668,8 @@ test("Spotify account connects without developer setup and imports a selected pl
     assert.match(content.innerHTML, /Listener/);
     assert.match(content.innerHTML, /Account: listener · 1 playlist/);
     assert.match(content.innerHTML, /Favourites/);
+    assert.match(content.innerHTML, /Liked Songs/);
+    assert.match(content.innerHTML, /Liked Songs<\/span><span class="import-row-hint">3 songs · 10 min/);
     assert.match(content.innerHTML, /2 songs · 7 min/);
     assert.match(content.innerHTML, /src="https:\/\/example\.com\/avatar\.jpg"/);
     assert.match(content.innerHTML, /aria-label="Refresh playlists"/);
@@ -684,6 +687,18 @@ test("Spotify account connects without developer setup and imports a selected pl
     assert.deepEqual(context.actions.slice(-2), [
       ["planLink", "https://open.spotify.com/playlist/abc123"],
       ["importLink", "https://open.spotify.com/playlist/abc123", true],
+    ]);
+    context.plan = { name: "Liked Songs", total: 2, duplicates: 1, examples: ["Song"] };
+    body.dispatch("click", {
+      target: { closest: (selector) => selector === "[data-spotify-liked]" ? { disabled: false } : null },
+    });
+    await Promise.resolve();
+    assert.equal(elements["confirm-dialog"].open, true);
+    elements["confirm-cancel"].dispatch("click");
+    await new Promise((resolve) => setTimeout(resolve, 230));
+    assert.deepEqual(context.actions.slice(-2), [
+      ["planLink", "spotify:collection:tracks"],
+      ["importLink", "spotify:collection:tracks", false],
     ]);
     context.state.importing = {
       phase: "downloading", done: 1, total: 2, label: "Song",
@@ -733,6 +748,7 @@ test("Spotify shows playlist fetching after sign-in and skips it when cancelled"
   finishLoading({ id: "listener", name: "Listener", playlists: [] });
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(content.innerHTML, /Listener/);
+  assert.match(content.innerHTML, /Liked Songs/);
 
   clickImport(elements, "spotify-account-connect");
   clickImport(elements, "spotify-account-cancel");
@@ -777,6 +793,7 @@ test("Spotify keeps saved playlists visible until a manual refresh completes or 
   elements["import-open"].dispatch("click");
   select("spotify-account");
   assert.match(content.innerHTML, /Saved playlist/);
+  assert.match(content.innerHTML, /Liked Songs<\/span><span class="import-row-hint">Song count unavailable · Duration unavailable/);
   assert.match(content.innerHTML, /1 song · Duration unavailable/);
   select("local");
   select("spotify-account");
@@ -793,13 +810,14 @@ test("Spotify keeps saved playlists visible until a manual refresh completes or 
   clickImport(elements, "spotify-account-refresh");
   assert.equal(context.actions.filter((action) => Array.isArray(action) && action[0] === "spotify-account").length, 1);
   elements["import-close"].dispatch("click");
-  finishRefresh({ id: "listener", name: "Listener", playlists: [
+  finishRefresh({ id: "listener", name: "Listener", likedSongs: { tracks: 1, durationMs: null }, playlists: [
     { id: "new", name: "Updated playlist", owner: "Listener", tracks: 2 },
   ] });
   await new Promise((resolve) => setImmediate(resolve));
   elements["import-open"].dispatch("click");
   select("spotify-account");
   assert.match(content.innerHTML, /Updated playlist/);
+  assert.match(content.innerHTML, /Liked Songs<\/span><span class="import-row-hint">1 song · Duration unavailable/);
   assert.equal(refreshing.hidden, true);
   assert.equal(context.cachedAccount.playlists[0].name, "Updated playlist");
   assert.equal(context.actions.filter((action) => Array.isArray(action) && action[0] === "spotify-account").length, 1);

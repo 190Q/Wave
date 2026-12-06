@@ -12,10 +12,21 @@ use crate::spotify::{self, RefKind};
 /// Reads the link and asks Spotify what it holds.
 pub(crate) fn resolve(app: &AppHandle, url: &str, report: &mut Reporter) -> Result<Link, String> {
     let reference = spotify::resolve_ref(url)?;
-    report.phase("resolving", "Reading the playlist from Spotify.");
-    let cookie = crate::spotify_web_auth::read(app).unwrap_or(None);
+    report.phase("resolving", if reference.kind == RefKind::LikedSongs {
+        "Reading liked songs from Spotify."
+    } else {
+        "Reading the playlist from Spotify."
+    });
+    let cookie = if reference.kind == RefKind::LikedSongs {
+        crate::spotify_web_auth::read(app)?
+    } else {
+        crate::spotify_web_auth::read(app).unwrap_or(None)
+    };
     let (name, tracks) = tauri::async_runtime::block_on(async {
-        let client = if let Some(cookie) = cookie.as_deref() {
+        let client = if reference.kind == RefKind::LikedSongs {
+            let cookie = cookie.as_deref().ok_or("Connect your Spotify account to import liked songs.")?;
+            crate::spotify_web::WebClient::new(Some(cookie)).await?
+        } else if let Some(cookie) = cookie.as_deref() {
             match crate::spotify_web::WebClient::new(Some(cookie)).await {
                 Ok(client) => client,
                 Err(_) => crate::spotify_web::WebClient::new(None).await?,
@@ -25,6 +36,7 @@ pub(crate) fn resolve(app: &AppHandle, url: &str, report: &mut Reporter) -> Resu
         };
         match reference.kind {
             RefKind::Playlist => client.playlist(&reference.id).await,
+            RefKind::LikedSongs => Ok(("Liked Songs".to_string(), client.liked_songs().await?)),
             RefKind::Track => {
                 let track = client.track(&reference.id).await?;
                 Ok((import_source::track_label(&track), vec![track]))
@@ -33,12 +45,16 @@ pub(crate) fn resolve(app: &AppHandle, url: &str, report: &mut Reporter) -> Resu
     })?;
 
     if tracks.is_empty() {
-        return Err("that Spotify link has no tracks in it".to_string());
+        return Err(if reference.kind == RefKind::LikedSongs {
+            "Your Spotify liked songs have no tracks to import."
+        } else {
+            "that Spotify link has no tracks in it"
+        }.to_string());
     }
 
     Ok(Link {
         kind: match reference.kind {
-            RefKind::Playlist => Kind::Collection,
+            RefKind::Playlist | RefKind::LikedSongs => Kind::Collection,
             RefKind::Track => Kind::Single,
         },
         id: reference.id,

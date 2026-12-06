@@ -678,17 +678,21 @@ export interface SpotifyAccount {
   id: string;
   name: string;
   avatarUrl?: string | null;
+  likedSongs?: SpotifyPlaylistSummary | null;
   playlists: SpotifyPlaylist[];
 }
 
 export type TidalAccount = SpotifyAccount;
 
-export interface SpotifyPlaylist {
+export interface SpotifyPlaylistSummary {
+  tracks: number | null;
+  durationMs?: number | null;
+}
+
+export interface SpotifyPlaylist extends SpotifyPlaylistSummary {
   id: string;
   name: string;
   owner: string;
-  tracks: number | null;
-  durationMs?: number | null;
 }
 
 /** What the backend reports about the Spotify credentials and the tools. */

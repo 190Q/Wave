@@ -97,6 +97,14 @@ function accountAction(action: string, icon: IconName, label: string): string {
   return `<button class="spotify-account-action" type="button" data-import="${action}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${iconMarkup(icon)}</button>`;
 }
 
+function playlistDetails(tracks?: number | null, durationMs?: number | null, owner?: string): string {
+  return [
+    owner,
+    tracks == null ? "Song count unavailable" : `${tracks} ${tracks === 1 ? "song" : "songs"}`,
+    durationMs == null ? "Duration unavailable" : formatTotalDuration(durationMs),
+  ].filter(Boolean).join(" · ");
+}
+
 function spotifyAvatar(url?: string | null): string | null {
   if (!url) return null;
   try {
@@ -233,11 +241,7 @@ export function mountImportDialog(): void {
         <h3 class="import-title spotify-playlists-title">Playlists</h3>
         <p class="import-hint">Downloads use the Tidal audio quality selected under Link.</p>
         ${count ? `<div class="import-group">${account.playlists.map((playlist) => {
-          const details = [
-            playlist.owner,
-            playlist.tracks == null ? "Song count unavailable" : `${playlist.tracks} ${playlist.tracks === 1 ? "song" : "songs"}`,
-            playlist.durationMs == null ? "Duration unavailable" : formatTotalDuration(playlist.durationMs),
-          ].filter(Boolean).join(" · ");
+          const details = playlistDetails(playlist.tracks, playlist.durationMs, playlist.owner);
           return `<button class="import-row" type="button" data-tidal-playlist="${escapeHtml(playlist.id)}">
             <span class="import-row-text"><span class="import-row-label">${escapeHtml(playlist.name)}</span><span class="import-row-hint">${escapeHtml(details)}</span></span>
             <span class="settings-category-chevron" aria-hidden="true"></span></button>`;
@@ -294,13 +298,13 @@ export function mountImportDialog(): void {
           ${accountAction("spotify-account-sign-out", "close", "Sign out of Spotify")}</div></div>
           <p class="import-hint spotify-account-status" data-spotify-account-status></p>
           <div class="spotify-account-refreshing" data-spotify-account-refreshing role="status" aria-label="Refreshing playlists" hidden><span class="spotify-account-spinner" aria-hidden="true"></span></div>
+          <div class="import-group spotify-liked-songs"><button class="import-row" type="button" data-spotify-liked>
+            <span class="import-row-text"><span class="import-row-label">Liked Songs</span><span class="import-row-hint">${escapeHtml(playlistDetails(account.likedSongs?.tracks, account.likedSongs?.durationMs))}</span></span>
+            <span class="settings-category-chevron" aria-hidden="true"></span>
+          </button></div>
           <h3 class="import-title spotify-playlists-title">Playlists</h3>
           ${count ? `<div class="import-group">${account.playlists.map((playlist) => {
-            const details = [
-              playlist.owner,
-              playlist.tracks == null ? "Song count unavailable" : `${playlist.tracks} ${playlist.tracks === 1 ? "song" : "songs"}`,
-              playlist.durationMs == null ? "Duration unavailable" : formatTotalDuration(playlist.durationMs),
-            ].filter(Boolean).join(" · ");
+            const details = playlistDetails(playlist.tracks, playlist.durationMs, playlist.owner);
             return `<button class="import-row" type="button" data-spotify-playlist="${escapeHtml(playlist.id)}">
               <span class="import-row-text"><span class="import-row-label">${escapeHtml(playlist.name)}</span><span class="import-row-hint">${escapeHtml(details)}</span></span>
               <span class="settings-category-chevron" aria-hidden="true"></span>
@@ -346,7 +350,7 @@ export function mountImportDialog(): void {
         ${accountAction("spotify-account-sign-out", "close", "Sign out of Spotify")}</div>`;
     } else if (!spotifyAccount) {
       renderedAccount = null;
-      content.innerHTML = `<div class="spotify-account-notice"><p class="import-hint">Connect your Spotify account to see its playlists, including private playlists. If already signed in, load your playlists instead.</p>
+      content.innerHTML = `<div class="spotify-account-notice"><p class="import-hint">Connect your Spotify account to import liked songs and playlists, including private playlists. If already signed in, load your playlists instead.</p>
         <div class="spotify-account-controls">${accountAction("spotify-account-refresh", "refresh", "Load playlists")}
         ${accountAction("spotify-account-connect", "import", "Connect Spotify")}</div></div>`;
     }
@@ -357,7 +361,7 @@ export function mountImportDialog(): void {
     const state = getState();
     const progress = body.querySelector<HTMLElement>("#spotify-account-progress");
     if (progress) progress.innerHTML = state.importing ? progressHtml(state.importing) : "";
-    body.querySelectorAll<HTMLButtonElement>("[data-spotify-playlist]").forEach((button) => {
+    body.querySelectorAll<HTMLButtonElement>("[data-spotify-playlist], [data-spotify-liked]").forEach((button) => {
       button.disabled = jobRunning(state.importing);
     });
     const tidalProgress = body.querySelector<HTMLElement>("#tidal-account-progress");
@@ -1018,6 +1022,12 @@ export function mountImportDialog(): void {
 
   body.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
+
+    const liked = target.closest<HTMLButtonElement>("[data-spotify-liked]");
+    if (liked && !liked.disabled && spotifyAccount) {
+      void startLinkImport("spotify:collection:tracks");
+      return;
+    }
 
     const playlist = target.closest<HTMLButtonElement>("[data-spotify-playlist]");
     const playlistId = playlist?.dataset.spotifyPlaylist;

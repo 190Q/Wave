@@ -371,6 +371,7 @@ const handlers: Record<string, Handler> = {
       id: "simulated-listener",
       name: "Simulated listener",
       avatarUrl: null,
+      likedSongs: { tracks: 25, durationMs: 5_400_000 },
       playlists: [
         { id: "simulated1", name: "Favourites", owner: "Simulated listener", tracks: 12, durationMs: 2_940_000 },
         { id: "simulated2", name: "Evening", owner: "Simulated listener", tracks: 8, durationMs: 1_800_000 },

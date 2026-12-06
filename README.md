@@ -126,6 +126,10 @@ also use Tidal for missing songs recorded as Tidal downloads. When importing a
 Tidal link, choose a maximum audio quality; the choice also applies to retries
 and missing Tidal songs in Wave playlists.
 
+Sign in through **Import → Spotify account** to import your liked songs or
+saved playlists, including private playlists. Liked songs are imported as a
+regular Wave playlist rather than added to Wave's likes.
+
 Sign in through **Import → Tidal account**, then copy the final browser
 redirect URL back into Wave. From that section you can import your own and
 saved Tidal playlists, including private playlists, without developer

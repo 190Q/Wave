@@ -1560,12 +1560,16 @@ mod tests {
             ]
         })).unwrap();
         assert!(old.avatar_url.is_none());
+        assert!(old.liked_songs.is_none());
         assert!(old.playlists[0].duration_ms.is_none());
         store.update_at_path(&path, |state| {
             state.spotify_account = Some(crate::spotify::SpotifyAccount {
                 id: "listener".into(),
                 name: "Listener".into(),
                 avatar_url: Some("https://i.scdn.co/image/avatar".into()),
+                liked_songs: Some(crate::spotify::SpotifyPlaylistSummary {
+                    tracks: Some(3), duration_ms: Some(180_000),
+                }),
                 playlists: vec![crate::spotify::SpotifyPlaylist {
                     id: "playlist".into(), name: "Saved".into(), owner: "Listener".into(), tracks: Some(2),
                     duration_ms: Some(123_000),
@@ -1575,6 +1579,8 @@ mod tests {
         let saved = Store::load_at_path(&path, false).unwrap().snapshot().spotify_account.unwrap();
         assert_eq!(saved.id, "listener");
         assert_eq!(saved.avatar_url.as_deref(), Some("https://i.scdn.co/image/avatar"));
+        let liked_songs = saved.liked_songs.unwrap();
+        assert_eq!((liked_songs.tracks, liked_songs.duration_ms), (Some(3), Some(180_000)));
         assert_eq!(saved.playlists[0].name, "Saved");
         assert_eq!(saved.playlists[0].duration_ms, Some(123_000));
         store.update_at_path(&path, |state| state.spotify_account = None).unwrap();

@@ -108,3 +108,54 @@ for (const script of ["../scripts/musl-gui-test.sh", "./phone-lab-picker.test.sh
     }
   });
 }
+
+test("Android inputs remain visible when the available height shrinks", async () => {
+  const context = await browser.newContext({
+    viewport: { width: 360, height: 720 },
+    reducedMotion: "reduce",
+  });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(20000);
+    await page.route("**/release-phone-test.html?*", (route) => route.fulfill({
+      contentType: "text/html",
+      body: html,
+    }));
+    await page.goto(`${baseUrl}/release-phone-test.html?device=android`);
+    await page.waitForFunction(async () => {
+      const { getState } = await import("/src/lib/state.ts");
+      return getState().ready && !document.documentElement.classList.contains("is-starting");
+    });
+
+    await page.locator("#library-open").click();
+    await page.locator("#new-playlist").click();
+    await page.getByRole("menuitem", { name: "New playlist", exact: true }).click();
+    const input = page.locator("#confirm-input");
+    await input.fill("Keyboard test");
+    await page.setViewportSize({ width: 360, height: 360 });
+    await page.waitForFunction(() => window.innerHeight === 360);
+    const bounds = await input.boundingBox();
+    assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 360);
+    assert.equal(await input.inputValue(), "Keyboard test");
+    assert.equal(await input.evaluate((element) => document.activeElement === element), true);
+
+    await page.setViewportSize({ width: 360, height: 720 });
+    assert.equal(await input.inputValue(), "Keyboard test");
+    assert.equal(await input.evaluate((element) => document.activeElement === element), true);
+    await page.locator("#confirm-cancel").click();
+    await page.locator("#confirm-dialog[open]").waitFor({ state: "hidden" });
+    await page.locator("#sheet-close").click();
+    await page.locator("#theme-toggle-face").click();
+    const colour = page.locator("#picker-hex");
+    await colour.focus();
+    await page.setViewportSize({ width: 360, height: 360 });
+    await page.waitForFunction(() => {
+      const bounds = document.querySelector("#picker-hex").getBoundingClientRect();
+      return window.innerHeight === 360 && bounds.top >= 0 && bounds.bottom <= 360;
+    });
+    const colourBounds = await colour.boundingBox();
+    assert.ok(colourBounds && colourBounds.y >= 0 && colourBounds.y + colourBounds.height <= 360);
+  } finally {
+    await context.close();
+  }
+});

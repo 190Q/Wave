@@ -33,6 +33,7 @@ import { mountEq } from "./ui/eq";
 import { mountHero } from "./ui/hero";
 import { mountIcons } from "./ui/icons";
 import { mountImportDialog, openImport } from "./ui/import-dialog";
+import { mountAndroidKeyboard } from "./ui/keyboard";
 import { mountLibrary } from "./ui/library";
 import { mountMiniPlayer } from "./ui/mini-player";
 import { mountQueue } from "./ui/queue";
@@ -51,6 +52,7 @@ const NOTICE_TIMEOUT_MS = 6000;
 
 function mount(): void {
   initDevice();
+  mountAndroidKeyboard();
   void mountDiagnostics();
   mountActivity();
   if (device() === "desktop") {

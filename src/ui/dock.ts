@@ -24,6 +24,7 @@ import { mountTouch } from "./touch";
 const VOLUME_FILL_MS = 200;
 const FOCUS_CLICK_MS = 200;
 const REWIND_ANIMATION_MS = 550;
+const TRACK_RESET_MS = 300;
 
 let markVolumeStep: (() => void) | null = null;
     
@@ -78,13 +79,23 @@ export function mountDock(visibility?: SheetVisibility): void {
   let catchingUp = false;
   let paintedPosition = 0;
   let paintedTrack: string | null = null;
+  let paintedTravel: number | null = null;
   let rewindTimer: number | null = null;
+  let resetTimer: number | null = null;
   let showPercentage = false;
   let percentageOnElapsed = false;
 
   const setProgress = (fraction: number): void => {
     fill.style.transform = `scaleX(${fraction})`;
     edge.style.transform = `translateX(calc(${fraction * 100}% - 0.125rem))`;
+  };
+
+  const stopReset = (): void => {
+    if (resetTimer !== null) {
+      window.clearTimeout(resetTimer);
+      resetTimer = null;
+    }
+    dock.classList.remove("is-resetting");
   };
 
   const setTime = (positionMs: number, durationMs: number): void => {
@@ -117,6 +128,7 @@ export function mountDock(visibility?: SheetVisibility): void {
   /** Follows the pointer while the dock is held, without moving the track. */
   const previewSeek = (fraction: number): void => {
     scrubFraction = fraction;
+    stopReset();
     dock.classList.remove("is-rewinding");
     const durationMs = player.snapshot().durationMs;
     paintedPosition = fraction * durationMs;
@@ -366,9 +378,25 @@ export function mountDock(visibility?: SheetVisibility): void {
       return;
     }
     const snapshot = player.snapshot();
-    if (snapshot.currentId !== paintedTrack) {
+    if (resetTimer !== null && (catchingUp || reduceMotionActive())) {
+      stopReset();
+    }
+    if (snapshot.currentId !== paintedTrack || (paintedTravel !== null && snapshot.travel !== paintedTravel)) {
       dock.classList.remove("is-rewinding");
-    } else if (positionMs < paintedPosition - 100 &&
+      if (!catchingUp && paintedTrack && snapshot.currentId && positionMs < 1000 && !reduceMotionActive()) {
+        if (resetTimer === null) {
+          dock.classList.add("is-resetting");
+          setProgress(0);
+          resetTimer = window.setTimeout(() => {
+            stopReset();
+            const current = player.snapshot();
+            paintProgress(current.positionMs, current.durationMs);
+          }, TRACK_RESET_MS);
+        }
+      } else {
+        stopReset();
+      }
+    } else if (resetTimer === null && positionMs < paintedPosition - 100 &&
         audiobookRewindMs(currentTrack(), getState().settings) > 0 &&
         !reduceMotionActive()) {
       dock.classList.add("is-rewinding");
@@ -379,9 +407,10 @@ export function mountDock(visibility?: SheetVisibility): void {
       }, REWIND_ANIMATION_MS);
     }
     paintedTrack = snapshot.currentId;
+    paintedTravel = snapshot.travel;
     paintedPosition = positionMs;
     const fraction = durationMs > 0 ? Math.min(positionMs / durationMs, 1) : 0;
-    setProgress(fraction);
+    if (resetTimer === null) setProgress(fraction);
     setTime(positionMs, durationMs);
   };
 
@@ -447,6 +476,12 @@ export function mountDock(visibility?: SheetVisibility): void {
   };
 
   player.onProgress(paintProgress);
+  player.onSeek(() => {
+    if (resetTimer === null) return;
+    stopReset();
+    const snapshot = player.snapshot();
+    paintProgress(snapshot.positionMs, snapshot.durationMs);
+  });
   player.onChange(renderTransport);
   subscribe(renderTransport);
   visibility?.subscribe((view, visible) => {

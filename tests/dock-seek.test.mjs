@@ -44,12 +44,14 @@ const context = {
   position: 10000,
   duration: 120000,
   playing: false,
+  travel: 0,
   reduceMotion: true,
   state: { lyrics: [{}], likes: new Set(), queueOpen: false, settings: { audiobookRewindEnabled: false, audiobookProgressPercentage: false, audiobookPercentageOnElapsed: false } },
   player: {
     snapshot: () => ({
       positionMs: context.position, durationMs: context.duration, playing: context.playing, shuffle: false,
-      repeat: "off", volume: 70, cursor: 0, order: ["track"], currentId: "track",
+      repeat: "off", volume: 70, cursor: 0, order: ["track"], currentId: context.track?.id ?? null,
+      travel: context.travel,
     }),
     seekFraction: (fraction) => context.seeks.push(fraction),
     toggle: () => { context.toggles += 1; },
@@ -58,6 +60,7 @@ const context = {
     setShuffle() {},
     cycleRepeat() {},
     onProgress(callback) { context.progress = callback; },
+    onSeek(callback) { context.seek = callback; },
     onChange(callback) { context.change = callback; },
   },
 };
@@ -125,6 +128,7 @@ function setup(kind = "android") {
   context.position = 10000;
   context.duration = 120000;
   context.playing = false;
+  context.travel = 0;
   context.reduceMotion = true;
   context.state.settings.audiobookRewindEnabled = false;
   context.state.settings.audiobookProgressPercentage = false;
@@ -303,6 +307,108 @@ test("audiobook rewind animates progress and respects reduced motion", () => {
   context.position = 30000;
   context.progress(context.position, 120000);
   assert.equal(reduced.elements.dock.classList.contains("is-rewinding"), false);
+});
+
+test("track navigation resets progress smoothly before resuming playback updates", async () => {
+  const { elements, fill, edge } = setup("desktop");
+  const timers = new Map();
+  window.setTimeout = (callback, delay) => {
+    timers.set(1, { callback, delay });
+    return 1;
+  };
+  window.clearTimeout = (id) => timers.delete(id);
+  context.reduceMotion = false;
+  context.position = 60000;
+  mountDock();
+  assert.equal(fill.style.transform, "scaleX(0.5)");
+
+  context.track = { id: "next" };
+  context.travel = 1;
+  context.position = 0;
+  context.change();
+  assert.equal(elements.dock.classList.contains("is-resetting"), true);
+  assert.equal(fill.style.transform, "scaleX(0)");
+  assert.equal(edge.style.transform, "translateX(calc(0% - 0.125rem))");
+  assert.equal(timers.get(1).delay, 300);
+
+  context.position = 500;
+  context.progress(context.position, context.duration);
+  assert.equal(fill.style.transform, "scaleX(0)");
+  context.track = { id: "track" };
+  context.travel = 0;
+  context.position = 0;
+  context.change();
+  assert.equal(timers.size, 1);
+
+  context.position = 800;
+  timers.get(1).callback();
+  assert.equal(elements.dock.classList.contains("is-resetting"), false);
+  assert.equal(fill.style.transform, `scaleX(${800 / 120000})`);
+
+  const css = parse(await readFile(new URL("../src/styles/dock.css", import.meta.url), "utf8"));
+  const transition = css.nodes.find((node) => node.type === "rule" &&
+    node.selectors.includes(".dock.is-resetting .dock-fill") &&
+    node.selectors.includes(".dock.is-resetting .dock-edge"));
+  assert.equal(transition?.nodes.find((node) => node.prop === "transition")?.value, "transform 0.3s var(--ease)");
+});
+
+test("seeking interrupts a track reset and reduced motion skips it", () => {
+  const { elements, windowEvents, fill } = setup("desktop");
+  const timers = new Map();
+  window.setTimeout = (callback) => {
+    timers.set(1, callback);
+    return 1;
+  };
+  window.clearTimeout = (id) => timers.delete(id);
+  context.reduceMotion = false;
+  context.position = 60000;
+  mountDock();
+  context.track = { id: "next" };
+  context.travel = 1;
+  context.position = 0;
+  context.change();
+
+  context.position = 30000;
+  context.progress(context.position, context.duration);
+  context.seek();
+  assert.equal(elements.dock.classList.contains("is-resetting"), false);
+  assert.equal(fill.style.transform, "scaleX(0.25)");
+  assert.equal(timers.size, 0);
+
+  context.track = { id: "next-again" };
+  context.travel = 2;
+  context.position = 0;
+  context.change();
+  elements.dock.dispatch("pointerdown", pointer(elements.dock, 300, 100));
+  assert.equal(elements.dock.classList.contains("is-resetting"), false);
+  assert.equal(fill.style.transform, "scaleX(0.75)");
+  assert.equal(timers.size, 0);
+  windowEvents.dispatch("pointercancel");
+
+  context.reduceMotion = true;
+  context.track = { id: "previous" };
+  context.travel = 1;
+  context.position = 0;
+  context.change();
+  assert.equal(elements.dock.classList.contains("is-resetting"), false);
+  assert.equal(fill.style.transform, "scaleX(0)");
+  assert.equal(timers.size, 0);
+});
+
+test("a hidden dock catches up without replaying a track reset", () => {
+  const visibility = createSheetVisibility();
+  const { elements, fill } = setup();
+  context.reduceMotion = false;
+  context.position = 60000;
+  mountDock(visibility);
+  visibility.update(500, 500);
+  context.track = { id: "next" };
+  context.travel = 1;
+  context.position = 500;
+  context.change();
+  visibility.update(499, 500);
+  assert.equal(elements.dock.classList.contains("is-resetting"), false);
+  assert.equal(fill.style.transform, `scaleX(${500 / 120000})`);
 });
 
 function pointer(target, x, y) {

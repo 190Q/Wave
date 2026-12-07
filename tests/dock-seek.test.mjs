@@ -352,6 +352,28 @@ test("track navigation resets progress smoothly before resuming playback updates
   assert.equal(transition?.nodes.find((node) => node.prop === "transition")?.value, "transform 0.3s var(--ease)");
 });
 
+test("mini-player cover wipe starts and stops with the progress reset", () => {
+  const { edge } = setup("desktop");
+  const calls = [];
+  let finish;
+  window.setTimeout = (callback) => { finish = callback; return 1; };
+  window.clearTimeout = () => {};
+  context.reduceMotion = false;
+  context.position = 60000;
+  mountDock(undefined, {
+    startCoverWipe: (cursor) => calls.push(["start", cursor]),
+    stopCoverWipe: () => calls.push(["stop"]),
+  });
+  calls.length = 0;
+  context.track = { id: "next" };
+  context.travel = 1;
+  context.position = 0;
+  context.change();
+  assert.deepEqual(calls, [["start", edge]]);
+  finish();
+  assert.deepEqual(calls, [["start", edge], ["stop"]]);
+});
+
 test("seeking interrupts a track reset and reduced motion skips it", () => {
   const { elements, windowEvents, fill } = setup("desktop");
   const timers = new Map();

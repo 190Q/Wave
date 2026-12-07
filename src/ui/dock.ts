@@ -16,6 +16,7 @@ import {
   toggleQueue,
 } from "../lib/state";
 import { mountLyricsSheet, type LyricsSheet } from "./lyrics-sheet";
+import type { MiniPlayer } from "./mini-player";
 import { openSeekTime } from "./seek-time";
 import type { SheetVisibility } from "./sheet-visibility";
 import { mountTouch } from "./touch";
@@ -41,7 +42,7 @@ export function toggleCurrentLike(): void {
   }
 }
 
-export function mountDock(visibility?: SheetVisibility): void {
+export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer): void {
   const dock = element("dock");
   const controls = dock?.querySelector<HTMLElement>(".dock-row");
   const fill = dock?.querySelector<HTMLElement>(".dock-fill");
@@ -96,6 +97,7 @@ export function mountDock(visibility?: SheetVisibility): void {
       resetTimer = null;
     }
     dock.classList.remove("is-resetting");
+    miniPlayer?.stopCoverWipe();
   };
 
   const setTime = (positionMs: number, durationMs: number): void => {
@@ -385,6 +387,7 @@ export function mountDock(visibility?: SheetVisibility): void {
       dock.classList.remove("is-rewinding");
       if (!catchingUp && paintedTrack && snapshot.currentId && positionMs < 1000 && !reduceMotionActive()) {
         if (resetTimer === null) {
+          miniPlayer?.startCoverWipe(edge);
           dock.classList.add("is-resetting");
           setProgress(0);
           resetTimer = window.setTimeout(() => {

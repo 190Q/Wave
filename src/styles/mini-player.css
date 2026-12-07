@@ -49,7 +49,55 @@
   background-size: cover;
 }
 
-.is-mini-player .dock.has-mini-cover .dock-fill {
+.is-mini-player .dock.is-cover-wiping {
+  background-image: none;
+}
+
+.is-mini-player .dock.is-cover-wiping::before,
+.is-mini-player .dock.is-cover-wiping::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-position: center;
+  background-size: cover;
+  pointer-events: none;
+}
+
+.is-mini-player .dock.is-cover-wiping::before {
+  clip-path: inset(0 calc(100% - var(--mini-wipe-edge)) 0 0);
+}
+
+.is-mini-player .dock.is-cover-wiping::after {
+  clip-path: inset(0 0 0 var(--mini-wipe-edge));
+}
+
+.is-mini-player .dock.is-cover-wiping.had-mini-cover::before {
+  background-image: linear-gradient(rgb(0 0 0 / 0.7), rgb(0 0 0 / 0.7)), var(--mini-previous-cover);
+}
+
+.is-mini-player .dock.is-cover-wiping.has-mini-cover::after {
+  background-image: linear-gradient(rgb(0 0 0 / 0.7), rgb(0 0 0 / 0.7)), var(--mini-cover);
+}
+
+.is-mini-player .dock.is-cover-wiping.is-resetting::before {
+  clip-path: inset(0 calc(100% + 0.125rem) 0 0);
+  transition: clip-path 0.3s var(--ease);
+}
+
+.is-mini-player .dock.is-cover-wiping.is-resetting::after {
+  clip-path: inset(0 0 0 -0.125rem);
+  transition: clip-path 0.3s var(--ease);
+}
+
+.is-mini-player .dock-fill,
+.is-mini-player .dock-edge,
+.is-mini-player .dock-inner {
+  z-index: 1;
+}
+
+.is-mini-player .dock.has-mini-cover .dock-fill,
+.is-mini-player .dock.is-cover-wiping.had-mini-cover .dock-fill {
   background: rgb(255 255 255 / 0.12);
 }
 

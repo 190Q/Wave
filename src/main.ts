@@ -65,14 +65,14 @@ function mount(): void {
   mountMotion();
   mountFonts();
   mountScrollbars();
-  mountMiniPlayer();
+  const miniPlayer = mountMiniPlayer();
   const stopStartup = mountStartup();
   if (device() === "desktop") stopStartup();
   mountTitlebar();
   mountTopbar();
   const sheetVisibility = device() === "desktop" ? undefined : createSheetVisibility();
   mountHero(sheetVisibility);
-  mountDock(sheetVisibility);
+  mountDock(sheetVisibility, miniPlayer);
   mountDockTitle();
   mountQueue(sheetVisibility);
   mountLibrary();

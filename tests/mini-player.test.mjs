@@ -20,6 +20,8 @@ const context = {
   track: { title: "Bat Country", artist: "Avenged Sevenfold" },
   listeners: [],
   playerListeners: [],
+  prefetched: [],
+  cursor: 0,
   timers: new Map(),
 };
 globalThis.__miniTest = context;
@@ -33,7 +35,11 @@ const mocks = {
     export const subscribe = (listener) => globalThis.__miniTest.listeners.push(listener);
     export const currentTrack = () => globalThis.__miniTest.track;
     export const artworkUrlFor = () => globalThis.__miniTest.artwork;
-    export const player = { onChange: (listener) => globalThis.__miniTest.playerListeners.push(listener) };
+    export const prefetchArtwork = (ids) => globalThis.__miniTest.prefetched.push(ids);
+    export const player = {
+      onChange: (listener) => globalThis.__miniTest.playerListeners.push(listener),
+      snapshot: () => ({ order: ["first", "second", "third"], cursor: globalThis.__miniTest.cursor, repeat: "off" }),
+    };
   `,
   "../lib/motion": "export const reduceMotionActive = () => true; export const subscribeMotion = () => {};",
   "./popups": "export const dismissPopup = () => { globalThis.__miniTest.dismissed++; };",
@@ -80,7 +86,7 @@ function element() {
     classList: {
       contains: (name) => classes.has(name),
       add: (name) => classes.add(name),
-      remove: (name) => classes.delete(name),
+      remove: (...names) => names.forEach((name) => classes.delete(name)),
       toggle: (name, force) => {
         if (force ?? !classes.has(name)) classes.add(name);
         else classes.delete(name);
@@ -88,7 +94,7 @@ function element() {
     },
     setAttribute: (name, value) => attributes.set(name, value),
     addEventListener: (name, handler) => handlers.set(name, handler),
-    getBoundingClientRect: () => ({ width: 200 }),
+    getBoundingClientRect: () => ({ left: 0, width: 200 }),
     scrollWidth: 100,
     clientWidth: 200,
     offsetWidth: 100,
@@ -107,6 +113,8 @@ function setup() {
   context.track = { title: "Bat Country", artist: "Avenged Sevenfold" };
   context.listeners = [];
   context.playerListeners = [];
+  context.prefetched = [];
+  context.cursor = 0;
   context.timers = new Map();
   const root = element();
   const dock = element();
@@ -192,6 +200,50 @@ test("mini player artwork follows the track, preference and available cover", ()
   context.mini = false;
   render();
   assert.equal(dock.classList.contains("has-mini-cover"), false);
+});
+
+test("mini player wipes from the progress edge and retains the outgoing cover during rapid skips", () => {
+  const { dock } = setup();
+  context.mini = true;
+  context.track = { id: "first" };
+  context.artwork = "blob:first";
+  const mini = mountMiniPlayer();
+  assert.deepEqual(context.prefetched.at(-1), ["first", "second", "third"]);
+
+  context.track = { id: "second" };
+  context.artwork = "blob:second";
+  context.cursor = 1;
+  for (const listener of context.playerListeners) listener();
+  mini.startCoverWipe({ getBoundingClientRect: () => ({ left: 120 }) });
+  assert.equal(dock.classList.contains("is-cover-wiping"), true);
+  assert.equal(dock.classList.contains("had-mini-cover"), true);
+  assert.equal(dock.properties.get("--mini-previous-cover"), 'url("blob:first")');
+  assert.equal(dock.properties.get("--mini-cover"), 'url("blob:second")');
+  assert.equal(dock.properties.get("--mini-wipe-edge"), "120px");
+
+  context.track = { id: "third" };
+  context.artwork = "blob:third";
+  context.cursor = 2;
+  for (const listener of context.playerListeners) listener();
+  assert.equal(dock.properties.get("--mini-previous-cover"), 'url("blob:first")');
+  assert.equal(dock.properties.get("--mini-cover"), 'url("blob:third")');
+  mini.stopCoverWipe();
+  assert.equal(dock.classList.contains("is-cover-wiping"), false);
+  assert.equal(dock.properties.has("--mini-previous-cover"), false);
+
+  context.track = { id: "second" };
+  context.artwork = null;
+  for (const listener of context.playerListeners) listener();
+  mini.startCoverWipe({ getBoundingClientRect: () => ({ left: 80 }) });
+  assert.equal(dock.classList.contains("had-mini-cover"), true);
+  assert.equal(dock.classList.contains("has-mini-cover"), false);
+  context.artwork = "blob:late";
+  render();
+  assert.equal(dock.classList.contains("is-cover-wiping"), true);
+  assert.equal(dock.properties.get("--mini-cover"), 'url("blob:late")');
+  context.coverBackground = false;
+  render();
+  assert.equal(dock.classList.contains("is-cover-wiping"), false);
 });
 
 test("shuffle and repeat visibility follows the mini player setting", () => {

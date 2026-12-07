@@ -287,6 +287,7 @@ function setup(device = "desktop", androidPlatform = false) {
       settings: {
         shortcutSlots: [], reduceMotion: "system", searchAlgorithm: "substring",
         showTitlebar: null, analyticsEnabled: true, localApiEnabled: false, backgroundPlayback: true,
+        miniShowShuffleRepeat: false, miniCoverBackground: true,
         showAutomaticCollections: true,
         audiobookIdentifyByGenre: true, audiobookIdentifyByLength: false, audiobookExtensions: ["m4b"], audiobookMinMinutes: 120,
         audiobookProgressPercentage: false, audiobookPercentageOnElapsed: false,
@@ -385,6 +386,33 @@ test("automatic collections are shown by default and the toggle saves both choic
   body.dispatch("click", { target: toggle });
   await Promise.resolve();
   assert.deepEqual(context.saved, [{ showAutomaticCollections: false }, { showAutomaticCollections: true }]);
+});
+
+test("mini player settings are desktop-only and save both preferences", async () => {
+  for (const [device, androidPlatform, visible] of [
+    ["desktop", false, true],
+    ["linuxPhone", false, false],
+    ["android", true, false],
+    ["desktop", true, false],
+  ]) {
+    const { body } = setup(device, androidPlatform);
+    mountSettings();
+    openSettings();
+    assert.equal(body.innerHTML.includes('data-settings-page="mini-player"'), visible);
+  }
+
+  const { body, context } = setup();
+  mountSettings();
+  openSettings();
+  assert.match(body.innerHTML, /aria-checked="false" data-toggle="miniShowShuffleRepeat"/);
+  assert.match(body.innerHTML, /aria-checked="true" data-toggle="miniCoverBackground"/);
+  for (const key of ["miniShowShuffleRepeat", "miniCoverBackground"]) {
+    const toggle = new Element();
+    toggle.dataset.toggle = key;
+    body.dispatch("click", { target: toggle });
+  }
+  await Promise.resolve();
+  assert.deepEqual(context.saved, [{ miniShowShuffleRepeat: true }, { miniCoverBackground: false }]);
 });
 
 test("audiobook percentage placement is retained when percentage progress is disabled", async () => {

@@ -212,6 +212,8 @@ export interface Settings {
   miniPlayer: boolean;
   /** Which corner the mini player sits in: 1 to 4, clockwise from the top left. */
   miniCorner: number;
+  miniShowShuffleRepeat: boolean;
+  miniCoverBackground: boolean;
   /** Which matcher every search field uses. */
   searchAlgorithm: SearchAlgorithm;
   /** Nine `Ctrl+Shift+1..9` slots, an action id each. Saved, not yet wired. */

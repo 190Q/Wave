@@ -90,6 +90,8 @@ type ToggleKey =
   | "headphoneBoost"
   | "rememberWindow"
   | "showTitlebar"
+  | "miniShowShuffleRepeat"
+  | "miniCoverBackground"
   | "normalizeVolume"
   | "analyticsEnabled"
   | "systemMediaControls"
@@ -108,6 +110,7 @@ const CATEGORIES = [
   { id: "audiobooks", label: "Audiobooks", hint: "Identification and playback", icon: "library" },
   { id: "appearance", label: "Appearance", hint: "Fonts and motion", icon: "theme" },
   { id: "window", label: "Window", hint: "Size and position", icon: "maximise", desktopOnly: true },
+  { id: "mini-player", label: "Mini player", hint: "Controls and background", icon: "play", desktopOnly: true },
   { id: "library", label: "Library", hint: "Folder and playlists", icon: "folder" },
   { id: "swell", label: "Wave Swell", hint: "Listening record", icon: "swell" },
   { id: "search", label: "Search", hint: "Matching algorithm", icon: "search" },
@@ -124,6 +127,24 @@ let openSettingsPanel: (() => void) | null = null;
 /** Opens the settings dialog, the same as pressing its button. */
 export function openSettings(): void {
   openSettingsPanel?.();
+}
+
+function miniPlayerHtml(settings: Settings): string {
+  return section(
+    "Mini player",
+    `${toggleRow(
+      "miniShowShuffleRepeat",
+      "Show shuffle and repeat",
+      "Show the shuffle and repeat buttons in the mini player.",
+      settings.miniShowShuffleRepeat,
+    )}
+    ${toggleRow(
+      "miniCoverBackground",
+      "Cover background",
+      "Show the current cover behind the mini player. Songs without a cover use the colour background.",
+      settings.miniCoverBackground,
+    )}`,
+  );
 }
 
 function audiobooksHtml(settings: Settings): string {
@@ -224,6 +245,7 @@ export function mountSettings(): void {
   }
 
   const android = device() === "android";
+  const miniAvailable = device() === "desktop" && !isAndroidPlatform;
 
   let draft: Settings = { ...getState().settings };
   const pending = new Map<keyof Settings, { version: number; value: Settings[keyof Settings] }>();
@@ -373,7 +395,7 @@ export function mountSettings(): void {
   const renderCategories = (): void => {
     if (!categories) return;
     categories.innerHTML = CATEGORIES
-      .filter((item) => !("desktopOnly" in item) || !android)
+      .filter((item) => item.id === "mini-player" ? miniAvailable : !("desktopOnly" in item) || !android)
       .map((item) => `
         <button class="settings-category-button tabbed-nav-item" type="button" data-category="${item.id}" aria-label="${item.label}" title="${item.label}">
           <span class="settings-category-icon btn-icon tabbed-nav-icon" data-icon="${item.icon}"></span>
@@ -403,7 +425,8 @@ export function mountSettings(): void {
   };
 
   const openCategory = (next: Category): void => {
-    if (!CATEGORIES.some((item) => item.id === next && (!("desktopOnly" in item) || !android))) {
+    if (!CATEGORIES.some((item) => item.id === next && (item.id === "mini-player"
+      ? miniAvailable : !("desktopOnly" in item) || !android))) {
       return;
     }
     const changed = next !== category;
@@ -462,6 +485,7 @@ export function mountSettings(): void {
       categoryHtml("audiobooks", category, audiobooksHtml(draft)),
       categoryHtml("appearance", category, appearanceHtml(draft, importedFontName(), archiveFonts, archiveFontIndex, fontBusy, fontError)),
       android ? "" : categoryHtml("window", category, windowHtml(draft)),
+      miniAvailable ? categoryHtml("mini-player", category, miniPlayerHtml(draft)) : "",
       categoryHtml("library", category, libraryHtml(state, draft, selectedExport()?.id ?? "")),
       categoryHtml("swell", category, analyticsHtml(draft, listeningStats, listeningSwell)),
       categoryHtml("search", category, searchHtml(draft)),

@@ -11,6 +11,9 @@ const { parse } = createRequire(import.meta.resolve("vite"))("postcss");
 const context = {
   kind: "desktop",
   mini: false,
+  showShuffleRepeat: false,
+  coverBackground: true,
+  artwork: null,
   tauri: true,
   dismissed: 0,
   drags: 0,
@@ -26,9 +29,10 @@ const mocks = {
   "@tauri-apps/api/window": "export const getCurrentWindow = () => ({ startDragging: async () => { globalThis.__miniTest.drags++; } });",
   "../lib/device": "export const device = () => globalThis.__miniTest.kind;",
   "../lib/state": `
-    export const getState = () => ({ settings: { miniPlayer: globalThis.__miniTest.mini } });
+    export const getState = () => ({ settings: { miniPlayer: globalThis.__miniTest.mini, miniShowShuffleRepeat: globalThis.__miniTest.showShuffleRepeat, miniCoverBackground: globalThis.__miniTest.coverBackground } });
     export const subscribe = (listener) => globalThis.__miniTest.listeners.push(listener);
     export const currentTrack = () => globalThis.__miniTest.track;
+    export const artworkUrlFor = () => globalThis.__miniTest.artwork;
     export const player = { onChange: (listener) => globalThis.__miniTest.playerListeners.push(listener) };
   `,
   "../lib/motion": "export const reduceMotionActive = () => true; export const subscribeMotion = () => {};",
@@ -64,10 +68,15 @@ function element() {
   const classes = new Set();
   const attributes = new Map();
   const handlers = new Map();
+  const properties = new Map();
   return {
     attributes,
     handlers,
-    style: { setProperty() {} },
+    properties,
+    style: {
+      setProperty: (name, value) => properties.set(name, value),
+      removeProperty: (name) => properties.delete(name),
+    },
     classList: {
       contains: (name) => classes.has(name),
       add: (name) => classes.add(name),
@@ -89,6 +98,9 @@ function element() {
 function setup() {
   context.kind = "desktop";
   context.mini = false;
+  context.showShuffleRepeat = false;
+  context.coverBackground = true;
+  context.artwork = null;
   context.tauri = true;
   context.dismissed = 0;
   context.drags = 0;
@@ -97,12 +109,13 @@ function setup() {
   context.playerListeners = [];
   context.timers = new Map();
   const root = element();
+  const dock = element();
   const title = element();
   const strip = element();
   const artist = element();
   const buttons = element();
   const hero = element();
-  const elements = { "dock-title": title, "dock-title-text": strip, "dock-title-artist": artist, "dock-buttons": buttons, hero };
+  const elements = { dock, "dock-title": title, "dock-title-text": strip, "dock-title-artist": artist, "dock-buttons": buttons, hero };
   globalThis.document = { documentElement: root, getElementById: (id) => elements[id] ?? null };
   globalThis.window = {
     setTimeout: (callback) => {
@@ -112,7 +125,7 @@ function setup() {
     },
     clearTimeout: (id) => context.timers.delete(id),
   };
-  return { root, title, strip, artist };
+  return { root, dock, title, strip, artist };
 }
 
 function render() {
@@ -145,6 +158,57 @@ test("mini mode is rendered when it is already enabled at startup", () => {
 
   assert.equal(root.classList.contains("is-mini-player"), true);
   assert.equal(title.attributes.get("aria-hidden"), "false");
+});
+
+test("mini player artwork follows the track, preference and available cover", () => {
+  const { dock } = setup();
+  context.mini = true;
+  mountMiniPlayer();
+  assert.equal(dock.classList.contains("has-mini-cover"), false);
+
+  context.artwork = "blob:first";
+  render();
+  assert.equal(dock.classList.contains("has-mini-cover"), true);
+  assert.equal(dock.properties.get("--mini-cover"), 'url("blob:first")');
+
+  context.artwork = "blob:second";
+  for (const listener of context.playerListeners) listener();
+  assert.equal(dock.properties.get("--mini-cover"), 'url("blob:second")');
+
+  context.coverBackground = false;
+  render();
+  assert.equal(dock.classList.contains("has-mini-cover"), false);
+  assert.equal(dock.properties.has("--mini-cover"), false);
+
+  context.coverBackground = true;
+  context.track = null;
+  render();
+  assert.equal(dock.classList.contains("has-mini-cover"), false);
+  context.track = { title: "Song" };
+  context.artwork = null;
+  render();
+  assert.equal(dock.classList.contains("has-mini-cover"), false);
+  context.artwork = "blob:first";
+  context.mini = false;
+  render();
+  assert.equal(dock.classList.contains("has-mini-cover"), false);
+});
+
+test("shuffle and repeat visibility follows the mini player setting", () => {
+  const { root } = setup();
+  context.mini = true;
+  mountMiniPlayer();
+  assert.equal(root.classList.contains("show-mini-shuffle-repeat"), false);
+  context.showShuffleRepeat = true;
+  render();
+  assert.equal(root.classList.contains("show-mini-shuffle-repeat"), true);
+  context.mini = false;
+  render();
+  assert.equal(root.classList.contains("show-mini-shuffle-repeat"), false);
+  context.mini = true;
+  context.kind = "android";
+  render();
+  assert.equal(root.classList.contains("show-mini-shuffle-repeat"), false);
 });
 
 test("dragging the title moves only the native mini player", () => {

@@ -43,6 +43,16 @@
   padding: 0.25rem 1.25rem;
 }
 
+.is-mini-player .dock.has-mini-cover {
+  background-image: linear-gradient(rgb(0 0 0 / 0.7), rgb(0 0 0 / 0.7)), var(--mini-cover);
+  background-position: center;
+  background-size: cover;
+}
+
+.is-mini-player .dock.has-mini-cover .dock-fill {
+  background: rgb(255 255 255 / 0.12);
+}
+
 .is-mini-player .dock-inner {
   width: 100%;
 }
@@ -53,6 +63,11 @@
 }
 
 .is-mini-player .dock-side {
+  display: none;
+}
+
+.is-mini-player:not(.show-mini-shuffle-repeat) #shuffle,
+.is-mini-player:not(.show-mini-shuffle-repeat) #repeat {
   display: none;
 }
 

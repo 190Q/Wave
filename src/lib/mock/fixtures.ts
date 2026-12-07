@@ -124,6 +124,8 @@ function defaultSettings(): Settings {
     alwaysOnTop: false,
     miniPlayer: false,
     miniCorner: 4,
+    miniShowShuffleRepeat: false,
+    miniCoverBackground: true,
     searchAlgorithm: "substring",
     shortcutSlots: [],
     analyticsEnabled: true,

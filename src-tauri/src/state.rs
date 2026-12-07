@@ -192,6 +192,8 @@ pub struct Settings {
     pub always_on_top: bool,
     pub mini_player: bool,
     pub mini_corner: u8,
+    pub mini_show_shuffle_repeat: bool,
+    pub mini_cover_background: bool,
     pub search_algorithm: String,
     pub shortcut_slots: Vec<String>,
     pub analytics_enabled: bool,
@@ -253,6 +255,8 @@ impl Default for Settings {
             always_on_top: false,
             mini_player: false,
             mini_corner: DEFAULT_MINI_CORNER,
+            mini_show_shuffle_repeat: false,
+            mini_cover_background: true,
             search_algorithm: "substring".to_string(),
             shortcut_slots: Vec::new(),
             analytics_enabled: true,
@@ -1730,6 +1734,21 @@ mod tests {
         let json = serde_json::to_string(&disabled).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert!(!restored.background_playback);
+        assert_eq!(restored.volume, 42);
+    }
+
+    #[test]
+    fn mini_player_preferences_default_and_round_trip() {
+        let old: Settings = serde_json::from_str(r#"{"volume":42}"#).unwrap();
+        assert!(!old.mini_show_shuffle_repeat);
+        assert!(old.mini_cover_background);
+        let changed = merge_settings(&old, patch(serde_json::json!({
+            "miniShowShuffleRepeat": true,
+            "miniCoverBackground": false
+        }))).unwrap();
+        let restored: Settings = serde_json::from_value(serde_json::to_value(changed).unwrap()).unwrap();
+        assert!(restored.mini_show_shuffle_repeat);
+        assert!(!restored.mini_cover_background);
         assert_eq!(restored.volume, 42);
     }
 

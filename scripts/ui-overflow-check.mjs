@@ -3093,6 +3093,75 @@ test("client secret eye line animates unless motion is reduced", async () => {
   }
 });
 
+test("mini player settings control button visibility and cover background", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    assert.equal(await page.locator("#shuffle").isVisible(), true);
+    assert.equal(await page.locator("#repeat").isVisible(), true);
+    await page.locator("#settings-open").click();
+    await page.locator('[data-category="mini-player"]').click();
+    const controls = page.locator('[data-toggle="miniShowShuffleRepeat"]');
+    const cover = page.locator('[data-toggle="miniCoverBackground"]');
+    assert.equal(await controls.getAttribute("aria-checked"), "false");
+    assert.equal(await cover.getAttribute("aria-checked"), "true");
+    await controls.click();
+    await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().settings.miniShowShuffleRepeat);
+    await controls.click();
+    await page.waitForFunction(async () => !(await import("/src/lib/state.ts")).getState().settings.miniShowShuffleRepeat);
+    await page.locator("#settings-close").click();
+
+    await page.setViewportSize({ width: 340, height: 92 });
+    await page.evaluate(async () => (await import("/src/lib/state.ts")).toggleMiniPlayer());
+    await page.locator("html.is-mini-player #dock.has-mini-cover").waitFor();
+    assert.equal(await page.locator("#shuffle").isVisible(), false);
+    assert.equal(await page.locator("#repeat").isVisible(), false);
+    const background = await page.locator("#dock").evaluate((dock) => getComputedStyle(dock).backgroundImage);
+    assert.match(background, /blob:/);
+    await check(page, "#stage");
+
+    await page.keyboard.press("s");
+    assert.deepEqual(await page.evaluate(async () => {
+      const { shuffle, repeat } = (await import("/src/lib/state.ts")).player.snapshot();
+      return { shuffle, repeat };
+    }), { shuffle: true, repeat: "off" });
+    await page.keyboard.press("r");
+    assert.deepEqual(await page.evaluate(async () => {
+      const { shuffle, repeat } = (await import("/src/lib/state.ts")).player.snapshot();
+      return { shuffle, repeat };
+    }), { shuffle: true, repeat: "all" });
+
+    await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({ miniShowShuffleRepeat: true }));
+    assert.equal(await page.locator("#shuffle").isVisible(), true);
+    assert.equal(await page.locator("#repeat").isVisible(), true);
+    await check(page, "#stage");
+    await page.locator("#shuffle").click();
+    assert.deepEqual(await page.evaluate(async () => {
+      const { shuffle, repeat } = (await import("/src/lib/state.ts")).player.snapshot();
+      return { shuffle, repeat };
+    }), { shuffle: false, repeat: "all" });
+    await page.locator("#repeat").click();
+    assert.deepEqual(await page.evaluate(async () => {
+      const { shuffle, repeat } = (await import("/src/lib/state.ts")).player.snapshot();
+      return { shuffle, repeat };
+    }), { shuffle: false, repeat: "off" });
+    await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({ miniShowShuffleRepeat: false }));
+    assert.equal(await page.locator("#shuffle").isVisible(), false);
+    assert.equal(await page.locator("#repeat").isVisible(), false);
+
+    await page.evaluate(async () => (await import("/src/lib/state.ts")).player.next());
+    await page.waitForFunction((previous) => getComputedStyle(document.querySelector("#dock")).backgroundImage !== previous, background);
+    await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({ miniCoverBackground: false }));
+    assert.equal(await page.locator("#dock").evaluate((dock) => getComputedStyle(dock).backgroundImage), "none");
+
+    await page.setViewportSize({ width: viewports[0].width, height: viewports[0].height });
+    await page.evaluate(async () => (await import("/src/lib/state.ts")).toggleMiniPlayer());
+    assert.equal(await page.locator("#shuffle").isVisible(), true);
+    assert.equal(await page.locator("#repeat").isVisible(), true);
+  } finally {
+    await context.close();
+  }
+});
+
 const cases = [
   {
     name: "main view",

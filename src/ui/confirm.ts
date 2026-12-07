@@ -1,6 +1,16 @@
+import { escapeHtml } from "../lib/format";
+import { scoreItems } from "../lib/search";
+import type { SearchAlgorithm } from "../types";
+import { highlightHtml } from "./highlight";
 import { claimPopup, listenForBackdropPress, releasePopup } from "./popups";
+import { mountSuggestionPicker } from "./suggestion-picker";
 
 const DIALOG_MS = 220;
+
+interface PromptSuggestions {
+  items: { name: string; subtitle?: string }[];
+  algorithm: SearchAlgorithm;
+}
 
 export interface ConfirmOptions {
   title: string;
@@ -11,7 +21,7 @@ export interface ConfirmOptions {
   danger?: boolean;
   /** Keep dismissal distinct from choosing the secondary action. */
   dismissibleChoice?: boolean;
-  input?: { label: string; value: string };
+  input?: { label: string; value: string; suggestions?: PromptSuggestions };
 }
 
 /** Set while the dialog is mounted, so the question can be put to the user. */
@@ -27,8 +37,13 @@ export function choiceDialog(options: ConfirmOptions): Promise<boolean | null> {
   return ask?.({ ...options, dismissibleChoice: true }) ?? Promise.resolve(null);
 }
 
-export async function promptDialog(title: string, label: string, confirmLabel: string): Promise<string | null> {
-  const input = { label, value: "" };
+export async function promptDialog(
+  title: string,
+  label: string,
+  confirmLabel: string,
+  suggestions?: PromptSuggestions,
+): Promise<string | null> {
+  const input = { label, value: "", suggestions };
   const accepted = await ask?.({ title, message: "", confirmLabel, input });
   return accepted ? input.value : null;
 }
@@ -50,6 +65,24 @@ export function mountConfirm(): void {
   let dismissibleChoice = false;
   let closeTimer: number | null = null;
   let prompt: ConfirmOptions["input"];
+  const picker = mountSuggestionPicker(dialog, "#confirm-input[data-suggestions]", {
+    query: (input) => input.value,
+    proposals: (_input, query) => {
+      const suggestions = prompt?.suggestions;
+      if (!suggestions) return [];
+      return scoreItems(
+        suggestions.items, query, suggestions.algorithm,
+        (item) => [item.name], suggestions.items,
+      ).slice(0, 5).map((entry) => entry.item);
+    },
+    option: (item, query) => `
+      <span class="slot-option-name">${highlightHtml(item.name, query, prompt!.suggestions!.algorithm)}</span>
+      ${item.subtitle ? `<span class="slot-option-sub">${escapeHtml(item.subtitle)}</span>` : ""}`,
+    choose: (item, input) => { input.value = item.name; },
+    empty: "No suggestions. You can still enter a name.",
+    highlightFirst: true,
+    cycleOnTab: true,
+  });
 
   const openDialog = (): void => {
     if (closeTimer !== null) {
@@ -68,6 +101,7 @@ export function mountConfirm(): void {
   };
 
   const closeDialog = (answer: boolean | null): void => {
+    picker.close();
     if (!dialog.open || dialog.classList.contains("is-closed")) {
       return;
     }
@@ -97,13 +131,16 @@ export function mountConfirm(): void {
     }
     closeDialog(true);
   });
-  input?.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") {
+  dialog.addEventListener("keydown", (event) => {
+    if (event.target === input && event.key === "Enter" && !event.defaultPrevented) {
       event.preventDefault();
       accept.click();
     }
+    event.stopPropagation();
   });
-  dialog.addEventListener("keydown", (event) => event.stopPropagation());
+  dialog.addEventListener("transitionend", (event) => {
+    if (event.target === dialog && event.propertyName === "transform") picker.reposition();
+  });
 
   // Escape and a click on the backdrop both mean no.
   dialog.addEventListener("cancel", (event) => {
@@ -117,7 +154,9 @@ export function mountConfirm(): void {
       // A question already on screen is turned down rather than left hanging.
       settle?.(null);
       dismissibleChoice = options.dismissibleChoice === true;
+      picker.close();
       prompt = options.input;
+      dialog.classList.toggle("has-suggestions", !!prompt?.suggestions);
 
       title.textContent = options.title;
       message.textContent = options.message;
@@ -127,6 +166,17 @@ export function mountConfirm(): void {
         input.value = prompt?.value ?? "";
         input.placeholder = prompt?.label ?? "";
         input.setAttribute("aria-label", prompt?.label ?? "");
+        if (prompt?.suggestions) {
+          input.dataset.suggestions = "";
+          input.setAttribute("role", "combobox");
+          input.setAttribute("aria-autocomplete", "list");
+          input.setAttribute("aria-expanded", "false");
+        } else {
+          delete input.dataset.suggestions;
+          input.removeAttribute("role");
+          input.removeAttribute("aria-autocomplete");
+          input.removeAttribute("aria-expanded");
+        }
       }
       accept.textContent = options.confirmLabel;
       cancel.textContent = options.cancelLabel ?? "Cancel";

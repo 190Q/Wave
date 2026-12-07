@@ -257,7 +257,10 @@ const handlers: Record<string, Handler> = {
 
   recommend_status: () => null,
 
-  generate_playlist: ({ mode, genre }) => generate(text(mode) === "genre" ? "genre" : "taste", text(genre)),
+  generate_playlist: ({ mode, genre, artist }) => {
+    const selected = text(mode);
+    return generate(selected === "genre" || selected === "artist" ? selected : "taste", text(selected === "artist" ? artist : genre));
+  },
 
   download_playlist: ({ playlistId, entryIds }) => download(text(playlistId), list(entryIds)),
 
@@ -529,17 +532,23 @@ function scanSummary(): ScanSummary {
   };
 }
 
-function generate(mode: PlaylistMode, genre: string): GenerateOutcome {
+function generate(mode: PlaylistMode, value: string): GenerateOutcome {
   playlistCount += 1;
   const id = `pl-${playlistCount}`;
-  const pending = makePending(10, 200 + playlistCount, 4_242 + playlistCount);
-  const held = sliceIds(tracks, playlistCount * 5, 9, 15);
+  const ownedTitles = new Set(tracks
+    .filter((track) => track.artist?.toLowerCase() === value.toLowerCase())
+    .map((track) => track.title.toLowerCase()));
+  const pending = makePending(mode === "artist" ? 50 : 10, 200 + playlistCount, 4_242 + playlistCount)
+    .filter((entry) => mode !== "artist" || !ownedTitles.has(entry.title.toLowerCase()))
+    .slice(0, 10)
+    .map((entry) => mode === "artist" ? { ...entry, artists: [value], albumArtist: value } : entry);
+  const held = mode === "artist" ? [] : sliceIds(tracks, playlistCount * 5, 9, 15);
 
   persisted.playlists = [
     ...persisted.playlists,
     {
       id,
-      name: mode === "genre" && genre ? `${genre} mix` : "For You",
+      name: mode !== "taste" && value ? `${value} Mix` : "For You",
       kind: "generated",
       entries: [...held, ...pending.map((entry) => entry.id)],
       trackIds: held,

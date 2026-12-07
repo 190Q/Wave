@@ -34,6 +34,11 @@ const MIN_MS: i64 = 30 * 60_000;
 /// How much of the listening record is read.
 const SEEDS: usize = 50;
 
+const ARTIST_CANDIDATES: usize = 100;
+const ARTIST_ALBUMS: usize = 20;
+const ALBUM_WEIGHT: f64 = 0.6;
+const POPULARITY_WEIGHT: f64 = 0.25;
+
 /// The loved artists a playlist is built from, and how many songs each offers.
 const TOP_ARTISTS: usize = 5;
 const ARTIST_TRACKS: usize = 20;
@@ -102,6 +107,7 @@ pub struct GenerateOutcome {
 enum Mode {
     Taste,
     Genre,
+    Artist,
 }
 
 impl Mode {
@@ -109,6 +115,7 @@ impl Mode {
         match value {
             "taste" => Ok(Mode::Taste),
             "genre" => Ok(Mode::Genre),
+            "artist" => Ok(Mode::Artist),
             other => Err(format!("{other} is not a way to build a playlist")),
         }
     }
@@ -159,10 +166,12 @@ struct Taste {
     /// rather than a walk with a fold in every step of it.
     artist_scores: HashMap<String, f64>,
     genre_scores: HashMap<String, f64>,
+    album_scores: HashMap<String, HashMap<String, f64>>,
     /// Songs abandoned early, by title and artist.
     skipped: HashSet<String>,
     /// Liked songs, by title and artist.
     liked: HashSet<String>,
+    skipped_songs: HashSet<String>,
 }
 
 impl Taste {
@@ -182,14 +191,38 @@ impl Taste {
 
         let artists = affinity(&seeds.artists);
         let genres = affinity(&seeds.genres);
+        let mut album_scores: HashMap<String, HashMap<String, f64>> = HashMap::new();
+        for track in &seeds.tracks {
+            let artist = track.artist.as_deref().unwrap_or_default();
+            let album = track.album.as_deref().unwrap_or_default();
+            if artist.trim().is_empty() || album.trim().is_empty() || seeds.skipped.contains(&track.track_id) {
+                continue;
+            }
+            let albums = album_scores.entry(import_source::loose_key("", artist)).or_default();
+            *albums.entry(import_source::fold(album)).or_default() += track.score;
+        }
+        for albums in album_scores.values_mut() {
+            let top = albums.values().copied().fold(0.0, f64::max);
+            if top > 0.0 {
+                for score in albums.values_mut() {
+                    *score /= top;
+                }
+            }
+        }
+        let skipped_songs = seeds.skipped.iter()
+            .filter_map(|id| by_id.get(id.as_str()))
+            .map(|track| import_source::song_key(&track.title, track.artist.as_deref().unwrap_or_default()))
+            .collect();
 
         Self {
             artist_scores: by_folded(&artists),
             genre_scores: by_folded(&genres),
             artists,
             genres,
+            album_scores,
             skipped: keys(&seeds.skipped),
             liked: keys(&seeds.liked),
+            skipped_songs,
         }
     }
 
@@ -202,6 +235,14 @@ impl Taste {
             .iter()
             .map(|name| self.genre_scores.get(&fold(name)).copied().unwrap_or(0.0))
             .fold(0.0, f64::max)
+    }
+
+    fn album(&self, artist: &str, album: &str) -> f64 {
+        self.album_scores
+            .get(&import_source::loose_key("", artist))
+            .and_then(|albums| albums.get(&import_source::fold(album)))
+            .copied()
+            .unwrap_or(0.0)
     }
 }
 
@@ -399,26 +440,35 @@ pub async fn generate_playlist(
     app: AppHandle,
     mode: String,
     genre: Option<String>,
+    artist: Option<String>,
 ) -> Result<GenerateOutcome, String> {
     let mode = Mode::parse(&mode)?;
-    let genre = genre
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
+    let selection = match mode {
+        Mode::Taste => None,
+        Mode::Genre => genre,
+        Mode::Artist => artist,
+    }
+    .map(|value| value.trim().to_string())
+    .filter(|value| !value.is_empty());
 
-    if mode == Mode::Genre && genre.is_none() {
-        return Err("a genre playlist needs a genre".to_string());
+    if selection.is_none() {
+        match mode {
+            Mode::Genre => return Err("a genre playlist needs a genre".to_string()),
+            Mode::Artist => return Err("an artist playlist needs an artist".to_string()),
+            Mode::Taste => {}
+        }
     }
 
     let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || generate(&handle, mode, genre))
+    tauri::async_runtime::spawn_blocking(move || generate(&handle, mode, selection))
         .await
         .map_err(|e| format!("the generation stopped unexpectedly: {e}"))?
 }
 
-fn generate(app: &AppHandle, mode: Mode, genre: Option<String>) -> Result<GenerateOutcome, String> {
+fn generate(app: &AppHandle, mode: Mode, selection: Option<String>) -> Result<GenerateOutcome, String> {
     let mut report = Reporter::new(app, PROGRESS_EVENT, Output::Events);
 
-    match generate_inner(app, mode, genre.as_deref(), &mut report) {
+    match generate_inner(app, mode, selection.as_deref(), &mut report) {
         Ok(outcome) => Ok(outcome),
         Err(error) => {
             report.phase("failed", &error);
@@ -430,54 +480,58 @@ fn generate(app: &AppHandle, mode: Mode, genre: Option<String>) -> Result<Genera
 fn generate_inner(
     app: &AppHandle,
     mode: Mode,
-    genre: Option<&str>,
+    selection: Option<&str>,
     report: &mut Reporter,
 ) -> Result<GenerateOutcome, String> {
     report.phase("taste", "Reading your listening record.");
-
     if mode == Mode::Taste {
         let (plays, ms, _) = marks(app);
         if plays < MIN_STREAMS && ms < MIN_MS {
             return Err("there is not enough listening to build a playlist from yet".to_string());
         }
     }
-
     let seeds = app.state::<Analytics>().recommendation_seeds(SEEDS)?;
     let taste = Taste::of(&seeds);
 
     report.phase("catalogue", "Looking for songs on Deezer.");
     let catalog = app.state::<Catalog>();
     let held = import_source::catalog_index(&catalog)?;
-    let genres = ask(report, "catalogue", "Reading Deezer's genres.", deezer::genres)
-        .unwrap_or_default();
-
-    let genre_artists = match genre {
-        Some(genre) => artists_in_genre(&catalog, genre),
-        None => Vec::new(),
-    };
-
     let mut rng = Rng::new();
-    let pool = pool(
-        mode,
-        genre,
-        &taste,
-        &genres,
-        &genre_artists,
-        &held,
-        report,
-        &mut rng,
-    );
-    if pool.is_empty() {
-        return Err(match genre {
-            Some(genre) => format!("Deezer has nothing for {genre}"),
-            None => "Deezer had nothing to offer for your listening".to_string(),
-        });
-    }
 
-    report.phase("ranking", "Choosing the songs.");
-    let chosen = rank(&taste, pool, &mut rng);
+    let chosen = if mode == Mode::Artist {
+        let name = selection.ok_or_else(|| "an artist playlist needs an artist".to_string())?;
+        artist_playlist_songs(name, &taste, &held, report)?
+    } else {
+        let genres = ask(report, "catalogue", "Reading Deezer's genres.", deezer::genres)
+            .unwrap_or_default();
+        let genre_artists = selection
+            .map(|genre| artists_in_genre(&catalog, genre))
+            .unwrap_or_default();
+        let pool = pool(
+            mode,
+            selection,
+            &taste,
+            &genres,
+            &genre_artists,
+            &held,
+            report,
+            &mut rng,
+        );
+        if pool.is_empty() {
+            return Err(match selection {
+                Some(genre) => format!("Deezer has nothing for {genre}"),
+                None => "Deezer had nothing to offer for your listening".to_string(),
+            });
+        }
+
+        report.phase("ranking", "Choosing the songs.");
+        rank(&taste, pool, &mut rng)
+    };
     if chosen.is_empty() {
-        return Err("nothing in Deezer's catalogue matched your listening".to_string());
+        return Err(match mode {
+            Mode::Artist => format!("No new top songs for {} matched your listening", selection.unwrap_or_default()),
+            _ => "nothing in Deezer's catalogue matched your listening".to_string(),
+        });
     }
 
     // A song the library already holds takes its own id; the rest wait.
@@ -501,7 +555,7 @@ fn generate_inner(
         fetch_covers(&root, &mut pending, report);
     }
 
-    let name = unique_name(&catalog, &playlist_name(mode, genre));
+    let name = unique_name(&catalog, &playlist_name(mode, selection));
     let playlist_id = catalog.create_generated_playlist(&name, &entries, &pending)?;
 
     let store = app.state::<Store>();
@@ -515,11 +569,73 @@ fn generate_inner(
     })
 }
 
-fn playlist_name(mode: Mode, genre: Option<&str>) -> String {
-    match (mode, genre) {
-        (Mode::Genre, Some(genre)) => format!("{genre} Mix"),
+fn playlist_name(mode: Mode, selection: Option<&str>) -> String {
+    match (mode, selection) {
+        (Mode::Genre | Mode::Artist, Some(name)) => format!("{name} Mix"),
         _ => "Made for you".to_string(),
     }
+}
+
+fn artist_playlist_songs(
+    name: &str,
+    taste: &Taste,
+    held: &import_source::TrackIndex,
+    report: &mut Reporter,
+) -> Result<Vec<Candidate>, String> {
+    report.phase("catalogue", &format!("Looking for {name}."));
+    let artist = deezer::artist_exact(name)?
+        .ok_or_else(|| format!("Deezer could not find an artist named {name}"))?;
+    sleep(Duration::from_millis(PACE_MS));
+    report.phase("catalogue", &format!("Reading the top songs of {}.", artist.name));
+    let mut entries = deezer::top_tracks_limited(&artist.id, ARTIST_CANDIDATES)?;
+    if entries.is_empty() {
+        return Err(format!("Deezer has no top songs for {name}"));
+    }
+    remove_owned_songs(&mut entries, held);
+    if entries.is_empty() {
+        return Err(format!("All of {name}'s top songs are already in your library"));
+    }
+    if !taste.genre_scores.is_empty() {
+        report.phase("catalogue", "Reading album genres.");
+        deezer::fill_from_albums_limited(&mut entries, ARTIST_ALBUMS, Duration::from_millis(PACE_MS));
+    }
+    report.phase("ranking", "Choosing the songs.");
+    Ok(artist_selection(taste, entries_pool(entries, WANTED, None, held)))
+}
+
+fn remove_owned_songs(entries: &mut Vec<deezer::Entry>, held: &import_source::TrackIndex) {
+    let songs = import_source::song_keys(held);
+    entries.retain(|entry| !import_source::contains_song(held, &songs, &entry.meta));
+}
+
+fn artist_selection(taste: &Taste, candidates: Vec<Candidate>) -> Vec<Candidate> {
+    let total = candidates.len().max(1) as f64;
+    let mut scored: Vec<_> = candidates.into_iter().enumerate()
+        .filter(|(_, candidate)| !candidate.held
+            && !taste.skipped_songs.contains(&import_source::song_key(&candidate.title, &candidate.artist())))
+        .map(|(position, candidate)| {
+            let artist = candidate.artist();
+            let score = taste.artist(&artist)
+                + GENRE_WEIGHT * taste.genre(&candidate.genres)
+                + ALBUM_WEIGHT * taste.album(&artist, &candidate.album)
+                + (if taste.liked.contains(&candidate.key()) { LIKED_BONUS } else { 0.0 })
+                + POPULARITY_WEIGHT * (1.0 - position as f64 / total);
+            (score, position, candidate)
+        })
+        .collect();
+    scored.sort_by(|(left, a, _), (right, b, _)| {
+        right.partial_cmp(left).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.cmp(b))
+    });
+
+    let mut seen_ids = HashSet::new();
+    let mut seen_songs = HashSet::new();
+    scored
+        .into_iter()
+        .map(|(_, _, candidate)| candidate)
+        .filter(|candidate| seen_ids.insert(candidate.id.clone())
+            && seen_songs.insert(import_source::song_key(&candidate.title, &candidate.artist())))
+        .take(KEEP)
+        .collect()
 }
 
 /// Names are not identities, but two playlists nobody can tell apart are still
@@ -897,8 +1013,10 @@ mod tests {
             genre_scores: by_folded(&genres),
             artists,
             genres,
+            album_scores: HashMap::new(),
             skipped: HashSet::new(),
             liked: HashSet::new(),
+            skipped_songs: HashSet::new(),
         }
     }
 
@@ -987,6 +1105,102 @@ mod tests {
             vec!["Aphex Twin".to_string(), "Somebody Else".to_string()]
         );
         assert!(artists_in_genre(&catalog, "Nothing").is_empty());
+    }
+
+    #[test]
+    fn artist_playlists_keep_unowned_top_songs_without_mix_limits() {
+        let mut pool: Vec<Candidate> = (0..60)
+            .map(|n| {
+                song(
+                    &format!("a{n}"),
+                    &format!("Song {n}"),
+                    "The Beatles",
+                    "One Album",
+                    WANTED,
+                )
+            })
+            .collect();
+        pool.insert(1, pool[0].clone());
+        pool[2].held = true;
+
+        let empty = Taste::of(&RecommendationSeeds {
+            artists: vec![], genres: vec![], tracks: vec![], co_played: vec![],
+            liked: vec![], skipped: vec![], recent: vec![],
+        });
+        let chosen = artist_selection(&empty, pool);
+        assert_eq!(chosen.len(), KEEP);
+        assert_eq!(ids(&chosen)[..3], ["a0", "a2", "a3"]);
+        assert!(chosen.iter().all(|candidate| !candidate.held));
+        assert_eq!(playlist_name(Mode::Artist, Some("The Beatles")), "The Beatles Mix");
+        assert_eq!(Mode::parse("artist"), Ok(Mode::Artist));
+    }
+
+    #[test]
+    fn artist_playlists_rank_album_and_genre_taste_and_exclude_skips() {
+        let seeds = RecommendationSeeds {
+            artists: vec![],
+            genres: vec![Affinity { name: "Rock".into(), plays: 2, ms: 1, score: 1.0 }],
+            tracks: vec![
+                TrackAffinity {
+                    track_id: "listened".into(), title: "Known".into(),
+                    artist: Some("The Beatles".into()), album: Some("Favourite".into()),
+                    plays: 2, ms: 1, score: 2.0,
+                },
+                TrackAffinity {
+                    track_id: "skipped".into(), title: "Unwanted".into(),
+                    artist: Some("The Beatles".into()), album: Some("Other".into()),
+                    plays: 1, ms: 1, score: 1.0,
+                },
+            ],
+            co_played: vec![], liked: vec![], skipped: vec!["skipped".into()], recent: vec![],
+        };
+        let taste = Taste::of(&seeds);
+        let mut plain = song("plain", "Plain", "The Beatles", "Other", WANTED);
+        plain.genres.clear();
+        let mut album = song("album", "Album song", "The Beatles", "Favourite", WANTED);
+        album.genres.clear();
+        let genre = song("genre", "Genre song", "The Beatles", "Other", WANTED);
+        let skipped = song("skip", "Unwanted - Remastered 2020", "The Beatles", "Other", WANTED);
+
+        assert_eq!(
+            ids(&artist_selection(&taste, vec![plain, album, genre, skipped])),
+            ["album", "genre", "plain"]
+        );
+        assert_eq!(taste.album("Another artist", "Favourite"), 0.0);
+    }
+
+    #[test]
+    fn artist_library_check_matches_editions_and_duplicate_library_rows() {
+        let catalog = Catalog::in_memory().unwrap();
+        let mut first = row("a", "The Beatles", "Rock");
+        first.title = "Hey Jude".into();
+        first.album = Some("Original".into());
+        catalog.upsert_track(&first).unwrap();
+        let mut second = first.clone();
+        second.id = "b".into();
+        second.rel_path = "songs/b/audio.mp3".into();
+        catalog.upsert_track(&second).unwrap();
+        let index = import_source::catalog_index(&catalog).unwrap();
+
+        let owned = song("one", "Hey Jude (Remastered 2015)", "The Beatles", "Compilation", WANTED);
+        let different = song("two", "Hey Jude", "Another Artist", "Compilation", WANTED);
+        let mut entries = vec![
+            deezer::Entry { id: owned.id.clone(), meta: owned.meta(), album_id: None },
+            deezer::Entry { id: different.id.clone(), meta: different.meta(), album_id: None },
+        ];
+        remove_owned_songs(&mut entries, &index);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, "two");
+        assert!(import_source::held(&index, &first_meta(&first)).is_none());
+    }
+
+    fn first_meta(row: &crate::catalog::TrackRow) -> TrackMeta {
+        TrackMeta {
+            title: row.title.clone(),
+            artists: vec![row.artist.clone().unwrap()],
+            album: row.album.clone().unwrap(),
+            ..TrackMeta::default()
+        }
     }
 
     #[test]

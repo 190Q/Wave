@@ -21,7 +21,7 @@ export function mountSuggestionPicker<T>(
   body: HTMLElement,
   selector: string,
   options: SuggestionOptions<T>,
-): { close(): void; readonly isOpen: boolean } {
+): { close(): void; reposition(): void; readonly isOpen: boolean } {
   let input: HTMLInputElement | null = null;
   let picker: HTMLElement | null = null;
   let proposals: T[] = [];
@@ -56,6 +56,9 @@ export function mountSuggestionPicker<T>(
       input?.removeAttribute("aria-activedescendant");
     }
   };
+  const reposition = (): void => {
+    if (picker && input) placePicker(picker, input, windowFrame(), "above", options.maxHeight);
+  };
   const paint = (query: string): void => {
     if (!picker || !input) return;
     paintedInput = inputKey(input);
@@ -68,7 +71,7 @@ export function mountSuggestionPicker<T>(
         </button>`).join("")
       : `<p class="import-picker-empty">${options.empty}</p>`;
     paintActive();
-    placePicker(picker, input, windowFrame(), "above", options.maxHeight);
+    reposition();
   };
   const commit = (index: number): void => {
     const item = proposals[index];
@@ -149,19 +152,19 @@ export function mountSuggestionPicker<T>(
       event.stopPropagation();
       close();
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp" ||
-        (event.key === "Tab" && options.cycleOnTab)) {
+        (event.key === "Tab" && options.cycleOnTab && proposals.length > 0)) {
       event.preventDefault();
       if (proposals.length) {
         const step = event.key === "ArrowUp" || event.shiftKey ? -1 : 1;
         active = active < 0 ? (step < 0 ? proposals.length - 1 : 0) : (active + step + proposals.length) % proposals.length;
         paintActive();
       }
-    } else if (event.key === "Enter" && (active >= 0 || options.highlightFirst)) {
+    } else if (event.key === "Enter" && active >= 0) {
       event.preventDefault();
       commit(active);
     }
   });
   body.addEventListener("scroll", close);
   window.addEventListener("resize", close);
-  return { close, get isOpen() { return picker !== null; } };
+  return { close, reposition, get isOpen() { return picker !== null; } };
 }

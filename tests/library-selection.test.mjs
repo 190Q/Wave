@@ -23,7 +23,7 @@ const mocks = {
     export const createPlaylist = () => {}, deletePlaylist = (id) => context.deletedPlaylists.push(id),
       deleteTracks = (ids) => context.deleted.push(ids),
       downloadPending = (id, entries) => context.downloaded.push({ id, entries }),
-      generatePlaylist = () => {}, playCollection = (id) => context.playedCollections.push(id),
+      generatePlaylist = (mode, value) => context.generated.push({ mode, value }), playCollection = (id) => context.playedCollections.push(id),
       playTrackInContext = () => {}, refreshRecommendStatus = () => {}, replaceTrackCover = () => {},
       removeTracksFromPlaylist = (id, ids) => context.removed.push({ id, ids }),
       renamePlaylist = (id, name) => context.renamed.push({ id, name }), reorderPlaylist = () => {},
@@ -33,7 +33,13 @@ const mocks = {
   `,
   "./add-to-playlist": "export const closeAddToPlaylist = () => {}, openAddToPlaylist = () => {};",
   "./artwork": 'export const collectionCoverHtml = () => "", plainCoverStyle = () => "";',
-  "./confirm": "export const confirmDialog = async (options) => { globalThis.__librarySelectionTest.confirmed.push(options); return true; };",
+  "./confirm": `
+    export const confirmDialog = async (options) => { globalThis.__librarySelectionTest.confirmed.push(options); return true; };
+    export const promptDialog = async (...args) => {
+      globalThis.__librarySelectionTest.prompted.push(args);
+      return globalThis.__librarySelectionTest.promptResult;
+    };
+  `,
   "./covers": "export const hydrateCovers = () => {};",
   "./icons": "export const fillIcons = () => {};",
   "./import-dialog": "export const openImport = () => {};",
@@ -138,6 +144,9 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
   context.downloaded = [];
   context.renamed = [];
   context.confirmed = [];
+  context.generated = [];
+  context.prompted = [];
+  context.promptResult = null;
   context.edited = [];
   context.state = {
     libraryOpen: true, filter: "playlists", query: "", sort: "name",
@@ -170,6 +179,35 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
 function rightClick(list, row) {
   return list.dispatch("contextmenu", row, { clientX: 30, clientY: 40 });
 }
+
+test("generates by an entered artist on desktop and phone, and respects cancellation", async () => {
+  for (const touch of [false, true]) {
+    const known = { id: "artist:the beatles", kind: "artist", name: "The Beatles", subtitle: "Artist, 3 songs", entries: [], trackIds: [] };
+    const unknown = { id: "artist:", kind: "artist", name: "Unknown artist", subtitle: "Artist, 1 song", entries: [], trackIds: [] };
+    const tagged = { id: "artist:unknown artist", kind: "artist", name: "Unknown artist", subtitle: "Artist, 1 song", entries: [], trackIds: [] };
+    setup({ touch, open: false, extraCollections: [known, unknown, tagged] });
+    context.state.settings.showAutomaticCollections = false;
+    const button = context.elements["new-playlist"];
+    button.dispatch("click", button);
+    if (touch) context.menu.items.find(({ label }) => label === "Generate playlist").action();
+    const artist = context.menu.items.find(({ label }) => label === "Generate by artist");
+    assert.ok(artist);
+
+    context.promptResult = "The Beatles";
+    artist.action();
+    await Promise.resolve();
+    assert.deepEqual(context.prompted, [[
+      "Generate by artist", "Artist name", "Generate",
+      { items: [known, tagged], algorithm: "substring" },
+    ]]);
+    assert.deepEqual(context.generated, [{ mode: "artist", value: "The Beatles" }]);
+
+    context.promptResult = null;
+    artist.action();
+    await Promise.resolve();
+    assert.equal(context.generated.length, 1);
+  }
+});
 
 test("collection context menus provide playback and editable playlist actions", async () => {
   for (const kind of ["playlist", "generated"]) {

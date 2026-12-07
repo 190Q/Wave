@@ -1,4 +1,4 @@
-import { COLLECTION_FILTERS, filterCollections, isCollectionVisible, isPinned, playlistGenres, visibleCollections } from "../lib/collections";
+import { COLLECTION_FILTERS, filterCollections, isCollectionVisible, isPinned, isUnknownCollection, playlistGenres, visibleCollections } from "../lib/collections";
 import { device, isTouch } from "../lib/device";
 import { escapeHtml, formatDuration, formatTotalDuration, plural, songCount } from "../lib/format";
 import { bounce } from "../lib/motion";
@@ -1784,6 +1784,21 @@ function openNewPlaylistMenu(anchor: HTMLElement, onEmpty: () => void, includeEm
       label: genres.length > 0 ? "Generate by genre" : "Generate by genre (no genre tags yet)",
       disabled: genres.length === 0,
       action: () => openGenreMenu(anchor, genres),
+    },
+    {
+      label: "Generate by artist",
+      action: () => {
+        const state = getState();
+        const items = state.collections.filter((collection) =>
+          collection.kind === "artist" && !isUnknownCollection(collection),
+        );
+        void promptDialog("Generate by artist", "Artist name", "Generate", {
+          items,
+          algorithm: state.settings.searchAlgorithm,
+        }).then((artist) => {
+          if (artist) void generatePlaylist("artist", artist);
+        });
+      },
     },
   ], undefined, { phoneSheet: true, title: includeEmpty ? "New playlist" : "Generate playlist" });
 }

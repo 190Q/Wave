@@ -3573,8 +3573,8 @@ export async function refreshRecommendStatus(): Promise<void> {
   }
 }
 
-/** Fills a new playlist from the catalogue, by taste or by one genre. */
-export async function generatePlaylist(mode: PlaylistMode, genre: string | null): Promise<void> {
+/** Fills a new playlist from the catalogue. */
+export async function generatePlaylist(mode: PlaylistMode, value: string | null): Promise<void> {
   if (jobRunning(state.generateProgress)) {
     return;
   }
@@ -3593,7 +3593,7 @@ export async function generatePlaylist(mode: PlaylistMode, genre: string | null)
   emit();
 
   try {
-    const outcome = await ipc.generatePlaylist(mode, genre);
+    const outcome = await ipc.generatePlaylist(mode, value);
     applyPersisted(outcome.state);
     await refreshPersistedState();
     const playlist = outcome.state.playlists.find((entry) => entry.id === outcome.playlistId);

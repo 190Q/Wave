@@ -214,8 +214,16 @@ pub fn playlist(id: &str) -> Result<(String, Vec<Entry>), String> {
 
 /// Every track in a listing, following the paging links.
 fn entries(target: &str) -> Result<Vec<Entry>, String> {
+    entries_limited(target, None)
+}
+
+fn entries_limited(target: &str, limit: Option<usize>) -> Result<Vec<Entry>, String> {
     let mut target = target.to_string();
     let mut found = Vec::new();
+
+    if limit == Some(0) {
+        return Ok(found);
+    }
 
     loop {
         let page = get(&target)?;
@@ -223,6 +231,9 @@ fn entries(target: &str) -> Result<Vec<Entry>, String> {
         for track in page["data"].as_array().into_iter().flatten() {
             if let Some(entry) = entry_of(track) {
                 found.push(entry);
+                if limit.is_some_and(|limit| found.len() >= limit) {
+                    return Ok(found);
+                }
             }
         }
 
@@ -241,6 +252,21 @@ pub fn artist(name: &str) -> Result<Option<Artist>, String> {
     Ok(artist_in(&reply))
 }
 
+pub fn artist_exact(name: &str) -> Result<Option<Artist>, String> {
+    let reply = get(&format!("search/artist?q={}&limit=25", encode(name)))?;
+    Ok(exact_artist_in(&reply, name))
+}
+
+fn exact_artist_in(reply: &Value, name: &str) -> Option<Artist> {
+    let folded = |value: &str| {
+        value.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    };
+    let wanted = folded(name);
+    artists_in(reply)
+        .into_iter()
+        .find(|artist| folded(&artist.name) == wanted)
+}
+
 fn artist_in(reply: &Value) -> Option<Artist> {
     let found = reply["data"].as_array()?.first()?;
     let id = found["id"].as_u64()?;
@@ -257,6 +283,10 @@ fn artist_in(reply: &Value) -> Option<Artist> {
 /// An artist's most played tracks.
 pub fn top_tracks(artist_id: &str, limit: usize) -> Result<Vec<Entry>, String> {
     entries(&format!("artist/{artist_id}/top?limit={limit}"))
+}
+
+pub fn top_tracks_limited(artist_id: &str, limit: usize) -> Result<Vec<Entry>, String> {
+    entries_limited(&format!("artist/{artist_id}/top?limit={limit}"), Some(limit))
 }
 
 /// The artists Deezer puts alongside this one.
@@ -376,6 +406,21 @@ pub fn track(id: &str) -> Result<TrackMeta, String> {
 }
 
 pub fn fill_from_albums(entries: &mut [Entry]) -> Enriched {
+    fill_from_albums_with(entries, usize::MAX, detail_for)
+}
+
+pub fn fill_from_albums_limited(entries: &mut [Entry], limit: usize, pace: std::time::Duration) -> Enriched {
+    fill_from_albums_with(entries, limit, |id| {
+        std::thread::sleep(pace);
+        detail_for(id)
+    })
+}
+
+fn fill_from_albums_with(
+    entries: &mut [Entry],
+    limit: usize,
+    mut lookup: impl FnMut(&str) -> Option<AlbumDetail>,
+) -> Enriched {
     let mut albums: HashMap<String, Option<AlbumDetail>> = HashMap::new();
     let mut filled = Enriched::default();
 
@@ -384,18 +429,20 @@ pub fn fill_from_albums(entries: &mut [Entry]) -> Enriched {
             continue;
         };
 
-        // Each album is looked up once, however many of its songs are here.
-        let detail = albums.entry(album_id.clone()).or_insert_with(|| {
-            let detail = detail_for(&album_id);
+        if !albums.contains_key(&album_id) {
+            if albums.len() >= limit {
+                continue;
+            }
+            let detail = lookup(&album_id);
             if detail.is_some() {
                 filled.albums += 1;
             } else {
                 filled.missed += 1;
             }
-            detail
-        });
+            albums.insert(album_id.clone(), detail);
+        }
 
-        let Some(detail) = detail.as_ref() else {
+        let Some(Some(detail)) = albums.get(&album_id) else {
             continue;
         };
 
@@ -625,6 +672,32 @@ mod tests {
     }
 
     #[test]
+    fn bounded_album_enrichment_reuses_details_and_stops_at_the_limit() {
+        let entry = |id: &str, album: &str| Entry {
+            id: id.into(),
+            meta: TrackMeta::default(),
+            album_id: Some(album.into()),
+        };
+        let mut entries = vec![entry("1", "a"), entry("2", "b"), entry("3", "a")];
+        let mut looked_up = Vec::new();
+        let filled = fill_from_albums_with(&mut entries, 1, |id| {
+            looked_up.push(id.to_string());
+            Some(AlbumDetail {
+                album_artist: String::new(),
+                release_date: String::new(),
+                genres: vec!["Rock".into()],
+                total: None,
+                positions: HashMap::new(),
+            })
+        });
+        assert_eq!(looked_up, ["a"]);
+        assert_eq!(filled.albums, 1);
+        assert_eq!(entries[0].meta.genres, ["Rock"]);
+        assert!(entries[1].meta.genres.is_empty());
+        assert_eq!(entries[2].meta.genres, ["Rock"]);
+    }
+
+    #[test]
     fn reads_the_first_artist_of_a_search() {
         let reply = serde_json::json!({
             "data": [
@@ -639,6 +712,19 @@ mod tests {
 
         // A search that answered with nothing is not an artist.
         assert!(artist_in(&serde_json::json!({ "data": [] })).is_none());
+    }
+
+    #[test]
+    fn finds_the_named_artist_in_search_results() {
+        let reply = serde_json::json!({
+            "data": [
+                { "id": 1, "name": "The Beatles Tribute" },
+                { "id": 2, "name": "The Beatles" }
+            ]
+        });
+
+        assert_eq!(exact_artist_in(&reply, "  the   BEATLES ").unwrap().id, "2");
+        assert!(exact_artist_in(&reply, "Beatles").is_none());
     }
 
     #[test]

@@ -3,6 +3,10 @@
   width: min(20rem, 92vw);
 }
 
+.confirm-dialog.has-suggestions {
+  overflow: visible;
+}
+
 .confirm-title {
   font-size: 1.05rem;
   font-weight: 700;

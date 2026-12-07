@@ -15,9 +15,9 @@ and colours that follow the artwork.
   automatically groups songs into artist, album and genre collections.
 - **Playlists and likes:** Create and reorder playlists, save liked songs and
   transfer playlists between Wave installations.
-- **Generated playlists:** Make a mix based on a genre or your listening
-  history, using Deezer's catalogue. Taste-based mixes need enough listening
-  history; missing songs can be downloaded from YouTube.
+- **Generated playlists:** Make a mix based on an artist, a genre or your
+  listening history, using Deezer's catalogue. Taste-based mixes need enough
+  listening history; missing songs can be downloaded from YouTube.
 - **Playback:** Listen offline, use the queue, shuffle and repeat, and resume
   where you left off. Use system media controls and media keys, including
   notification and lock-screen controls on Android.
@@ -104,10 +104,14 @@ playlists and update checks need a connection.
 
 ### Generated playlists
 
-In **Library**, choose **New playlist**, then **Generate by genre** or
-**Generate from my taste**. Genre mixes use genres in your library; taste-based
-mixes need enough listening history. Wave uses Deezer to find suggestions and
-reuses songs already in your library. Other songs can be downloaded from the
+In **Library**, choose **New playlist**, then **Generate by artist**,
+**Generate by genre** or **Generate from my taste**. Enter an artist name to
+generate a playlist of their top songs; Wave suggests artists already in your
+library, but you can enter another name. Artist mixes use your listening
+history when available and suggest songs not already in your library. Genre
+mixes use genres in your library; taste-based mixes need enough listening
+history. Wave uses Deezer to find suggestions, and genre and taste mixes can
+reuse songs already in your library. Missing songs can be downloaded from the
 generated playlist by searching YouTube.
 
 ### Importing from a link

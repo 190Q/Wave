@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -409,6 +409,24 @@ pub(crate) fn held<'a>(index: &'a TrackIndex, meta: &TrackMeta) -> Option<&'a St
         });
     let first = matches.next()?;
     if matches.next().is_some() { None } else { Some(&first.id) }
+}
+
+pub(crate) fn song_key(title: &str, artist: &str) -> String {
+    let normalised = crate::download::name_words(title).join(" ");
+    loose_key(if normalised.is_empty() { title } else { &normalised }, artist)
+}
+
+pub(crate) fn song_keys(index: &TrackIndex) -> HashSet<String> {
+    index.candidates.values().flatten()
+        .map(|row| song_key(&row.title, row.artist.as_deref().unwrap_or_default()))
+        .collect()
+}
+
+pub(crate) fn contains_song(index: &TrackIndex, songs: &HashSet<String>, meta: &TrackMeta) -> bool {
+    let artist = meta.artists.join(", ");
+    (!fold(&meta.title).is_empty() && !fold(main_artist(&artist)).is_empty()
+        && songs.contains(&song_key(&meta.title, &artist)))
+        || held(index, meta).is_some()
 }
 
 fn compatible(row: &TrackRow, meta: &TrackMeta) -> bool {

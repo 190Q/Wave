@@ -201,9 +201,13 @@ export function recommendStatus(): Promise<RecommendStatus> {
   return invoke("recommend_status");
 }
 
-/** Fills a new playlist from the catalogue, by taste or by one genre. */
-export function generatePlaylist(mode: PlaylistMode, genre: string | null): Promise<GenerateOutcome> {
-  return invoke("generate_playlist", { mode, genre });
+/** Fills a new playlist from the catalogue. */
+export function generatePlaylist(mode: PlaylistMode, value: string | null): Promise<GenerateOutcome> {
+  return invoke("generate_playlist", {
+    mode,
+    genre: mode === "genre" ? value : null,
+    artist: mode === "artist" ? value : null,
+  });
 }
 
 /** Downloads a generated playlist's pending entries. An empty list means all of them. */

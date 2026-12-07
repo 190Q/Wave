@@ -239,6 +239,7 @@ pub struct TrackAffinity {
     pub track_id: String,
     pub title: String,
     pub artist: Option<String>,
+    pub album: Option<String>,
     pub plays: i64,
     pub ms: i64,
     pub score: f64,
@@ -1046,7 +1047,7 @@ fn recommendation_seeds(
     let tracks = {
         let mut stmt = conn.prepare(&format!(
             "SELECT p.track_id, COALESCE(t.title, p.track_id), t.artist, COUNT(*), \
-                    COALESCE(SUM(p.ms_played), 0), {decay} \
+                    COALESCE(SUM(p.ms_played), 0), {decay}, t.album \
              FROM plays p LEFT JOIN tracks t ON t.track_id = p.track_id \
              GROUP BY p.track_id \
              ORDER BY 6 DESC, 4 DESC LIMIT ?1"
@@ -1059,6 +1060,7 @@ fn recommendation_seeds(
                 plays: row.get(3)?,
                 ms: row.get(4)?,
                 score: row.get(5)?,
+                album: row.get(6)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?
@@ -1655,6 +1657,7 @@ mod tests {
         assert_eq!(seeds.co_played[0].count, 1);
         assert_eq!(seeds.artists[0].name, "Artist");
         assert!(seeds.artists[0].score > 0.0);
+        assert_eq!(seeds.tracks[0].album.as_deref(), Some("Album"));
     }
 
     #[test]

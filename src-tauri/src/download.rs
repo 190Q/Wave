@@ -1246,7 +1246,7 @@ fn own_upload(meta: &TrackMeta, candidate: &Candidate, seen: &Found) -> bool {
 
 /// The words of the song's own name. The parts that name an edition or a credit
 /// are set aside, because a hit is free to leave them out.
-fn name_words(title: &str) -> Vec<String> {
+pub(crate) fn name_words(title: &str) -> Vec<String> {
     let aside = asides(title);
 
     words(title)

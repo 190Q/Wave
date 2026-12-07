@@ -76,7 +76,7 @@ export interface LoadedEditorCuts {
 }
 
 export type PlaylistKind = "custom" | "generated";
-export type PlaylistMode = "taste" | "genre";
+export type PlaylistMode = "taste" | "genre" | "artist";
 
 export interface Playlist {
   id: string;
@@ -531,6 +531,7 @@ export interface TrackAffinity {
   trackId: string;
   title: string;
   artist: string | null;
+  album: string | null;
   plays: number;
   ms: number;
   score: number;

@@ -72,6 +72,7 @@ async function openApp(viewport) {
     const { getState } = await import("/src/lib/state.ts");
     return getState().ready && !document.documentElement.classList.contains("is-starting");
   });
+  await page.locator(".startup").waitFor({ state: "hidden" });
   return { context, page };
 }
 
@@ -507,7 +508,7 @@ test("Linux desktop modal backdrops fade without full-window opacity or blur", a
 
 async function overflow(page, selector) {
   return page.locator(selector).evaluate((root) => {
-    const allowed = ".crates, .song-editor-viewport, #chips";
+    const allowed = ".crates, .song-editor-viewport, .song-editor-transport, .song-editor-lyric-actions, #chips";
     return [root, ...root.querySelectorAll("*")]
       .filter((element) => {
         if (!(element instanceof HTMLElement) || element.matches(allowed)) return false;
@@ -1908,6 +1909,292 @@ async function firstTrack(page) {
   return page.evaluate(async () => (await import("/src/lib/state.ts")).getState().tracks[0].id);
 }
 
+test("phone editor sheet backdrop dismisses without activating the editor", async (t) => {
+  for (const viewport of [viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: true });
+      try {
+        await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+        await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
+        await page.locator("#song-editor-viewport").dispatchEvent("contextmenu", { bubbles: true });
+        const menu = page.locator(".menu.is-phone-sheet:not(.is-closed)");
+        await menu.waitFor({ state: "visible" });
+        const close = await page.locator("#song-editor-close").boundingBox();
+        const point = { x: close.x + close.width / 2, y: close.y + close.height / 2 };
+        const hit = await page.evaluate(({ x, y }) => {
+          const element = document.elementFromPoint(x, y);
+          return { tag: element?.tagName, classes: element?.className, scrim: element?.classList.contains("menu-scrim") };
+        }, point);
+        assert.equal(hit.scrim, true, JSON.stringify(hit));
+        await page.touchscreen.tap(point.x, point.y);
+        await menu.waitFor({ state: "hidden" });
+        assert.equal(await page.locator("#song-editor-modal").isVisible(), true);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("phone editor tabs animate and switch on horizontal swipes", async (t) => {
+  for (const viewport of [viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: true, reducedMotion: "no-preference" });
+      const session = await context.newCDPSession(page);
+      try {
+        await page.evaluate(() => window.__WAVE_SIM__.setLyricsAvailable(true));
+        await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+        await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
+        await page.locator(".song-editor-panel").evaluate(
+          (panel) => Promise.all(panel.getAnimations().map((animation) => animation.finished)),
+        );
+        await page.evaluate(() => {
+          window.editorTabAnimations = [];
+          for (const panel of document.querySelectorAll("#song-editor-lyrics-panel, #song-editor-cuts-panel")) {
+            const animate = panel.animate;
+            panel.animate = function (frames, options) {
+              window.editorTabAnimations.push({ panel: this.id, frames });
+              return animate.call(this, frames, options);
+            };
+          }
+        });
+
+        await swipe(session, page, "#song-editor-lyrics-panel", "left");
+        assert.equal(await page.locator("#song-editor-tab-cuts").getAttribute("aria-pressed"), "true");
+        await swipe(session, page, "#song-editor-cuts-panel", "right");
+        assert.equal(await page.locator("#song-editor-tab-lyrics").getAttribute("aria-pressed"), "true");
+        await page.locator("#song-editor-tab-cuts").click();
+        await page.locator("#song-editor-tab-lyrics").click();
+        const animations = await page.evaluate(() => window.editorTabAnimations);
+        assert.deepEqual(animations.map(({ panel }) => panel), [
+          "song-editor-cuts-panel", "song-editor-lyrics-panel",
+          "song-editor-cuts-panel", "song-editor-lyrics-panel",
+        ]);
+        assert.equal(animations[0].frames[0].transform, "translateX(1.75rem)");
+        assert.equal(animations[1].frames[0].transform, "translateX(-1.75rem)");
+
+        await swipe(session, page, '#song-editor-lines [data-lyric-text="0"]', "left");
+        assert.equal(await page.locator("#song-editor-tab-lyrics").getAttribute("aria-pressed"), "true");
+        await swipe(session, page, ".song-editor-tabs", "left");
+        assert.equal(await page.locator("#song-editor-tab-cuts").getAttribute("aria-pressed"), "true");
+        await swipe(session, page, ".song-editor-tabs", "right");
+        assert.equal(await page.locator("#song-editor-tab-lyrics").getAttribute("aria-pressed"), "true");
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({ reduceMotion: "on" }));
+        await page.locator("#song-editor-tab-cuts").click();
+        assert.equal(await page.locator("#song-editor-tab-cuts").getAttribute("aria-pressed"), "true");
+        assert.equal(await page.evaluate(() => window.editorTabAnimations.length), 6);
+      } finally {
+        await session.detach();
+        await context.close();
+      }
+    });
+  }
+});
+
+test("song editor waveform bars stay anchored while the timeline scrolls", async () => {
+  const { context, page } = await openApp({ ...viewports[4], hasTouch: true });
+  try {
+    await page.evaluate(() => {
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      window.__TAURI_INTERNALS__.invoke = (command, ...args) => command === "editor_waveform"
+        ? Promise.resolve(Array.from({ length: 2000 }, (_, index) => ((index * 73) % 100) / 100))
+        : invoke(command, ...args);
+      const fillRect = CanvasRenderingContext2D.prototype.fillRect;
+      window.editorWaveBars = [];
+      CanvasRenderingContext2D.prototype.fillRect = function (x, y, width, height) {
+        if (this.canvas.id === "song-editor-wave") window.editorWaveBars.push({ x, height });
+        return fillRect.call(this, x, y, width, height);
+      };
+    });
+    await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+    await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert
+      && !document.querySelector("#song-editor-wave-status").textContent && window.editorWaveBars.length > 0);
+    const sample = (offset) => page.evaluate((scroll) => {
+      const viewport = document.querySelector("#song-editor-viewport");
+      viewport.scrollLeft = scroll;
+      window.editorWaveBars = [];
+      viewport.dispatchEvent(new Event("scroll"));
+      return window.editorWaveBars.map(({ x, height }) => [x + viewport.scrollLeft, height]);
+    }, offset);
+    const before = new Map(await sample(200));
+    const after = await sample(201);
+    const shared = after.filter(([position]) => before.has(position));
+    assert.ok(shared.length > 50);
+    for (const [position, height] of shared) assert.equal(height, before.get(position));
+  } finally {
+    await context.close();
+  }
+});
+
+test("phone editor controls are centred and zoom follows the playhead", async (t) => {
+  for (const viewport of [viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: true });
+      try {
+        await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+        await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
+        for (const id of ["play", "save", "select-mode"]) {
+          const alignment = await page.locator(`#song-editor-${id}`).evaluate((button) => {
+            const style = getComputedStyle(button);
+            return { justify: style.justifyContent, align: style.alignItems, gap: style.columnGap };
+          });
+          assert.deepEqual(alignment, { justify: "center", align: "center", gap: "0px" }, id);
+        }
+
+        await page.locator("#song-editor-viewport").evaluate((element) => { element.scrollLeft = 450; });
+        const point = await page.evaluate(() => {
+          const viewport = document.querySelector("#song-editor-viewport");
+          const box = viewport.getBoundingClientRect();
+          const ruler = document.querySelector("#song-editor-ruler").getBoundingClientRect();
+          return { x: box.left + viewport.clientLeft + viewport.clientWidth * 0.35, y: (ruler.top + ruler.bottom) / 2 };
+        });
+        await page.touchscreen.tap(point.x, point.y);
+        const measure = () => page.evaluate(() => {
+          const viewport = document.querySelector("#song-editor-viewport");
+          const bounds = viewport.getBoundingClientRect();
+          const playhead = document.querySelector("#song-editor-playhead").getBoundingClientRect();
+          return {
+            position: playhead.left - bounds.left - viewport.clientLeft,
+            width: viewport.clientWidth,
+            timeline: document.querySelector("#song-editor-timeline-inner").clientWidth,
+          };
+        });
+        const before = await measure();
+        assert.ok(before.position > 0 && before.position < before.width * 0.45, JSON.stringify(before));
+        await page.locator("#song-editor-zoom-in").tap();
+        const zoomed = await measure();
+        assert.ok(zoomed.timeline > before.timeline);
+        assert.ok(Math.abs(zoomed.position - before.position) < 2, JSON.stringify({ before, zoomed }));
+        await page.locator("#song-editor-zoom-out").tap();
+        const restored = await measure();
+        assert.ok(Math.abs(restored.position - before.position) < 2, JSON.stringify({ before, restored }));
+
+        await page.locator("#song-editor-viewport").evaluate((element) => { element.scrollLeft = element.scrollWidth; });
+        assert.ok((await measure()).position < 0);
+        await page.locator("#song-editor-zoom-in").tap();
+        const returned = await measure();
+        assert.ok(Math.abs(returned.position - returned.width / 2) < 2, JSON.stringify(returned));
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("phone song editor preserves editing, touch navigation and saved cuts", async (t) => {
+  for (const viewport of [viewports[2], viewports[3], viewports[5], { ...viewports[2], name: "Android landscape", width: 720, height: 360 }]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: true });
+      const session = await context.newCDPSession(page);
+      try {
+        await page.evaluate(() => window.__WAVE_SIM__.setLyricsAvailable(true));
+        const id = await firstTrack(page);
+        await page.evaluate(async (trackId) => {
+          const { openTrackMenu } = await import("/src/ui/library.ts");
+          openTrackMenu(document.querySelector("#library-open"), null, [trackId], { x: 20, y: 20 });
+        }, id);
+        await page.getByRole("menuitem", { name: "Edit audio & lyrics" }).click();
+        await page.locator("#song-editor-play").waitFor({ state: "visible" });
+        await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
+        assert.equal(await page.locator("#song-editor-lyrics-panel").isVisible(), true);
+        assert.equal(await page.locator("#song-editor-cuts-panel").isHidden(), true);
+        assert.deepEqual(await overflow(page, "#song-editor-modal"), []);
+        for (const selector of ["#song-editor-add-line", "#song-editor-import-lyrics", "#song-editor-timing-toggle"]) {
+          assert.equal(await page.locator(selector).isVisible(), true, selector);
+        }
+        assert.equal(await page.locator("#song-editor-timing-controls").isHidden(), true);
+        const dimensions = await page.evaluate(() => {
+          const lower = document.querySelector("#song-editor-lower").getBoundingClientRect();
+          const tabs = document.querySelector(".song-editor-tabs").getBoundingClientRect();
+          const clock = document.querySelector(".song-editor-clock");
+          const lines = document.querySelector("#song-editor-lines").getBoundingClientRect();
+          return { lower: lower.height, lines: lines.height, tabsBottom: tabs.bottom, height: innerHeight, clock: clock.clientWidth, clockContent: clock.scrollWidth };
+        });
+        assert.ok(dimensions.lower > (viewport.height > 400 ? 300 : 200), JSON.stringify(dimensions));
+        assert.ok(dimensions.lines > (viewport.height > 400 ? 150 : 100), JSON.stringify(dimensions));
+        assert.ok(dimensions.tabsBottom <= dimensions.height + 1, JSON.stringify(dimensions));
+        assert.ok(dimensions.clockContent <= dimensions.clock + 1, JSON.stringify(dimensions));
+
+        const row = page.locator("#song-editor-lines [data-line]").first();
+        const rowToggle = row.locator("[data-lyric-select]");
+        assert.equal(await row.locator("[data-lyric-seek]").isHidden(), true);
+        await rowToggle.click();
+        assert.equal(await rowToggle.getAttribute("aria-pressed"), "true");
+        for (const selector of ["[data-lyric-seek]", "[data-lyric-mark]", "[data-lyric-remove]"]) {
+          assert.equal(await row.locator(selector).isVisible(), true, selector);
+        }
+        await rowToggle.click();
+        assert.equal(await rowToggle.getAttribute("aria-pressed"), "false");
+        assert.equal(await row.locator("[data-lyric-seek]").isHidden(), true);
+
+        const originalWidth = await page.locator("#song-editor-timeline-inner").evaluate((element) => element.clientWidth);
+        await page.locator("#song-editor-zoom-in").click();
+        assert.ok(await page.locator("#song-editor-timeline-inner").evaluate((element) => element.clientWidth) > originalWidth);
+        const scrollBefore = await page.locator("#song-editor-viewport").evaluate((element) => element.scrollLeft);
+        await swipe(session, page, "#song-editor-viewport", "left");
+        await page.waitForFunction((before) => document.querySelector("#song-editor-viewport").scrollLeft > before, scrollBefore);
+        await page.locator("#song-editor-select-mode").click();
+        const wave = await page.locator("#song-editor-wave-track").boundingBox();
+        const viewportBox = await page.locator("#song-editor-viewport").boundingBox();
+        const from = { x: viewportBox.x + 40, y: wave.y + wave.height / 2 };
+        const to = { x: from.x + 50, y: from.y };
+        const selectRange = async () => {
+          await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+          await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [to] });
+          await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        };
+        await selectRange();
+        assert.equal(await page.locator("#song-editor-selection").isVisible(), true);
+        await page.locator("#song-editor-tab-cuts").click();
+        assert.equal(await page.locator("#song-editor-import-audio-phone").isVisible(), true);
+        await page.evaluate(() => {
+          document.querySelector("#song-editor-import-audio").addEventListener("click", () => { window.editorImportClicked = true; }, { once: true });
+        });
+        await page.locator("#song-editor-import-audio-phone").click();
+        assert.equal(await page.evaluate(() => window.editorImportClicked), true);
+        await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
+        await page.locator("#song-editor-clear-selection").click();
+        assert.equal(await page.locator("#song-editor-selection").isHidden(), true);
+        await selectRange();
+        assert.equal(await page.locator("#song-editor-lyrics-panel").isHidden(), true);
+        await page.locator("#song-editor-add-cut").click();
+        await page.waitForFunction(() => document.querySelector("#song-editor-cuts [data-remove-cut]"));
+        await page.locator("#song-editor-undo").click();
+        await page.waitForFunction(() => !document.querySelector("#song-editor-cuts [data-remove-cut]"));
+        await page.locator("#song-editor-redo").click();
+        await page.waitForFunction(() => document.querySelector("#song-editor-cuts [data-remove-cut]"));
+
+        await page.locator("#song-editor-tab-lyrics").click();
+        const time = page.locator("#song-editor-lines [data-lyric-time]").first();
+        await time.fill("00:10.000");
+        await page.locator("#song-editor-timing-toggle").click();
+        assert.equal(await page.locator("#song-editor-timing-toggle").getAttribute("aria-expanded"), "true");
+        assert.equal(await page.locator("#song-editor-timing-controls").isVisible(), true);
+        assert.equal(await page.locator("#song-editor-shift-from-forward-large").isEnabled(), true);
+        await page.locator("#song-editor-shift-from-forward-large").click();
+        assert.equal(await time.inputValue(), "00:10.500");
+        await page.locator("#song-editor-timing-toggle").click();
+        assert.equal(await page.locator("#song-editor-timing-controls").isHidden(), true);
+        const input = page.locator("#song-editor-lines [data-lyric-text]").first();
+        await input.fill("Edited on a phone");
+        await page.locator("#song-editor-save").click();
+        await page.locator("#song-editor-modal").waitFor({ state: "hidden" });
+        await invoke(page, "song-editor", "openSongEditor", id);
+        await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
+        assert.equal(await page.locator("#song-editor-lines [data-lyric-text]").first().inputValue(), "Edited on a phone");
+        await page.locator("#song-editor-tab-cuts").click();
+        assert.equal(await page.locator("#song-editor-cuts [data-remove-cut]").count(), 1);
+        await page.locator("#song-editor-cuts [data-remove-cut]").click();
+        await page.waitForFunction(() => !document.querySelector("#song-editor-cuts [data-remove-cut]"));
+        await page.locator("#song-editor-save").click();
+        await page.locator("#song-editor-modal").waitFor({ state: "hidden" });
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("song editor playback continues while seeking and dragging lyrics", async () => {
   const { context, page } = await openApp(viewports[0]);
   try {
@@ -1926,6 +2213,12 @@ test("song editor playback continues while seeking and dragging lyrics", async (
       };
     });
     await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+    const toolbar = await page.locator(".song-editor-lyric-actions").evaluate((element) =>
+      [...element.querySelectorAll("button")].filter((button) => button.getClientRects().length).map((button) => button.id));
+    assert.deepEqual(toolbar, [
+      "song-editor-add-line", "song-editor-shift-back", "song-editor-shift-forward",
+      "song-editor-shift-from-back", "song-editor-shift-from-forward", "song-editor-import-lyrics",
+    ]);
     await page.locator("#song-editor-play").click();
     await page.waitForFunction(() => window.__editorPreview?.currentTime > 0.1 && !window.__editorPreview.paused);
     await page.locator("#song-editor-ruler").click({ position: { x: 80, y: 8 } });
@@ -3353,7 +3646,6 @@ const cases = [
   },
   {
     name: "song editor",
-    desktopOnly: true,
     async run(page) {
       await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
       await check(page, "#song-editor-modal");

@@ -1,5 +1,6 @@
 import type {
   CoversOutcome,
+  EditorCutRecord,
   GenerateOutcome,
   GenresOutcome,
   ImportOutcome,
@@ -43,6 +44,8 @@ let nowPlayingSong: NowPlaying | null = null;
 let playlistCount = persisted.playlists.length;
 let nextListener = 1;
 let nextCallback = 1;
+const editorLyrics = new Map<string, string | null>();
+const editorCuts = new Map<string, EditorCutRecord>();
 
 /** The callbacks the app registered through transformCallback, by id. */
 const callbacks = new Map<number, (payload: unknown) => void>();
@@ -143,7 +146,7 @@ export function convertFileSrc(path: string): string {
     return path;
   }
   const track = tracks.find((entry) => entry.path === path);
-  return silentWav(track?.durationMs ?? 180_000);
+  return silentWav(track?.sourceDurationMs ?? track?.durationMs ?? 180_000);
 }
 
 export async function invokeCommand(
@@ -331,6 +334,37 @@ const handlers: Record<string, Handler> = {
     return structuredClone(updated);
   },
 
+  load_editor_cuts: ({ trackId }) => ({
+    record: structuredClone(editorCuts.get(text(trackId)) ?? null),
+    lyricsMatch: true,
+  }),
+  editor_waveform: () => Array(2000).fill(0),
+  pick_phone_editor_audio: () => null,
+  discard_editor_audio: () => undefined,
+  cleanup_edited_audio: () => undefined,
+  save_song_edit: ({ trackId, expectedPath, expectedLyrics, lyrics, editorCuts: value }) => {
+    const id = text(trackId);
+    const track = tracks.find((entry) => entry.id === id);
+    if (!track || track.path !== expectedPath) throw new Error("That song is no longer in the library.");
+    const currentLyrics = editorLyrics.has(id) ? editorLyrics.get(id) : lyricsAvailable() ? lyricsFor(id) : null;
+    if (currentLyrics !== expectedLyrics) throw new Error("The lyrics changed while the editor was open.");
+    if (typeof lyrics === "string") editorLyrics.set(id, lyrics);
+    const record = value as EditorCutRecord;
+    const ranges = record.cuts.flatMap((cut) => cut.ranges);
+    if (record.cuts.length) {
+      editorCuts.set(id, structuredClone({ ...record, lyricsSnapshot: editorLyrics.get(id) ?? currentLyrics ?? null }));
+    } else {
+      editorCuts.delete(id);
+    }
+    const sourceDurationMs = track.sourceDurationMs ?? track.durationMs;
+    const updated = {
+      ...track, sourceDurationMs, audioCuts: ranges,
+      durationMs: sourceDurationMs - ranges.reduce((total, cut) => total + cut.endMs - cut.startMs, 0),
+    };
+    tracks = tracks.map((entry) => entry.id === id ? updated : entry);
+    return structuredClone(updated);
+  },
+
   replace_cover: ({ trackId, path }) => {
     const track = tracks.find((entry) => entry.id === text(trackId));
     if (!track || !text(path)) {
@@ -428,7 +462,8 @@ const handlers: Record<string, Handler> = {
   fetch_genres: ({ trackIds }) => fetchGenres(list(trackIds)),
 
   artwork_colour: ({ trackId, path }) => colourFor(text(path) || text(trackId)),
-  load_lyrics: ({ trackId }) => (lyricsAvailable() ? lyricsFor(text(trackId)) : null),
+  load_lyrics: ({ trackId }) => editorLyrics.has(text(trackId))
+    ? editorLyrics.get(text(trackId)) : lyricsAvailable() ? lyricsFor(text(trackId)) : null,
   artwork_bytes: ({ path }) => artworkJpeg(text(path)),
   cover_bytes: ({ paths }) => coverJpeg(list(paths)),
 

@@ -1,6 +1,8 @@
 use std::fs;
+#[cfg(desktop)]
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
+#[cfg(desktop)]
 use std::process::{Command, Stdio};
 
 use lofty::config::WriteOptions;
@@ -11,23 +13,59 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 
 use crate::catalog::{AudioCut as Cut, Catalog, EditorCut, EditorCutRecord, TrackRow};
-use crate::{identity, library, source, tools};
+use crate::{identity, library};
+#[cfg(desktop)]
+use crate::{source, tools};
+#[cfg(target_os = "android")]
+use tauri::Manager;
 
 const STAGE_PREFIX: &str = ".song-editor-";
 
 #[tauri::command(async)]
 pub fn stage_editor_audio(app: AppHandle, path: String) -> Result<String, String> {
-    let source = Path::new(&path);
+    let root = library::library_root(&app)?;
+    #[cfg(target_os = "android")]
+    if path.starts_with("content://") {
+        let names = app.state::<crate::music_library::MusicLibrary>().names(&[path.clone()])?;
+        let name = names.first().ok_or_else(|| "Could not read the selected audio name.".to_string())?;
+        let source = crate::music_library::open_content(&root, &path, name)?;
+        return stage_source(&root, &source);
+    }
+    stage_source(&root, Path::new(&path))
+}
+
+fn stage_source(root: &Path, source: &Path) -> Result<String, String> {
     if !library::has_extension(source, library::AUDIO_EXTENSIONS) {
         return Err("Choose a supported audio file.".to_string());
     }
-    lofty::read_from_path(source).map_err(|e| format!("Could not read the selected audio: {e}"))?;
+    editor_audio_tags(source).map_err(|e| format!("Could not read the selected audio: {e}"))?;
     let extension = source.extension().and_then(|value| value.to_str())
         .ok_or_else(|| "The audio file has no extension.".to_string())?.to_lowercase();
-    let target = library::library_root(&app)?.join(library::CONFIG_DIR)
+    let target = root.join(library::CONFIG_DIR)
         .join(format!("{STAGE_PREFIX}{}.{extension}", identity::new_id()));
-    fs::copy(source, &target).map_err(|e| format!("Could not prepare the audio: {e}"))?;
+    copy_audio(source, &target)?;
     Ok(target.to_string_lossy().into_owned())
+}
+
+fn copy_audio(source: &Path, target: &Path) -> Result<(), String> {
+    if source.is_file() {
+        return fs::copy(source, target).map(|_| ()).map_err(|e| format!("Could not prepare the audio: {e}"));
+    }
+    let mut input = crate::audio_io::open(source).map_err(|e| format!("Could not read the audio: {e}"))?;
+    let mut output = fs::File::create(target).map_err(|e| format!("Could not prepare the audio: {e}"))?;
+    if let Err(error) = std::io::copy(&mut input, &mut output) {
+        drop(output);
+        let _ = fs::remove_file(target);
+        return Err(format!("Could not prepare the audio: {error}"));
+    }
+    Ok(())
+}
+
+fn editor_audio_tags(path: &Path) -> Result<lofty::file::TaggedFile, lofty::error::FileParseError> {
+    if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("ogg")) {
+        return crate::audio_io::probe(path)?.guess_file_type()?.read();
+    }
+    crate::audio_io::read_tags(path)
 }
 
 fn stage_path(root: &Path, path: &str) -> Result<PathBuf, String> {
@@ -51,6 +89,7 @@ pub fn discard_editor_audio(app: AppHandle, path: String) -> Result<(), String> 
     Ok(())
 }
 
+#[cfg(desktop)]
 #[tauri::command(async)]
 pub fn editor_waveform(
     app: AppHandle,
@@ -71,6 +110,7 @@ pub fn editor_waveform(
     waveform(&path, &ffmpeg)
 }
 
+#[cfg(desktop)]
 fn waveform(path: &Path, ffmpeg: &Path) -> Result<Vec<f32>, String> {
     let mut command = Command::new(ffmpeg);
     command.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
@@ -177,6 +217,39 @@ mod tests {
         assert_eq!(current_lyrics(&root, &saved).as_deref(), Some("[00:01.000]Words\n"));
         assert_eq!(catalog.track(&row.id).unwrap().unwrap().lufs, Some(-12.0));
         assert_eq!(library::lyrics_in(&library::track_dir(&root, &row.id)), saved.lyrics_path.map(|p| root.join(p)));
+        drop(catalog);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stages_and_backs_up_provider_backed_audio() {
+        let (root, catalog, row) = song();
+        let original = root.join(&row.rel_path);
+        let selected = root.join("provider.wav");
+        let registration = crate::audio_io::register(selected.clone(), {
+            let original = original.clone();
+            move || fs::File::open(&original)
+        }).unwrap();
+        fs::create_dir_all(root.join(library::CONFIG_DIR)).unwrap();
+        let staged = PathBuf::from(stage_source(&root, &selected).unwrap());
+        assert_eq!(fs::read(&staged).unwrap(), fs::read(&original).unwrap());
+        let backup = root.join(library::CONFIG_DIR).join("backup.wav");
+        copy_audio(&selected, &backup).unwrap();
+        assert_eq!(fs::read(&backup).unwrap(), fs::read(&original).unwrap());
+        preserve_tags(&selected, &staged, &row).unwrap();
+        let opus = root.join("original.ogg");
+        fs::write(&opus, include_bytes!("../../tests/fixtures/import-opus.ogg")).unwrap();
+        let selected_opus = root.join("provider.ogg");
+        let opus_registration = crate::audio_io::register(selected_opus.clone(), {
+            let opus = opus.clone();
+            move || fs::File::open(&opus)
+        }).unwrap();
+        let staged_opus = PathBuf::from(stage_source(&root, &selected_opus).unwrap());
+        assert_eq!(editor_audio_tags(&staged_opus).unwrap().file_type(), lofty::file::FileType::Opus);
+        preserve_tags(&selected_opus, &staged, &row).unwrap();
+        preserve_tags(&selected, &staged_opus, &row).unwrap();
+        drop(opus_registration);
+        drop(registration);
         drop(catalog);
         fs::remove_dir_all(root).unwrap();
     }
@@ -368,6 +441,7 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(desktop)]
     #[test]
     fn waveform_represents_audio_peaks() {
         let Some(ffmpeg) = tools::find_tool("ffmpeg") else { return };
@@ -443,8 +517,8 @@ fn current_lyrics(root: &Path, row: &TrackRow) -> Option<String> {
 }
 
 fn preserve_tags(original: &Path, target: &Path, row: &TrackRow) -> Result<(), String> {
-    let old = lofty::read_from_path(original).map_err(|e| format!("Could not read the song tags: {e}"))?;
-    let file = lofty::read_from_path(target).map_err(|e| format!("Could not read the new audio: {e}"))?;
+    let old = editor_audio_tags(original).map_err(|e| format!("Could not read the song tags: {e}"))?;
+    let file = editor_audio_tags(target).map_err(|e| format!("Could not read the new audio: {e}"))?;
     let tag_type = file.file_type().primary_tag_type();
     if !file.file_type().tag_support(tag_type).is_writable() {
         return Err("The replacement audio format cannot preserve this song's tags.".to_string());
@@ -491,7 +565,9 @@ fn save_edit(
     let previous = catalog.track(track_id)?.filter(|row| !row.missing)
         .ok_or_else(|| "That song is no longer in the library.".to_string())?;
     let original = library::audio_file(root, &previous)?;
-    if original.to_string_lossy() != expected_path {
+    let original_reference = library::audio_reference(root, &previous)?
+        .unwrap_or_else(|| original.to_string_lossy().into_owned());
+    if original_reference != expected_path {
         return Err("The song changed while the editor was open. Reopen it and try again.".to_string());
     }
     let stamp = identity::stamp_of(&original)?;
@@ -522,13 +598,11 @@ fn save_edit(
         lyrics_snapshot: None,
     }));
     let audio_changed = staged_audio.is_some();
-    let source = match staged_audio {
-        Some(path) => stage_path(root, path)?,
-        None => original.clone(),
-    };
+    let staged = staged_audio.map(|path| stage_path(root, path)).transpose()?;
+    let source: &Path = staged.as_deref().unwrap_or(&original);
     if let Some(record) = &record {
         let duration = if audio_changed {
-            lofty::read_from_path(&source).map_err(|e| format!("Could not read the audio: {e}"))?
+            editor_audio_tags(source).map_err(|e| format!("Could not read the audio: {e}"))?
                 .properties().duration().as_millis() as u64
         } else {
             previous.duration_ms
@@ -561,7 +635,7 @@ fn save_edit(
             fs::create_dir_all(&backup).map_err(|e| format!("Could not prepare an audio backup: {e}"))?;
             let name = original.file_name().ok_or_else(|| "The song has no file name.".to_string())?;
             let backup = backup.join(format!("{}-{}", identity::new_id(), name.to_string_lossy()));
-            fs::copy(&original, backup).map_err(|e| format!("Could not back up the original audio: {e}"))?;
+            copy_audio(&original, &backup).map_err(|e| format!("Could not back up the original audio: {e}"))?;
         }
         if let Some(lyrics) = lyrics {
             let target = dir.join(format!("lyrics-{:020}-{}.lrc", identity::now_ms().max(0), identity::new_id()));
@@ -605,7 +679,8 @@ pub fn cleanup_edited_audio(catalog: State<'_, Catalog>, track_id: String, old_p
     if old.parent() != Some(library::track_dir(root, &track_id).as_path()) {
         return Ok(());
     }
-    if old == library::audio_file(root, &row)?
+    let current = library::audio_file(root, &row)?;
+    if old.as_path() == &*current
         || !library::has_extension(&old, library::AUDIO_EXTENSIONS) {
         return Err("That audio cannot be removed.".to_string());
     }

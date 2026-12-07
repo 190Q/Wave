@@ -376,7 +376,7 @@ test("desktop imported playlists offer bulk retry for pending downloads", () => 
 test("touch selection retains Select all and Clear selection in the menu", () => {
   const { list, pane, rows } = setup({ touch: true, kind: "generated" });
   rightClick(list, rows[0]);
-  assert.ok(!context.menu.items.some(({ label }) => label === "Edit audio & lyrics"));
+  assert.ok(context.menu.items.some(({ label }) => label === "Edit audio & lyrics"));
   assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true });
   context.menu.items.find(({ label }) => label === "Select all").action();
   assert.ok(rows.every((row) => row.classes.has("is-selected")));
@@ -399,7 +399,7 @@ test("long pressing an unselected song never acts on a previous selection", asyn
 
   assert.equal(rows[0].classes.has("is-selected"), false);
   assert.equal(rows[1].classes.has("is-selected"), true);
-  assert.equal(context.menu.items.length, 9);
+  assert.equal(context.menu.items.length, 10);
   assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true });
   context.menu.items.find(({ label }) => label === "Like").action();
   context.menu.items.find(({ label }) => label === "Remove from this playlist").action();

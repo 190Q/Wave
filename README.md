@@ -25,9 +25,9 @@ and colours that follow the artwork.
   to your home screen to see the current song and control playback.
 - **Lyrics and artwork:** View synced lyrics and look up missing lyrics, cover
   art and genres. Edit song details and replace covers when needed.
-- **Audio and lyrics editor:** On desktop, edit lyrics and their timing, cut
-  audio, or import replacements. Cuts preserve the original; replacements keep
-  a backup in the library.
+- **Audio and lyrics editor:** Edit lyrics and their timing, cut audio, or
+  import replacements. Cuts preserve the original; replacements keep a backup
+  in the library.
 - **Sound:** Adjust the equaliser, save or import AutoEq and Equalizer APO
   profiles, and use volume normalisation to make tracks more consistent.
 - **Link imports:** Download YouTube videos, playlists and mixes directly,
@@ -154,15 +154,17 @@ See the [transfer guide](docs/guides.md#moving-playlists-and-music), including
 
 ### Editing audio and lyrics
 
-On desktop, right-click a song and choose **Edit audio & lyrics**. You can
-edit lyric lines and timings, cut audio or import replacement audio and lyrics.
+Right-click a song, or open its menu on a phone, and choose **Edit audio & lyrics**.
+You can edit lyric lines and timings, cut audio or import replacement audio and lyrics.
 Cuts are saved separately from the original audio and can be restored
 individually after reopening Wave. Other applications still see the uncut
 file. Cuts saved by older versions cannot be restored individually because
 their ranges were not recorded. When replacing audio, Wave keeps a backup in
-`config/audio-backups` inside the library. Waveforms require FFmpeg, included
-in normal desktop builds. On Android, songs with cuts play only while Wave is
-visible; notification and lock-screen controls cannot control these songs.
+`config/audio-backups` inside the library. Desktop and Linux phone waveforms
+require FFmpeg, included in normal desktop builds. On Android, waveforms and
+cut previews use the device's audio decoder and can use substantial memory for
+long files. Songs with cuts play only while Wave is visible; notification and
+lock-screen controls cannot control these songs.
 
 ### Sound, appearance and shortcuts
 

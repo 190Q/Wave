@@ -58,7 +58,7 @@
 .menu-scrim {
   position: fixed;
   inset: 0;
-  z-index: 899;
+  z-index: 901;
   background: rgb(0 0 0 / 0.55);
   transition: opacity 0.22s ease;
 }
@@ -70,6 +70,7 @@
 
 .menu.is-phone-sheet {
   inset: auto 0 0;
+  z-index: 902;
   width: 100%;
   max-height: calc(100vh - var(--inset-top) - 1rem);
   padding: 0.5rem calc(0.75rem + var(--inset-right)) calc(1rem + var(--inset-bottom))

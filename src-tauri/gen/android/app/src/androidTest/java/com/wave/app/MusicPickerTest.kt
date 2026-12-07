@@ -30,6 +30,13 @@ class MusicPickerTest {
   }
 
   @Test
+  fun editorPickerSelectsOneDocument() {
+    val intent = musicPickerIntent(false, false)
+    assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.action)
+    assertFalse(intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, true))
+  }
+
+  @Test
   fun folderPickerOpensTheStorageTree() {
     val intent = musicPickerIntent(true)
     assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, intent.action)

@@ -189,6 +189,13 @@ impl MusicLibrary {
             .map_err(|error| format!("the file picker could not be opened: {error}"))
     }
 
+    pub fn pick_editor_audio(&self) -> Result<Option<String>, String> {
+        self.0
+            .run_mobile_plugin::<PickedFiles>("pickEditorAudio", ())
+            .map(|answer| answer.files.into_iter().next())
+            .map_err(|error| format!("the file picker could not be opened: {error}"))
+    }
+
     pub fn pick_folder(&self) -> Result<Option<String>, String> {
         self.0
             .run_mobile_plugin::<Folder>("pickFolder", ())
@@ -207,6 +214,11 @@ impl MusicLibrary {
 #[tauri::command(async)]
 pub fn pick_phone_audio_files(app: tauri::AppHandle) -> Result<Vec<String>, String> {
     app.state::<MusicLibrary>().pick_files()
+}
+
+#[tauri::command(async)]
+pub fn pick_phone_editor_audio(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    app.state::<MusicLibrary>().pick_editor_audio()
 }
 
 /// Registers the Kotlin plugin and keeps the handle the app reaches it through.

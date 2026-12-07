@@ -48,7 +48,7 @@ fn authorized_request<'a>(
     Some((authorized_id(path, host, method, token, port)?, file))
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "android", target_os = "linux", test))]
 fn resolve_staged_audio(base: &Path, id: &str) -> Option<PathBuf> {
     if !crate::identity::is_id(id) {
         return None;
@@ -156,12 +156,9 @@ fn serve(request: Request, app: &AppHandle, root: &Path, token: &str, port: u16)
         let _ = request.respond(response);
         return;
     }
-    #[cfg(target_os = "linux")]
     let staged = id.strip_prefix("editor-").filter(|_| file.is_none()).and_then(|id| {
         library::library_root(app).ok().and_then(|base| resolve_staged_audio(&base, id))
     });
-    #[cfg(not(target_os = "linux"))]
-    let staged: Option<PathBuf> = None;
     let path = staged.or_else(|| {
         catalog.track(id).ok().flatten().filter(|row| !row.missing).and_then(|row| {
             library::library_root(app)

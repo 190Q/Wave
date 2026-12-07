@@ -2,6 +2,7 @@ import "../styles/song-editor.css";
 import { assetUrl, CutAudioPreview, prepareDirectAudio } from "../lib/audio";
 import { device } from "../lib/device";
 import { EditHistory } from "../lib/edit-history";
+import { decodeEditorWaveform } from "../lib/editor-waveform";
 import { escapeHtml } from "../lib/format";
 import * as ipc from "../lib/ipc";
 import { reduceMotionActive } from "../lib/motion";
@@ -17,6 +18,7 @@ import type { AudioCut, EditorCutRecord, Track } from "../types";
 import { confirmDialog } from "./confirm";
 import { fillIcons } from "./icons";
 import { closeMenu, openMenu, type MenuItem } from "./menu";
+import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { claimPopup, claimPopupIfFree, isOtherPopupShowing, releasePopup } from "./popups";
 import { createSongEditor } from "./song-editor-markup";
 
@@ -46,7 +48,6 @@ interface EditorCut extends AudioCut {
 let openEditor: ((id: string) => void) | null = null;
 
 export function openSongEditor(id: string): void {
-  if (device() !== "desktop") return;
   if (!openEditor) mountSongEditor();
   openEditor?.(id);
 }
@@ -58,8 +59,19 @@ function mountSongEditor(): void {
     modal.querySelector<T>(`#song-editor-${id}`)!;
   const panel = modal.querySelector<HTMLElement>(".song-editor-panel")!;
   const body = modal.querySelector<HTMLElement>(".song-editor-body")!;
+  const lower = byId("lower");
+  const lyricsPanel = byId("lyrics-panel");
+  const cutsPanel = byId("cuts-panel");
+  const tabs = modal.querySelector<HTMLElement>(".song-editor-tabs")!;
+  const lyricsTab = byId<HTMLButtonElement>("tab-lyrics");
+  const cutsTab = byId<HTMLButtonElement>("tab-cuts");
+  const selectModeButton = byId<HTMLButtonElement>("select-mode");
+  const clearSelection = byId<HTMLButtonElement>("clear-selection");
+  const timingToggle = byId<HTMLButtonElement>("timing-toggle");
+  const timelineHint = modal.querySelector<HTMLElement>(".song-editor-timeline-hint")!;
   const title = byId("song");
   const source = byId("source");
+  const phoneSource = byId("phone-source");
   const error = byId("error");
   const save = byId<HTMLButtonElement>("save");
   const undo = byId<HTMLButtonElement>("undo");
@@ -87,6 +99,8 @@ function mountSongEditor(): void {
   const lyricFile = byId<HTMLInputElement>("lyrics-file");
   const shiftFromBack = byId<HTMLButtonElement>("shift-from-back");
   const shiftFromForward = byId<HTMLButtonElement>("shift-from-forward");
+  const shiftFromBackLarge = byId<HTMLButtonElement>("shift-from-back-large");
+  const shiftFromForwardLarge = byId<HTMLButtonElement>("shift-from-forward-large");
   let audio: HTMLAudioElement;
   let preview: CutAudioPreview | null = null;
   let previewReady = false;
@@ -128,6 +142,36 @@ function mountSongEditor(): void {
   let selectedRange: AudioCut | null = null;
   let activeLine: number | null = null;
   let activeRow: HTMLElement | null = null;
+  let selectingRange = false;
+
+  const setTab = (tab: "lyrics" | "cuts", animate = false): void => {
+    const changed = lower.dataset.tab !== tab;
+    lower.dataset.tab = tab;
+    lyricsTab.setAttribute("aria-pressed", String(tab === "lyrics"));
+    cutsTab.setAttribute("aria-pressed", String(tab === "cuts"));
+    if (tab === "lyrics") paintHighlight(activeRow);
+    if (changed && animate && device() !== "desktop") {
+      animateNavigation(tab === "lyrics" ? lyricsPanel : cutsPanel, tab === "lyrics" ? -1 : 1);
+    }
+  };
+  const setSource = (value: string): void => {
+    source.textContent = value;
+    phoneSource.textContent = value;
+  };
+  const setSelectMode = (on: boolean): void => {
+    selectingRange = on;
+    selectModeButton.classList.toggle("is-on", on);
+    selectModeButton.setAttribute("aria-pressed", String(on));
+    viewport.classList.toggle("is-selecting", on);
+    if (device() !== "desktop") {
+      timelineHint.textContent = on
+        ? "Drag the waveform to select a range."
+        : "Swipe to scroll · Tap to seek · Drag lyrics";
+      viewport.setAttribute("aria-label", on
+        ? "Timeline. Drag the waveform to select a cut."
+        : "Timeline. Swipe to scroll or tap the waveform to seek.");
+    }
+  };
 
   const showError = (message: string): void => {
     error.textContent = message;
@@ -159,7 +203,8 @@ function mountSongEditor(): void {
   const dirty = (): boolean => lyricsChanged() || JSON.stringify(cuts) !== initialCuts || stagedAudio !== null
     || lines.querySelector("input:invalid") !== null;
   const updateShiftFrom = (): void => {
-    shiftFromBack.disabled = shiftFromForward.disabled = busy || !loaded || !previewReady || selectedLine === null;
+    shiftFromBack.disabled = shiftFromForward.disabled = shiftFromBackLarge.disabled = shiftFromForwardLarge.disabled =
+      busy || !loaded || !previewReady || selectedLine === null;
   };
   const updateSave = (): void => {
     save.disabled = busy || !loaded || !previewReady || !dirty();
@@ -286,15 +331,14 @@ function mountSongEditor(): void {
     ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
     const audioWidth = xAt(duration());
     if (!peaks.length || !audioWidth) return;
-    for (let x = 0; x < width; x += 3) {
-      const at = viewport.scrollLeft + x;
-      if (at >= audioWidth) break;
+    const scroll = viewport.scrollLeft;
+    for (let at = Math.max(0, Math.floor(scroll / 3) * 3); at < scroll + width && at < audioWidth; at += 3) {
       const from = Math.floor(at / audioWidth * peaks.length);
       const to = Math.min(peaks.length, Math.max(from + 1, Math.ceil((at + 3) / audioWidth * peaks.length)));
       let peak = 0;
       for (let index = from; index < to; index += 1) peak = Math.max(peak, peaks[index] ?? 0);
       const bar = Math.max(2, Math.min(1, peak) * height * 0.9);
-      ctx.fillRect(x, (height - bar) / 2, 2, bar);
+      ctx.fillRect(at - scroll, (height - bar) / 2, 2, bar);
     }
   };
 
@@ -313,6 +357,7 @@ function mountSongEditor(): void {
   };
 
   const paintSelection = (): void => {
+    clearSelection.disabled = !selectedRange;
     selection.hidden = !selectedRange;
     if (!selectedRange) return;
     selection.style.left = `${xAt(selectedRange.startMs)}px`;
@@ -339,7 +384,9 @@ function mountSongEditor(): void {
   const paintChips = (): void => {
     updateShiftFrom();
     for (const row of lines.querySelectorAll<HTMLElement>("[data-line]")) {
-      row.classList.toggle("is-selected", Number(row.dataset.line) === selectedLine);
+      const selected = Number(row.dataset.line) === selectedLine;
+      row.classList.toggle("is-selected", selected);
+      row.querySelector<HTMLButtonElement>("[data-lyric-select]")?.setAttribute("aria-pressed", String(selected));
     }
     const timed = lyrics.lines.map((line, index) => ({ line, index }))
       .filter((entry): entry is { line: EditorLyric & { timeMs: number }; index: number } => entry.line.timeMs !== null)
@@ -358,11 +405,14 @@ function mountSongEditor(): void {
     activeRow = null;
     linesContent.innerHTML = lyrics.lines.length ? lyrics.lines.map((line, index) => `
       <div class="song-editor-line${index === selectedLine ? " is-selected" : ""}" data-line="${index}">
-        <input data-lyric-time="${index}" aria-label="Time for line ${index + 1}" placeholder="mm:ss.ms" value="${line.timeMs === null ? "" : formatEditTime(line.timeMs)}" />
+        <input data-lyric-time="${index}" aria-label="Time for line ${index + 1}; leave blank for an untimed line" placeholder="mm:ss.ms" value="${line.timeMs === null ? "" : formatEditTime(line.timeMs)}" />
         <input data-lyric-text="${index}" aria-label="Text for line ${index + 1}" value="${escapeHtml(line.text)}" />
-        <button class="pill" type="button" data-lyric-seek="${index}" title="Seek to this line" aria-label="Seek to line ${index + 1}">Go</button>
-        <button class="pill" type="button" data-lyric-mark="${index}" title="Set to playhead" aria-label="Set line ${index + 1} to playhead">Set</button>
-        <button class="pill icon-only" type="button" data-lyric-remove="${index}" title="Remove line" aria-label="Remove line ${index + 1}"><span class="btn-icon" data-icon="close"></span></button>
+        <button class="pill song-editor-line-toggle" type="button" data-lyric-select="${index}" aria-label="Actions for line ${index + 1}" aria-pressed="${index === selectedLine}">...</button>
+        <div class="song-editor-line-actions">
+          <button class="pill" type="button" data-lyric-seek="${index}" title="Seek to this line" aria-label="Seek to line ${index + 1}">Go</button>
+          <button class="pill" type="button" data-lyric-mark="${index}" title="Set to playhead" aria-label="Set line ${index + 1} to playhead">Set</button>
+          <button class="pill icon-only" type="button" data-lyric-remove="${index}" title="Remove line" aria-label="Remove line ${index + 1}"><span class="btn-icon" data-icon="close"></span></button>
+        </div>
       </div>`).join("") : `<p class="song-editor-empty">No lyrics yet. Import a file or add a line.</p>`;
     fillIcons(linesContent);
   };
@@ -388,7 +438,10 @@ function mountSongEditor(): void {
     const total = formatEditTime(duration());
     const label = playing() ? "Pause" : "Play";
     if (durationLabel.textContent !== total) durationLabel.textContent = total;
-    if (play.textContent !== label) play.textContent = label;
+    if (play.textContent !== label) {
+      play.textContent = label;
+      play.setAttribute("aria-label", label);
+    }
     playhead.style.transform = `translateX(${xAt(ms)}px)`;
     let active = -1;
     let latest = -1;
@@ -447,7 +500,9 @@ function mountSongEditor(): void {
     waveStatus.textContent = "Loading waveform...";
     let task = waveTasks.get(key);
     if (!task) {
-      task = ipc.editorWaveform(song.id, staged);
+      task = device() === "android"
+        ? decodeEditorWaveform(staged ? previewStagedAudioPath(staged) : previewAudioPath(song))
+        : ipc.editorWaveform(song.id, staged);
       waveTasks.set(key, task);
     }
     void task.then((result) => {
@@ -597,7 +652,7 @@ function mountSongEditor(): void {
     cuts = value.cuts;
     stagedAudio = value.stagedAudio;
     sourceDuration = value.sourceDuration;
-    source.textContent = value.source;
+    setSource(value.source);
     selectedLine = null;
     selectedRange = null;
     showError("");
@@ -670,12 +725,15 @@ function mountSongEditor(): void {
     selectedLine = null;
     selectedRange = null;
     setCutMode(false);
+    setTab("lyrics");
+    setSelectMode(false);
+    timingToggle.setAttribute("aria-expanded", "false");
     pixelsPerSecond = 10;
     followPlayback = true;
     loaded = false;
     showError("");
     title.textContent = [next.title, next.artist].filter(Boolean).join(" - ");
-    source.textContent = "Library audio";
+    setSource("Library audio");
     start.value = "00:00.000";
     end.value = formatEditTime(next.durationMs);
     lyricFile.value = "";
@@ -724,12 +782,31 @@ function mountSongEditor(): void {
   };
 
   byId("close").addEventListener("click", requestClose);
+  lyricsTab.addEventListener("click", () => setTab("lyrics", true));
+  cutsTab.addEventListener("click", () => setTab("cuts", true));
+  const swipeTab = (direction: "left" | "right"): void => {
+    if (direction === "left" && lower.dataset.tab === "lyrics") setTab("cuts", true);
+    if (direction === "right" && lower.dataset.tab === "cuts") setTab("lyrics", true);
+  };
+  const canSwipeTabs = (): boolean =>
+    device() !== "desktop" && !modal.hidden && !body.inert && !confirming && !isOtherPopupShowing(dismissEditor);
+  onHorizontalSwipe(lower, swipeTab, canSwipeTabs);
+  onHorizontalSwipe(tabs, swipeTab, canSwipeTabs);
+  selectModeButton.addEventListener("click", () => setSelectMode(!selectingRange));
+  clearSelection.addEventListener("click", () => { selectedRange = null; paintSelection(); });
+  timingToggle.addEventListener("click", () => {
+    if (document.activeElement instanceof HTMLInputElement && lines.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    timingToggle.setAttribute("aria-expanded", String(timingToggle.getAttribute("aria-expanded") !== "true"));
+  });
   undo.addEventListener("click", () => restore(history?.undo() ?? null));
   redo.addEventListener("click", () => restore(history?.redo() ?? null));
   modal.addEventListener("pointerdown", (event) => {
     if (selectedLine === null) return;
     const target = event.target as Element;
     if (target.closest("#song-editor-close, [data-shift-from]")) return;
+    if (device() !== "desktop" && target.closest(`[data-line="${selectedLine}"] button`)) return;
     const input = target.closest<HTMLInputElement>("[data-lyric-time], [data-lyric-text]");
     if ((input?.dataset.lyricTime ?? input?.dataset.lyricText) === String(selectedLine)) return;
     const active = document.activeElement;
@@ -856,6 +933,21 @@ function mountSongEditor(): void {
       viewport.scrollLeft += event.deltaY || event.deltaX;
     }
   }, { passive: false });
+  const zoom = (factor: number): void => {
+    if (!timelineDuration) return;
+    const anchor = current();
+    const position = xAt(anchor) - viewport.scrollLeft;
+    const offset = position >= 0 && position <= viewport.clientWidth ? position : viewport.clientWidth / 2;
+    const fit = viewport.clientWidth * 1000 / timelineDuration;
+    pixelsPerSecond = Math.max(fit, Math.min(Math.max(200, fit * 40), Math.max(pixelsPerSecond, fit) * factor));
+    followPlayback = false;
+    paintTimeline();
+    viewport.scrollLeft = Math.max(0, xAt(anchor) - offset);
+    paintRuler();
+    paintWave();
+  };
+  byId("zoom-in").addEventListener("click", () => zoom(2));
+  byId("zoom-out").addEventListener("click", () => zoom(0.5));
   window.addEventListener("resize", () => {
     if (!modal.hidden) {
       paintTimeline();
@@ -870,6 +962,25 @@ function mountSongEditor(): void {
   ruler.addEventListener("pointerdown", (event) => { if (event.button === 0) seekTo(timeAt(event.clientX)); });
   waveTrack.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || !duration()) return;
+    if (event.pointerType === "touch" && !selectingRange) {
+      const x = event.clientX;
+      const scroll = viewport.scrollLeft;
+      const up = (next: PointerEvent): void => {
+        if (next.pointerId !== event.pointerId) return;
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", cancel);
+        if (Math.abs(next.clientX - x) < 4 && viewport.scrollLeft === scroll) seekTo(timeAt(next.clientX));
+      };
+      const cancel = (next: PointerEvent): void => {
+        if (next.pointerId !== event.pointerId) return;
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", cancel);
+        followPlayback = false;
+      };
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", cancel);
+      return;
+    }
     event.preventDefault();
     viewport.focus({ preventScroll: true });
     const anchor = timeAt(event.clientX);
@@ -1002,7 +1113,7 @@ function mountSongEditor(): void {
     let nextLyrics = lyrics;
     if (cutWithLyrics) {
       const invalid = lines.querySelector<HTMLInputElement>("input:invalid");
-      if (invalid) { invalid.reportValidity(); return; }
+      if (invalid) { setTab("lyrics"); invalid.reportValidity(); return; }
       nextLyrics = {
         ...lyrics,
         lines: lyrics.lines.flatMap((line) => {
@@ -1041,7 +1152,7 @@ function mountSongEditor(): void {
     let nextLyrics = lyrics;
     if (cut.withLyrics) {
       const invalid = lines.querySelector<HTMLInputElement>("input:invalid");
-      if (invalid) { invalid.reportValidity(); return; }
+      if (invalid) { setTab("lyrics"); invalid.reportValidity(); return; }
       const before = lyricCutRanges();
       const after = lyricCutRanges(next);
       const kept = lyrics.lines.map((line) => line.timeMs === null ? line : {
@@ -1102,7 +1213,7 @@ function mountSongEditor(): void {
       cuts = [];
       sourceDuration = 0;
       selectedRange = null;
-      source.textContent = `Replacement: ${path.split(/[\\/]/).pop() ?? path}`;
+      setSource(`Replacement: ${path.split(/[\\/]/).pop() ?? path}`);
       showError("");
       record();
       void updateAudio();
@@ -1111,6 +1222,7 @@ function mountSongEditor(): void {
       updateSave();
     });
   });
+  byId("import-audio-phone").addEventListener("click", () => byId<HTMLButtonElement>("import-audio").click());
   byId("import-lyrics").addEventListener("click", () => lyricFile.click());
   lyricFile.addEventListener("change", () => {
     const file = lyricFile.files?.[0];
@@ -1143,7 +1255,7 @@ function mountSongEditor(): void {
   });
   const shift = (amount: number, from = 0): void => {
     const invalid = lines.querySelector<HTMLInputElement>("input:invalid");
-    if (invalid) { invalid.reportValidity(); return; }
+    if (invalid) { setTab("lyrics"); invalid.reportValidity(); return; }
     for (const line of lyrics.lines.slice(from)) {
       if (line.timeMs !== null) line.timeMs = Math.max(0, line.timeMs + amount);
     }
@@ -1153,11 +1265,19 @@ function mountSongEditor(): void {
   };
   byId("shift-back").addEventListener("click", (e) => shift(e.shiftKey ? -500 : -100));
   byId("shift-forward").addEventListener("click", (e) => shift(e.shiftKey ? 500 : 100));
+  byId("shift-back-large").addEventListener("click", () => shift(-500));
+  byId("shift-forward-large").addEventListener("click", () => shift(500));
   shiftFromBack.addEventListener("click", (e) => {
     if (selectedLine !== null) shift(e.shiftKey ? -500 : -100, selectedLine);
   });
   shiftFromForward.addEventListener("click", (e) => {
     if (selectedLine !== null) shift(e.shiftKey ? 500 : 100, selectedLine);
+  });
+  shiftFromBackLarge.addEventListener("click", () => {
+    if (selectedLine !== null) shift(-500, selectedLine);
+  });
+  shiftFromForwardLarge.addEventListener("click", () => {
+    if (selectedLine !== null) shift(500, selectedLine);
   });
   lines.addEventListener("focusin", (event) => {
     const input = event.target as HTMLInputElement;
@@ -1194,7 +1314,12 @@ function mountSongEditor(): void {
   lines.addEventListener("click", (event) => {
     const button = (event.target as HTMLElement).closest<HTMLElement>("button");
     if (!button) return;
-    if (button.dataset.lyricSeek !== undefined) {
+    if (button.dataset.lyricSelect !== undefined) {
+      const index = Number(button.dataset.lyricSelect);
+      selectedLine = selectedLine === index ? null : index;
+      paintChips();
+      paintClock();
+    } else if (button.dataset.lyricSeek !== undefined) {
       const time = lyrics.lines[Number(button.dataset.lyricSeek)]?.timeMs;
       if (time !== null && time !== undefined) seekTo(time);
     } else if (button.dataset.lyricMark !== undefined) {
@@ -1215,7 +1340,7 @@ function mountSongEditor(): void {
   save.addEventListener("click", () => {
     if (!track || busy || !loaded || !previewReady || !dirty()) return;
     const invalid = lines.querySelector<HTMLInputElement>("input:invalid");
-    if (invalid) { invalid.reportValidity(); return; }
+    if (invalid) { setTab("lyrics"); invalid.reportValidity(); return; }
     const song = track;
     const raw = lyricsChanged() ? writeEditableLyrics(lyrics) : null;
     const editorCuts: EditorCutRecord = {
@@ -1226,6 +1351,7 @@ function mountSongEditor(): void {
     updateSave();
     showError("");
     save.textContent = "Saving...";
+    save.setAttribute("aria-busy", "true");
     void saveEditedSong(song.id, song.path, originalLyrics, raw, stagedAudio, [], editorCuts)
       .then(() => {
         busy = false;
@@ -1236,6 +1362,7 @@ function mountSongEditor(): void {
       }).finally(() => {
         busy = false;
         save.textContent = "Save changes";
+        save.setAttribute("aria-busy", "false");
         updateSave();
       });
   });

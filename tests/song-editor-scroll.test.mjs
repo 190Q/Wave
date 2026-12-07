@@ -59,6 +59,7 @@ const mocks = {
     };
   `,
   "./icons": "export const fillIcons = () => {};",
+  "./modal-navigation": "export const animateNavigation = () => {}; export const onHorizontalSwipe = () => () => {};",
   "./song-editor-markup": "export const createSongEditor = () => globalThis.__songEditorTest.modal;",
 };
 

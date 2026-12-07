@@ -37,13 +37,13 @@ class FolderUri {
 
 internal data class IndexedMusicFile(val uri: String, val name: String, val mime: String?)
 
-internal fun musicPickerIntent(folder: Boolean): Intent {
+internal fun musicPickerIntent(folder: Boolean, multiple: Boolean = true): Intent {
   val intent = Intent(if (folder) Intent.ACTION_OPEN_DOCUMENT_TREE else Intent.ACTION_OPEN_DOCUMENT)
   intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
   if (!folder) {
     intent.addCategory(Intent.CATEGORY_OPENABLE)
     intent.type = "*/*"
-    intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+    intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
   }
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
     intent.putExtra(
@@ -159,6 +159,15 @@ class MusicLibraryPlugin(private val activity: Activity) : Plugin(activity) {
   fun pickFiles(invoke: Invoke) {
     try {
       startActivityForResult(invoke, musicPickerIntent(false), "filesResult")
+    } catch (error: Exception) {
+      invoke.reject(error.message ?: "Could not open the file picker")
+    }
+  }
+
+  @Command
+  fun pickEditorAudio(invoke: Invoke) {
+    try {
+      startActivityForResult(invoke, musicPickerIntent(false, false), "filesResult")
     } catch (error: Exception) {
       invoke.reject(error.message ?: "Could not open the file picker")
     }

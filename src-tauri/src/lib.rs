@@ -46,7 +46,6 @@ mod recommend;
 #[cfg(any(target_os = "linux", test))]
 mod screen;
 mod search;
-#[cfg(desktop)]
 mod song_editor;
 mod source;
 mod spotify;
@@ -492,15 +491,10 @@ pub fn run() {
             library::reread_tags,
             library::edit_track,
             library::cleanup_track_edit,
-            #[cfg(desktop)]
             song_editor::stage_editor_audio,
-            #[cfg(desktop)]
             song_editor::discard_editor_audio,
-            #[cfg(desktop)]
             song_editor::save_song_edit,
-            #[cfg(desktop)]
             song_editor::load_editor_cuts,
-            #[cfg(desktop)]
             song_editor::cleanup_edited_audio,
             #[cfg(desktop)]
             song_editor::editor_waveform,
@@ -515,6 +509,8 @@ pub fn run() {
             import::import_picked_files,
             #[cfg(target_os = "android")]
             music_library::pick_phone_audio_files,
+            #[cfg(target_os = "android")]
+            music_library::pick_phone_editor_audio,
             #[cfg(target_os = "android")]
             import::scan_phone_music,
             #[cfg(target_os = "android")]

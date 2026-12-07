@@ -139,8 +139,8 @@ test("a new edit after undo clears redo history", () => {
   assert.equal(history.undo().value, 0);
 });
 
-test("shared and phone markup do not contain a desktop editor", async () => {
-  for (const file of ["../index.html", "../dev/phone/app.html", "../src/lib/mock/commands.ts"]) {
+test("shared and phone markup leave the editor to its lazy-loaded module", async () => {
+  for (const file of ["../index.html", "../dev/phone/app.html"]) {
     const source = await readFile(new URL(file, import.meta.url), "utf8");
     assert.doesNotMatch(source, /song-editor-modal|stage_editor_audio|save_song_edit/);
   }

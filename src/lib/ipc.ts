@@ -248,6 +248,8 @@ export function cleanupTrackEdit(editId: string): Promise<void> {
 }
 
 export async function pickEditorAudio(): Promise<string | null> {
+  const { isAndroidPlatform } = await import("./device");
+  if (isAndroidPlatform) return invoke("pick_phone_editor_audio");
   const selected = await open({
     multiple: false,
     title: "Choose replacement audio",

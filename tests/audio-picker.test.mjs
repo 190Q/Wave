@@ -23,7 +23,7 @@ const vite = await createServer({
   server: { middlewareMode: true, watch: null },
 });
 after(() => vite.close());
-const { importPickedFiles, pickAudioFiles, pickPhoneAudioFiles } = await vite.ssrLoadModule("/src/lib/ipc.ts");
+const { importPickedFiles, pickAudioFiles, pickEditorAudio, pickPhoneAudioFiles } = await vite.ssrLoadModule("/src/lib/ipc.ts");
 
 test("Android uses the document picker and returns its selected URIs", async () => {
   selected = ["content://documents/one", "content://documents/two"];
@@ -31,6 +31,23 @@ test("Android uses the document picker and returns its selected URIs", async () 
   assert.equal(calls.at(-1).command, "pick_phone_audio_files");
   selected = [];
   assert.equal(await pickPhoneAudioFiles(), null);
+});
+
+test("Android editor uses the single-file picker and handles cancellation", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true, value: { userAgent: "Mozilla/5.0 (Linux; Android 14)" },
+  });
+  try {
+    selected = "content://documents/replacement";
+    assert.equal(await pickEditorAudio(), selected);
+    assert.equal(calls.at(-1).command, "pick_phone_editor_audio");
+    selected = null;
+    assert.equal(await pickEditorAudio(), null);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "navigator", previous);
+    else delete globalThis.navigator;
+  }
 });
 
 test("desktop keeps the filtered native audio picker", async () => {

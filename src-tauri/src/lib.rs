@@ -7,7 +7,6 @@ mod api;
 mod apk;
 mod artwork;
 mod audio_io;
-#[cfg(any(target_os = "android", target_os = "linux", test))]
 mod audio_stream;
 mod catalog;
 #[cfg(desktop)]

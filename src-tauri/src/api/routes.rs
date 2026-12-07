@@ -55,6 +55,7 @@ pub fn dispatch(call: &Call, route: Route) -> Outcome {
         Route::Library => library_info(call),
         Route::Tracks => tracks(call),
         Route::Track(id) => track(call, &id),
+        Route::TrackMedia(_, _) => unreachable!("media responses are handled before JSON dispatch"),
         Route::LibraryScan => scan(call),
         Route::Likes => likes(call),
         Route::TracksDelete => delete_tracks(call),
@@ -157,7 +158,7 @@ fn player_json(call: &Call, report: Option<&Report>) -> Value {
 
     json!({
         "ready": true,
-        "track": track_of(call, report.current_id.as_deref()),
+        "track": track_of(call, report.current_id.as_deref()).as_ref().map(track_json),
         "sourceId": report.source_id,
         "sourceName": report.source_name,
         "queue": report.order.clone().unwrap_or_default(),
@@ -189,7 +190,7 @@ fn player_queue(call: &Call) -> Outcome {
             json!({
                 "id": id,
                 "current": index == report.cursor,
-                "track": tracks.get(id),
+                "track": tracks.get(id).map(track_json),
             })
         })
         .collect();
@@ -372,9 +373,9 @@ fn tracks(call: &Call) -> Outcome {
         let total = catalog.present_count()?;
         let rows = catalog.tracks_page(offset, limit)?;
         let root = library::library_root(call.app)?;
-        let page: Vec<Track> = rows
+        let page: Vec<Value> = rows
             .iter()
-            .map(|row| library::to_track(row, &root))
+            .map(|row| track_json(&library::to_track(row, &root)))
             .collect();
         return Ok(json!({ "total": total, "tracks": page }));
     }
@@ -382,14 +383,14 @@ fn tracks(call: &Call) -> Outcome {
     let all = search::all(call.app)?;
     let found = search::matching(&all, query);
     let total = found.len();
-    let page: Vec<&Track> = found.into_iter().skip(offset).take(limit).collect();
+    let page: Vec<Value> = found.into_iter().skip(offset).take(limit).map(track_json).collect();
 
     Ok(json!({ "total": total, "tracks": page }))
 }
 
 fn track(call: &Call, id: &str) -> Outcome {
     match track_of(call, Some(id)) {
-        Some(found) => Ok(serde_json::to_value(found)?),
+        Some(found) => Ok(track_json(&found)),
         None => Err(Failure::missing(format!("there is no song {id}"))),
     }
 }
@@ -512,7 +513,7 @@ fn playlist(call: &Call, id: &str) -> Outcome {
             json!({
                 "id": entry,
                 "pending": waiting.contains(entry.as_str()),
-                "track": tracks.get(entry),
+                "track": tracks.get(entry).map(track_json),
             })
         })
         .collect();
@@ -824,6 +825,17 @@ fn window(call: &Call) -> Result<(i64, i64), Failure> {
     Ok((from as i64, to as i64))
 }
 
+fn track_json(track: &Track) -> Value {
+    let id = percent_encoding::utf8_percent_encode(&track.id, percent_encoding::NON_ALPHANUMERIC);
+    let base = format!("/api/tracks/{id}");
+    let mut value = json!(track);
+    let fields = value.as_object_mut().expect("a track is an object");
+    fields.insert("audioUrl".into(), json!(format!("{base}/audio")));
+    fields.insert("coverUrl".into(), json!(track.artwork_path.as_ref().map(|_| format!("{base}/cover"))));
+    fields.insert("lyricsUrl".into(), json!(track.lyrics_path.as_ref().map(|_| format!("{base}/lyrics"))));
+    value
+}
+
 /// One song, resolved through the catalog and the library root, or nothing when
 /// the library does not hold it.
 fn track_of(call: &Call, id: Option<&str>) -> Option<Track> {
@@ -885,6 +897,25 @@ fn path_text(path: Result<PathBuf, String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn track_metadata_includes_media_urls() {
+        let root = tempfile::tempdir().unwrap();
+        let row = crate::catalog::TrackRow {
+            id: "song id".into(),
+            title: "A song".into(),
+            artist: Some("An artist".into()),
+            cover_path: Some("songs/song id/cover.jpg".into()),
+            lyrics_path: Some("songs/song id/lyrics.lrc".into()),
+            ..crate::catalog::TrackRow::default()
+        };
+        let value = track_json(&library::to_track(&row, root.path()));
+        assert_eq!(value["title"], "A song");
+        assert_eq!(value["artist"], "An artist");
+        assert_eq!(value["audioUrl"], "/api/tracks/song%20id/audio");
+        assert_eq!(value["coverUrl"], "/api/tracks/song%20id/cover");
+        assert_eq!(value["lyricsUrl"], "/api/tracks/song%20id/lyrics");
+    }
 
     #[test]
     fn settings_patch_reports_validation_and_storage_statuses() {

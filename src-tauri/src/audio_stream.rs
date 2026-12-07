@@ -2,6 +2,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "android", target_os = "linux"))]
 use std::sync::{Arc, Mutex};
+#[cfg(any(target_os = "android", target_os = "linux", test))]
 use std::thread;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 use std::thread::JoinHandle;
@@ -10,7 +11,9 @@ use std::thread::JoinHandle;
 use tauri::{AppHandle, Manager};
 #[cfg(any(target_os = "android", target_os = "linux"))]
 use tiny_http::Request;
-use tiny_http::{Header, Method, Response, ResponseBox, Server, StatusCode};
+#[cfg(any(target_os = "android", target_os = "linux", test))]
+use tiny_http::{Method, Server};
+use tiny_http::{Header, Response, ResponseBox, StatusCode};
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
 use crate::catalog::Catalog;
@@ -24,6 +27,7 @@ pub struct AudioStream {
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
+#[cfg(any(target_os = "android", target_os = "linux", test))]
 fn authorized_request<'a>(
     url: &'a str,
     host: Option<&str>,
@@ -175,6 +179,7 @@ fn serve(request: Request, app: &AppHandle, root: &Path, token: &str, port: u16)
     let _ = request.respond(response);
 }
 
+#[cfg(any(target_os = "android", target_os = "linux", test))]
 fn resolve_track_audio(base: &Path, root: &Path, relative: &str, file: Option<&str>) -> Option<PathBuf> {
     let Some(file) = file else {
         return resolve_audio(base, root, relative);
@@ -192,13 +197,14 @@ fn resolve_track_audio(base: &Path, root: &Path, relative: &str, file: Option<&s
         .then_some(path)
 }
 
-fn resolve_audio(base: &Path, root: &Path, relative: &str) -> Option<PathBuf> {
+pub(crate) fn resolve_audio(base: &Path, root: &Path, relative: &str) -> Option<PathBuf> {
     base.join(relative)
         .canonicalize()
         .ok()
         .filter(|path| path.starts_with(root))
 }
 
+#[cfg(any(target_os = "android", target_os = "linux", test))]
 fn authorized_id<'a>(
     url: &'a str,
     host: Option<&str>,
@@ -234,6 +240,7 @@ fn empty(status: u16) -> ResponseBox {
     )
 }
 
+#[cfg(any(target_os = "android", target_os = "linux", test))]
 fn preflight() -> ResponseBox {
     empty(204)
         .with_header(header("Access-Control-Allow-Origin", "*"))
@@ -241,16 +248,30 @@ fn preflight() -> ResponseBox {
         .with_header(header("Access-Control-Allow-Headers", "Range"))
 }
 
+#[cfg(any(target_os = "android", target_os = "linux", test))]
 fn file_response(path: &Path, range: Option<&str>, head: bool) -> io::Result<ResponseBox> {
+    file_response_with_cors(path, range, head, true)
+}
+
+pub(crate) fn api_file_response(path: &Path, range: Option<&str>, head: bool) -> io::Result<ResponseBox> {
+    file_response_with_cors(path, range, head, false)
+}
+
+fn file_response_with_cors(path: &Path, range: Option<&str>, head: bool, cors: bool) -> io::Result<ResponseBox> {
     let mut file = crate::audio_io::open(path)?;
     let size = file.metadata()?.len();
     let (start, length, partial) = match byte_range(range, size) {
         Ok(range) => range,
         Err(()) => {
-            return Ok(empty(416)
-                .with_header(header("Content-Range", &format!("bytes */{size}")))
-                .with_header(header("Access-Control-Allow-Origin", "*"))
-                .with_header(header("Access-Control-Expose-Headers", "Content-Range")));
+            let response = empty(416)
+                .with_header(header("Content-Range", &format!("bytes */{size}")));
+            return Ok(if cors {
+                response
+                    .with_header(header("Access-Control-Allow-Origin", "*"))
+                    .with_header(header("Access-Control-Expose-Headers", "Content-Range"))
+            } else {
+                response
+            });
         }
     };
     file.seek(SeekFrom::Start(start))?;
@@ -259,13 +280,15 @@ fn file_response(path: &Path, range: Option<&str>, head: bool) -> io::Result<Res
     let mut headers = vec![
         header("Content-Type", content_type(path)),
         header("Accept-Ranges", "bytes"),
-        header("Access-Control-Allow-Origin", "*"),
-        header(
-            "Access-Control-Expose-Headers",
-            "Content-Range, Content-Length, Accept-Ranges",
-        ),
         header("Cache-Control", "no-store"),
     ];
+    if cors {
+        headers.push(header("Access-Control-Allow-Origin", "*"));
+        headers.push(header(
+            "Access-Control-Expose-Headers",
+            "Content-Range, Content-Length, Accept-Ranges",
+        ));
+    }
     if partial {
         headers.push(header(
             "Content-Range",
@@ -338,6 +361,12 @@ fn content_type(path: &Path) -> &'static str {
         "wav" => "audio/wav",
         "aif" | "aiff" => "audio/aiff",
         "wma" => "audio/x-ms-wma",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "lrc" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }
 }
@@ -523,10 +552,14 @@ mod tests {
         let registration = crate::audio_io::register(path.clone(), move || std::fs::File::open(&source)).unwrap();
 
         let response = file_response(&path, Some("bytes=2-5"), false).unwrap();
+        let api_response = api_file_response(&path, Some("bytes=6-9"), false).unwrap();
         drop(registration);
         let mut received = Vec::new();
         response.into_reader().read_to_end(&mut received).unwrap();
         assert_eq!(received, b"2345");
+        received.clear();
+        api_response.into_reader().read_to_end(&mut received).unwrap();
+        assert_eq!(received, b"6789");
         assert!(file_response(&path, None, false).is_err());
     }
 

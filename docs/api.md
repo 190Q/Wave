@@ -2,7 +2,7 @@
 
 Wave can serve a small HTTP API on the loopback interface, so a script, a test harness or a companion tool can drive the copy that is already open. The API is off by default on every platform. Enable **Local API** under **Settings > Developer** to start it; turn it off to stop it. The default address is `127.0.0.1:45679` because Spotify's OAuth callback already owns 45678.
 
-Nothing leaves the machine. The server binds the loopback address only, and there is no token: it checks the `Host` header against `127.0.0.1` and `localhost`, so a page that resolves a name to 127.0.0.1 (DNS rebinding) cannot reach it, and it sends no CORS headers, so a browser cannot read a reply. It is an API for programs on the same machine.
+The server binds the loopback address only, and there is no token: it checks the `Host` header against `127.0.0.1` and `localhost`, so a page that resolves a name to 127.0.0.1 (DNS rebinding) cannot reach it, and it sends no CORS headers, so a browser cannot read a reply. It is an API for programs on the same machine, unless access is explicitly forwarded over a secure connection.
 
 On Android, other apps on the device can access the API while Wave's app process is running. Android may suspend or stop that process in the background, and playback commands require the WebView to respond. The API is not accessible from another device unless a connection is explicitly forwarded, for example with `adb forward`.
 
@@ -29,9 +29,9 @@ The port is read whenever the API starts. If it is already taken when enabling t
 
 ## Replies and errors
 
-Every reply is JSON, with `Content-Type: application/json`. A reply that worked is `200` with the object or array the endpoint describes.
+Replies are JSON with `Content-Type: application/json`, except for the track audio, cover and lyrics endpoints, which return the original files. A reply that worked is `200`, or `206` for a partial file response.
 
-A reply that did not is a single `error` field holding a sentence:
+A JSON reply that did not work is a single `error` field holding a sentence. A `416` media response instead has an empty body and a `Content-Range` header.
 
 ```json
 { "error": "nothing in the library answers to duality" }
@@ -44,6 +44,7 @@ The codes:
 - `404` there is nothing at that id or path.
 - `409` the request cannot be done in the state the app is in, such as a playlist name that is already taken.
 - `413` an analytics merge body exceeds 64 MiB.
+- `416` a requested byte range cannot be satisfied.
 - `500` something failed while doing the work.
 - `503` a playback command the window did not acknowledge in time, or an analytics synchronisation request that cannot safely use the listening database. See below.
 
@@ -79,7 +80,7 @@ curl -s http://127.0.0.1:45679/api/health
 ```
 
 ```json
-{ "name": "Wave", "version": "0.1.4", "api": 2, "port": 45679, "uptimeMs": 184223 }
+{ "name": "Wave", "version": "0.1.4", "api": 3, "port": 45679, "uptimeMs": 184223 }
 ```
 
 ## Player
@@ -340,7 +341,7 @@ Returns the fresh player state.
 
 ## Library
 
-Songs are returned in one shape, the same one `wave list --json` prints. Every field is always there; the ones the tags do not carry are `null`.
+Songs use the same metadata as `wave list --json`, with three additional relative URLs for audio, cover and lyrics. Every field is always there; the ones the tags do not carry are `null`.
 
 ```json
 {
@@ -357,18 +358,28 @@ Songs are returned in one shape, the same one `wave list --json` prints. Every f
   "year": 2004,
   "genre": "Metal",
   "durationMs": 214000,
+  "sourceDurationMs": 214000,
+  "audioCuts": [],
+  "audioCutError": null,
   "codec": "MP3",
   "bitrate": 320,
   "sampleRate": 44100,
   "artworkPath": "C:\\Users\\you\\AppData\\Roaming\\com.wave.app\\library\\songs\\6f0a3c1e-2b9d-4f7a-9c31-8d5e0a4b7c12\\cover.jpg",
   "lyricsPath": null,
+  "audioUrl": "/api/tracks/6f0a3c1e%2D2b9d%2D4f7a%2D9c31%2D8d5e0a4b7c12/audio",
+  "coverUrl": "/api/tracks/6f0a3c1e%2D2b9d%2D4f7a%2D9c31%2D8d5e0a4b7c12/cover",
+  "lyricsUrl": null,
   "hasEmbeddedArt": true,
   "lufs": -8.4,
-  "peak": 0.98
+  "peak": 0.98,
+  "addedAt": 1761900000000,
+  "youtubeId": null
 }
 ```
 
 `audioExtension` is the audio file's lowercase extension, or `null` when unavailable. For linked files, it comes from the original filename rather than the library's link file. `lufs` and `peak` are the loudness measurement, and are `null` until the song has been measured.
+
+The media URLs are available from API version 3. Resolve them against the API's base address. `coverUrl` and `lyricsUrl` are `null` when the catalogue has no corresponding file. The `path`, `relativePath`, `artworkPath` and `lyricsPath` fields describe the host's filesystem and are not usable on another device. The same metadata and URLs appear in track listings, player and queue reports, and playlist entries.
 
 ### GET /api/library
 
@@ -421,6 +432,40 @@ One song, in the shape above. There is no such song is a `404`.
 ```sh
 curl -s http://127.0.0.1:45679/api/tracks/6f0a3c1e-2b9d-4f7a-9c31-8d5e0a4b7c12
 ```
+
+### GET or HEAD /api/tracks/{id}/audio
+
+Streams the song's original audio without loading the whole file into memory. Linked files and supported Android content-provider files are read from their original locations. The response carries the audio content type, `Content-Length`, `Accept-Ranges: bytes`, and `Cache-Control: no-store`. A single `Range` header supports bounded, open-ended and suffix ranges; a valid range returns `206` and `Content-Range`, and an invalid or unsatisfiable range returns `416` with `Content-Range: bytes */size`. `HEAD` returns the same headers without the body. Missing songs or files return `404`.
+
+This is the original audio: non-destructive Wave cuts are not rendered into the stream. Track metadata includes `audioCuts`, `audioCutError`, `durationMs` and `sourceDurationMs` so a compatible client can apply the cuts itself. If `audioCutError` is not `null`, the cut information is unavailable.
+
+```sh
+curl -H "Range: bytes=0-1023" http://127.0.0.1:45679/api/tracks/6f0a3c1e-2b9d-4f7a-9c31-8d5e0a4b7c12/audio
+```
+
+### GET or HEAD /api/tracks/{id}/cover
+
+Returns the song's stored cover with its image content type, including artwork extracted from audio tags during import. Returns `404` when the song or its cover is unavailable.
+
+### GET or HEAD /api/tracks/{id}/lyrics
+
+Returns the song's stored LRC lyrics as UTF-8 text. Timings are preserved as stored; they may correspond to Wave's edited playback rather than the original audio. Returns `404` when the song or its lyrics are unavailable.
+
+### Listening from another device
+
+The API does not open a network listener, and Wave does not yet browse remote libraries in its own interface. A remote playback client can use the API through an authenticated SSH tunnel. Start Wave and enable the local API on the device holding the music, ensure that device runs an SSH server, and connect from the listening device:
+
+```sh
+ssh -N -L 127.0.0.1:45680:127.0.0.1:45679 user@music-host
+```
+
+Keep the tunnel open. The listening device uses port 45680, leaving its own default Wave API port free. Change the last port in the tunnel command if the music host uses a different API port. On the listening device, query `http://127.0.0.1:45680/api/tracks`, then use a track's `audioUrl` with an HTTP-capable player, for example:
+
+```sh
+ffplay http://127.0.0.1:45680/api/tracks/6f0a3c1e-2b9d-4f7a-9c31-8d5e0a4b7c12/audio
+```
+
+Read `coverUrl` and `lyricsUrl` in the same way. The forwarded port is the complete unauthenticated local API, including deletion and settings endpoints: bind it to loopback, protect the listening device, and grant SSH access only to trusted users. Do not forward it to an untrusted network. For a shared service, use an independently secured HTTPS gateway that authenticates clients and exposes only the required read-only track and media routes; it must forward a loopback `Host` header to Wave.
 
 ### POST /api/library/scan
 

@@ -14,16 +14,17 @@
 pub mod player;
 pub mod routes;
 mod server;
+mod stream;
 
-use std::io::{Cursor, Read};
+use std::io::Read;
 use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use tauri::AppHandle;
-use tiny_http::{Header, Request, Response, Server, StatusCode};
+use tauri::{AppHandle, Manager};
+use tiny_http::{Header, Request, Response, ResponseBox, Server, StatusCode};
 
 use crate::source::read_env;
 
@@ -32,7 +33,7 @@ use server::RunningServer;
 
 /// The version of the endpoint list, so a caller can tell whether it is talking
 /// to an API whose list it knows.
-pub const API_VERSION: u32 = 2;
+pub const API_VERSION: u32 = 3;
 
 /// Where the API is published unless the config says otherwise. Spotify's own
 /// sign-in callback already owns 45678.
@@ -48,8 +49,7 @@ pub const ANALYTICS_EVENT: &str = "analytics-changed";
 
 const MAX_ANALYTICS_MERGE_BYTES: usize = 64 * 1024 * 1024;
 
-/// Every reply is JSON, so this is the one shape a handler can answer with.
-type Reply = Response<Cursor<Vec<u8>>>;
+type Reply = ResponseBox;
 
 impl Api {
     pub fn set_enabled(&self, app: &AppHandle, enabled: bool) -> Result<(), String> {
@@ -113,6 +113,24 @@ fn answer(app: &AppHandle, port: u16, started_at: Instant, request: &mut Request
     let Some(route) = route(&method, path) else {
         return error_reply(404, format!("there is no {method} {path} endpoint"));
     };
+
+    if let Route::TrackMedia(id, kind) = &route {
+        let root = match crate::library::library_root(app) {
+            Ok(root) => root,
+            Err(error) => return refused(Failure::failed(error)),
+        };
+        return match stream::track_media(
+            &app.state::<crate::catalog::Catalog>(),
+            &root,
+            id,
+            *kind,
+            header(request, "Range"),
+            method == "HEAD",
+        ) {
+            Ok(response) => response,
+            Err(failure) => refused(failure),
+        };
+    }
 
     let merging = route == Route::AnalyticsMerge;
     if merging {
@@ -288,6 +306,36 @@ pub const ENDPOINTS: &[Endpoint] = &[
         description: "one song",
     },
     Endpoint {
+        method: "GET",
+        path: "/api/tracks/{id}/audio",
+        description: "the original audio, with byte-range seeking",
+    },
+    Endpoint {
+        method: "HEAD",
+        path: "/api/tracks/{id}/audio",
+        description: "the original audio headers",
+    },
+    Endpoint {
+        method: "GET",
+        path: "/api/tracks/{id}/cover",
+        description: "the song's cover, when available",
+    },
+    Endpoint {
+        method: "HEAD",
+        path: "/api/tracks/{id}/cover",
+        description: "the song's cover headers",
+    },
+    Endpoint {
+        method: "GET",
+        path: "/api/tracks/{id}/lyrics",
+        description: "the song's lyrics, when available",
+    },
+    Endpoint {
+        method: "HEAD",
+        path: "/api/tracks/{id}/lyrics",
+        description: "the song's lyrics headers",
+    },
+    Endpoint {
         method: "POST",
         path: "/api/library/scan",
         description: "re-reads the library folder and answers with the summary",
@@ -436,6 +484,7 @@ pub enum Route {
     Library,
     Tracks,
     Track(String),
+    TrackMedia(String, stream::Media),
     LibraryScan,
     Likes,
     TracksDelete,
@@ -515,6 +564,9 @@ pub fn route(method: &str, path: &str) -> Option<Route> {
         ("GET", ["library"]) => Route::Library,
         ("GET", ["tracks"]) => Route::Tracks,
         ("GET", ["tracks", id]) => Route::Track(id.to_string()),
+        ("GET" | "HEAD", ["tracks", id, "audio"]) => Route::TrackMedia(id.to_string(), stream::Media::Audio),
+        ("GET" | "HEAD", ["tracks", id, "cover"]) => Route::TrackMedia(id.to_string(), stream::Media::Cover),
+        ("GET" | "HEAD", ["tracks", id, "lyrics"]) => Route::TrackMedia(id.to_string(), stream::Media::Lyrics),
         ("POST", ["library", "scan"]) => Route::LibraryScan,
         ("POST", ["likes"]) => Route::Likes,
         ("DELETE", ["tracks"]) => Route::TracksDelete,
@@ -817,6 +869,7 @@ fn reply(status: u16, content_type: &str, text: String) -> Reply {
     Response::from_string(text)
         .with_status_code(StatusCode(status))
         .with_header(content_type)
+        .boxed()
 }
 
 /// True when the request named a loopback host.
@@ -901,6 +954,19 @@ mod tests {
             route("GET", "/api/tracks/abc"),
             Some(Route::Track("abc".to_string()))
         );
+        for (path, kind) in [
+            ("audio", stream::Media::Audio),
+            ("cover", stream::Media::Cover),
+            ("lyrics", stream::Media::Lyrics),
+        ] {
+            for method in ["GET", "HEAD"] {
+                assert_eq!(
+                    route(method, &format!("/api/tracks/abc/{path}")),
+                    Some(Route::TrackMedia("abc".to_string(), kind))
+                );
+            }
+            assert_eq!(route("POST", &format!("/api/tracks/abc/{path}")), None);
+        }
         assert_eq!(route("DELETE", "/api/tracks"), Some(Route::TracksDelete));
         assert_eq!(
             route("GET", "/api/playlists/abc"),

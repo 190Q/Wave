@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { createServer } from "vite";
+import { createTestServer } from "./helpers/vite.mjs";
 
 const browserPath = [chromium.executablePath(), "C:/Program Files/Google/Chrome/Application/chrome.exe"]
   .find((path) => existsSync(path));
@@ -36,7 +36,7 @@ test("cut audio remains scheduled while the renderer thread is blocked", {
   timeout: 45000,
 }, async () => {
   const wav = sourceAudio();
-  const vite = await createServer({
+  const vite = await createTestServer({
     configFile: false,
     root: fileURLToPath(new URL("..", import.meta.url)),
     appType: "custom",

@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { createServer } from "vite";
+import { createTestServer } from "./helpers/vite.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8")
@@ -13,7 +13,7 @@ let browser;
 let baseUrl;
 
 before(async () => {
-  server = await createServer({
+  server = await createTestServer({
     configFile: false,
     root,
     logLevel: "silent",

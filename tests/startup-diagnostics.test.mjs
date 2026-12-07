@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
+import { createTestServer } from "./helpers/vite.mjs";
 
-const vite = await createServer({
+const vite = await createTestServer({
   configFile: false,
   root: fileURLToPath(new URL("..", import.meta.url)),
   appType: "custom",

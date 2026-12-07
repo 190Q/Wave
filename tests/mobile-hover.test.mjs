@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { parse } from "postcss";
-import { createServer } from "vite";
+import { createTestServer } from "./helpers/vite.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const styles = new URL("../src/styles/", import.meta.url);
@@ -27,7 +27,7 @@ let browser;
 let baseUrl;
 
 before(async () => {
-  server = await createServer({
+  server = await createTestServer({
     configFile: false,
     root,
     logLevel: "silent",

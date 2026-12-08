@@ -5,6 +5,7 @@ import {
   getState,
   playCollection,
   playTrackInContext,
+  player,
   setSearch,
   subscribe,
   toggleLibrary,
@@ -13,7 +14,7 @@ import {
 import { searchTracks } from "../lib/search";
 import type { Collection, SearchAlgorithm, Track } from "../types";
 import { collectionCoverHtml, resultCoverHtml } from "./artwork";
-import { coverPlayHtml } from "./cover-play";
+import { coverPlayHtml, syncCoverPlay } from "./cover-play";
 import { hydrateCovers } from "./covers";
 import { highlightHtml } from "./highlight";
 import { fillIcons } from "./icons";
@@ -395,6 +396,7 @@ export function mountTopbar(): void {
     if (desktop) {
       const lookup = collectionLookup(state.collections);
 
+      const playback = player.snapshot();
       const crates = state.recents
         .map((id) => lookup.get(id))
         .filter((collection): collection is Collection => collection !== undefined &&
@@ -404,7 +406,9 @@ export function mountTopbar(): void {
           <div class="crate" data-collection="${escapeHtml(collection.id)}">
             <span class="crate-cover">
               ${collectionCoverHtml(collection, state.tracksById)}
-              ${collection.trackIds.length > 0 ? coverPlayHtml(collection) : ""}
+              ${collection.trackIds.length > 0
+                ? coverPlayHtml(collection, playback.playing && playback.sourceId === collection.id)
+                : ""}
             </span>
             <span class="crate-text">
               <span class="crate-name">${escapeHtml(collection.name)}</span>
@@ -420,6 +424,8 @@ export function mountTopbar(): void {
         fillIcons(recents);
         hydrateCovers(recents);
         fitCrates();
+      } else {
+        syncCoverPlay(recents, playback.sourceId, playback.playing);
       }
     }
 
@@ -427,6 +433,11 @@ export function mountTopbar(): void {
   };
 
   subscribe(render);
+  player.onChange(() => {
+    if (!desktop) return;
+    const snapshot = player.snapshot();
+    syncCoverPlay(recents, snapshot.sourceId, snapshot.playing);
+  });
   render();
 }
 

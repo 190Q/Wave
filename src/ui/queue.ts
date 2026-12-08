@@ -899,8 +899,10 @@ export function mountQueue(visibility?: SheetVisibility): void {
     const snapshot = queueSnapshot();
     const trackId = snapshot.order[index];
     if (trackId) {
-      if (!chapterPart(trackId) && trackId === snapshot.currentId) {
-        player.play();
+      // The centred cover toggles playback instead of only starting it.
+      if (trackId === snapshot.order[snapshot.cursor] ||
+          (!chapterPart(trackId) && trackId === snapshot.currentId)) {
+        player.toggle();
         return;
       }
       centerSlot = Number(card.dataset.slot);

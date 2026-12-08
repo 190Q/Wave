@@ -64,7 +64,7 @@ import { closeAddToPlaylist, openAddToPlaylist } from "./add-to-playlist";
 import { collectionCoverHtml, plainCoverStyle } from "./artwork";
 import { openChapterPicker } from "./chapter-picker";
 import { confirmDialog, promptDialog } from "./confirm";
-import { coverPlayHtml } from "./cover-play";
+import { coverPlayHtml, syncCoverPlay } from "./cover-play";
 import { hydrateCovers } from "./covers";
 import { fillIcons } from "./icons";
 import { highlightHtml } from "./highlight";
@@ -796,6 +796,8 @@ export function mountLibrary(): void {
     if (listPane.dataset.detail === signature) {
       syncLikes(listPane, state);
       syncProgress(listPane, state, collection);
+      const snapshot = player.snapshot();
+      syncCoverPlay(listPane, snapshot.sourceId, snapshot.playing);
       return;
     }
 
@@ -841,6 +843,10 @@ export function mountLibrary(): void {
     fillIcons(listPane);
     hydrateCovers(listPane);
     syncProgress(listPane, state, collection);
+    {
+      const snapshot = player.snapshot();
+      syncCoverPlay(listPane, snapshot.sourceId, snapshot.playing);
+    }
     if (collection && renaming === collection.id) {
       const input = listPane.querySelector<HTMLInputElement>(".detail-rename");
       input?.focus();
@@ -1001,6 +1007,13 @@ export function mountLibrary(): void {
     }
   };
 
+  const paintCoverPlay = (): void => {
+    if (!getState().libraryOpen) return;
+    const snapshot = player.snapshot();
+    syncCoverPlay(list, snapshot.sourceId, snapshot.playing);
+    syncCoverPlay(listPane, snapshot.sourceId, snapshot.playing);
+  };
+
   subscribe(() => {
     const revision = getState().analyticsRevision;
     if (revision !== analyticsRevision) {
@@ -1013,6 +1026,7 @@ export function mountLibrary(): void {
     }
     render();
   });
+  player.onChange(paintCoverPlay);
   window.addEventListener("wave-mini-player-restored", () => {
     deferRender = getState().libraryOpen && (creating || renaming !== null);
     if (!deferRender) render();
@@ -1147,12 +1161,14 @@ function syncLikes(root: ParentNode, state: AppState): void {
 function entryRowHtml(state: AppState, collection: Collection, activeId: string | null): string {
   const editable = isEditable(collection);
   const active = state.query.trim() !== "" && collection.id === activeId;
+  const snapshot = player.snapshot();
+  const playing = snapshot.playing && snapshot.sourceId === collection.id;
 
   return `
       <div class="entry${isPinned(collection) ? " is-pinned" : ""}${active ? " is-active" : ""}" data-collection="${escapeHtml(collection.id)}" role="button" tabindex="0"${active ? ' aria-current="true"' : ""}>
         <span class="entry-cover">
           ${collectionCover(state, collection)}
-          ${coverPlayHtml(collection)}
+          ${coverPlayHtml(collection, playing)}
         </span>
         <span class="entry-text">
           <span class="crate-name">${highlightHtml(collection.name, state.query, state.settings.searchAlgorithm)}</span>
@@ -1234,12 +1250,15 @@ function renderDetail(state: AppState, collection: Collection, renaming = false)
         .join("")
     : "";
 
+  const snapshot = player.snapshot();
+  const playing = snapshot.playing && snapshot.sourceId === collection.id;
+
   return `
     <div class="detail">
       <div class="detail-head">
         <span class="detail-cover">
           ${collectionCover(state, collection)}
-          ${coverPlayHtml(collection)}
+          ${coverPlayHtml(collection, playing)}
         </span>
         <div class="detail-meta">
           <p class="detail-kind">${escapeHtml(kindLabel(collection.kind))}</p>

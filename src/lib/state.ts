@@ -3373,10 +3373,14 @@ export function playTrackInContext(trackId: string): void {
   playFromCollection("all", trackId);
 }
 
-/** Starts a collection, resuming it when a saved queue is available. */
+/** Starts a collection, or pauses it when that collection is already playing. */
 export function playCollection(id: string): void {
   const collection = findCollection(state.collections, id);
   const snapshot = player.snapshot();
+  if (snapshot.sourceId === id && snapshot.order.length > 0) {
+    player.toggle();
+    return;
+  }
   const saved = state.settings.resumeCollections && snapshot.sourceId !== id
     ? collectionPlayback[id]
     : undefined;

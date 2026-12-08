@@ -21,6 +21,10 @@ const mocks = {
     export const openCollection = (id) => globalThis.__recentsTest.opened.push(id);
     export const playCollection = (id) => globalThis.__recentsTest.played.push(id);
     export const playTrackInContext = () => {};
+    export const player = {
+      snapshot: () => ({ sourceId: null, playing: false }),
+      onChange: () => () => {},
+    };
     export const setSearch = () => {}, toggleLibrary = () => {};
   `,
   "./artwork": 'export const collectionCoverHtml = () => ""; export const resultCoverHtml = () => "";',
@@ -134,7 +138,7 @@ test("only the history cover's play button starts its collection", () => {
   mountTopbar();
   const recents = elements.recents;
   assert.match(recents.innerHTML, /<div class="crate" data-collection="first">/);
-  assert.match(recents.innerHTML, /<button class="cover-play" type="button" data-play="first" aria-label="Play first">/);
+  assert.match(recents.innerHTML, /<button class="cover-play" type="button" data-play="first" data-name="first" aria-label="Play first">/);
   assert.doesNotMatch(recents.innerHTML, /<button class="crate"/);
 
   const card = { dataset: { collection: "first" } };

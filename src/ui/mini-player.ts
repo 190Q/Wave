@@ -3,8 +3,13 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { nearbyArtwork } from "../lib/artwork-priority";
 import { device } from "../lib/device";
-import { artworkUrlFor, currentTrack, getState, player, prefetchArtwork, subscribe } from "../lib/state";
-import { dismissPopup } from "./popups";
+import {
+  artworkUrlFor, currentTrack, getState, miniPlayerExitInProgress,
+  miniPlayerTransitionPending, player, prefetchArtwork, subscribe,
+} from "../lib/state";
+import { resumePopup, suspendPopup } from "./popups";
+
+const RESTORE_TIMEOUT_MS = 500;
 
 export interface MiniPlayer {
   startCoverWipe(edge: HTMLElement): void;
@@ -19,6 +24,92 @@ export function mountMiniPlayer(): MiniPlayer {
   let shownCover: string | null = null;
   let previousCover: string | null = null;
   let coverChanged = false;
+  let suspended: {
+    dialogs: HTMLDialogElement[];
+    scroll: { element: HTMLElement; top: number; left: number }[];
+    focus: HTMLElement | null;
+    miniWidth: number;
+    miniHeight: number;
+  } | null = null;
+  let restoreTimer: number | null = null;
+  let restoreFrame: number | null = null;
+
+  // The minimum normal window is substantially larger than the mini player.
+  const normalSize = (): boolean => suspended !== null
+    && window.innerWidth > suspended.miniWidth * 1.2 && window.innerHeight > suspended.miniHeight * 1.5;
+
+  const measureMiniSize = (): void => {
+    if (!suspended || window.innerWidth <= 0 || window.innerHeight <= 0) return;
+    suspended.miniWidth = Math.min(suspended.miniWidth, window.innerWidth);
+    suspended.miniHeight = Math.min(suspended.miniHeight, window.innerHeight);
+  };
+
+  const suspendInterface = (): void => {
+    const dialogs = Array.from(document.querySelectorAll<HTMLDialogElement>("dialog:modal:not(#seek-dialog)"));
+    const scroll = Array.from(document.querySelectorAll<HTMLElement>("body *"))
+      .filter((element) => element.scrollTop !== 0 || element.scrollLeft !== 0)
+      .map((element) => ({ element, top: element.scrollTop, left: element.scrollLeft }));
+    suspended = {
+      dialogs,
+      scroll,
+      focus: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+      miniWidth: window.innerWidth,
+      miniHeight: window.innerHeight,
+    };
+    suspendPopup();
+    root.classList.add("is-mini-player");
+    for (const dialog of dialogs) {
+      dialog.close();
+      dialog.show();
+    }
+  };
+
+  const restoreInterface = (): void => {
+    if (restoreTimer !== null) window.clearTimeout(restoreTimer);
+    restoreTimer = null;
+    if (!suspended) return;
+    if (device() === "desktop" && (getState().settings.miniPlayer ||
+        (miniPlayerTransitionPending() && !(normalSize() && miniPlayerExitInProgress())))) return;
+    const previous = suspended;
+    suspended = null;
+    const seek = document.querySelector<HTMLDialogElement>("#seek-dialog:modal");
+    const focus = seek && document.activeElement instanceof HTMLElement ? document.activeElement : previous?.focus;
+    if (seek) seek.close();
+    root.classList.remove("is-mini-player");
+    for (const dialog of previous?.dialogs ?? []) {
+      if (!dialog.open || dialog.classList.contains("is-closed")) continue;
+      dialog.close();
+      dialog.showModal();
+    }
+    if (seek) seek.showModal();
+    resumePopup();
+    for (const { element, top, left } of previous?.scroll ?? []) {
+      if (!element.isConnected) continue;
+      element.scrollTop = top;
+      element.scrollLeft = left;
+    }
+    focus?.focus({ preventScroll: true });
+    window.dispatchEvent(new Event("wave-mini-player-restored"));
+  };
+
+  const restoreOnFrame = (): void => {
+    if (restoreFrame !== null) return;
+    restoreFrame = window.requestAnimationFrame(() => {
+      restoreFrame = null;
+      if (normalSize()) restoreInterface();
+    });
+  };
+
+  window.addEventListener("resize", () => {
+    measureMiniSize();
+    if (!normalSize() || getState().settings.miniPlayer ||
+        (miniPlayerTransitionPending() && !miniPlayerExitInProgress())) return;
+    if (restoreTimer !== null) {
+      window.clearTimeout(restoreTimer);
+      restoreTimer = null;
+    }
+    restoreOnFrame();
+  });
 
   const stopCoverWipe = (): void => {
     coverChanged = false;
@@ -45,10 +136,25 @@ export function mountMiniPlayer(): MiniPlayer {
   const render = (): void => {
     const settings = getState().settings;
     const mini = device() === "desktop" && settings.miniPlayer;
-    if (mini && !root.classList.contains("is-mini-player")) {
-      dismissPopup();
+    const wasMini = root.classList.contains("is-mini-player");
+    if (mini && !wasMini) {
+      suspendInterface();
+    } else if (mini && restoreTimer !== null) {
+      window.clearTimeout(restoreTimer);
+      restoreTimer = null;
+    } else if (!mini && wasMini) {
+      measureMiniSize();
+      if (miniPlayerTransitionPending()) {
+        if (restoreTimer !== null) window.clearTimeout(restoreTimer);
+        restoreTimer = null;
+      } else if (normalSize()) {
+        if (restoreTimer !== null) window.clearTimeout(restoreTimer);
+        restoreTimer = null;
+        restoreOnFrame();
+      } else if (restoreTimer === null) {
+        restoreTimer = window.setTimeout(restoreInterface, RESTORE_TIMEOUT_MS);
+      }
     }
-    root.classList.toggle("is-mini-player", mini);
     root.classList.toggle("show-mini-shuffle-repeat", mini && settings.miniShowShuffleRepeat);
     title?.setAttribute("aria-hidden", String(!mini));
     const track = mini && settings.miniCoverBackground ? currentTrack() : undefined;

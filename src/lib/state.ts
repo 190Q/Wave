@@ -510,6 +510,8 @@ const listeners = new Set<() => void>();
 let confirmedSettings: Settings | null = null;
 let settingsWrites: Promise<void> = Promise.resolve();
 let settingsPending = 0;
+let miniPlayerWritesPending = 0;
+let miniPlayerExitVersion: number | null = null;
 let settingsEpoch = 0;
 let settingsVersion = 0;
 const settingVersions: Partial<Record<keyof Settings, number>> = {};
@@ -568,6 +570,14 @@ function applyPlaylists(playlists: Playlist[]): void {
   }
 }
 
+export function miniPlayerTransitionPending(): boolean {
+  return miniPlayerWritesPending > 0;
+}
+
+export function miniPlayerExitInProgress(): boolean {
+  return miniPlayerExitVersion !== null && miniPlayerExitVersion === settingVersions.miniPlayer;
+}
+
 function queueSettingsWrite(
   patch: Partial<Settings>,
   versions = markSettingsPatch(patch),
@@ -575,8 +585,10 @@ function queueSettingsWrite(
   restoreOnFailure = true,
 ): Promise<void> {
   settingsPending += 1;
+  if (patch.miniPlayer !== undefined) miniPlayerWritesPending += 1;
   settingsEpoch += 1;
   const operation = settingsWrites.then(async () => {
+    if (patch.miniPlayer === false) miniPlayerExitVersion = versions.miniPlayer ?? null;
     try {
       const next = await save(patch);
       confirmedSettings = next.settings;
@@ -588,9 +600,15 @@ function queueSettingsWrite(
         emit();
       }
       throw error;
+    } finally {
+      if (patch.miniPlayer === false) miniPlayerExitVersion = null;
     }
   }).finally(() => {
     settingsPending -= 1;
+    if (patch.miniPlayer !== undefined) {
+      miniPlayerWritesPending -= 1;
+      emit();
+    }
     settingsEpoch += 1;
     refreshAfterWrites();
   });
@@ -3816,7 +3834,6 @@ export async function toggleAlwaysOnTop(): Promise<void> {
 export async function toggleMiniPlayer(corner?: number): Promise<void> {
   const { miniPlayer } = state.settings;
 
-
   if (miniPlayer && corner !== undefined) {
     try {
       await queueSettingsWrite({ miniCorner: corner }, undefined, () => ipc.placeMiniPlayer(corner));
@@ -4026,11 +4043,22 @@ export function cycleAccent(): void {
 }
 
 export async function updateSettings(patch: Partial<Settings>): Promise<boolean> {
+  const previousMini = state.settings.miniPlayer;
+  const operation = queueSettingsWrite(patch);
+  const miniVersion = settingVersions.miniPlayer;
+  if (patch.miniPlayer !== undefined && patch.miniPlayer !== previousMini) {
+    state.settings = { ...state.settings, miniPlayer: patch.miniPlayer };
+    emit();
+  }
   try {
-    await queueSettingsWrite(patch);
+    await operation;
     emit();
     return true;
   } catch (error) {
+    if (!confirmedSettings && patch.miniPlayer !== undefined && settingVersions.miniPlayer === miniVersion) {
+      state.settings = { ...state.settings, miniPlayer: previousMini };
+      emit();
+    }
     setNotice(`Could not finish saving your settings: ${describe(error)}`);
     return false;
   }

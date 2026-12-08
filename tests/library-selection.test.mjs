@@ -120,9 +120,11 @@ globalThis.HTMLInputElement = class extends FakeElement {
   select() { this.selected = true; }
 };
 globalThis.document = {
+  documentElement: new FakeElement(),
   addEventListener() {},
   getElementById: (id) => context.elements[id] ?? null,
 };
+globalThis.window = { addEventListener() {} };
 
 const { mountLibrary } = await vite.ssrLoadModule("/src/ui/library.ts");
 

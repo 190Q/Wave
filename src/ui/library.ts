@@ -133,6 +133,7 @@ export function mountLibrary(): void {
   let activeId: string | null = null;
   let listScroll = 0;
   let listToTop = false;
+  let deferRender = false;
   const selection = new Set<string>();
   let selectAnchor: string | null = null;
 
@@ -622,6 +623,7 @@ export function mountLibrary(): void {
     if (event.key === "Escape") {
       creating = false;
       renaming = null;
+      deferRender = false;
       render();
       return;
     }
@@ -643,14 +645,17 @@ export function mountLibrary(): void {
       renaming = null;
       void renamePlaylist(id, name);
     }
+    deferRender = false;
     render();
   });
 
   list.addEventListener("focusout", (event) => {
+    if (document.documentElement.classList.contains("is-mini-player")) return;
     const input = event.target;
     if (input instanceof HTMLInputElement && (creating || renaming)) {
       creating = false;
       renaming = null;
+      deferRender = false;
       render();
     }
   });
@@ -751,7 +756,7 @@ export function mountLibrary(): void {
 
   // Clicking outside the sheet dismisses it, the way a side panel should behave.
   document.addEventListener("pointerdown", (event) => {
-    if (!getState().libraryOpen) {
+    if (!getState().libraryOpen || document.documentElement.classList.contains("is-mini-player")) {
       return;
     }
     const target = event.target as HTMLElement;
@@ -770,7 +775,8 @@ export function mountLibrary(): void {
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || selection.size === 0) {
+    if (event.key !== "Escape" || selection.size === 0 ||
+        document.documentElement.classList.contains("is-mini-player")) {
       return;
     }
     // A menu or a dialog owns Escape while it is up.
@@ -843,7 +849,10 @@ export function mountLibrary(): void {
   };
 
   const render = (): void => {
+    if (document.documentElement.classList.contains("is-mini-player")) return;
     const state = getState();
+    if (deferRender && state.libraryOpen) return;
+    deferRender = false;
 
     if (!state.settings.showAutomaticCollections && state.filter !== "all" && state.filter !== "playlists") {
       setFilter("all");
@@ -1003,6 +1012,10 @@ export function mountLibrary(): void {
       }
     }
     render();
+  });
+  window.addEventListener("wave-mini-player-restored", () => {
+    deferRender = getState().libraryOpen && (creating || renaming !== null);
+    if (!deferRender) render();
   });
   render();
 }

@@ -2,6 +2,14 @@
   display: none !important;
 }
 
+.is-mini-player body > :is(.song-editor-modal, .menu, .menu-scrim, .add-to) {
+  display: none !important;
+}
+
+.is-mini-player .chapter-dialog {
+  display: none !important;
+}
+
 .is-mini-player .seek-dialog {
   width: calc(100vw - 1rem);
   max-height: calc(100vh - 0.5rem);

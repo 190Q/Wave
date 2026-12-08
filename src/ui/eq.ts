@@ -125,6 +125,7 @@ export function mountEq(): void {
   let selected: string | null = null;
   /** The band a pointer is dragging, if any. */
   let dragging: string | null = null;
+  let scrollPositions = { body: 0, bands: 0, side: 0 };
   let closeTimer: number | null = null;
   let frame: number | null = null;
   let spectrum: Uint8Array<ArrayBuffer> | null = null;
@@ -678,7 +679,7 @@ export function mountEq(): void {
   document.addEventListener(
     "pointerdown",
     (event) => {
-      if (modal.hidden) {
+      if (modal.hidden || document.documentElement.classList.contains("is-mini-player")) {
         return;
       }
       const target = event.target as HTMLElement;
@@ -791,6 +792,7 @@ export function mountEq(): void {
       .join("|")}`;
     if (shape !== bandsShape) {
       bandsShape = shape;
+      const scrollTop = bands.scrollTop;
       if (picker.owner && bands.contains(picker.owner)) {
         closePicker();
       }
@@ -802,6 +804,7 @@ export function mountEq(): void {
       }
       bands.innerHTML = list.map((band, index) => bandRow(band, index)).join("");
       fillIcons(bands);
+      bands.scrollTop = scrollTop;
     }
     for (const band of list) {
       const row = bands.querySelector<HTMLElement>(`[data-band-row="${band.id}"]`);
@@ -957,12 +960,14 @@ export function mountEq(): void {
     ]);
     if (shape !== sideShape) {
       sideShape = shape;
+      const scrollTop = side.scrollTop;
       if (picker.owner && side.contains(picker.owner)) {
         closePicker();
       }
       closeNames();
       side.innerHTML = sideHtml(state);
       fillIcons(side);
+      side.scrollTop = scrollTop;
     }
     paintSwitch(side.querySelector("#eq-auto"), state.settings.eqAutoPreamp);
     paintSwitch(side.querySelector("#eq-limiter"), state.settings.eqLimiter);
@@ -1123,6 +1128,7 @@ export function mountEq(): void {
     if (modal.hidden || modal.classList.contains("is-closed")) {
       return;
     }
+    scrollPositions = { body: body.scrollTop, bands: bands.scrollTop, side: side.scrollTop };
     closePicker();
     closeNames();
     selected = null;
@@ -1150,6 +1156,9 @@ export function mountEq(): void {
     // A first look at the equaliser starts from a full set of bands.
     seedEqBands();
     paint();
+    body.scrollTop = scrollPositions.body;
+    bands.scrollTop = scrollPositions.bands;
+    side.scrollTop = scrollPositions.side;
 
     if (reduceMotionActive()) {
       modal.classList.remove("is-closed");
@@ -1196,7 +1205,7 @@ export function mountEq(): void {
     "keydown",
     (event) => {
       if (event.defaultPrevented) return;
-      if (modal.hidden) {
+      if (modal.hidden || document.documentElement.classList.contains("is-mini-player")) {
         return;
       }
       if (event.key === "Escape") {

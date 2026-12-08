@@ -260,6 +260,7 @@ function setup(device = "desktop", androidPlatform = false) {
   elements["confirm-dialog"].close = () => { elements["confirm-dialog"].open = false; };
   globalThis.document = {
     activeElement: null,
+    documentElement: new Element(),
     getElementById: (id) => elements[id] ?? null,
   };
   globalThis.window = Object.assign(new Events(), { setTimeout, clearTimeout });

@@ -115,6 +115,7 @@ function setup(touch) {
   globalThis.document = Object.assign(documentEvents, {
     createElement: () => panel,
     body: { appendChild() {} },
+    documentElement: { classList: { contains: () => false } },
     activeElement: null,
   });
   globalThis.window = Object.assign(windowEvents, {

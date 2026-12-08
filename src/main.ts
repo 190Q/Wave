@@ -199,6 +199,27 @@ function mountShortcuts(): void {
   let miniHeld = false;
   let cornerPicked = false;
 
+  window.addEventListener("keydown", (event) => {
+    const target = event.target;
+    if (isTouch() || target instanceof HTMLInputElement || target instanceof HTMLSelectElement ||
+        target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable) ||
+        event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.key === "m" || event.key === "M") {
+      event.preventDefault();
+      if (!event.repeat) {
+        miniHeld = true;
+        cornerPicked = false;
+      }
+      return;
+    }
+    const corner = miniHeld && !event.repeat ? /^Digit([1-4])$/.exec(event.code)?.[1] : undefined;
+    if (corner) {
+      event.preventDefault();
+      cornerPicked = true;
+      void toggleMiniPlayer(Number(corner));
+    }
+  }, true);
+
   window.addEventListener("keyup", (event) => {
     if (event.key !== "m" && event.key !== "M") {
       return;
@@ -251,17 +272,6 @@ function mountShortcuts(): void {
 
     // A modified key belongs to the OS or to a slot, never to the plain keys.
     if (event.ctrlKey || event.altKey || event.metaKey) {
-      return;
-    }
-
-    const corner =
-      windowed && miniHeld && !event.repeat
-        ? /^Digit([1-4])$/.exec(event.code)?.[1]
-        : undefined;
-    if (corner) {
-      event.preventDefault();
-      cornerPicked = true;
-      void toggleMiniPlayer(Number(corner));
       return;
     }
 
@@ -330,14 +340,6 @@ function mountShortcuts(): void {
       case "T":
         event.preventDefault();
         if (!mini) void toggleAlwaysOnTop();
-        break;
-      case "m":
-      case "M":
-        event.preventDefault();
-        if (!event.repeat) {
-          miniHeld = true;
-          cornerPicked = false;
-        }
         break;
       default:
         break;

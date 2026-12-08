@@ -80,6 +80,7 @@ export function createPanel(parts: PanelParts): Panel {
 
   /** Follows the window: whichever of the two fits is the one left standing. */
   const fitPanel = (): void => {
+    if (document.documentElement.classList.contains("is-mini-player")) return;
     if (!drop.isOpen && !modalUp()) {
       return;
     }
@@ -165,11 +166,13 @@ function createDrop(trigger: DropTrigger, render: () => void): Drop {
 
     // Any of these dismisses it; the opening click is already over by then.
     const onOutsidePress = (event: Event): void => {
+      if (document.documentElement.classList.contains("is-mini-player")) return;
       if (!event.defaultPrevented && !toggle.contains(event.target as Node)) {
         close();
       }
     };
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (document.documentElement.classList.contains("is-mini-player")) return;
       if (event.key === "Escape") {
         event.stopPropagation();
         close();
@@ -180,17 +183,21 @@ function createDrop(trigger: DropTrigger, render: () => void): Drop {
       removeOutsidePress = listenForPress(document, onOutsidePress, true);
     }, 0);
     document.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("scroll", close, true);
+    const onScroll = (): void => {
+      if (!document.documentElement.classList.contains("is-mini-player")) close();
+    };
+    window.addEventListener("scroll", onScroll, true);
     dismiss = () => {
       window.clearTimeout(pointerTimer);
       removeOutsidePress();
       document.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("scroll", onScroll, true);
     };
   };
 
   // The trigger moves with the topbar, so the shape has to follow it.
   window.addEventListener("resize", fit);
+  window.addEventListener("wave-mini-player-restored", fit);
   if (typeof ResizeObserver !== "undefined") {
     new ResizeObserver(fit).observe(toggle);
   }

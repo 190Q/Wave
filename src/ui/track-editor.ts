@@ -26,11 +26,13 @@ export function mountTrackEditor(): void {
   let currentId: string | null = null;
   let saving = false;
   let closeTimer: number | null = null;
+  let scrollTop = 0;
 
   const close = (): void => {
     if (!dialog.open || dialog.classList.contains("is-closed")) {
       return;
     }
+    scrollTop = dialog.scrollTop;
     dialog.classList.add("is-closed");
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
@@ -64,8 +66,9 @@ export function mountTrackEditor(): void {
     void dialog.offsetWidth;
     dialog.classList.remove("is-closed");
     if (!isTouch()) {
-      field("title").focus();
+      field("title").focus({ preventScroll: true });
     }
+    dialog.scrollTop = scrollTop;
   };
 
   cancel.addEventListener("click", () => {

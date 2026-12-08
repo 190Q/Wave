@@ -89,6 +89,7 @@ export function openMenu(
   }
 
   const onOutsidePress = (event: Event) => {
+    if (document.documentElement.classList.contains("is-mini-player")) return;
     if (!event.defaultPrevented && !menu.contains(event.target as Node)) {
       closeMenu();
     }
@@ -106,6 +107,7 @@ export function openMenu(
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (document.documentElement.classList.contains("is-mini-player")) return;
     if (event.key === "Escape") {
       event.stopPropagation();
       closeMenu();
@@ -133,10 +135,18 @@ export function openMenu(
       buttons[active].click();
     }
   };
-  const onMove = () => closeMenu();
+  const onMove = () => {
+    if (!document.documentElement.classList.contains("is-mini-player")) closeMenu();
+  };
+  const onRestore = () => {
+    if (!phoneSheet && menu.isConnected && anchor.isConnected) {
+      position(menu, anchor, at, options?.fitViewport === true);
+    }
+  };
 
   const onScroll = (event: Event) => {
-    if (!phoneSheet && !menu.contains(event.target as Node)) {
+    if (!document.documentElement.classList.contains("is-mini-player") &&
+        !phoneSheet && !menu.contains(event.target as Node)) {
       closeMenu();
     }
   };
@@ -149,6 +159,7 @@ export function openMenu(
   document.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("resize", onMove);
   window.addEventListener("scroll", onScroll, true);
+  window.addEventListener("wave-mini-player-restored", onRestore);
 
   dismiss = () => {
     if (pointerTimer !== null) window.clearTimeout(pointerTimer);
@@ -156,6 +167,7 @@ export function openMenu(
     document.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("resize", onMove);
     window.removeEventListener("scroll", onScroll, true);
+    window.removeEventListener("wave-mini-player-restored", onRestore);
   };
   open = menu;
   onClose = options?.onClose ?? null;

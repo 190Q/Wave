@@ -183,7 +183,11 @@ export function mountImportDialog(): void {
   let linkOnly = false;
   let selectedTab: ImportTab = "local";
   let showingDetail = false;
+  let fullTab: ImportTab = "local";
+  let fullDetail = false;
   const scrollPositions = new Map<ImportTab, number>();
+  let navigationScrollTop = 0;
+  let linkOnlyScrollTop = 0;
   let spotifyAccount: SpotifyAccount | null = null;
   let accountLoading = false;
   let accountConnecting = false;
@@ -417,6 +421,7 @@ export function mountImportDialog(): void {
     showingDetail = false;
     paintNavigation();
     if (nav) {
+      nav.scrollTop = navigationScrollTop;
       animateNavigation(nav, -1);
       nav.querySelector<HTMLElement>(`[data-import-tab="${selectedTab}"]`)?.focus({ preventScroll: true });
     }
@@ -820,16 +825,7 @@ export function mountImportDialog(): void {
     }
   };
 
-  const selectTab = (next: ImportTab): void => {
-    if (linkOnly || (next === selectedTab && showingDetail)) return;
-    closeCombo();
-    bitratePicker.close();
-    scrollPositions.set(selectedTab, body.scrollTop);
-    const direction = IMPORT_TABS.indexOf(next) > IMPORT_TABS.indexOf(selectedTab) ? 1 : -1;
-    const entering = !showingDetail;
-    selectedTab = next;
-    showingDetail = true;
-    paintNavigation();
+  const prepareTab = (next: ImportTab): void => {
     if (next === "link" && getState().spotify === null && !getState().spotifyChecking) {
       void refreshSpotifyStatus();
     }
@@ -848,6 +844,23 @@ export function mountImportDialog(): void {
         else void refreshTidalStatus();
       }
     }
+  };
+
+  const selectTab = (next: ImportTab): void => {
+    if (linkOnly || (next === selectedTab && showingDetail)) return;
+    closeCombo();
+    bitratePicker.close();
+    if (device() === "desktop" || showingDetail) {
+      scrollPositions.set(selectedTab, body.scrollTop);
+    } else if (nav) {
+      navigationScrollTop = nav.scrollTop;
+    }
+    const direction = IMPORT_TABS.indexOf(next) > IMPORT_TABS.indexOf(selectedTab) ? 1 : -1;
+    const entering = !showingDetail;
+    selectedTab = next;
+    showingDetail = true;
+    paintNavigation();
+    prepareTab(next);
     body.scrollTop = scrollPositions.get(next) ?? 0;
     const panel = body.querySelector<HTMLElement>(`[data-import-panel="${next}"]`);
     if (panel) animateNavigation(panel, entering ? 1 : direction, entering ? "horizontal" : "vertical");
@@ -875,9 +888,8 @@ export function mountImportDialog(): void {
     }
     anchor = from ?? fallback;
     linkOnly = onlyLink;
-    selectedTab = onlyLink ? "link" : "local";
-    showingDetail = device() === "desktop" || onlyLink || !backButton;
-    scrollPositions.clear();
+    selectedTab = onlyLink ? "link" : fullTab;
+    showingDetail = device() === "desktop" || onlyLink || !backButton || fullDetail;
     setupService = null;
     authUrl = "";
     authMessage = "";
@@ -890,18 +902,35 @@ export function mountImportDialog(): void {
     if (!dialog.open) {
       dialog.showModal();
     }
+    if (!onlyLink && (device() === "desktop" || !showingDetail) && nav) {
+      nav.scrollTop = navigationScrollTop;
+    }
+    if (onlyLink || device() === "desktop" || showingDetail) {
+      if (!onlyLink) prepareTab(selectedTab);
+      body.scrollTop = onlyLink ? linkOnlyScrollTop : scrollPositions.get(selectedTab) ?? 0;
+    }
     setOrigin();
     void dialog.offsetWidth;
     dialog.classList.remove("is-closed");
-    if (onlyLink && getState().spotify === null && !getState().spotifyChecking) {
-      void refreshSpotifyStatus();
-    }
+    if (onlyLink) prepareTab("link");
     void refreshTidalAuthStatus();
   };
 
   const close = (): void => {
     if (!dialog.open || dialog.classList.contains("is-closed")) {
       return;
+    }
+    if (linkOnly) {
+      linkOnlyScrollTop = body.scrollTop;
+    } else {
+      fullTab = selectedTab;
+      fullDetail = showingDetail;
+      if (device() === "desktop" || showingDetail) {
+        scrollPositions.set(selectedTab, body.scrollTop);
+      }
+      if (nav && (device() === "desktop" || !showingDetail)) {
+        navigationScrollTop = nav.scrollTop;
+      }
     }
     closeCombo(true);
     bitratePicker.close();
@@ -1359,6 +1388,7 @@ export function mountImportDialog(): void {
   });
 
   body.addEventListener("focusout", (event) => {
+    if (document.documentElement.classList.contains("is-mini-player")) return;
     const input = event.target;
     if (input instanceof HTMLInputElement && input.dataset.combo) {
       closeCombo();
@@ -1436,10 +1466,13 @@ export function mountImportDialog(): void {
   });
 
   body.addEventListener("scroll", () => {
+    if (document.documentElement.classList.contains("is-mini-player")) return;
     closeCombo();
     if (body.scrollTop !== bitrateScrollTop) bitratePicker.close();
   });
-  window.addEventListener("resize", () => closeCombo());
+  window.addEventListener("resize", () => {
+    if (!document.documentElement.classList.contains("is-mini-player")) closeCombo();
+  });
 
   void loadCachedSpotifyAccount().then((account) => {
     if (accountRevision === 0) {

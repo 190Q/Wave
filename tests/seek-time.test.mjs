@@ -220,6 +220,7 @@ test("g shortcut works in desktop and mini mode but not in text fields or modifi
     HTMLInputElement: Input,
     HTMLSelectElement: class {},
     HTMLTextAreaElement: class {},
+    HTMLElement: class {},
     isTouch: () => false,
     openSeekTime: () => calls.push("open"),
   });

@@ -30,6 +30,7 @@ test("l activates the current song's like control in normal and mini mode", asyn
     HTMLInputElement: Input,
     HTMLSelectElement: Select,
     HTMLTextAreaElement: TextArea,
+    HTMLElement: class {},
     isTouch: () => false,
     toggleCurrentLike: () => {
       if (!track) return;

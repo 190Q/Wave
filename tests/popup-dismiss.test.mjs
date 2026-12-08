@@ -129,6 +129,7 @@ function setup(device = "linuxPhone") {
 
   const document = new Element();
   document.body = new Element();
+  document.documentElement = new Element();
   document.getElementById = (id) => elements[id] ?? null;
   document.createElement = () => new Element();
   globalThis.document = document;

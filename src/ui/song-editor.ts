@@ -45,6 +45,17 @@ interface EditorCut extends AudioCut {
   removedLyrics: { line: EditorLyric; sourceMs: number }[];
 }
 
+interface EditorView {
+  tab: "lyrics" | "cuts";
+  position: number;
+  zoom: number;
+  followPlayback: boolean;
+  timelineScroll: number;
+  bodyScroll: number;
+  lyricsScroll: number;
+  cutsScroll: number;
+}
+
 let openEditor: ((id: string) => void) | null = null;
 
 export function openSongEditor(id: string): void {
@@ -143,12 +154,23 @@ function mountSongEditor(): void {
   let activeLine: number | null = null;
   let activeRow: HTMLElement | null = null;
   let selectingRange = false;
+  let lyricsScroll = 0;
+  let cutsScroll = 0;
+  const views = new Map<string, EditorView>();
 
   const setTab = (tab: "lyrics" | "cuts", animate = false): void => {
     const changed = lower.dataset.tab !== tab;
+    if (changed && loaded && device() !== "desktop") {
+      if (lower.dataset.tab === "lyrics") lyricsScroll = lines.scrollTop;
+      else cutsScroll = cutsList.scrollTop;
+    }
     lower.dataset.tab = tab;
     lyricsTab.setAttribute("aria-pressed", String(tab === "lyrics"));
     cutsTab.setAttribute("aria-pressed", String(tab === "cuts"));
+    if (changed && loaded && device() !== "desktop") {
+      if (tab === "lyrics") lines.scrollTop = lyricsScroll;
+      else cutsList.scrollTop = cutsScroll;
+    }
     if (tab === "lyrics") paintHighlight(activeRow);
     if (changed && animate && device() !== "desktop") {
       animateNavigation(tab === "lyrics" ? lyricsPanel : cutsPanel, tab === "lyrics" ? -1 : 1);
@@ -255,6 +277,15 @@ function mountSongEditor(): void {
   };
   const forceClose = (): void => {
     if (modal.hidden || busy) return;
+    if (track && loaded && previewReady) {
+      const tab = lower.dataset.tab === "cuts" ? "cuts" : "lyrics";
+      if (device() === "desktop" || tab === "lyrics") lyricsScroll = lines.scrollTop;
+      if (device() === "desktop" || tab === "cuts") cutsScroll = cutsList.scrollTop;
+      views.set(track.id, {
+        tab, position: current(), zoom: pixelsPerSecond, followPlayback,
+        timelineScroll: viewport.scrollLeft, bodyScroll: body.scrollTop, lyricsScroll, cutsScroll,
+      });
+    }
     if (editorMenuOpen) closeMenu();
     generation += 1;
     waveGeneration += 1;
@@ -711,6 +742,7 @@ function mountSongEditor(): void {
       closeTimer = null;
     }
     const currentGeneration = ++generation;
+    const view = views.get(id);
     track = next;
     lyrics = { metadata: [], lines: [] };
     initialLyrics = JSON.stringify(lyricContent());
@@ -724,13 +756,15 @@ function mountSongEditor(): void {
     waveTasks = new Map();
     selectedLine = null;
     selectedRange = null;
+    loaded = false;
     setCutMode(false);
-    setTab("lyrics");
+    setTab(view?.tab ?? "lyrics");
+    lyricsScroll = view?.lyricsScroll ?? 0;
+    cutsScroll = view?.cutsScroll ?? 0;
     setSelectMode(false);
     timingToggle.setAttribute("aria-expanded", "false");
-    pixelsPerSecond = 10;
-    followPlayback = true;
-    loaded = false;
+    pixelsPerSecond = view?.zoom ?? 10;
+    followPlayback = view?.followPlayback ?? true;
     showError("");
     title.textContent = [next.title, next.artist].filter(Boolean).join(" - ");
     setSource("Library audio");
@@ -773,7 +807,15 @@ function mountSongEditor(): void {
       history = new EditHistory(snapshot());
       loaded = true;
       paintLines();
-      void updateAudio();
+      void updateAudio(view?.position ?? 0).then(() => {
+        if (!view || currentGeneration !== generation || modal.hidden) return;
+        viewport.scrollLeft = view.timelineScroll;
+        body.scrollTop = view.bodyScroll;
+        if (device() === "desktop" || view.tab === "lyrics") {
+          lines.scrollTo({ top: lyricsScroll, behavior: "instant" });
+        }
+        if (device() === "desktop" || view.tab === "cuts") cutsList.scrollTop = cutsScroll;
+      });
       updateSave();
     }).catch((reason: unknown) => {
       if (currentGeneration !== generation) return;
@@ -816,7 +858,7 @@ function mountSongEditor(): void {
     paintChips();
   }, true);
   window.addEventListener("keydown", (event) => {
-    if (modal.hidden || confirming) return;
+    if (modal.hidden || confirming || document.documentElement.classList.contains("is-mini-player")) return;
     const target = event.target as HTMLElement | null;
     const textInput = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
       || target instanceof HTMLSelectElement || target?.isContentEditable === true;
@@ -948,12 +990,17 @@ function mountSongEditor(): void {
   };
   byId("zoom-in").addEventListener("click", () => zoom(2));
   byId("zoom-out").addEventListener("click", () => zoom(0.5));
-  window.addEventListener("resize", () => {
-    if (!modal.hidden) {
-      paintTimeline();
-      paintHighlight(activeRow);
-    }
-  });
+  const fitEditor = (): void => {
+    if (modal.hidden || document.documentElement.classList.contains("is-mini-player")) return;
+    const timelineScroll = viewport.scrollLeft;
+    const lyricsScrollTop = lines.scrollTop;
+    paintTimeline();
+    paintHighlight(activeRow);
+    viewport.scrollLeft = timelineScroll;
+    lines.scrollTop = lyricsScrollTop;
+  };
+  window.addEventListener("resize", fitEditor);
+  window.addEventListener("wave-mini-player-restored", fitEditor);
   if (typeof ResizeObserver !== "undefined") {
     new ResizeObserver(() => {
       if (activeRow) paintHighlight(activeRow);

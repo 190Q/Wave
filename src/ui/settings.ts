@@ -283,7 +283,9 @@ export function mountSettings(): void {
   /** Which slot's action list is expanded, if any. */
   let openSlot: number | null = null;
   let category: Category = "playback";
-  let showingDetail = false;
+  let showingDetail = device() === "desktop";
+  const scrollPositions = new Map<Category, number>();
+  let categoryScrollTop = 0;
   let refreshPending = false;
   let motionTimer: number | null = null;
   let switchTimer: number | null = null;
@@ -303,6 +305,12 @@ export function mountSettings(): void {
       openSlot = null;
       if (refreshPending && dialog.open && !dialog.classList.contains("is-closed")) render();
     },
+  });
+  window.addEventListener("wave-mini-player-restored", () => {
+    if (dialog.open && !dialog.classList.contains("is-closed")) {
+      syncDraft();
+      if (refreshPending) refresh();
+    }
   });
   const selectedExport = () => {
     const state = getState();
@@ -339,9 +347,6 @@ export function mountSettings(): void {
     }
     syncDraft();
     openSlot = null;
-    category = "playback";
-    showingDetail = device() === "desktop";
-    body.scrollTop = 0;
     renderCategories();
     paintNavigation();
     render();
@@ -351,6 +356,13 @@ export function mountSettings(): void {
     trigger.classList.add("is-open");
     if (!dialog.open) {
       dialog.showModal();
+    }
+    if (device() === "desktop" || !showingDetail) {
+      if (categories) categories.scrollTop = categoryScrollTop;
+    }
+    if (device() === "desktop" || showingDetail) {
+      body.scrollTop = scrollPositions.get(category) ?? 0;
+      lastBodyScrollTop = body.scrollTop;
     }
     setOrigin();
     void dialog.offsetWidth;
@@ -366,6 +378,12 @@ export function mountSettings(): void {
     slotPicker.close();
     if (!dialog.open || dialog.classList.contains("is-closed")) {
       return;
+    }
+    if (device() === "desktop" || showingDetail) {
+      scrollPositions.set(category, body.scrollTop);
+    }
+    if (categories && (device() === "desktop" || !showingDetail)) {
+      categoryScrollTop = categories.scrollTop;
     }
     openSlot = null;
     archiveFonts = [];
@@ -457,11 +475,17 @@ export function mountSettings(): void {
     exportPicker.close();
     extensionPicker.close();
     setOpenSlot(null);
+    if (device() === "desktop" || showingDetail) {
+      scrollPositions.set(category, body.scrollTop);
+    } else if (categories) {
+      categoryScrollTop = categories.scrollTop;
+    }
     category = next;
     showingDetail = true;
-    body.scrollTop = 0;
     paintNavigation();
     render();
+    body.scrollTop = scrollPositions.get(category) ?? 0;
+    lastBodyScrollTop = body.scrollTop;
     if (next === "library") void refreshLibraryUpdateStatus();
     if (device() !== "desktop") {
       animateNavigation(body, 1);
@@ -476,11 +500,12 @@ export function mountSettings(): void {
     exportPicker.close();
     extensionPicker.close();
     setOpenSlot(null);
+    scrollPositions.set(category, body.scrollTop);
     showingDetail = false;
-    body.scrollTop = 0;
     paintNavigation();
     if (refreshPending) render();
     if (categories) {
+      categories.scrollTop = categoryScrollTop;
       animateNavigation(categories, -1);
       categories.querySelector<HTMLElement>(`[data-category="${category}"]`)?.focus({ preventScroll: true });
     }
@@ -528,6 +553,10 @@ export function mountSettings(): void {
   };
 
   const refresh = (): void => {
+    if (document.documentElement.classList.contains("is-mini-player")) {
+      refreshPending = true;
+      return;
+    }
     const active = document.activeElement as HTMLElement | null;
     if (active?.dataset.settingNumber || active?.dataset.settingExtensions !== undefined || active?.dataset.fontArchive !== undefined) {
       refreshPending = true;
@@ -983,7 +1012,9 @@ export function mountSettings(): void {
   });
 
   subscribe(() => {
-    if (!dialog.open || dialog.classList.contains("is-closed")) {
+    if (!dialog.open || dialog.classList.contains("is-closed")) return;
+    if (document.documentElement.classList.contains("is-mini-player")) {
+      refreshPending = true;
       return;
     }
     syncDraft();
@@ -998,6 +1029,7 @@ export function mountSettings(): void {
   });
 
   const dismissPicker = (): void => {
+    if (document.documentElement.classList.contains("is-mini-player")) return;
     if (openSlot !== null) {
       setOpenSlot(null);
       if (refreshPending) {

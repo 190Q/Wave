@@ -15,7 +15,8 @@ const context = {
   coverBackground: true,
   artwork: null,
   tauri: true,
-  dismissed: 0,
+  suspended: 0,
+  restored: 0,
   drags: 0,
   track: { title: "Bat Country", artist: "Avenged Sevenfold" },
   listeners: [],
@@ -32,6 +33,8 @@ const mocks = {
   "../lib/device": "export const device = () => globalThis.__miniTest.kind;",
   "../lib/state": `
     export const getState = () => ({ settings: { miniPlayer: globalThis.__miniTest.mini, miniShowShuffleRepeat: globalThis.__miniTest.showShuffleRepeat, miniCoverBackground: globalThis.__miniTest.coverBackground } });
+    export const miniPlayerExitInProgress = () => false;
+    export const miniPlayerTransitionPending = () => false;
     export const subscribe = (listener) => globalThis.__miniTest.listeners.push(listener);
     export const currentTrack = () => globalThis.__miniTest.track;
     export const artworkUrlFor = () => globalThis.__miniTest.artwork;
@@ -42,7 +45,10 @@ const mocks = {
     };
   `,
   "../lib/motion": "export const reduceMotionActive = () => true; export const subscribeMotion = () => {};",
-  "./popups": "export const dismissPopup = () => { globalThis.__miniTest.dismissed++; };",
+  "./popups": `
+    export const suspendPopup = () => { globalThis.__miniTest.suspended++; };
+    export const resumePopup = () => { globalThis.__miniTest.restored++; };
+  `,
 };
 
 const vite = await createServer({
@@ -69,6 +75,7 @@ const vite = await createServer({
 after(() => vite.close());
 const { mountMiniPlayer } = await vite.ssrLoadModule("/src/ui/mini-player.ts");
 const { mountDockTitle } = await vite.ssrLoadModule("/src/ui/dock-title.ts");
+const popups = await vite.ssrLoadModule("/src/ui/popups.ts");
 
 function element() {
   const classes = new Set();
@@ -108,7 +115,8 @@ function setup() {
   context.coverBackground = true;
   context.artwork = null;
   context.tauri = true;
-  context.dismissed = 0;
+  context.suspended = 0;
+  context.restored = 0;
   context.drags = 0;
   context.track = { title: "Bat Country", artist: "Avenged Sevenfold" };
   context.listeners = [];
@@ -124,9 +132,32 @@ function setup() {
   const buttons = element();
   const hero = element();
   const elements = { dock, "dock-title": title, "dock-title-text": strip, "dock-title-artist": artist, "dock-buttons": buttons, hero };
-  globalThis.document = { documentElement: root, getElementById: (id) => elements[id] ?? null };
+  const windowHandlers = new Map();
+  globalThis.HTMLElement = class {};
+  globalThis.document = {
+    documentElement: root,
+    getElementById: (id) => elements[id] ?? null,
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    activeElement: null,
+  };
   globalThis.window = {
+    innerWidth: 1200,
+    innerHeight: 800,
+    addEventListener: (name, handler) => {
+      const handlers = windowHandlers.get(name) ?? [];
+      handlers.push(handler);
+      windowHandlers.set(name, handlers);
+    },
+    dispatchEvent: (event) => {
+      for (const handler of windowHandlers.get(event.type) ?? []) handler(event);
+    },
     setTimeout: (callback) => {
+      const id = context.timers.size + 1;
+      context.timers.set(id, callback);
+      return id;
+    },
+    requestAnimationFrame: (callback) => {
       const id = context.timers.size + 1;
       context.timers.set(id, callback);
       return id;
@@ -140,7 +171,15 @@ function render() {
   for (const listener of context.listeners) listener();
 }
 
-test("mini mode follows desktop settings and dismisses an open popup once", () => {
+function flushTimers() {
+  const timers = [...context.timers.entries()];
+  for (const [id, callback] of timers) {
+    context.timers.delete(id);
+    callback();
+  }
+}
+
+test("mini mode follows desktop settings and suspends the interface once", () => {
   const { root, title } = setup();
   mountMiniPlayer();
   assert.equal(root.classList.contains("is-mini-player"), false);
@@ -151,10 +190,11 @@ test("mini mode follows desktop settings and dismisses an open popup once", () =
   render();
   assert.equal(root.classList.contains("is-mini-player"), true);
   assert.equal(title.attributes.get("aria-hidden"), "false");
-  assert.equal(context.dismissed, 1);
+  assert.equal(context.suspended, 1);
 
   context.kind = "android";
   render();
+  flushTimers();
   assert.equal(root.classList.contains("is-mini-player"), false);
   assert.equal(title.attributes.get("aria-hidden"), "true");
 });
@@ -166,6 +206,74 @@ test("mini mode is rendered when it is already enabled at startup", () => {
 
   assert.equal(root.classList.contains("is-mini-player"), true);
   assert.equal(title.attributes.get("aria-hidden"), "false");
+});
+
+test("startup in mini mode waits for the window to expand before restoring", () => {
+  const { root } = setup();
+  window.innerWidth = 340;
+  window.innerHeight = 92;
+  const frames = [];
+  window.requestAnimationFrame = (callback) => { frames.push(callback); return frames.length; };
+  context.mini = true;
+  mountMiniPlayer();
+  context.mini = false;
+  render();
+  for (const frame of frames.splice(0)) frame();
+  assert.equal(root.classList.contains("is-mini-player"), true);
+  assert.equal(context.restored, 0);
+
+  window.innerWidth = 900;
+  window.innerHeight = 655;
+  window.dispatchEvent(new Event("resize"));
+  for (const frame of frames.splice(0)) frame();
+  assert.equal(root.classList.contains("is-mini-player"), false);
+  assert.equal(context.restored, 1);
+});
+
+test("mini mode resumes the interface once, including after a rapid re-entry", () => {
+  const { root } = setup();
+  mountMiniPlayer();
+  context.mini = true;
+  render();
+  flushTimers();
+  assert.equal(root.classList.contains("is-mini-player"), true);
+  assert.equal(context.suspended, 1);
+  assert.equal(context.restored, 0);
+  context.mini = false;
+  render();
+  context.mini = true;
+  render();
+  flushTimers();
+  assert.equal(root.classList.contains("is-mini-player"), true);
+  assert.equal(context.restored, 0);
+  context.mini = false;
+  render();
+  flushTimers();
+  assert.equal(root.classList.contains("is-mini-player"), false);
+  assert.equal(context.restored, 1);
+});
+
+test("popup ownership survives new mini-player popups and repeated transitions", () => {
+  const closed = [];
+  const editor = () => { closed.push("editor"); popups.releasePopup(editor); };
+  const seek = () => { closed.push("seek"); popups.releasePopup(seek); };
+  popups.claimPopup(editor);
+  popups.suspendPopup();
+  popups.claimPopup(seek);
+  popups.resumePopup();
+  popups.suspendPopup();
+  popups.releasePopup(seek);
+  popups.resumePopup();
+  popups.dismissPopup();
+  assert.deepEqual(closed, ["editor"]);
+
+  popups.claimPopup(editor);
+  popups.suspendPopup();
+  popups.claimPopup(seek);
+  popups.resumePopup();
+  popups.dismissPopup();
+  popups.dismissPopup();
+  assert.deepEqual(closed, ["editor", "seek", "editor"]);
 });
 
 test("mini player artwork follows the track, preference and available cover", () => {
@@ -306,6 +414,7 @@ test("the track title is shown in mini mode even when the hero has not folded", 
 
   context.mini = false;
   render();
+  flushTimers();
   assert.equal(title.classList.contains("is-shown"), false);
 });
 
@@ -378,6 +487,7 @@ test("mini-player shortcuts cannot change pinning or resize the window", async (
     HTMLInputElement: class {},
     HTMLSelectElement: class {},
     HTMLTextAreaElement: class {},
+    HTMLElement: class {},
     isTouch: () => false,
     getState: () => state,
     toggleAlwaysOnTop: () => calls.push("pin"),

@@ -3,6 +3,20 @@ type Dismiss = () => void;
 
 /** The popup holding the screen, `null` while there is none. */
 let showing: Dismiss | null = null;
+let suspended: Dismiss[] = [];
+let deferred: Dismiss[] = [];
+
+export function suspendPopup(): void {
+  suspended = [...deferred, ...(showing ? [showing] : [])];
+  showing = null;
+  deferred = [];
+}
+
+export function resumePopup(): void {
+  if (showing === null) showing = suspended.pop() ?? null;
+  deferred.push(...suspended);
+  suspended = [];
+}
 
 /**
  * Marks a popup as the one on screen. Whatever held the screen before it is
@@ -15,6 +29,8 @@ export function claimPopup(dismiss: Dismiss): void {
   if (previous !== null && previous !== dismiss) {
     previous();
   }
+  suspended = suspended.filter((item) => item !== dismiss);
+  deferred = deferred.filter((item) => item !== dismiss);
 }
 
 export function claimPopupIfFree(dismiss: Dismiss): void {
@@ -30,8 +46,10 @@ export function isOtherPopupShowing(dismiss: Dismiss): boolean {
 /** Forgets the claim, once a popup has finished closing. */
 export function releasePopup(dismiss: Dismiss): void {
   if (showing === dismiss) {
-    showing = null;
+    showing = deferred.pop() ?? null;
   }
+  suspended = suspended.filter((item) => item !== dismiss);
+  deferred = deferred.filter((item) => item !== dismiss);
 }
 
 export function dismissPopup(): void {

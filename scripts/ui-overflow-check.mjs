@@ -344,7 +344,9 @@ test("automatic collections can be hidden without losing playlists or playback",
         await page.waitForFunction(() => document.querySelector("#search-modal").hidden);
 
         await page.locator("#settings-open").evaluate((button) => button.click());
-        await page.locator('[data-category="library"]').click();
+        if (await page.locator('[data-category="library"]').isVisible()) {
+          await page.locator('[data-category="library"]').click();
+        }
         assert.equal(await toggle.getAttribute("aria-checked"), "false");
         await toggle.click();
         await page.waitForFunction(async () =>
@@ -1909,6 +1911,647 @@ async function firstTrack(page) {
   return page.evaluate(async () => (await import("/src/lib/state.ts")).getState().tracks[0].id);
 }
 
+async function delayMiniWrites(page) {
+  await page.evaluate(() => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    window.miniWrites = [];
+    window.__TAURI_INTERNALS__.invoke = (command, ...args) => {
+      if (command !== "patch_settings" || typeof args[0]?.patch?.miniPlayer !== "boolean") {
+        return invoke(command, ...args);
+      }
+      return new Promise((resolve, reject) => {
+        window.miniWrites.push({
+          reply: () => invoke(command, ...args).then(resolve, reject),
+          fail: () => reject(new Error("Simulated settings failure")),
+        });
+      });
+    };
+  });
+}
+
+async function settleMiniWrite(page, fail = false) {
+  await page.waitForFunction(() => window.miniWrites.length > 0);
+  await page.evaluate((failed) => {
+    const write = window.miniWrites.shift();
+    if (failed) write.fail();
+    else return write.reply();
+  }, fail);
+}
+
+test("mini player restores the open Library and Settings through native resize orderings", async (t) => {
+  for (const resizeBeforeReply of [false, true]) {
+    await t.test(resizeBeforeReply ? "resize before native reply" : "resize after native reply", async () => {
+      const { context, page } = await openApp(viewports[0]);
+      const fullSize = resizeBeforeReply
+        ? { width: viewports[0].width - 20, height: viewports[0].height - 20 }
+        : { width: viewports[0].width, height: viewports[0].height };
+      const miniSize = { width: 340, height: 92 };
+      try {
+        await delayMiniWrites(page);
+        await page.locator("#library-open").click();
+        await page.locator('[data-collection="all"]').click();
+        const detail = await page.locator("#library-pane").getAttribute("data-detail");
+        assert.equal(await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().libraryOpen), true, "after opening collection");
+        await page.keyboard.press("p");
+        await page.locator("#settings-dialog").waitFor({ state: "visible" });
+        assert.equal(await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().libraryOpen), true, "after opening Settings");
+        await page.locator('[data-category="audiobooks"]').click();
+        assert.equal(await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().libraryOpen), true, "after selecting Settings section");
+        const scrollTop = await page.locator("#settings-body").evaluate((body) => {
+          body.scrollTop = 120;
+          return body.scrollTop;
+        });
+        assert.ok(scrollTop > 0);
+        await page.keyboard.press("m");
+        await page.waitForFunction(() => document.documentElement.classList.contains("is-mini-player"));
+        assert.equal(await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().libraryOpen), true, "after entering mini mode");
+        if (resizeBeforeReply) await page.setViewportSize(miniSize);
+        await settleMiniWrite(page);
+        if (!resizeBeforeReply) await page.setViewportSize(miniSize);
+        assert.equal(await page.locator("#settings-dialog").isVisible(), false);
+        assert.equal(await page.locator("#settings-dialog").evaluate((dialog) => dialog.open && !dialog.matches(":modal")), true);
+        await page.locator("#play").click();
+        assert.equal(await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().libraryOpen), true, "after clicking the mini player");
+
+        await page.keyboard.press("m");
+        if (resizeBeforeReply) {
+          await page.waitForFunction(() => window.miniWrites.length > 0);
+          await page.setViewportSize(fullSize);
+          await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.equal(await page.evaluate(() => document.documentElement.classList.contains("is-mini-player")), false);
+          assert.equal(await page.locator("#settings-dialog").evaluate((dialog) => dialog.matches(":modal")), true);
+        }
+        await settleMiniWrite(page);
+        if (!resizeBeforeReply) await page.setViewportSize(fullSize);
+        await page.locator("#settings-dialog").waitFor({ state: "visible" });
+        assert.equal(await page.locator("#settings-dialog").evaluate((dialog) => dialog.matches(":modal")), true);
+        assert.equal(await page.locator('[data-settings-page="audiobooks"]').isVisible(), true);
+        assert.equal(await page.locator("#settings-body").evaluate((body) => body.scrollTop), scrollTop);
+        assert.equal(await page.locator("#sheet").evaluate((sheet) => sheet.classList.contains("is-open") && sheet.classList.contains("is-detail")), true);
+        assert.equal(await page.locator("#library-pane").getAttribute("data-detail"), detail);
+
+        await page.locator("#settings-close").click();
+        await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+        await page.keyboard.press("m");
+        await settleMiniWrite(page);
+        await page.setViewportSize(miniSize);
+        await page.keyboard.press("m");
+        await settleMiniWrite(page);
+        await page.setViewportSize(fullSize);
+        await page.waitForFunction(() => !document.documentElement.classList.contains("is-mini-player"));
+        assert.equal(await page.locator("#settings-dialog").isVisible(), false);
+        assert.equal(await page.locator("#sheet").evaluate((sheet) => sheet.classList.contains("is-open")), true);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("mini player preserves an edited song dialog while a new seek dialog stays on top", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  const fullSize = { width: 1200, height: 800 };
+  const miniSize = { width: 340, height: 92 };
+  try {
+    await delayMiniWrites(page);
+    await invoke(page, "track-editor", "openTrackEditor", await firstTrack(page));
+    const title = page.locator('#track-editor-form [name="title"]');
+    await title.fill("Unsaved title");
+    await page.locator("#track-editor-cancel").focus();
+    await page.keyboard.press("m");
+    await settleMiniWrite(page);
+    await page.setViewportSize(miniSize);
+    assert.equal(await page.locator("#track-editor-dialog").isVisible(), false);
+    await page.locator("#time-now").click();
+    await page.locator("#seek-dialog").waitFor({ state: "visible" });
+    await page.locator("#seek-input").fill("0:12");
+    await page.locator("#seek-cancel").focus();
+    await page.keyboard.press("m");
+    await settleMiniWrite(page);
+    await page.setViewportSize(fullSize);
+    await page.waitForFunction(() => !document.documentElement.classList.contains("is-mini-player"));
+    assert.equal(await page.locator("#seek-dialog").evaluate((dialog) => dialog.matches(":modal")), true);
+    assert.equal(await page.locator("#seek-input").inputValue(), "0:12");
+    await page.locator("#seek-cancel").click();
+    await page.locator("#seek-dialog").waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#track-editor-dialog").evaluate((dialog) => dialog.matches(":modal")), true);
+    assert.equal(await title.inputValue(), "Unsaved title");
+  } finally {
+    await context.close();
+  }
+});
+
+test("mini player keeps song editor edits and keyboard controls", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    await delayMiniWrites(page);
+    await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+    await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
+    await page.locator("#song-editor-add-line").click();
+    const line = page.locator("#song-editor-lines [data-lyric-text]").last();
+    await line.fill("An unsaved lyric");
+    await page.locator("#song-editor-close").focus();
+    await page.keyboard.press("m");
+    await settleMiniWrite(page);
+    await page.setViewportSize({ width: 340, height: 92 });
+    assert.equal(await page.locator("#song-editor-modal").isVisible(), false);
+    await page.locator("#play").click();
+    await page.keyboard.press("m");
+    await settleMiniWrite(page);
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.locator("#song-editor-modal").waitFor({ state: "visible" });
+    assert.equal(await line.inputValue(), "An unsaved lyric");
+    assert.equal(await page.locator("#song-editor-save").isEnabled(), true);
+    await page.locator("#song-editor-close").click();
+    await page.locator("#confirm-dialog").waitFor({ state: "visible" });
+    assert.match(await page.locator("#confirm-title").textContent(), /Discard unsaved changes/);
+    await page.locator("#confirm-cancel").click();
+    await page.locator("#confirm-dialog").waitFor({ state: "hidden" });
+    assert.equal(await line.inputValue(), "An unsaved lyric");
+  } finally {
+    await context.close();
+  }
+});
+
+test("mini player preserves search, import drafts and compact drops", async (t) => {
+  for (const kind of ["search", "import", "compact"]) {
+    await t.test(kind, async () => {
+      const size = kind === "compact" ? { width: 720, height: 360 } : { width: 1200, height: 800 };
+      const { context, page } = await openApp({ ...viewports[0], ...size });
+      try {
+        await delayMiniWrites(page);
+        if (kind === "search") {
+          await page.locator("#search-open").click();
+          await page.locator("#search").fill("wave");
+          await page.locator("#search").evaluate((input) => input.blur());
+        } else if (kind === "import") {
+          await page.locator("#import-open").click();
+          await selectImportSection(page, "link");
+          await page.locator("#import-link-url").fill("https://youtu.be/unsaved");
+          await page.locator("#import-close").focus();
+        } else {
+          await page.locator("#settings-open").click();
+          assert.equal(await page.locator("#settings-toggle").evaluate((toggle) => toggle.classList.contains("is-open")), true);
+        }
+        await page.keyboard.press("m");
+        await settleMiniWrite(page);
+        await page.setViewportSize({ width: 340, height: 92 });
+        await page.locator("#play").click();
+        await page.keyboard.press("m");
+        await settleMiniWrite(page);
+        await page.setViewportSize(size);
+        await page.waitForFunction(() => !document.documentElement.classList.contains("is-mini-player"));
+        if (kind === "search") {
+          assert.equal(await page.locator("#search-modal").isVisible(), true);
+          assert.equal(await page.locator("#search").inputValue(), "wave");
+          assert.equal(await page.locator("#search-wrap").evaluate((wrap) => wrap.classList.contains("is-open")), true);
+        } else if (kind === "import") {
+          assert.equal(await page.locator("#import-dialog").evaluate((dialog) => dialog.matches(":modal")), true);
+          assert.equal(await page.locator("#import-link-url").inputValue(), "https://youtu.be/unsaved");
+        } else {
+          assert.equal(await page.locator("#settings-toggle").evaluate((toggle) => toggle.classList.contains("is-open")), true);
+        }
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("mini player preserves the equaliser, menus and pending confirmations", async (t) => {
+  for (const kind of ["equaliser", "menu", "confirmation"]) {
+    await t.test(kind, async () => {
+      const { context, page } = await openApp(viewports[0]);
+      try {
+        await delayMiniWrites(page);
+        if (kind === "equaliser") {
+          await invoke(page, "eq", "openEq");
+          await page.locator("#eq-close").focus();
+        } else if (kind === "menu") {
+          await page.locator("#library-open").click();
+          await page.locator("#sheet-sort").click();
+          await page.locator(".menu").waitFor({ state: "visible" });
+        } else {
+          await page.evaluate(async () => {
+            const { confirmDialog } = await import("/src/ui/confirm.ts");
+            window.confirmResult = "pending";
+            void confirmDialog({ title: "Keep this question", message: "Continue?", confirmLabel: "Yes" })
+              .then((result) => { window.confirmResult = result; });
+          });
+          await page.locator("#confirm-cancel").focus();
+        }
+        await page.keyboard.press("m");
+        await settleMiniWrite(page);
+        await page.setViewportSize({ width: 340, height: 92 });
+        await page.locator("#play").click();
+        await page.keyboard.press("m");
+        await settleMiniWrite(page);
+        await page.setViewportSize({ width: 1200, height: 800 });
+        await page.waitForFunction(() => !document.documentElement.classList.contains("is-mini-player"));
+        if (kind === "equaliser") {
+          assert.equal(await page.locator("#eq-modal").isVisible(), true);
+        } else if (kind === "menu") {
+          assert.equal(await page.locator(".menu").isVisible(), true);
+          assert.equal(await page.locator("#sheet").evaluate((sheet) => sheet.classList.contains("is-open")), true);
+        } else {
+          assert.equal(await page.locator("#confirm-dialog").evaluate((dialog) => dialog.matches(":modal")), true);
+          assert.equal(await page.evaluate(() => window.confirmResult), "pending");
+          await page.locator("#confirm-cancel").click();
+          await page.waitForFunction(() => window.confirmResult === false);
+          assert.equal(await page.locator("#confirm-dialog").isVisible(), false);
+        }
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("a failed mini-player transition restores the open interface", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    await delayMiniWrites(page);
+    await page.locator("#settings-open").click();
+    await page.locator('[data-category="audiobooks"]').click();
+    await page.keyboard.press("m");
+    await page.waitForFunction(() => document.documentElement.classList.contains("is-mini-player"));
+    await settleMiniWrite(page, true);
+    await page.locator("#settings-dialog").waitFor({ state: "visible" });
+    assert.equal(await page.locator('[data-settings-page="audiobooks"]').isVisible(), true);
+    assert.equal(await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().settings.miniPlayer), false);
+
+    await page.keyboard.press("m");
+    await settleMiniWrite(page);
+    await page.setViewportSize({ width: 340, height: 92 });
+    await page.keyboard.press("m");
+    await settleMiniWrite(page, true);
+    await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().settings.miniPlayer);
+    assert.equal(await page.locator("#settings-dialog").isVisible(), false);
+    await page.keyboard.press("m");
+    await settleMiniWrite(page);
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.locator("#settings-dialog").waitFor({ state: "visible" });
+    assert.equal(await page.locator('[data-settings-page="audiobooks"]').isVisible(), true);
+  } finally {
+    await context.close();
+  }
+});
+
+test("mini player waits for queued transitions before restoring the interface", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    await delayMiniWrites(page);
+    await page.locator("#settings-open").click();
+    await page.locator('[data-category="audiobooks"]').click();
+    await page.keyboard.press("m");
+    await page.keyboard.press("m");
+    await page.setViewportSize({ width: 1199, height: 799 });
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.evaluate(() => document.documentElement.classList.contains("is-mini-player")), true);
+    await page.waitForTimeout(650);
+    assert.equal(await page.evaluate(() => document.documentElement.classList.contains("is-mini-player")), true);
+    assert.equal(await page.locator("#settings-dialog").isVisible(), false);
+
+    await page.setViewportSize({ width: 340, height: 92 });
+    await settleMiniWrite(page);
+    await settleMiniWrite(page);
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.locator("#settings-dialog").waitFor({ state: "visible" });
+    assert.equal(await page.locator('[data-settings-page="audiobooks"]').isVisible(), true);
+    assert.equal(await page.locator("#settings-dialog").evaluate((dialog) => dialog.matches(":modal")), true);
+  } finally {
+    await context.close();
+  }
+});
+
+test("mini player refreshes Settings changes made while it is hidden", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    await delayMiniWrites(page);
+    await page.locator("#settings-open").click();
+    const toggle = page.locator('[data-toggle="resumeOnLaunch"]');
+    const original = await toggle.getAttribute("aria-checked");
+    await page.keyboard.press("m");
+    await settleMiniWrite(page);
+    await page.setViewportSize({ width: 340, height: 92 });
+    await page.evaluate(async (enabled) =>
+      (await import("/src/lib/state.ts")).updateSettings({ resumeOnLaunch: enabled }), original !== "true");
+    await page.keyboard.press("m");
+    await settleMiniWrite(page);
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.waitForFunction(() => !document.documentElement.classList.contains("is-mini-player"));
+    assert.notEqual(await toggle.getAttribute("aria-checked"), original);
+  } finally {
+    await context.close();
+  }
+});
+
+test("mini player preserves Library scroll and selection", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    await delayMiniWrites(page);
+    await page.locator("#library-open").click();
+    await page.locator('[data-collection="all"]').click();
+    const scrollTop = await page.locator("#library").evaluate((list) => {
+      list.scrollTop = 700;
+      return list.scrollTop;
+    });
+    assert.ok(scrollTop > 0);
+    await page.waitForFunction(() => Number(document.querySelector("#library [data-track-index]")?.dataset.trackIndex) > 0);
+    const row = page.locator("#library [data-track-index]").nth(8);
+    const id = await row.getAttribute("data-track");
+    await row.locator(".track-title").click();
+    assert.equal(await row.evaluate((item) => item.classList.contains("is-selected")), true);
+    await page.keyboard.press("m");
+    await settleMiniWrite(page);
+    await page.setViewportSize({ width: 340, height: 92 });
+    await page.keyboard.press("Escape");
+    await page.locator("#play").click();
+    await page.keyboard.press("m");
+    await settleMiniWrite(page);
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.waitForFunction(() => !document.documentElement.classList.contains("is-mini-player"));
+    assert.equal(await page.locator("#library").evaluate((list) => list.scrollTop), scrollTop);
+    await page.waitForFunction((trackId) =>
+      document.querySelector(`#library [data-track="${trackId}"]`)?.classList.contains("is-selected"), id);
+  } finally {
+    await context.close();
+  }
+});
+
+test("mini player preserves an unfinished Library playlist name", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    await delayMiniWrites(page);
+    await page.locator("#library-open").click();
+    await page.locator("#new-playlist").click();
+    await page.getByRole("menuitem", { name: "Empty playlist" }).click();
+    const name = page.getByRole("textbox", { name: "New playlist name" });
+    await name.fill("Unfinished playlist");
+    await page.evaluate(async () => { void (await import("/src/lib/state.ts")).toggleMiniPlayer(); });
+    await settleMiniWrite(page);
+    await page.setViewportSize({ width: 340, height: 92 });
+    await page.locator("#play").click();
+    await page.evaluate(async () => {
+      const { getState, setNotice } = await import("/src/lib/state.ts");
+      const state = getState();
+      state.collections = [...state.collections];
+      setNotice("Library refreshed");
+    });
+    await page.keyboard.press("m");
+    await settleMiniWrite(page);
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.waitForFunction(() => !document.documentElement.classList.contains("is-mini-player"));
+    assert.equal(await name.inputValue(), "Unfinished playlist");
+    assert.equal(await name.isVisible(), true);
+    await name.press("Enter");
+    await page.waitForFunction(async () =>
+      (await import("/src/lib/state.ts")).getState().playlists.some((playlist) => playlist.name === "Unfinished playlist"));
+  } finally {
+    await context.close();
+  }
+});
+
+test("search restores its query, selection and scroll after reopening", async (t) => {
+  for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: viewport.device !== "desktop" });
+      try {
+        await page.evaluate(async () => {
+          const state = (await import("/src/lib/state.ts")).getState();
+          const first = state.tracks[0];
+          state.tracks = [...state.tracks, ...Array.from({ length: 40 }, (_, index) => ({
+            ...first, id: `search-test-${index}`, title: `Search fixture ${index}`,
+          }))];
+        });
+        await page.locator("#search-open").click();
+        await page.locator("#search").fill("Search fixture");
+        assert.equal(await page.locator("#results-list [data-track]").count(), 40);
+        await page.keyboard.press("ArrowDown");
+        const selected = await page.locator("#results-list .is-active").getAttribute("data-track");
+        const scrollTop = await page.locator("#results-list").evaluate((list) => {
+          list.scrollTop = 300;
+          return list.scrollTop;
+        });
+        assert.ok(scrollTop > 0);
+        await page.keyboard.press("Escape");
+        assert.equal(await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().search), "");
+        await invoke(page, "topbar", "focusSearch");
+        assert.equal(await page.locator("#search").inputValue(), "Search fixture");
+        assert.equal(await page.locator("#results-list .is-active").getAttribute("data-track"), selected);
+        assert.equal(await page.locator("#results-list").evaluate((list) => list.scrollTop), scrollTop);
+        await page.evaluate(() => {
+          document.querySelector("#search-panel").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+          document.querySelector("#search").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        });
+        await page.waitForFunction(() => document.querySelector("#search-modal").hidden);
+        await page.locator("#search-open").click();
+        assert.equal(await page.locator("#search").inputValue(), "Search fixture");
+        assert.equal(await page.locator("#results-list .is-active").getAttribute("data-track"), selected);
+        assert.equal(await page.locator("#results-list").evaluate((list) => list.scrollTop), scrollTop);
+        await page.locator("#search").fill("Search fixture 1");
+        assert.ok(await page.locator("#results-list").evaluate((list) => list.scrollTop) < scrollTop);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("modal sections and scroll positions survive reopening", async (t) => {
+  for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const phone = viewport.device !== "desktop";
+      const { context, page } = await openApp({ ...viewport, hasTouch: phone });
+      const scroll = (selector, position = Number.MAX_SAFE_INTEGER) => page.locator(selector).evaluate((element, top) => {
+        element.scrollTop = top;
+        return element.scrollTop;
+      }, position);
+      try {
+        await page.evaluate(() => {
+          for (const selector of ["#settings-categories", "#import-nav", "#import-body"]) {
+            document.querySelector(selector).style.maxHeight = "12rem";
+          }
+        });
+        await invoke(page, "settings", "openSettings");
+        await page.locator('[data-category="audiobooks"]').click();
+        const settingsScroll = await scroll("#settings-body");
+        assert.ok(settingsScroll > 0);
+        await page.locator("#settings-close").click();
+        await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+        await invoke(page, "settings", "openSettings");
+        assert.equal(await page.locator('[data-settings-page="audiobooks"]').isVisible(), true);
+        assert.equal(await page.locator("#settings-body").evaluate((element) => element.scrollTop), settingsScroll);
+        if (phone) {
+          await page.locator("#settings-back").click();
+          const categoriesScroll = await scroll("#settings-categories");
+          assert.ok(categoriesScroll > 0);
+          await page.locator("#settings-close").click();
+          await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+          await invoke(page, "settings", "openSettings");
+          assert.equal(await page.locator("#settings-categories").evaluate((element) => element.scrollTop), categoriesScroll);
+        }
+        await page.locator('[data-category="library"]').click();
+        if (phone) await page.locator("#settings-back").click();
+        await page.locator('[data-category="audiobooks"]').click();
+        assert.equal(await page.locator("#settings-body").evaluate((element) => element.scrollTop), settingsScroll);
+        await page.locator("#settings-close").click();
+        await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+
+        await invoke(page, "import-dialog", "openImport");
+        await selectImportSection(page, "spotify-setup");
+        await page.waitForFunction(() => !document.querySelector("#import-client-secret").disabled);
+        await page.locator("#import-client-secret").fill("unsaved");
+        const importScroll = await scroll("#import-body", 120);
+        assert.ok(importScroll > 0);
+        await page.locator("#import-close").click();
+        await page.locator("#import-dialog").waitFor({ state: "hidden" });
+        await invoke(page, "import-dialog", "openImport");
+        assert.equal(await page.locator("#import-panel-spotify-setup").isVisible(), true);
+        await page.waitForFunction(() => !document.querySelector("#import-client-secret").disabled);
+        assert.equal(await page.locator("#import-client-secret").inputValue(), "");
+        assert.equal(await page.locator("#import-body").evaluate((element) => element.scrollTop), importScroll);
+        if (phone) {
+          await page.locator("#import-back").click();
+          const navScroll = await scroll("#import-nav");
+          assert.ok(navScroll > 0);
+          await page.locator("#import-close").click();
+          await page.locator("#import-dialog").waitFor({ state: "hidden" });
+          await invoke(page, "import-dialog", "openImport");
+          assert.equal(await page.locator("#import-nav").evaluate((element) => element.scrollTop), navScroll);
+        }
+        await selectImportSection(page, "local");
+        await selectImportSection(page, "spotify-setup");
+        assert.equal(await page.locator("#import-body").evaluate((element) => element.scrollTop), importScroll);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("other scrollable dialogs restore their positions", async (t) => {
+  for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const phone = viewport.device !== "desktop";
+      const { context, page } = await openApp({ ...viewport, hasTouch: phone });
+      const scroll = (selector) => page.locator(selector).evaluate((element) => {
+        element.scrollTop = 120;
+        return element.scrollTop;
+      });
+      try {
+        await page.evaluate(async () => {
+          const { getState } = await import("/src/lib/state.ts");
+          const state = getState();
+          state.settings.eqPresets = Array.from({ length: 30 }, (_, index) => ({
+            id: `test-${index}`, name: `Test ${index}`, source: "saved",
+          }));
+          state.settings.recentColours = Array.from({ length: 30 }, (_, index) =>
+            `#${index.toString(16).padStart(6, "0")}`);
+          state.update = {
+            version: "99.0.0", features: Array.from({ length: 30 }, (_, index) => `Feature ${index}`),
+            automatic: false, assetName: "", url: "", publishedAt: "",
+          };
+        });
+        await invoke(page, "eq", "openEq");
+        const eqScroll = await scroll("#eq-side");
+        assert.ok(eqScroll > 0);
+        await page.locator("#eq-close").click();
+        await page.locator("#eq-modal").waitFor({ state: "hidden" });
+        await invoke(page, "eq", "openEq");
+        assert.equal(await page.locator("#eq-side").evaluate((element) => element.scrollTop), eqScroll);
+        await page.locator("#eq-close").click();
+        await page.locator("#eq-modal").waitFor({ state: "hidden" });
+
+        await invoke(page, "update", "openUpdate");
+        const updateScroll = await scroll("#update-body");
+        assert.ok(updateScroll > 0);
+        await invoke(page, "update", "openUpdate");
+        assert.equal(await page.locator("#update-body").evaluate((element) => element.scrollTop), updateScroll);
+        await page.locator("#update-close").click();
+        await page.locator("#update-dialog").waitFor({ state: "hidden" });
+        await invoke(page, "update", "openUpdate");
+        assert.equal(await page.locator("#update-body").evaluate((element) => element.scrollTop), updateScroll);
+        await page.locator("#update-close").click();
+        await page.locator("#update-dialog").waitFor({ state: "hidden" });
+
+        await page.locator("#track-editor-dialog").evaluate((dialog) => { dialog.style.maxHeight = "12rem"; });
+        await invoke(page, "track-editor", "openTrackEditor", await firstTrack(page));
+        const trackScroll = await scroll("#track-editor-dialog");
+        assert.ok(trackScroll > 0);
+        await page.locator("#track-editor-cancel").evaluate((button) => button.click());
+        await page.locator("#track-editor-dialog").waitFor({ state: "hidden" });
+        await invoke(page, "track-editor", "openTrackEditor", await firstTrack(page));
+        assert.equal(await page.locator("#track-editor-dialog").evaluate((element) => element.scrollTop), trackScroll);
+        await page.locator("#track-editor-cancel").evaluate((button) => button.click());
+        await page.locator("#track-editor-dialog").waitFor({ state: "hidden" });
+
+        if (phone) {
+          await page.locator("#theme-toggle-face").click();
+          const themeScroll = await scroll("#theme-dialog");
+          assert.ok(themeScroll > 0);
+          await page.locator("#theme-close").evaluate((button) => button.click());
+          await page.locator("#theme-dialog").waitFor({ state: "hidden" });
+          await page.locator("#theme-toggle-face").click();
+          assert.equal(await page.locator("#theme-dialog").evaluate((element) => element.scrollTop), themeScroll);
+        }
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("song editor restores each track's view on desktop and phones", async (t) => {
+  for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const phone = viewport.device !== "desktop";
+      const { context, page } = await openApp({ ...viewport, hasTouch: phone });
+      try {
+        const tracks = await page.evaluate(async () => {
+          const internals = window.__TAURI_INTERNALS__;
+          const invoke = internals.invoke;
+          internals.invoke = (command, ...args) => command === "load_lyrics"
+            ? Promise.resolve(Array.from({ length: 60 }, (_, index) => `[00:${String(index).padStart(2, "0")}.00]Line ${index}`).join("\n"))
+            : invoke(command, ...args);
+          return (await import("/src/lib/state.ts")).getState().tracks.slice(0, 2).map((track) => track.id);
+        });
+        await invoke(page, "song-editor", "openSongEditor", tracks[0]);
+        await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
+        const lyricsScroll = await page.locator("#song-editor-lines").evaluate((element) => {
+          element.scrollTop = 300;
+          return element.scrollTop;
+        });
+        assert.ok(lyricsScroll > 0);
+        if (phone) await page.locator("#song-editor-tab-cuts").click();
+        const timelineScroll = await page.locator("#song-editor-viewport").evaluate((element) => {
+          element.scrollLeft = 450;
+          return element.scrollLeft;
+        });
+        assert.ok(timelineScroll > 0);
+        await page.locator("#song-editor-close").click();
+        await page.locator("#song-editor-modal").waitFor({ state: "hidden" });
+        await invoke(page, "song-editor", "openSongEditor", tracks[0]);
+        await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
+        if (phone) {
+          assert.equal(await page.locator("#song-editor-tab-cuts").getAttribute("aria-pressed"), "true");
+          await page.locator("#song-editor-tab-lyrics").click();
+        }
+        assert.equal(await page.locator("#song-editor-viewport").evaluate((element) => element.scrollLeft), timelineScroll);
+        assert.equal(await page.locator("#song-editor-lines").evaluate((element) => element.scrollTop), lyricsScroll);
+        await page.locator("#song-editor-close").click();
+        await page.locator("#song-editor-modal").waitFor({ state: "hidden" });
+        await invoke(page, "song-editor", "openSongEditor", tracks[1]);
+        await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
+        assert.equal(await page.locator("#song-editor-viewport").evaluate((element) => element.scrollLeft), 0);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("phone editor sheet backdrop dismisses without activating the editor", async (t) => {
   for (const viewport of [viewports[2], viewports[4]]) {
     await t.test(viewport.name, async () => {
@@ -2393,7 +3036,7 @@ test("phone navigation keeps changes and supports swipe back", async (t) => {
         await page.locator("#settings-close").click();
         await page.locator("#settings-dialog").waitFor({ state: "hidden" });
         await page.locator("#settings-open").click();
-        await page.locator('[data-category="playback"]').click();
+        assert.equal(await toggle.isVisible(), true);
         assert.notEqual(await toggle.getAttribute("aria-checked"), original);
         await page.locator("#settings-close").click();
         await page.locator("#settings-dialog").waitFor({ state: "hidden" });
@@ -3448,6 +4091,7 @@ test("mini player settings control button visibility and cover background", asyn
 
     await page.setViewportSize({ width: viewports[0].width, height: viewports[0].height });
     await page.evaluate(async () => (await import("/src/lib/state.ts")).toggleMiniPlayer());
+    await page.waitForFunction(() => !document.documentElement.classList.contains("is-mini-player"));
     assert.equal(await page.locator("#shuffle").isVisible(), true);
     assert.equal(await page.locator("#repeat").isVisible(), true);
   } finally {

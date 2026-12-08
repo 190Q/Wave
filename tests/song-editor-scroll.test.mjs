@@ -314,6 +314,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     "confirm-dialog", "confirm-title", "confirm-message", "confirm-cancel", "confirm-accept",
   ].map((id) => [id, new Element()]));
   globalThis.document = new Element();
+  document.documentElement = new Element();
   document.activeElement = null;
   viewport.focus = () => { document.activeElement = viewport; };
   document.getElementById = (id) => confirmElements[id] ?? null;
@@ -441,14 +442,25 @@ test("song editor timeline navigation and lyric selection", async (t) => {
   element("ruler").dispatch("pointerdown", { clientX: 98 });
   viewport.dispatch("wheel", { ctrlKey: true, deltaY: -100, clientX: 0 });
   const zoomedPosition = viewport.scrollLeft;
+  const zoomedWidth = element("timeline-inner").style.width;
+  const savedPosition = currentAudio.currentTime;
   advance();
   assert.equal(viewport.scrollLeft, zoomedPosition);
 
   openSongEditor(track.id);
   await settle();
   const reopenedAudio = globalThis.__songEditorTest.audio;
+  assert.equal(reopenedAudio.currentTime, savedPosition);
+  assert.equal(element("timeline-inner").style.width, zoomedWidth);
+  assert.equal(viewport.scrollLeft, zoomedPosition);
   element("play").dispatch("click");
   await settle();
+  reopenedAudio.currentTime = 9;
+  advance();
+  assert.equal(viewport.scrollLeft, zoomedPosition);
+  viewport.dispatch("wheel", { ctrlKey: true, deltaY: 100, clientX: 0 });
+  viewport.scrollLeft = 0;
+  element("ruler").dispatch("pointerdown", { clientX: 0 });
   reopenedAudio.currentTime = 9;
   advance();
   assert.equal(viewport.scrollLeft, 70);
@@ -534,7 +546,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     await settle();
     viewport.scrollLeft = 0;
     press("End");
-    assert.equal(element("position").textContent, "00:00.000");
+    assert.equal(element("position").textContent, "01:00.000");
     state.deferMetadata = false;
     state.audio.finishMetadata();
     await settle();
@@ -790,7 +802,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     input.value = "Edited";
     input.closest = (selector) => selector === "[data-lyric-time], [data-lyric-text]" ? input : null;
     lines.contains = (target) => target === input;
-    const selected = () => lyricTrack.innerHTML.match(/song-editor-chip is-selected"\s+data-chip="(\d+)"/)?.[1] ?? null;
+    const selected = () => lyricTrack.innerHTML.match(/song-editor-chip is-selected(?: is-active)?"\s+data-chip="(\d+)"/)?.[1] ?? null;
 
     document.activeElement = input;
     lines.dispatch("focusin", { target: input });

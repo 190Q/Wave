@@ -117,6 +117,7 @@ export function mountHero(visibility?: SheetVisibility): void {
   };
 
   const layout = (): void => {
+    if (document.documentElement.classList.contains("is-mini-player")) return;
     if (!phone) {
       fitCover();
       fitText();
@@ -128,6 +129,7 @@ export function mountHero(visibility?: SheetVisibility): void {
     new ResizeObserver(layout).observe(phone ? panel : hero);
   }
   narrowLayout.addEventListener("change", layout);
+  window.addEventListener("wave-mini-player-restored", layout);
   void document.fonts?.ready.then(layout);
 
   let lastTrackId: string | null = null;

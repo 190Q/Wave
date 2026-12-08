@@ -568,6 +568,36 @@ test("phone back navigation keeps link and credential fields mounted", async () 
   assert.equal(body.scrollTop, 120);
 });
 
+test("compact link imports do not overwrite the full dialog's section or scroll", () => {
+  const { elements } = setup("desktop", 800);
+  const nav = elements["import-nav"] = new Element();
+  const body = elements["import-body"];
+  const panels = { local: { hidden: true }, "spotify-setup": { hidden: true } };
+  body.querySelector = (selector) => {
+    const match = /^\[data-import-panel="([^"]+)"\]$/.exec(selector);
+    return match ? panels[match[1]] ?? null : null;
+  };
+  mountImportDialog();
+  elements["import-open"].dispatch("click");
+  nav.dispatch("click", { target: { closest: () => ({ dataset: { importTab: "spotify-setup" } }) } });
+  body.scrollTop = 120;
+  elements["import-close"].dispatch("click");
+
+  window.innerHeight = 350;
+  elements["import-open"].dispatch("click");
+  elements["import-drop-list"].dispatch("click", {
+    target: { closest: () => ({ dataset: { import: "link-panel" } }) },
+  });
+  body.scrollTop = 45;
+  elements["import-close"].dispatch("click");
+
+  window.innerHeight = 800;
+  elements["import-open"].dispatch("click");
+  assert.equal(panels["spotify-setup"].hidden, false);
+  assert.equal(panels.local.hidden, true);
+  assert.equal(body.scrollTop, 120);
+});
+
 test("Linux phone import dialog follows folder progress", () => {
   const { context, elements, dialog } = setup("linuxPhone", 800);
   const status = { textContent: "" };

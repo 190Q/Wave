@@ -147,6 +147,7 @@ export function createSelector(host: HTMLElement, options: SelectorOptions = {})
   };
 
   document.addEventListener("pointerdown", (event) => {
+    if (document.documentElement.classList.contains("is-mini-player")) return;
     const target = event.target as Node;
     if (owner && !owner.contains(target) && !picker.contains(target)) close();
   }, true);
@@ -188,7 +189,10 @@ export function createSelector(host: HTMLElement, options: SelectorOptions = {})
       commit(active);
     }
   }, true);
-  window.addEventListener("resize", close);
+  window.addEventListener("resize", () => {
+    if (!document.documentElement.classList.contains("is-mini-player")) close();
+  });
+  window.addEventListener("wave-mini-player-restored", place);
 
   return { open, close, place, get owner() { return owner; }, get element() { return picker; } };
 }

@@ -129,6 +129,7 @@ export function mountTheme(): void {
   };
 
   let closeTimer: number | null = null;
+  let scrollTop = 0;
 
   const openDialog = (): void => {
     if (closeTimer !== null) {
@@ -141,6 +142,7 @@ export function mountTheme(): void {
     if (!dialog.open) {
       dialog.showModal();
     }
+    dialog.scrollTop = scrollTop;
     setOrigin();
     void dialog.offsetWidth;
     dialog.classList.remove("is-closed");
@@ -150,6 +152,7 @@ export function mountTheme(): void {
     if (!dialog.open || dialog.classList.contains("is-closed")) {
       return;
     }
+    scrollTop = dialog.scrollTop;
     setOrigin();
     dialog.classList.add("is-closed");
     closeTimer = window.setTimeout(() => {

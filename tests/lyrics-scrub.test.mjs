@@ -185,6 +185,7 @@ function setup(t, heights = [], device = "android", visibility) {
   globalThis.window = {
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     cancelAnimationFrame: (id) => frames.delete(id),
+    addEventListener() {},
   };
   globalThis.ResizeObserver = class {
     constructor(callback) { context.resize = callback; }

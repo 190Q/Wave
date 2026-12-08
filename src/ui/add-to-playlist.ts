@@ -206,6 +206,7 @@ export function openAddToPlaylist(anchor: HTMLElement, trackIds: string[]): void
   search.addEventListener("input", paintList);
 
   const onOutsidePress = (event: Event): void => {
+    if (document.documentElement.classList.contains("is-mini-player")) return;
     const target = event.target as Node;
     if (!event.defaultPrevented && !panel.contains(target) && !anchor.contains(target)) {
       close();
@@ -213,6 +214,7 @@ export function openAddToPlaylist(anchor: HTMLElement, trackIds: string[]): void
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
+    if (document.documentElement.classList.contains("is-mini-player")) return;
     if (event.key !== "Escape") {
       return;
     }
@@ -227,6 +229,7 @@ export function openAddToPlaylist(anchor: HTMLElement, trackIds: string[]): void
   };
 
   const onResize = (): void => {
+    if (document.documentElement.classList.contains("is-mini-player")) return;
     if (isTouch()) {
       place(panel, anchor);
     } else {
@@ -235,13 +238,17 @@ export function openAddToPlaylist(anchor: HTMLElement, trackIds: string[]): void
   };
   const viewport = window.visualViewport;
   const onViewportChange = (): void => {
-    if (isTouch()) {
+    if (isTouch() && !document.documentElement.classList.contains("is-mini-player")) {
       place(panel, anchor);
     }
+  };
+  const onRestore = (): void => {
+    if (panel.isConnected && anchor.isConnected) place(panel, anchor);
   };
 
   // Scrolling the library moves the anchor, but scrolling the panel must not.
   const onScroll = (event: Event): void => {
+    if (document.documentElement.classList.contains("is-mini-player")) return;
     if (event.target instanceof Node && panel.contains(event.target)) {
       return;
     }
@@ -265,6 +272,7 @@ export function openAddToPlaylist(anchor: HTMLElement, trackIds: string[]): void
     document.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("scroll", onScroll, true);
     window.removeEventListener("resize", onResize);
+    window.removeEventListener("wave-mini-player-restored", onRestore);
     viewport?.removeEventListener("resize", onViewportChange);
     viewport?.removeEventListener("scroll", onViewportChange);
     unsubscribe();
@@ -306,6 +314,7 @@ export function openAddToPlaylist(anchor: HTMLElement, trackIds: string[]): void
   document.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("scroll", onScroll, true);
   window.addEventListener("resize", onResize);
+  window.addEventListener("wave-mini-player-restored", onRestore);
   viewport?.addEventListener("resize", onViewportChange);
   viewport?.addEventListener("scroll", onViewportChange);
 

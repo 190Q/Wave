@@ -189,6 +189,7 @@ export function mountDockTitle(): void {
     observer.observe(strip);
   }
   subscribe(fit);
+  window.addEventListener("wave-mini-player-restored", fit);
   subscribeMotion(fit);
   player.onChange((_snapshot, change) => {
     if (change !== "volume") fit();

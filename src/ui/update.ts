@@ -59,14 +59,17 @@ export function mountUpdate(): void {
   /** Set once the window has been in front, so a launch is not counted as away. */
   let seen = false;
   let closeTimer: number | null = null;
+  let scrollTop = 0;
 
   /** The popup's contents for whatever is known right now. */
   const render = (): void => {
     const { update, updateChecking, updateProgress, updateError } = getState();
+    const previousScrollTop = body.scrollTop;
 
     if (!update) {
       const line = updateError ?? (updateChecking ? "Looking for a newer version..." : "Wave is up to date.");
       body.innerHTML = `<p class="update-hint">${escapeHtml(line)}</p>`;
+      body.scrollTop = previousScrollTop;
       releaseButton.hidden = true;
       installButton.hidden = true;
       return;
@@ -79,6 +82,7 @@ export function mountUpdate(): void {
       updateProgress ? progressHtml(updateProgress) : "",
       updateError ? `<p class="update-hint is-error">${escapeHtml(updateError)}</p>` : "",
     ].join("");
+    body.scrollTop = previousScrollTop;
 
     // Nothing can be chosen while it is coming down.
     const installing = updateProgress !== null;
@@ -90,6 +94,7 @@ export function mountUpdate(): void {
   };
 
   const openDialog = (): void => {
+    const reopening = !dialog.open || dialog.classList.contains("is-closed");
     if (closeTimer !== null) {
       window.clearTimeout(closeTimer);
       closeTimer = null;
@@ -102,6 +107,7 @@ export function mountUpdate(): void {
     if (!dialog.open) {
       dialog.showModal();
     }
+    if (reopening) body.scrollTop = scrollTop;
     void dialog.offsetWidth;
     dialog.classList.remove("is-closed");
   };
@@ -110,6 +116,7 @@ export function mountUpdate(): void {
     if (!dialog.open || dialog.classList.contains("is-closed")) {
       return;
     }
+    scrollTop = body.scrollTop;
     dialog.classList.add("is-closed");
     closeTimer = window.setTimeout(() => {
       closeTimer = null;

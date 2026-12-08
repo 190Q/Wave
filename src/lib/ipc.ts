@@ -8,6 +8,7 @@ import type {
   AnalyticsStats,
   AudioCut,
   AudiobookChapter,
+  Bookmark,
   CoversOutcome,
   DeezerStatus,
   EditorCutRecord,
@@ -239,6 +240,14 @@ export function toggleLike(trackId: string): Promise<PersistedState> {
 /** Likes or unlikes several songs in one write. */
 export function setLikes(trackIds: string[], liked: boolean): Promise<PersistedState> {
   return invoke("set_likes", { trackIds, liked });
+}
+
+export function saveBookmark(trackId: string, bookmark: Bookmark): Promise<PersistedState> {
+  return invoke("save_bookmark", { trackId, bookmark });
+}
+
+export function deleteBookmark(trackId: string, bookmarkId: string): Promise<PersistedState> {
+  return invoke("delete_bookmark", { trackId, bookmarkId });
 }
 
 /** Deletes songs from the library, with their copies and their playlist entries. */

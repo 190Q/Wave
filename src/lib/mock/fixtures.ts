@@ -153,6 +153,7 @@ export function buildFixture(tracks: Track[]): PersistedState {
     settings: defaultSettings(),
     playlists: buildPlaylists(tracks),
     likes: tracks.filter((_, at) => at % 11 === 3).map((track) => track.id),
+    bookmarks: {},
     artworkColours: {},
     session: buildSession(tracks),
     window: null,

@@ -331,6 +331,40 @@
         <input id="settings-font-file" type="file" accept=".ttf,.otf,.woff,.woff2,.zip,font/ttf,font/otf,font/woff,font/woff2,application/zip" hidden />
       </dialog>
 
+      <dialog class="settings-dialog tabbed-dialog bookmark-dialog" id="bookmark-dialog" aria-labelledby="bookmark-heading">
+        <div class="tabbed-head">
+          <button class="pill icon-only settings-back" id="bookmark-back" type="button" aria-label="Back to audiobooks" hidden>
+            <span class="settings-back-arrow" aria-hidden="true"></span>
+          </button>
+          <h2 class="tabbed-title" id="bookmark-heading">Bookmarks</h2>
+          <span class="tabbed-current" id="bookmark-current"></span>
+          <button class="pill icon-only" id="bookmark-close" type="button" aria-label="Close">
+            <span class="btn-icon" data-icon="close"></span>
+          </button>
+        </div>
+        <div class="tabbed-layout">
+          <nav class="tabbed-nav bookmark-categories" id="bookmark-categories" aria-label="Audiobooks"></nav>
+          <div class="tabbed-body bookmark-body" id="bookmark-body"></div>
+        </div>
+      </dialog>
+
+      <dialog class="seek-dialog bookmark-editor" id="bookmark-editor" aria-labelledby="bookmark-editor-title">
+        <form id="bookmark-form" novalidate>
+          <h2 class="confirm-title" id="bookmark-editor-title">Add bookmark</h2>
+          <p class="confirm-message" id="bookmark-hint"></p>
+          <div class="track-editor-fields">
+            <label>Name <input id="bookmark-name" type="text" autocomplete="off" /></label>
+            <label>Time <input id="bookmark-time" type="text" aria-describedby="bookmark-hint bookmark-error" autocomplete="off" spellcheck="false" /></label>
+          </div>
+          <p class="track-editor-error" id="bookmark-error" role="alert" hidden></p>
+          <div class="confirm-actions">
+            <button class="pill bookmark-manage" id="bookmark-manage" type="button">Open bookmarks</button>
+            <button class="pill" id="bookmark-cancel" type="button">Cancel</button>
+            <button class="pill pill-strong" id="bookmark-save" type="submit">Save</button>
+          </div>
+        </form>
+      </dialog>
+
       <div class="eq-modal" id="eq-modal" hidden>
         <div class="eq-panel" id="eq-panel" role="dialog" aria-modal="true" aria-labelledby="eq-title">
           <header class="eq-head">

@@ -15,7 +15,7 @@ const mocks = {
   "../lib/state": `
     const context = globalThis.__librarySelectionTest;
     export const getState = () => context.state;
-    export const player = { snapshot: () => ({ currentId: null }) };
+    export const player = { snapshot: () => ({ currentId: null }), onChange: () => {} };
     export const collectionById = (id) => context.state.collections.find((collection) => collection.id === id);
     export const subscribe = (listener) => { context.render = listener; };
     export const setTracksLiked = (ids, liked) => context.liked.push({ ids, liked });
@@ -33,6 +33,7 @@ const mocks = {
   `,
   "./add-to-playlist": "export const closeAddToPlaylist = () => {}, openAddToPlaylist = () => {};",
   "./artwork": 'export const collectionCoverHtml = () => "", plainCoverStyle = () => "";',
+  "./bookmarks": "export const openBookmarks = (id) => globalThis.__librarySelectionTest.bookmarkPicks.push(id);",
   "./chapter-picker": "export const openChapterPicker = (id, collection) => globalThis.__librarySelectionTest.chapterPicks.push({ id, collection });",
   "./confirm": `
     export const confirmDialog = async (options) => { globalThis.__librarySelectionTest.confirmed.push(options); return true; };
@@ -130,7 +131,7 @@ const { mountLibrary } = await vite.ssrLoadModule("/src/ui/library.ts");
 
 function setup({ touch = false, kind = "playlist", pending = false, open = true, extraCollections = [] } = {}) {
   const tracks = ["one", "two", "three"].map((id) => ({
-    id, title: id, artist: null, durationMs: 1000,
+    id, path: `${id}.flac`, title: id, artist: null, durationMs: 1000,
   }));
   const ids = tracks.map(({ id }) => id);
   const entries = pending ? [...ids, "waiting"] : ids;
@@ -152,9 +153,10 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
   context.promptResult = null;
   context.edited = [];
   context.chapterPicks = [];
+  context.bookmarkPicks = [];
   context.state = {
     libraryOpen: true, filter: "playlists", query: "", sort: "name",
-    settings: { searchAlgorithm: "substring", showAutomaticCollections: true },
+    settings: { searchAlgorithm: "substring", showAutomaticCollections: true, audiobookExtensions: ["m4b"] },
     tracks, tracksById: new Map(tracks.map((track) => [track.id, track])),
     pendingById: new Map(pending ? [["waiting", { id: "waiting", title: "Waiting", artists: ["Artist"] }]] : []),
     likes: new Set(), collections: [collection, ...extraCollections],
@@ -366,11 +368,14 @@ test("audiobook context menus offer chapter selection only when enabled", () => 
 
   context.state.settings.audiobookChaptersEnabled = false;
   rightClick(list, rows[0]);
+  context.menu.items.find(({ label }) => label === "Manage bookmarks").action();
+  assert.deepEqual(context.bookmarkPicks, ["one"]);
   assert.equal(context.menu.items.some(({ label }) => label === "Play from a chapter"), false);
   context.state.settings.audiobookChaptersEnabled = true;
   track.path = "song.flac";
   rightClick(list, rows[0]);
   assert.equal(context.menu.items.some(({ label }) => label === "Play from a chapter"), false);
+  assert.equal(context.menu.items.some(({ label }) => label === "Manage bookmarks"), false);
 });
 
 test("desktop song selection never adds a toolbar and keeps the context menu", async () => {

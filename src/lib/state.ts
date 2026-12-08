@@ -8,6 +8,7 @@ import type {
   CollectionFilter,
   CollectionSort,
   AudioCut,
+  Bookmark,
   EditorCutRecord,
   CoversOutcome,
   DeezerStatus,
@@ -152,6 +153,7 @@ export interface AppState {
   libraryUpdateResult: LibraryUpdateOutcome | null;
   libraryUpdateError: string | null;
   likes: Set<string>;
+  bookmarks: Record<string, Bookmark[]>;
   playlists: Playlist[];
   /** Pending entries by id, so a row can be drawn before it is downloaded. */
   pendingById: Map<string, PendingTrack>;
@@ -332,17 +334,19 @@ function settingsReadable(): boolean {
 }
 
 function persistedReadToken(): {
-  id: number; settings: number; likes: number; playlists: number;
-  settingsReadable: boolean; likesClean: boolean; playlistsClean: boolean;
+  id: number; settings: number; likes: number; playlists: number; bookmarks: number;
+  settingsReadable: boolean; likesClean: boolean; playlistsClean: boolean; bookmarksClean: boolean;
 } {
   return {
     id: ++persistedRead,
     settings: settingsEpoch,
     likes: likesEpoch,
     playlists: playlistsEpoch,
+    bookmarks: bookmarksEpoch,
     settingsReadable: settingsReadable(),
     likesClean: likesPending === 0,
     playlistsClean: playlistsPending === 0,
+    bookmarksClean: bookmarksPending === 0,
   };
 }
 
@@ -353,10 +357,12 @@ function applyReadState(next: PersistedState, token: ReturnType<typeof persisted
   const settings = token.settingsReadable && settingsReadable() && token.settings === settingsEpoch;
   const likes = token.likesClean && likesPending === 0 && token.likes === likesEpoch;
   const playlists = token.playlistsClean && playlistsPending === 0 && token.playlists === playlistsEpoch;
+  const bookmarks = token.bookmarksClean && bookmarksPending === 0 && token.bookmarks === bookmarksEpoch;
   refreshSettingsAfterWrites ||= !settings;
   refreshLikesAfterWrites ||= !likes;
   refreshPlaylistsAfterWrites ||= !playlists;
-  applyPersisted(next, settings, likes, playlists);
+  refreshBookmarksAfterWrites ||= !bookmarks;
+  applyPersisted(next, settings, likes, playlists, bookmarks);
   refreshAfterWrites();
 }
 
@@ -372,6 +378,10 @@ function refreshAfterWrites(): void {
   }
   if (refreshPlaylistsAfterWrites && playlistsPending === 0) {
     refreshPlaylistsAfterWrites = false;
+    refresh = true;
+  }
+  if (refreshBookmarksAfterWrites && bookmarksPending === 0) {
+    refreshBookmarksAfterWrites = false;
     refresh = true;
   }
   if (refresh) {
@@ -408,6 +418,7 @@ const state: AppState = {
   libraryUpdateResult: null,
   libraryUpdateError: null,
   likes: new Set(),
+  bookmarks: {},
   playlists: [],
   pendingById: new Map(),
   recommend: null,
@@ -521,10 +532,14 @@ let likesEpoch = 0;
 let playlistsWrites: Promise<void> = Promise.resolve();
 let playlistsPending = 0;
 let playlistsEpoch = 0;
+let bookmarksWrites: Promise<void> = Promise.resolve();
+let bookmarksPending = 0;
+let bookmarksEpoch = 0;
 let persistedRead = 0;
 let refreshSettingsAfterWrites = false;
 let refreshLikesAfterWrites = false;
 let refreshPlaylistsAfterWrites = false;
+let refreshBookmarksAfterWrites = false;
 
 function markSettingsPatch(patch: Partial<Settings>): Partial<Record<keyof Settings, number>> {
   const versions: Partial<Record<keyof Settings, number>> = {};
@@ -645,6 +660,23 @@ function queuePlaylistWrite(write: () => Promise<PersistedState>): Promise<Persi
     refreshAfterWrites();
   });
   playlistsWrites = operation.then(() => {}, () => {});
+  return operation;
+}
+
+function queueBookmarkWrite(write: () => Promise<PersistedState>): Promise<PersistedState> {
+  bookmarksPending += 1;
+  bookmarksEpoch += 1;
+  const operation = bookmarksWrites.then(async () => {
+    const next = await write();
+    state.bookmarks = next.bookmarks ?? {};
+    emit();
+    return next;
+  }).finally(() => {
+    bookmarksPending -= 1;
+    bookmarksEpoch += 1;
+    refreshAfterWrites();
+  });
+  bookmarksWrites = operation.then(() => {}, () => {});
   return operation;
 }
 
@@ -2090,7 +2122,7 @@ export async function init(): Promise<string | null> {
     const recovery = phoneRecoveryStorage();
     const session = newestSession(persisted.session, recovery ? readSessionRecovery(recovery) : null);
     lastSessionSavedAt = Math.max(persisted.session?.savedAt ?? 0, session?.savedAt ?? 0);
-    applyPersisted(persisted, true, true, true);
+    applyPersisted(persisted, true, true, true, true);
     applySession(session);
     if (!nativeSnapshot?.live && !linuxNativeStatus?.active) player.setVolume(state.settings.volume);
     const linuxPlayback = linuxNativeStatus?.active
@@ -3442,6 +3474,26 @@ export async function setTracksLiked(trackIds: string[], liked: boolean): Promis
   }
 }
 
+export async function saveBookmark(trackId: string, bookmark: Bookmark): Promise<boolean> {
+  try {
+    await queueBookmarkWrite(() => ipc.saveBookmark(trackId, bookmark));
+    return true;
+  } catch (error) {
+    setNotice(`Could not save bookmark: ${describe(error)}`);
+    return false;
+  }
+}
+
+export async function deleteBookmark(trackId: string, bookmarkId: string): Promise<boolean> {
+  try {
+    await queueBookmarkWrite(() => ipc.deleteBookmark(trackId, bookmarkId));
+    return true;
+  } catch (error) {
+    setNotice(`Could not delete bookmark: ${describe(error)}`);
+    return false;
+  }
+}
+
 export async function createPlaylist(name: string): Promise<void> {
   try {
     await queuePlaylistWrite(() => ipc.createPlaylist(name));
@@ -3519,7 +3571,7 @@ export async function deleteTracks(trackIds: string[]): Promise<void> {
   const title = trackIds.length === 1 ? state.tracksById.get(trackIds[0])?.title : undefined;
 
   try {
-    await queuePlaylistWrite(() => queueLikesWrite(() => ipc.deleteTracks(trackIds)));
+    await queuePlaylistWrite(() => queueLikesWrite(() => queueBookmarkWrite(() => ipc.deleteTracks(trackIds))));
     removeDeletedTracks(trackIds);
     await rescan();
     setNotice(title ? `Deleted "${title}".` : `${plural(trackIds.length, "song")} deleted.`);
@@ -4264,7 +4316,7 @@ export async function ensureLyrics(track: Track | undefined): Promise<void> {
   emit();
 }
 
-function applyPersisted(next: PersistedState, settings = false, likes = false, playlists = false): void {
+function applyPersisted(next: PersistedState, settings = false, likes = false, playlists = false, bookmarks = false): void {
   if (settings && next.settings) {
     confirmedSettings = next.settings;
     const previous = state.settings;
@@ -4288,6 +4340,10 @@ function applyPersisted(next: PersistedState, settings = false, likes = false, p
 
   if (likes) {
     applyLikes(next.likes ?? []);
+  }
+
+  if (bookmarks) {
+    state.bookmarks = next.bookmarks ?? {};
   }
 
   state.windowSlots = next.windowSlots ?? [];

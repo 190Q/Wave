@@ -1592,6 +1592,7 @@ pub fn delete(
         state.likes.retain(|id| !removed.contains(id));
         for id in &removed {
             state.artwork_colours.remove(id);
+            state.bookmarks.remove(id);
         }
     })?;
 

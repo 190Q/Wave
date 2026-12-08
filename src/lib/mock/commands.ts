@@ -1,4 +1,5 @@
 import type {
+  Bookmark,
   CoversOutcome,
   EditorCutRecord,
   GenerateOutcome,
@@ -317,10 +318,26 @@ const handlers: Record<string, Handler> = {
     return snapshot();
   },
 
+  save_bookmark: ({ trackId, bookmark }) => {
+    const id = text(trackId);
+    const entry = bookmark as Bookmark;
+    persisted.bookmarks[id] = [...(persisted.bookmarks[id] ?? []).filter((item) => item.id !== entry.id), entry];
+    return snapshot();
+  },
+
+  delete_bookmark: ({ trackId, bookmarkId }) => {
+    const id = text(trackId);
+    const kept = (persisted.bookmarks[id] ?? []).filter((item) => item.id !== text(bookmarkId));
+    if (kept.length) persisted.bookmarks[id] = kept;
+    else delete persisted.bookmarks[id];
+    return snapshot();
+  },
+
   delete_tracks: ({ trackIds }) => {
     const drop = new Set(list(trackIds));
     tracks = tracks.filter((track) => !drop.has(track.id));
     persisted.likes = persisted.likes.filter((id) => !drop.has(id));
+    for (const id of drop) delete persisted.bookmarks[id];
     persisted.playlists = persisted.playlists.map((entry) => ({
       ...entry,
       trackIds: entry.trackIds.filter((id) => !drop.has(id)),

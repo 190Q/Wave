@@ -54,6 +54,12 @@ export interface AudiobookChapter {
   title: string | null;
 }
 
+export interface Bookmark {
+  id: string;
+  name: string;
+  positionMs: number;
+}
+
 export interface EditorLyric {
   id: number;
   timeMs: number | null;
@@ -663,6 +669,7 @@ export interface PersistedState {
   settings: Settings;
   playlists: Playlist[];
   likes: string[];
+  bookmarks: Record<string, Bookmark[]>;
   /** Track id -> `#rrggbb`. */
   artworkColours: Record<string, string>;
   session: Session;

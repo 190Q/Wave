@@ -90,6 +90,7 @@ const mocks = {
       toggle: () => show(), dismiss() {}, refresh() {}, fit() {}, isOpen: false,
     });
   `,
+  "./bookmarks": "export const openBookmarks = () => {};",
   "./collection-picker": `
     export const mountCollectionPicker = () => ({ close() {}, isOpen: false });
   `,

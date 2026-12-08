@@ -1,5 +1,6 @@
 import add from "./add.svg?raw";
 import appIcon from "./app-icon.svg?raw";
+import bookmark from "./bookmark.svg?raw";
 import close from "./close.svg?raw";
 import closeWindow from "./close-window.svg?raw";
 import covers from "./covers.svg?raw";
@@ -33,6 +34,7 @@ import theme from "./theme.svg?raw";
 export const icons = {
   add,
   "app-icon": appIcon,
+  bookmark,
   close,
   "close-window": closeWindow,
   covers,

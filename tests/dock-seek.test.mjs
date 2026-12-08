@@ -30,6 +30,7 @@ const mocks = {
     export const toggleLikeTrack = (id) => globalThis.__dockTest.likedTracks.push(id);
     export const toggleQueue = () => {};
   `,
+  "./bookmarks": "export const openBookmarkEditor = (id) => globalThis.__dockTest.bookmarks.push(id);",
   "./touch": "export const mountTouch = () => {};",
   "./seek-time": "export const openSeekTime = () => { globalThis.__dockTest.opens += 1; };",
 };
@@ -44,6 +45,7 @@ const context = {
   track: { id: "track" },
   bounces: [],
   likedTracks: [],
+  bookmarks: [],
   position: 10000,
   duration: 120000,
   playing: false,
@@ -112,6 +114,7 @@ class FakeElement {
   hasPointerCapture(id) { return this.captured === id; }
   releasePointerCapture() { this.captured = null; }
   setAttribute(name, value) { this.attributes.set(name, value); }
+  removeAttribute(name) { this.attributes.delete(name); }
   focus() { document.activeElement = this; }
   toggleAttribute() {}
   append() {}
@@ -130,6 +133,7 @@ function setup(kind = "android") {
   context.track = { id: "track" };
   context.bounces.length = 0;
   context.likedTracks.length = 0;
+  context.bookmarks.length = 0;
   context.position = 10000;
   context.duration = 120000;
   context.playing = false;
@@ -535,6 +539,16 @@ test("like button and shortcut share the same bounce and toggle", () => {
   toggleCurrentLike();
   assert.equal(context.bounces.length, 2);
   assert.equal(context.likedTracks.length, 2);
+});
+
+test("the audiobook button opens bookmarks without changing likes", () => {
+  const { elements } = setup("desktop");
+  context.track.mediaType = "audiobook";
+  mountDock();
+  elements.like.dispatch("click");
+  assert.deepEqual(context.bookmarks, ["track"]);
+  assert.deepEqual(context.likedTracks, []);
+  assert.equal(elements.like.attributes.get("aria-label"), "Add bookmark");
 });
 
 test("hidden dock catches up to playback and controls before the stack returns", () => {

@@ -501,12 +501,21 @@ pub struct ImportRecord {
 /// How many imports the history keeps.
 pub const RECENT_IMPORT_LIMIT: usize = 3;
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Bookmark {
+    pub id: String,
+    pub name: String,
+    pub position_ms: u64,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PersistedState {
     pub settings: Settings,
     pub playlists: Vec<Playlist>,
     pub likes: Vec<String>,
+    pub bookmarks: HashMap<String, Vec<Bookmark>>,
     pub artwork_colours: HashMap<String, String>,
     pub session: Session,
     pub window: Option<WindowGeometry>,
@@ -696,6 +705,11 @@ pub fn remap_ids<R: Runtime>(
 
     store.update_saved(app, |state| {
         state.likes = remap(&std::mem::take(&mut state.likes), tracks);
+
+        for (id, bookmarks) in std::mem::take(&mut state.bookmarks) {
+            let id = tracks.get(&id).cloned().unwrap_or(id);
+            state.bookmarks.entry(id).or_default().extend(bookmarks);
+        }
 
         state.artwork_colours = std::mem::take(&mut state.artwork_colours)
             .into_iter()
@@ -1540,6 +1554,40 @@ pub fn set_likes(
     })
 }
 
+#[tauri::command(async)]
+pub fn save_bookmark(
+    app: AppHandle,
+    store: State<'_, Store>,
+    track_id: String,
+    bookmark: Bookmark,
+) -> Result<PersistedState, String> {
+    store.update_saved(&app, |state| {
+        let bookmarks = state.bookmarks.entry(track_id).or_default();
+        if let Some(existing) = bookmarks.iter_mut().find(|entry| entry.id == bookmark.id) {
+            *existing = bookmark;
+        } else {
+            bookmarks.push(bookmark);
+        }
+    })
+}
+
+#[tauri::command(async)]
+pub fn delete_bookmark(
+    app: AppHandle,
+    store: State<'_, Store>,
+    track_id: String,
+    bookmark_id: String,
+) -> Result<PersistedState, String> {
+    store.update_saved(&app, |state| {
+        if let Some(bookmarks) = state.bookmarks.get_mut(&track_id) {
+            bookmarks.retain(|entry| entry.id != bookmark_id);
+            if bookmarks.is_empty() {
+                state.bookmarks.remove(&track_id);
+            }
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1556,6 +1604,21 @@ mod tests {
 
     fn patch(value: Value) -> Map<String, Value> {
         value.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn bookmarks_default_and_survive_state_round_trips() {
+        let dir = scratch();
+        let path = dir.join(STATE_FILE);
+        let store = test_store(serde_json::from_str("{}").unwrap());
+        assert!(store.snapshot().bookmarks.is_empty());
+        let bookmark = Bookmark { id: "one".into(), name: "A place".into(), position_ms: 42_000 };
+        store.update_at_path(&path, |state| {
+            state.bookmarks.insert("book".into(), vec![bookmark.clone()]);
+        }).unwrap();
+        let restored = Store::load_at_path(&path, false).unwrap().snapshot();
+        assert_eq!(restored.bookmarks["book"], vec![bookmark]);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

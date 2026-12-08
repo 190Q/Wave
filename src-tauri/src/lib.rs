@@ -470,6 +470,8 @@ pub fn run() {
             state::place_mini_player,
             state::toggle_like,
             state::set_likes,
+            state::save_bookmark,
+            state::delete_bookmark,
             presence::set_now_playing,
             presence::set_queue,
             #[cfg(any(target_os = "android", target_os = "linux"))]

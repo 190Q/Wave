@@ -18,6 +18,7 @@ import {
   toggleQueue,
 } from "../lib/state";
 import { mountLyricsSheet, type LyricsSheet } from "./lyrics-sheet";
+import { openBookmarkEditor } from "./bookmarks";
 import type { MiniPlayer } from "./mini-player";
 import { openSeekTime } from "./seek-time";
 import type { SheetVisibility } from "./sheet-visibility";
@@ -378,7 +379,15 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
     }
   });
 
-  like.addEventListener("click", toggleCurrentLike);
+  like.addEventListener("click", () => {
+    const track = currentTrack();
+    if (track && mediaTypeOf(track, getState().settings) === "audiobook") {
+      bounce(like);
+      openBookmarkEditor(track.id);
+    } else {
+      toggleCurrentLike();
+    }
+  });
 
   const paintProgress = (positionMs: number, durationMs: number): void => {
     if ((visibility && !visibility.visible("stack")) ||
@@ -432,7 +441,7 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
   };
 
   let lastPlaying: boolean | null = null;
-  let lastLiked: boolean | null = null;
+  let lastLikeIcon = "";
 
   const swap = document.createElement("span");
   swap.className = "icon-swap";
@@ -465,11 +474,15 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
     }
 
     const liked = track ? getState().likes.has(track.id) : false;
-    if (liked !== lastLiked) {
-      lastLiked = liked;
-      like.replaceChildren(createIcon(liked ? "like-filled" : "like"));
-      like.classList.toggle("is-on", liked);
-      like.setAttribute("aria-label", liked ? "Remove from Liked Songs" : "Add to Liked Songs");
+    const book = !!track && mediaTypeOf(track, getState().settings) === "audiobook";
+    const icon = book ? "bookmark" : liked ? "like-filled" : "like";
+    if (icon !== lastLikeIcon) {
+      lastLikeIcon = icon;
+      like.replaceChildren(createIcon(icon));
+      like.classList.toggle("is-on", !book && liked);
+      like.setAttribute("aria-label", book ? "Add bookmark" : liked ? "Remove from Liked Songs" : "Add to Liked Songs");
+      if (book) like.setAttribute("aria-haspopup", "dialog");
+      else like.removeAttribute("aria-haspopup");
     }
 
     shuffle.classList.toggle("is-on", snapshot.shuffle);

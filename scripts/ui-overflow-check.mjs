@@ -18,6 +18,153 @@ const viewports = [
   { name: "Linux phone small", device: "linuxPhone", width: 320, height: 640 },
 ];
 
+test("audiobook bookmarks can be saved, opened and edited without losing the browser state", async (t) => {
+  for (const viewport of [viewports[0], { ...viewports[3], hasTouch: true }]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        const trackId = await page.evaluate(async () => {
+          const { currentTrack, player } = await import("/src/lib/state.ts");
+          const track = currentTrack();
+          track.genre = "Audiobook";
+          const snapshot = player.snapshot();
+          player.setQueue(snapshot.sourceId, snapshot.sourceName, [...snapshot.order], track.id, false);
+          player.seek(30000);
+          return track.id;
+        });
+        assert.equal(await page.locator("#like").getAttribute("aria-label"), "Add bookmark");
+        await page.locator("#like").click();
+        assert.equal(await page.locator("#bookmark-name").inputValue(), "Bookmark 1");
+        assert.equal(await page.locator("#bookmark-time").inputValue(), "0:30");
+        await page.locator("#bookmark-time").fill("1:60");
+        await page.locator("#bookmark-save").click();
+        assert.match(await page.locator("#bookmark-error").textContent(), /Enter a time/);
+        await page.locator("#bookmark-time").fill("1:05");
+        assert.equal(await page.locator("#bookmark-editor").evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth + 1), true);
+        await page.locator("#bookmark-save").click();
+        await page.locator("#bookmark-editor").waitFor({ state: "hidden" });
+
+        await page.evaluate(async (id) => {
+          const { getState, saveBookmark } = await import("/src/lib/state.ts");
+          const tracks = getState().tracks.slice(0, 25);
+          for (const track of tracks) {
+            await saveBookmark(track.id, { id: `other-${track.id}`, name: "Saved", positionMs: 1000 });
+          }
+          for (let index = 2; index <= 20; index += 1) {
+            await saveBookmark(id, { id: `saved-${index}`, name: `Bookmark ${index}`, positionMs: index * 1000 });
+          }
+        }, trackId);
+        await page.locator("#like").click();
+        assert.equal(await page.locator("#bookmark-name").inputValue(), "Bookmark 21");
+        await page.locator("#bookmark-manage").click();
+        await page.locator("#bookmark-editor").waitFor({ state: "hidden" });
+        assert.equal(await page.locator(`#bookmark-categories [data-book="${trackId}"]`).getAttribute("aria-current"), "page");
+        assert.equal(await page.locator("#bookmark-body").isVisible(), true);
+        assert.equal(await page.locator("#bookmark-body").evaluate((body) => body.scrollWidth <= body.clientWidth + 1), true);
+        const actionGap = await page.locator("#bookmark-body").evaluate((body) => {
+          const actions = body.querySelector(".settings-actions");
+          return actions.getBoundingClientRect().top - actions.previousElementSibling.getBoundingClientRect().bottom;
+        });
+        assert.ok(actionGap >= 8, `Bookmark action gap is ${actionGap}px`);
+
+        const edit = page.locator("#bookmark-body [data-bookmark-edit]").nth(8);
+        await edit.scrollIntoViewIfNeeded();
+        const before = await page.locator("#bookmark-body").evaluate((body) => body.scrollTop);
+        const listBefore = await page.locator("#bookmark-categories").evaluate((list) => list.scrollTop);
+        await edit.click();
+        assert.equal(await page.locator("#bookmark-editor-title").textContent(), "Edit bookmark");
+        await page.locator("#bookmark-name").fill("Edited place");
+        await page.locator("#bookmark-time").fill("1:10");
+        await page.locator("#bookmark-save").click();
+        await page.locator("#bookmark-editor").waitFor({ state: "hidden" });
+        assert.equal(await page.locator("#bookmark-body").evaluate((body) => body.scrollTop), before);
+        assert.equal(await page.locator("#bookmark-categories").evaluate((list) => list.scrollTop), listBefore);
+        assert.equal(await page.locator(`#bookmark-categories [data-book="${trackId}"]`).getAttribute("aria-current"), "page");
+        assert.equal(await page.locator("#bookmark-body").getByText("Edited place").count(), 1);
+
+        if (viewport.device !== "desktop") {
+          await page.locator("#bookmark-back").click();
+          assert.equal(await page.locator("#bookmark-categories").isVisible(), true);
+        }
+        await page.locator("#bookmark-close").click();
+        await page.locator("#bookmark-dialog").waitFor({ state: "hidden" });
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("audiobook bookmark settings and song menu open the selected book", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    const { trackId, emptyId } = await page.evaluate(async () => {
+      const { getState, saveBookmark, player } = await import("/src/lib/state.ts");
+      const tracks = getState().tracks.filter((track) => track.id !== player.currentId).slice(0, 31);
+      for (const track of tracks) {
+        track.genre = "Audiobook";
+      }
+      for (const track of tracks.slice(0, 30)) {
+        await saveBookmark(track.id, { id: `bookmark-${track.id}`, name: "Saved place", positionMs: 15000 });
+      }
+      getState().settings.audiobookChaptersEnabled = false;
+      return { trackId: tracks[15].id, emptyId: tracks[30].id };
+    });
+
+    await page.locator("#settings-open").click();
+    await page.locator('[data-category="audiobooks"]').click();
+    const sections = await page.locator("#settings-body .settings-section > h3").allTextContents();
+    const identify = sections.indexOf("Identify audiobooks");
+    assert.ok(identify >= 0);
+    assert.deepEqual(sections.slice(identify, identify + 3), ["Identify audiobooks", "Bookmarks", "Audiobooks"]);
+    await page.locator('[data-command="open-bookmarks"]').click();
+    await page.locator("#bookmark-dialog").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#bookmark-categories [data-book]").count(), 30);
+    await page.locator("#bookmark-close").click();
+    await page.locator("#bookmark-dialog").waitFor({ state: "hidden" });
+
+    await page.evaluate(async (id) => {
+      const { openTrackMenu } = await import("/src/ui/library.ts");
+      openTrackMenu(document.querySelector("#like"), null, [id], { x: 120, y: 120 });
+    }, trackId);
+    await page.getByRole("menuitem", { name: "Manage bookmarks" }).click();
+    const selected = page.locator(`#bookmark-categories [data-book="${trackId}"]`);
+    assert.equal(await selected.getAttribute("aria-current"), "page");
+    const centred = await selected.evaluate((row) => {
+      const list = row.parentElement.getBoundingClientRect();
+      const item = row.getBoundingClientRect();
+      return Math.abs((list.top + list.bottom - item.top - item.bottom) / 2);
+    });
+    assert.ok(centred < 2, `Selected audiobook is ${centred}px from the list centre`);
+    await selected.locator(".mosaic.composed").waitFor();
+
+    await page.locator("#bookmark-body [data-bookmark-delete]").click();
+    await page.locator("#confirm-accept").click();
+    await page.locator("#confirm-dialog").waitFor({ state: "hidden" });
+    await page.waitForFunction(async (id) => !(await import("/src/lib/state.ts")).getState().bookmarks[id], trackId);
+    assert.equal(await page.locator("#bookmark-body").getByText("No bookmarks for this audiobook yet.").count(), 1);
+    await page.locator("#bookmark-body [data-bookmark-add]").click();
+    await page.locator("#bookmark-time").fill("0:30");
+    await page.locator("#bookmark-save").click();
+    await page.locator("#bookmark-editor").waitFor({ state: "hidden" });
+    await page.locator("#bookmark-body [data-bookmark-play]").click();
+    await page.waitForFunction(async (id) => {
+      const { player } = await import("/src/lib/state.ts");
+      return player.currentId === id && player.positionMs >= 30000;
+    }, trackId);
+    await page.locator("#bookmark-dialog").waitFor({ state: "hidden" });
+    await page.evaluate(async (id) => {
+      const { openTrackMenu } = await import("/src/ui/library.ts");
+      openTrackMenu(document.querySelector("#like"), null, [id], { x: 120, y: 120 });
+    }, emptyId);
+    await page.getByRole("menuitem", { name: "Manage bookmarks" }).click();
+    assert.equal(await page.locator(`#bookmark-categories [data-book="${emptyId}"]`).getAttribute("aria-current"), "page");
+    assert.equal(await page.locator("#bookmark-body").getByText("No bookmarks for this audiobook yet.").count(), 1);
+  } finally {
+    await context.close();
+  }
+});
+
 let server;
 let browser;
 let baseUrl;

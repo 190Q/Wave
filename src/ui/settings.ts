@@ -57,6 +57,7 @@ import type {
   WindowGeometry,
 } from "../types";
 import { createPanel } from "./drop";
+import { openBookmarks } from "./bookmarks";
 import { confirmDialog } from "./confirm";
 import { mountCollectionPicker } from "./collection-picker";
 import { openEq } from "./eq";
@@ -183,6 +184,15 @@ function audiobooksHtml(settings: Settings): string {
         <input id="audiobook-minutes" type="number" inputmode="numeric" min="${AUDIOBOOK_MINUTES_MIN}" max="${AUDIOBOOK_MINUTES_MAX}" step="1" value="${settings.audiobookMinMinutes}" data-setting-number="audiobookMinMinutes">
         <span>min</span>
       </div>
+    </div>`,
+  ) + section(
+    "Bookmarks",
+    `<div class="settings-row">
+      <div class="settings-text">
+        <span class="settings-label">Audiobook bookmarks</span>
+        <span class="settings-hint">View and manage saved audiobook positions.</span>
+      </div>
+      <button class="pill" type="button" data-command="open-bookmarks">Open</button>
     </div>`,
   ) + section(
     "Audiobooks",
@@ -899,6 +909,10 @@ export function mountSettings(): void {
         // The overlay fills the window, so the panel gives way to it.
         closeDialog();
         openEq();
+        return;
+      case "open-bookmarks":
+        closeDialog();
+        openBookmarks();
         return;
       case "check-update": {
         if (getState().update) {

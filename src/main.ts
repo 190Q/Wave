@@ -26,6 +26,7 @@ import {
 } from "./lib/state";
 import { stepLater } from "./lib/steps";
 import { runSlotAction } from "./ui/actions";
+import { mountBookmarks } from "./ui/bookmarks";
 import { mountChapterPicker } from "./ui/chapter-picker";
 import { mountConfirm } from "./ui/confirm";
 import { mountDock, stepVolumeFromKey, toggleCurrentLike } from "./ui/dock";
@@ -80,6 +81,7 @@ function mount(): void {
   mountImportDialog();
   mountConfirm();
   mountSeekTime();
+  mountBookmarks();
   mountChapterPicker();
   mountTrackEditor();
   mountTheme();

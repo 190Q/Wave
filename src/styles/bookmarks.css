@@ -1,0 +1,64 @@
+.bookmark-cover {
+  flex: none;
+}
+
+.bookmark-cover .mosaic {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
+.bookmark-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.bookmark-play {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
+.bookmark-name {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.bookmark-actions {
+  display: flex;
+  flex: none;
+  gap: 0.35rem;
+}
+
+.bookmark-body .settings-actions {
+  margin-top: 0.5rem;
+}
+
+.bookmark-editor .confirm-actions {
+  flex-wrap: wrap;
+}
+
+.bookmark-editor .bookmark-manage {
+  margin-right: auto;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .bookmark-dialog:not(.is-detail) .bookmark-body,
+:is([data-device="android"], [data-device="linuxPhone"]) .bookmark-dialog.is-detail .bookmark-categories {
+  display: none;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .bookmark-categories {
+  flex: 1;
+  width: auto;
+  padding: 0 max(0px, calc(1.25rem - var(--dialog-scrollbar-width, 0px))) 1.25rem 1.25rem;
+  border: 0;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .bookmark-categories .tabbed-nav-item {
+  height: 3.75rem;
+  background: rgb(255 255 255 / 0.04);
+}

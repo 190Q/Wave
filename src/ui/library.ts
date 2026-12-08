@@ -62,6 +62,7 @@ import type {
 } from "../types";
 import { closeAddToPlaylist, openAddToPlaylist } from "./add-to-playlist";
 import { collectionCoverHtml, plainCoverStyle } from "./artwork";
+import { openBookmarks } from "./bookmarks";
 import { openChapterPicker } from "./chapter-picker";
 import { confirmDialog, promptDialog } from "./confirm";
 import { coverPlayHtml, syncCoverPlay } from "./cover-play";
@@ -1719,8 +1720,11 @@ export function openTrackMenu(
   const items: MenuItem[] = [];
 
   const book = !many ? state.tracksById.get(trackIds[0]) : undefined;
-  if (book && state.settings.audiobookChaptersEnabled && mediaTypeOf(book, state.settings) === "audiobook") {
-    items.push({ label: "Play from a chapter", action: () => openChapterPicker(book.id, collectionId) });
+  if (book && mediaTypeOf(book, state.settings) === "audiobook") {
+    items.push({ label: "Manage bookmarks", action: () => openBookmarks(book.id) });
+    if (state.settings.audiobookChaptersEnabled) {
+      items.push({ label: "Play from a chapter", action: () => openChapterPicker(book.id, collectionId) });
+    }
   }
 
   if (isTouch() && trackIds.length === 1 && everyHeld) {

@@ -19,6 +19,10 @@ const mocks = {
   "../lib/search": "export const searchTracks = () => []; export const scoreItems = () => [];",
   "../lib/state": `
     export const getState = () => globalThis.__popupTest.state;
+    export const player = {
+      onChange: () => () => {},
+      snapshot: () => ({ sourceId: null, playing: false }),
+    };
     export const setSearch = (value) => {
       globalThis.__popupTest.state.search = value;
       globalThis.__popupTest.subscribers.forEach((listener) => listener());
@@ -272,14 +276,18 @@ test("secondary mouse presses do not dismiss the search backdrop", () => {
 });
 
 test("reopening search cancels its pending close", () => {
-  const { elements, window } = setup();
+  const { context, elements, window } = setup();
   mountTopbar();
   focusSearch();
+  elements.search.value = "song";
+  elements.search.emit("input");
   elements["search-modal"].emit("touchstart");
   focusSearch();
   window.flush(220);
   assert.equal(elements["search-modal"].hidden, false);
   assert.equal(elements["search-modal"].classList.contains("is-closed"), false);
+  assert.equal(elements.search.value, "song");
+  assert.equal(context.state.search, "song");
 });
 
 test("a suppressed long-press click does not dismiss its menu", () => {

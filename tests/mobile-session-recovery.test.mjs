@@ -669,7 +669,7 @@ test("restoration keeps the exact cursor when a queue repeats a song", async () 
   assertPosition(app.player.positionMs, 12000);
 });
 
-test("shuffle, replaying the active playlist, and selecting a song start fresh", async () => {
+test("shuffle and selecting a song start fresh while the active playlist toggles playback", async () => {
   values.clear();
   const app = await boot(null, false, {}, playlists);
   app.playCollection("first");
@@ -685,9 +685,17 @@ test("shuffle, replaying the active playlist, and selecting a song start fresh",
 
   app.player.moveTo("b");
   app.player.seek(33000);
+  const shuffled = [...app.player.snapshot().order];
   app.playCollection("first");
-  assert.equal(app.player.currentId, "a");
-  assertPosition(app.player.positionMs, 0);
+  assert.equal(app.player.currentId, "b");
+  assertPosition(app.player.positionMs, 33000);
+  assert.equal(app.player.snapshot().playing, false);
+  assert.deepEqual(app.player.snapshot().order, shuffled);
+  app.playCollection("first");
+  assert.equal(app.player.currentId, "b");
+  assertPosition(app.player.positionMs, 33000);
+  assert.equal(app.player.snapshot().playing, true);
+  assert.deepEqual(app.player.snapshot().order, shuffled);
 
   app.player.moveTo("b");
   app.player.seek(24000);

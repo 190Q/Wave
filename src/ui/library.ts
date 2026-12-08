@@ -1,4 +1,5 @@
 import { COLLECTION_FILTERS, filterCollections, isCollectionVisible, isPinned, isUnknownCollection, playlistGenres, visibleCollections } from "../lib/collections";
+import { mediaTypeOf } from "../lib/audiobook-identification";
 import { device, isTouch } from "../lib/device";
 import { escapeHtml, formatDuration, formatTotalDuration, plural, songCount } from "../lib/format";
 import { bounce } from "../lib/motion";
@@ -61,6 +62,7 @@ import type {
 } from "../types";
 import { closeAddToPlaylist, openAddToPlaylist } from "./add-to-playlist";
 import { collectionCoverHtml, plainCoverStyle } from "./artwork";
+import { openChapterPicker } from "./chapter-picker";
 import { confirmDialog, promptDialog } from "./confirm";
 import { coverPlayHtml } from "./cover-play";
 import { hydrateCovers } from "./covers";
@@ -1683,6 +1685,11 @@ export function openTrackMenu(
   const everyPending = trackIds.every((id) => state.pendingById.has(id));
 
   const items: MenuItem[] = [];
+
+  const book = !many ? state.tracksById.get(trackIds[0]) : undefined;
+  if (book && state.settings.audiobookChaptersEnabled && mediaTypeOf(book, state.settings) === "audiobook") {
+    items.push({ label: "Play from a chapter", action: () => openChapterPicker(book.id, collectionId) });
+  }
 
   if (isTouch() && trackIds.length === 1 && everyHeld) {
     items.push({

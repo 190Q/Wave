@@ -1,12 +1,14 @@
 import { createIcon } from "../assets/icons/index";
 import { mediaTypeOf } from "../lib/analytics";
-import { audiobookRewindMs } from "../lib/audiobook";
+import { audiobookRewindMs, chapterIndex } from "../lib/audiobook";
 import { device, insets, isTouch } from "../lib/device";
 import { formatDuration } from "../lib/format";
 import { bounce, reduceMotionActive } from "../lib/motion";
 import { MAX_VOLUME, MIN_VOLUME } from "../lib/player";
 import {
   currentTrack,
+  audiobookModesAllowed,
+  chaptersFor,
   getState,
   player,
   setVolume,
@@ -412,9 +414,17 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
     paintedTrack = snapshot.currentId;
     paintedTravel = snapshot.travel;
     paintedPosition = positionMs;
-    const fraction = durationMs > 0 ? Math.min(positionMs / durationMs, 1) : 0;
+    const chapters = chaptersFor(currentTrack());
+    const chapterNumber = chapterIndex(chapters, positionMs);
+    if (chapterNumber >= 0) position.textContent = `${chapterNumber + 1} / ${chapters.length}`;
+    const chapter = getState().settings.audiobookChapterProgress
+      ? chapters[chapterNumber]
+      : undefined;
+    const displayedPosition = chapter ? Math.max(0, positionMs - chapter.startMs) : positionMs;
+    const displayedDuration = chapter ? chapter.endMs - chapter.startMs : durationMs;
+    const fraction = displayedDuration > 0 ? Math.min(displayedPosition / displayedDuration, 1) : 0;
     if (resetTimer === null) setProgress(fraction);
-    setTime(positionMs, durationMs);
+    setTime(displayedPosition, displayedDuration);
   };
 
   let lastPlaying: boolean | null = null;
@@ -430,6 +440,9 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
     const snapshot = player.snapshot();
     const track = currentTrack();
     const idle = !track;
+    const modesAllowed = audiobookModesAllowed(track);
+    shuffle.hidden = !modesAllowed;
+    repeat.hidden = !modesAllowed;
     showPercentage = !!track && getState().settings.audiobookProgressPercentage && mediaTypeOf(track, getState().settings) === "audiobook";
     percentageOnElapsed = getState().settings.audiobookPercentageOnElapsed;
     timeNow.disabled = idle;
@@ -468,11 +481,17 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
       paintVolume(snapshot.volume);
     }
 
-    position.textContent = track ? `${snapshot.cursor + 1} / ${snapshot.order.length}` : "";
+    const chapters = chaptersFor(track);
+    const chapter = chapterIndex(chapters, snapshot.positionMs);
+    position.textContent = track
+      ? chapter >= 0 ? `${chapter + 1} / ${chapters.length}` : `${snapshot.cursor + 1} / ${snapshot.order.length}`
+      : "";
 
     for (const control of [previous, play, next, shuffle, repeat]) {
       control.toggleAttribute("disabled", idle);
     }
+    shuffle.disabled = idle || !modesAllowed;
+    repeat.disabled = idle || !modesAllowed;
 
     if (scrubbing) setTime(paintedPosition, snapshot.durationMs);
     else paintProgress(snapshot.positionMs, snapshot.durationMs);

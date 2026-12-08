@@ -105,6 +105,8 @@ export class Player {
     sourceOf: (trackId: string) => PlayerSource | undefined,
     private readonly sourceError?: (message: string) => void,
     private readonly rewindOnPause?: (trackId: string, durationMs: number) => number,
+    private readonly stepChapter?: (direction: number) => boolean,
+    private readonly allowPlaybackModes?: (trackId: string) => boolean,
   ) {
     this.engine = engine;
     this.sourceOf = sourceOf;
@@ -151,7 +153,7 @@ export class Player {
     }
     const changed = this.cursor !== index || this.playing !== playing;
     if (!changed) return;
-    this.cursor = index;
+    this.moveCursor(index);
     this.loadedId = trackId;
     this.playing = playing;
     this.resumeAfterInterruption = false;
@@ -263,7 +265,7 @@ export class Player {
     this.sourceOrder = [...trackIds, ...extra];
 
     const current = this.currentId;
-    if (this.shuffle) {
+    if (this.shuffle && this.modesAllowed()) {
       // Songs already queued keep the places they were shuffled into.
       const fresh = [...arrived];
       shuffleInPlace(fresh);
@@ -298,6 +300,7 @@ export class Player {
     this.shuffle = playback.shuffle;
     this.repeat = playback.repeat === "all" ? "all" : "off";
     this.muted = playback.muted;
+    if (this.shuffle && this.sourceOrder.length > 0 && !this.modesAllowed()) this.rebuildOrder(this.currentId);
     this.sampleListening();
     if (!keepCurrent) {
       this.playing = native?.playing ?? false;
@@ -332,7 +335,7 @@ export class Player {
     if (index < 0) {
       return;
     }
-    this.cursor = index;
+    this.moveCursor(index);
     this.startCurrent();
   }
 
@@ -341,7 +344,7 @@ export class Player {
     if (index < 0) {
       return;
     }
-    this.cursor = index;
+    this.moveCursor(index);
     this.loadCurrent(this.playing, 0);
     this.emitChange();
     this.emitProgress();
@@ -482,12 +485,28 @@ export class Player {
     if (!this.hasQueue) {
       return;
     }
+    if (this.stepChapter?.(1)) return;
+    this.advance();
+  }
+
+  private modesAllowed(): boolean {
+    return !this.currentId || (this.allowPlaybackModes?.(this.currentId) ?? true);
+  }
+
+  reconcilePlaybackModes(previouslyAllowed: boolean): void {
+    if (this.shuffle && this.hasQueue && previouslyAllowed !== this.modesAllowed()) {
+      this.rebuildOrder(this.currentId);
+      this.emitChange();
+    }
+  }
+
+  private advance(): void {
     if (this.cursor + 1 < this.order.length) {
-      this.cursor += 1;
+      this.moveCursor(this.cursor + 1);
       this.travel += 1;
       this.startCurrent();
-    } else if (this.repeat === "all") {
-      this.cursor = 0;
+    } else if (this.repeat === "all" && this.modesAllowed()) {
+      this.moveCursor(0);
       this.travel += 1;
       this.startCurrent();
     }
@@ -497,12 +516,13 @@ export class Player {
     if (!this.hasQueue) {
       return;
     }
+    if (this.stepChapter?.(-1)) return;
     if (this.cursor > 0) {
-      this.cursor -= 1;
+      this.moveCursor(this.cursor - 1);
       this.travel -= 1;
       this.startCurrent();
-    } else if (this.repeat === "all") {
-      this.cursor = this.order.length - 1;
+    } else if (this.repeat === "all" && this.modesAllowed()) {
+      this.moveCursor(this.order.length - 1);
       this.travel -= 1;
       this.startCurrent();
     }
@@ -531,7 +551,7 @@ export class Player {
   }
 
   setShuffle(on: boolean): void {
-    if (this.shuffle === on) {
+    if (this.shuffle === on || !this.modesAllowed()) {
       return;
     }
     const keep = this.currentId;
@@ -542,7 +562,7 @@ export class Player {
 
   /** Sets repeat to an exact mode, which is what the API asks for. */
   setRepeat(mode: RepeatMode): void {
-    if (this.repeat === mode) {
+    if (this.repeat === mode || !this.modesAllowed()) {
       return;
     }
     this.repeat = mode;
@@ -605,6 +625,7 @@ export class Player {
     if (index < 0) {
       return;
     }
+    const previouslyAllowed = this.modesAllowed();
     const wasCurrent = index === this.cursor;
     if (wasCurrent) {
       this.sampleListening();
@@ -620,6 +641,7 @@ export class Player {
       this.cursor -= 1;
     } else if (wasCurrent) {
       this.cursor = Math.min(this.cursor, this.order.length - 1);
+      if (this.shuffle && previouslyAllowed !== this.modesAllowed()) this.rebuildOrder(this.currentId);
       this.loadCurrent(this.playing);
     }
     this.orderRevision += 1;
@@ -629,8 +651,8 @@ export class Player {
 
   /** The track ran out: move on, or stop at the end of the queue. */
   handleEnded(): void {
-    if (this.cursor + 1 < this.order.length || this.repeat === "all") {
-      this.next();
+    if (this.cursor + 1 < this.order.length || (this.repeat === "all" && this.modesAllowed())) {
+      this.advance();
     } else {
       this.finish();
     }
@@ -679,8 +701,16 @@ export class Player {
     this.emitChange();
   }
 
+  private moveCursor(index: number): void {
+    const previouslyAllowed = this.modesAllowed();
+    this.cursor = index;
+    if (this.shuffle && previouslyAllowed !== this.modesAllowed()) {
+      this.rebuildOrder(this.currentId);
+    }
+  }
+
   private rebuildOrder(keepId: string | null): void {
-    if (this.shuffle) {
+    if (this.shuffle && (!keepId || (this.allowPlaybackModes?.(keepId) ?? true))) {
       const rest = this.sourceOrder.filter((id) => id !== keepId);
       shuffleInPlace(rest);
       this.order = keepId ? [keepId, ...rest] : rest;

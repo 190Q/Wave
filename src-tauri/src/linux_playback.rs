@@ -23,8 +23,8 @@ fn loudness_gain(row: &crate::catalog::TrackRow) -> f64 {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn media_type_for_row(row: &crate::catalog::TrackRow, settings: &crate::state::Settings) -> &'static str {
-    let name = row.rel_path.rsplit(['/', '\\']).next().unwrap_or("");
+fn media_type_for_path(row: &crate::catalog::TrackRow, settings: &crate::state::Settings, path: &str) -> &'static str {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or("");
     let extension = name.rsplit_once('.').map(|(_, extension)| extension.to_lowercase()).unwrap_or_default();
     let genre = row.genre.as_deref().unwrap_or("").to_lowercase();
     if settings.audiobook_extensions.contains(&extension)
@@ -58,6 +58,8 @@ pub struct NativeTrack {
     pub audio_cut_error: Option<String>,
     pub codec: String,
     pub media_type: String,
+    pub chapter_starts_ms: Option<Vec<u64>>,
+    pub playback_modes_allowed: bool,
     pub artwork: String,
     pub colour: String,
     /// Loudness normalisation selected by the frontend for this exact track.
@@ -189,11 +191,17 @@ impl Queue {
         if self.report.shuffle == enabled {
             return;
         }
+        self.arrange_order(enabled);
+        self.report.shuffle = enabled;
+    }
+
+    fn arrange_order(&mut self, enabled: bool) {
         let current = self.report.current_id.clone();
         let source = self
             .report
             .source_order
             .clone()
+            .filter(|order| !order.is_empty())
             .unwrap_or_else(|| self.report.order.clone().unwrap_or_default());
         let order = if enabled {
             let mut remaining: Vec<String> = source
@@ -213,7 +221,12 @@ impl Queue {
             .and_then(|id| order.iter().position(|candidate| candidate == id))
             .unwrap_or(0);
         self.report.order = Some(order);
-        self.report.shuffle = enabled;
+    }
+
+    fn reconcile_shuffle(&mut self, previously_allowed: bool) {
+        if self.report.shuffle && previously_allowed != self.modes_allowed() {
+            self.arrange_order(self.modes_allowed());
+        }
     }
 
     fn shuffle_in_place(&mut self, values: &mut [String]) {
@@ -249,6 +262,26 @@ impl Queue {
             .current_id
             .as_deref()
             .and_then(|id| self.tracks.get(id))
+    }
+
+    fn modes_allowed(&self) -> bool {
+        self.track().is_none_or(|track| track.media_type != "audiobook" || track.playback_modes_allowed)
+    }
+
+    fn step_chapter(&mut self, direction: i8) -> bool {
+        let Some(chapters) = self.track().and_then(|track| track.chapter_starts_ms.as_ref()) else {
+            return false;
+        };
+        if chapters.is_empty() {
+            return false;
+        }
+        let index = chapters.partition_point(|start| *start as f64 <= self.report.position_ms).saturating_sub(1);
+        let target = if direction > 0 { index.checked_add(1) } else { index.checked_sub(1) };
+        let Some(position) = target.and_then(|index| chapters.get(index)).copied() else {
+            return false;
+        };
+        self.report.position_ms = position as f64;
+        true
     }
 
     fn level(&self) -> f64 {
@@ -314,6 +347,9 @@ impl Queue {
         }
 
         self.report = normalise_report(sync.report);
+        if self.report.shuffle && !self.modes_allowed() {
+            self.arrange_order(false);
+        }
         if self
             .report
             .order
@@ -390,6 +426,7 @@ impl Queue {
         }
 
         let before = self.report.clone();
+        let mut chapter_step = false;
         match command.action.as_str() {
             "play" => {
                 if self.track().is_some() {
@@ -408,8 +445,14 @@ impl Queue {
                     self.report.playing = !self.report.playing;
                 }
             }
-            "next" => self.step(1),
-            "previous" => self.step(-1),
+            "next" => {
+                chapter_step = self.step_chapter(1);
+                if !chapter_step { self.step(1); }
+            }
+            "previous" => {
+                chapter_step = self.step_chapter(-1);
+                if !chapter_step { self.step(-1); }
+            }
             "stop" => {
                 self.report.playing = false;
                 self.report.position_ms = 0.0;
@@ -434,16 +477,18 @@ impl Queue {
                 }
             }
             "shuffle" => {
-                if let Some(shuffle) = command.flag {
+                if let Some(shuffle) = command.flag.filter(|_| self.modes_allowed()) {
                     self.set_shuffle(shuffle);
                 }
             }
             "repeat" => {
-                self.report.repeat = if command.text.as_deref() == Some("all") {
-                    "all".to_string()
-                } else {
-                    "off".to_string()
-                };
+                if self.modes_allowed() {
+                    self.report.repeat = if command.text.as_deref() == Some("all") {
+                        "all".to_string()
+                    } else {
+                        "off".to_string()
+                    };
+                }
             }
             "playTrack" => {
                 let id = command
@@ -467,7 +512,7 @@ impl Queue {
         self.clamp_position();
         self.revision = self.revision.wrapping_add(1);
         self.transition(command.action.clone(), before.current_id.clone());
-        self.effect_after(&before, command.action.as_str())
+        self.effect_after(&before, if chapter_step { "chapter" } else { command.action.as_str() })
     }
 
     fn effect_after(&self, before: &Report, action: &str) -> Result<Effect, String> {
@@ -495,6 +540,7 @@ impl Queue {
             && before.current_id == self.report.current_id
             && self.report.current_id.is_some()
             && self.report.repeat == "all"
+            && self.modes_allowed()
         {
             let track = self
                 .track()
@@ -530,6 +576,7 @@ impl Queue {
     }
 
     fn step(&mut self, direction: i8) {
+        let previously_allowed = self.modes_allowed();
         let Some(order) = self.report.order.as_ref() else {
             return;
         };
@@ -540,11 +587,11 @@ impl Queue {
         let next = if direction > 0 {
             (self.report.cursor < last)
                 .then_some(self.report.cursor + 1)
-                .or_else(|| (self.report.repeat == "all").then_some(0))
+                .or_else(|| (self.report.repeat == "all" && self.modes_allowed()).then_some(0))
         } else {
             (self.report.cursor > 0)
                 .then(|| self.report.cursor - 1)
-                .or_else(|| (self.report.repeat == "all").then_some(last))
+                .or_else(|| (self.report.repeat == "all" && self.modes_allowed()).then_some(last))
         };
         if let Some(cursor) = next {
             let id = order.get(cursor).cloned();
@@ -556,10 +603,12 @@ impl Queue {
                 .track()
                 .map(|track| track.duration_ms as f64)
                 .unwrap_or_default();
+            self.reconcile_shuffle(previously_allowed);
         }
     }
 
     fn select(&mut self, id: &str, playing: bool) -> Result<(), String> {
+        let previously_allowed = self.modes_allowed();
         let order = self
             .report
             .order
@@ -578,6 +627,7 @@ impl Queue {
             .get(id)
             .map(|track| track.duration_ms as f64)
             .unwrap_or_default();
+        self.reconcile_shuffle(previously_allowed);
         Ok(())
     }
 
@@ -605,7 +655,9 @@ impl Queue {
             .map(ToString::to_string)
             .or_else(|| track_ids.first().cloned());
         let mut order = track_ids.clone();
-        if self.report.shuffle {
+        if self.report.shuffle && current.as_deref().and_then(|id| self.tracks.get(id))
+            .is_none_or(|track| track.media_type != "audiobook" || track.playback_modes_allowed)
+        {
             order.retain(|id| Some(id) != current.as_ref());
             self.shuffle_in_place(&mut order);
             if let Some(current) = current.as_ref() {
@@ -654,6 +706,7 @@ impl Queue {
 
     fn remove(&mut self, id: Option<&str>) -> Result<(), String> {
         let id = id.ok_or_else(|| "the queue command needs trackId".to_string())?;
+        let previously_allowed = self.modes_allowed();
         let Some(index) = self
             .report
             .order
@@ -687,6 +740,7 @@ impl Queue {
                 .track()
                 .map(|track| track.duration_ms as f64)
                 .unwrap_or_default();
+            self.reconcile_shuffle(previously_allowed);
         } else if index < self.report.cursor {
             self.report.cursor -= 1;
         }
@@ -760,7 +814,7 @@ pub(crate) mod runtime {
     use tauri::{AppHandle, Emitter, Manager, State};
     use zbus::blocking::{Connection, Proxy};
 
-    use super::{Effect, NativeAudioCut, NativeTrack, Queue, STATE_EVENT, Status, Sync, loudness_gain, media_type_for_row, milliseconds};
+    use super::{Effect, NativeAudioCut, NativeTrack, Queue, STATE_EVENT, Status, Sync, loudness_gain, media_type_for_path, milliseconds};
     use crate::analytics::{Analytics, PlayRecord, TrackSnapshot};
     use crate::api::player::{Command, Report};
     use crate::catalog::{Catalog, TrackRow};
@@ -1344,7 +1398,9 @@ pub(crate) mod runtime {
                     engine.sample(queue);
                 }
                 let before = queue.report.clone();
+                ensure_current_chapters(app, queue);
                 let effect = resolve_command(app, queue, &command)?;
+                ensure_current_chapters(app, queue);
                 let effect = rewind_pause(queue, &before, effect, &settings);
                 let reason = if command.action == "stop" {
                     Some("stopped")
@@ -1706,11 +1762,12 @@ pub(crate) mod runtime {
                                 let before = queue.report.clone();
                                 queue.step(1);
                                 if before.current_id == queue.report.current_id
-                                    && queue.report.repeat != "all"
+                                    && (queue.report.repeat != "all" || !queue.modes_allowed())
                                 {
                                     queue.report.playing = false;
                                     queue.report.position_ms = queue.report.duration_ms.max(0.0);
                                 }
+                                ensure_current_chapters(&app, queue);
                                 queue.revision = queue.revision.wrapping_add(1);
                                 queue.transition("ended", before.current_id.clone());
                                 let history = listening.reconcile(
@@ -1808,6 +1865,24 @@ pub(crate) mod runtime {
         id: String,
         name: String,
         tracks: Vec<NativeTrack>,
+    }
+
+    fn ensure_current_chapters(app: &AppHandle, queue: &mut Queue) {
+        let settings = app.state::<Store>().snapshot().settings;
+        let previously_allowed = queue.modes_allowed();
+        let Some(id) = queue.report.current_id.as_ref() else { return };
+        let Some(track) = queue.tracks.get_mut(id) else { return };
+        track.playback_modes_allowed = track.media_type != "audiobook" || settings.audiobook_show_shuffle_repeat;
+        if !settings.audiobook_chapters_enabled || track.media_type != "audiobook" {
+            track.chapter_starts_ms = None;
+        } else if track.chapter_starts_ms.is_none() {
+            let mut starts: Vec<u64> = crate::chapters::read_chapters(Path::new(&track.path))
+                .unwrap_or_default().into_iter().map(|chapter| chapter.start_ms)
+                .filter(|start| *start < track.duration_ms).collect();
+            if let Some(first) = starts.first_mut() { *first = 0; }
+            track.chapter_starts_ms = Some(starts);
+        }
+        queue.reconcile_shuffle(previously_allowed);
     }
 
     fn resolve_command(
@@ -2070,7 +2145,8 @@ pub(crate) mod runtime {
             return Err("edited audio needs the WebKit playback path".to_string());
         }
         let removed: u64 = audio_cuts.iter().map(|cut| cut.end_ms - cut.start_ms).sum();
-        let media_type = media_type_for_row(row, &state.settings);
+        let path = crate::library::audio_file(catalog.root(), row)?.to_string_lossy().into_owned();
+        let media_type = media_type_for_path(row, &state.settings, &path);
         let gain = if state.settings.normalize_volume
             && !(state.settings.audiobook_ignore_normalisation && media_type == "audiobook")
         {
@@ -2080,9 +2156,7 @@ pub(crate) mod runtime {
         };
         Ok(NativeTrack {
             id: row.id.clone(),
-            path: crate::library::audio_file(catalog.root(), row)?
-                .to_string_lossy()
-                .into_owned(),
+            path,
             title: row.title.clone(),
             artist: row.artist.clone().unwrap_or_default(),
             album: row.album.clone().unwrap_or_default(),
@@ -2095,6 +2169,8 @@ pub(crate) mod runtime {
             audio_cut_error: None,
             codec: row.codec.clone(),
             media_type: media_type.to_string(),
+            chapter_starts_ms: None,
+            playback_modes_allowed: media_type != "audiobook" || state.settings.audiobook_show_shuffle_repeat,
             artwork: row
                 .cover_path
                 .as_ref()
@@ -2840,16 +2916,18 @@ mod tests {
             duration_ms: 7_200_000,
             ..Default::default()
         };
-        assert_eq!(media_type_for_row(&row, &settings), "audiobook");
+        assert_eq!(media_type_for_path(&row, &settings, &row.rel_path), "audiobook");
         settings.audiobook_extensions.clear();
-        assert_eq!(media_type_for_row(&row, &settings), "podcast");
+        assert_eq!(media_type_for_path(&row, &settings, &row.rel_path), "podcast");
         settings.audiobook_identify_by_length = true;
-        assert_eq!(media_type_for_row(&row, &settings), "audiobook");
+        assert_eq!(media_type_for_path(&row, &settings, &row.rel_path), "audiobook");
         settings.audiobook_identify_by_length = false;
         row.genre = Some("Audiobook".into());
-        assert_eq!(media_type_for_row(&row, &settings), "audiobook");
+        assert_eq!(media_type_for_path(&row, &settings, &row.rel_path), "audiobook");
         settings.audiobook_identify_by_genre = false;
-        assert_eq!(media_type_for_row(&row, &settings), "music");
+        assert_eq!(media_type_for_path(&row, &settings, &row.rel_path), "music");
+        settings.audiobook_extensions.push("m4b".into());
+        assert_eq!(media_type_for_path(&row, &settings, "/books/linked.m4b"), "audiobook");
     }
 
     fn track(id: &str) -> NativeTrack {
@@ -2877,6 +2955,57 @@ mod tests {
             replace,
             ..Sync::default()
         }
+    }
+
+    #[test]
+    fn audiobook_commands_step_chapters_and_preserve_music_modes() {
+        let mut update = sync(false);
+        update.tracks[0].media_type = "audiobook".into();
+        update.tracks[0].chapter_starts_ms = Some(vec![0, 10_000, 20_000]);
+        update.report.repeat = "all".into();
+        update.report.shuffle = true;
+        let mut queue = Queue::default();
+        queue.sync(update).unwrap();
+
+        assert!(matches!(queue.command(&Command::new("next")).unwrap(), Effect::Seek(10_000)));
+        assert!(matches!(queue.command(&Command::new("previous")).unwrap(), Effect::Seek(0)));
+        let mut repeat = Command::new("repeat");
+        repeat.text = Some("off".into());
+        queue.command(&repeat).unwrap();
+        let mut shuffle = Command::new("shuffle");
+        shuffle.flag = Some(false);
+        queue.command(&shuffle).unwrap();
+        assert_eq!(queue.report.repeat, "all");
+        assert!(queue.report.shuffle);
+        queue.report.order = Some(vec!["one".into()]);
+        queue.report.position_ms = 20_000.0;
+        queue.step(1);
+        assert_eq!(queue.report.position_ms, 20_000.0);
+        assert_eq!(queue.report.current_id.as_deref(), Some("one"));
+
+        queue.tracks.get_mut("one").unwrap().playback_modes_allowed = true;
+        queue.command(&repeat).unwrap();
+        queue.command(&shuffle).unwrap();
+        assert_eq!(queue.report.repeat, "off");
+        assert!(!queue.report.shuffle);
+    }
+
+    #[test]
+    fn removing_current_track_reconciles_audiobook_shuffle() {
+        let mut update = sync(false);
+        update.tracks[1].media_type = "audiobook".into();
+        update.tracks.push(track("three"));
+        update.report.order = Some(vec!["one".into(), "two".into(), "three".into()]);
+        update.report.source_order = Some(vec!["one".into(), "three".into(), "two".into()]);
+        update.report.shuffle = true;
+        let mut queue = Queue::default();
+        queue.sync(update).unwrap();
+        queue.remove(Some("one")).unwrap();
+        assert_eq!(queue.report.current_id.as_deref(), Some("two"));
+        assert_eq!(queue.report.order, Some(vec!["three".into(), "two".into()]));
+        queue.remove(Some("two")).unwrap();
+        assert_eq!(queue.report.current_id.as_deref(), Some("three"));
+        assert_eq!(queue.report.order, Some(vec!["three".into()]));
     }
 
     #[test]

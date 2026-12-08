@@ -3,6 +3,12 @@
   width: min(20rem, 92vw);
 }
 
+.chapter-dialog input[type="range"] {
+  width: 100%;
+  margin-top: 1.25rem;
+  accent-color: var(--accent);
+}
+
 .confirm-dialog.has-suggestions {
   overflow: visible;
 }

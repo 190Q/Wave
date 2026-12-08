@@ -204,6 +204,7 @@ test("Linux native playback owns compatible queues without full queue syncs for 
     mediaType: "podcast",
     artwork: "",
     gain: 1,
+    playbackModesAllowed: true,
   });
   assert.match(colour, /^#[0-9a-f]{6}$/i);
   assert.equal(app.usesNativePlayback(), true);

@@ -446,6 +446,19 @@
         </form>
       </dialog>
 
+      <dialog class="seek-dialog chapter-dialog" id="chapter-dialog" aria-labelledby="chapter-title">
+        <form id="chapter-form">
+          <h2 class="confirm-title" id="chapter-title">Play from a chapter</h2>
+          <p class="confirm-message" id="chapter-name" aria-live="polite">Reading chapters...</p>
+          <input id="chapter-slider" type="range" min="0" max="0" step="1" value="0" aria-label="Chapter" disabled />
+          <p class="confirm-message" id="chapter-position"></p>
+          <div class="confirm-actions">
+            <button class="pill" id="chapter-cancel" type="button">Cancel</button>
+            <button class="pill pill-strong" id="chapter-play" type="submit" disabled>Play</button>
+          </div>
+        </form>
+      </dialog>
+
       <dialog
         class="confirm-dialog"
         id="confirm-dialog"

@@ -253,6 +253,30 @@ test("native queue is reclassified when identification settings change", async (
   assert.equal(queueMessages().at(-1).tracks[0].mediaType, "music");
 });
 
+test("native queue receives chapter positions and audiobook mode settings", async () => {
+  const state = app.getState();
+  const first = { ...state.tracksById.get("track-0"), id: "book-a", relativePath: "first.m4b", audioExtension: "m4b" };
+  const second = { ...first, id: "book-b", path: "content://media/book-b", relativePath: "second.m4b" };
+  state.tracksById = new Map([...state.tracksById, [first.id, first], [second.id, second]]);
+  globalThis.__nativeQueueIpc.audiobookChapters = async () => [
+    { startMs: 0, title: "Start" }, { startMs: 60000, title: "Next" },
+  ];
+  await app.updateSettings({
+    audiobookExtensions: ["m4b"], audiobookChaptersEnabled: true, audiobookShowShuffleRepeat: false,
+  });
+  messages.length = 0;
+  app.player.setQueue("books", "Books", [first.id, second.id], first.id, true);
+  app.syncNativeQueue();
+  await tick();
+  app.syncNativeQueue();
+  let sent = queueMessages().at(-1).tracks;
+  assert.deepEqual(sent.map((track) => track.chapterStartsMs), [[0, 60000], [0, 60000]]);
+  assert.ok(sent.every((track) => !track.playbackModesAllowed));
+  await app.updateSettings({ audiobookChaptersEnabled: false, audiobookShowShuffleRepeat: true });
+  sent = queueMessages().at(-1).tracks;
+  assert.ok(sent.every((track) => track.chapterStartsMs.length === 0 && track.playbackModesAllowed));
+});
+
 test("native queue classifies linked Android audio by its saved extension", async () => {
   const state = app.getState();
   const track = {
@@ -262,6 +286,7 @@ test("native queue classifies linked Android audio by its saved extension", asyn
     audioExtension: "m4a",
   };
   state.tracksById = new Map(state.tracksById).set(track.id, track);
+  app.player.setQueue("selection", "Selection", ["track-0", "track-1"], "track-1", true);
   messages.length = 0;
   await app.updateSettings({ audiobookExtensions: ["m4a"], audiobookIdentifyByGenre: false });
   assert.equal(queueMessages().at(-1).tracks[0].mediaType, "audiobook");

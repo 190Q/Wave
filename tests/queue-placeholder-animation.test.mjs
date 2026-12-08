@@ -14,7 +14,9 @@ const context = {
   swaps: [],
   player: {
     snapshot: () => context.snapshot,
+    get currentId() { return context.snapshot.currentId; },
     onChange: (callback) => { context.change = callback; },
+    onProgress: (callback) => { context.progress = callback; },
     moveTo: (id) => {
       context.moves.push(id);
       context.snapshot.cursor = context.snapshot.order.indexOf(id);
@@ -46,6 +48,14 @@ const mocks = {
     export const trackById = (id) => id ? {
       id, title: id, artist: "artist", artworkPath: context.missing.has(id) ? null : id,
     } : undefined;
+    export const currentTrack = () => trackById(context.snapshot.currentId);
+    export const chaptersFor = (track) => track?.id === context.bookId ? context.chapters : [];
+    export const audiobookModesAllowed = () => true;
+    export const seekToChapter = (index) => {
+      context.chapterSeeks.push(index);
+      context.snapshot.positionMs = context.chapters[index].startMs;
+      context.progress(context.snapshot.positionMs);
+    };
     export const artworkUrlFor = (track, tier) =>
       track.artworkPath && !(tier === "idle" && context.idleUnloaded.has(track.id)) &&
       (context.readyIds ? context.readyIds.has(track.id) : context.ready)
@@ -204,6 +214,9 @@ function setup(kind = "android", observeSize = false, visibility, idleUnloaded =
   context.moves = [];
   context.plays = [];
   context.resumes = [];
+  context.bookId = null;
+  context.chapters = [];
+  context.chapterSeeks = [];
   context.snapshot = snapshot("first", 30);
   const carousel = new FakeElement();
   const stage = new FakeElement();
@@ -267,6 +280,28 @@ function runFrame(frames, time = performance.now()) {
   frames.delete(id);
   callback(time);
 }
+
+test("the current audiobook is projected into chapter cards that seek within the file", () => {
+  const { carousel, live } = setup("desktop");
+  context.reducedMotion = true;
+  context.bookId = "first-0";
+  context.chapters = [
+    { startMs: 0, title: "Opening" },
+    { startMs: 30000, title: "Chapter 2" },
+    { startMs: 60000, title: "Finale" },
+  ];
+  context.snapshot.positionMs = 35000;
+  context.change();
+  assert.equal(live.children.find((card) => card.dataset.slot === "1").querySelector(".card-title").textContent, "Chapter 2");
+  assert.equal(live.children.find((card) => card.dataset.slot === "2").querySelector(".card-title").textContent, "Finale");
+
+  carousel.dispatch("click", { target: live.children.find((card) => card.dataset.slot === "2") });
+  assert.deepEqual(context.chapterSeeks, [2]);
+  assert.deepEqual(context.resumes, ["first-0"]);
+  assert.equal(context.snapshot.currentId, "first-0");
+  assert.equal(context.snapshot.positionMs, 60000);
+  assert.equal(live.children.find((card) => card.dataset.slot === "2").dataset.offset, "0");
+});
 
 test("Linux phone drag frames update positions without repeating artwork work", () => {
   const { carousel, live, frames } = setup("linuxPhone");

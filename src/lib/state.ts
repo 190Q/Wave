@@ -64,7 +64,7 @@ import { nearbyArtwork } from "./artwork-priority";
 import { AndroidAudioEngine, nextForegroundCut, type NativeSnapshot } from "./android-audio";
 import { AudioEngine, trackAudioPath } from "./audio";
 import { mountAudioWatchdog } from "./audio-watchdog";
-import { audiobookRewindMs } from "./audiobook";
+import { audiobookRewindMs, chapterIndex, playbackChapters, type PlaybackChapter } from "./audiobook";
 import { mediaTypeOf } from "./audiobook-identification";
 import type { EqProfile } from "./autoeq";
 import { COLLECTION_FILTERS, buildCollections, findCollection, isUnknownCollection, sortAlbumTracks } from "./collections";
@@ -224,6 +224,61 @@ export interface AppState {
   updateError: string | null;
 }
 
+const chapterCache = new Map<string, { track: Track; promise: Promise<PlaybackChapter[]>; chapters: PlaybackChapter[]; loaded: boolean }>();
+
+export function audiobookModesAllowed(track: Track | undefined): boolean {
+  return !track || state.settings.audiobookShowShuffleRepeat || mediaTypeOf(track, state.settings) !== "audiobook";
+}
+
+export function chaptersFor(track: Track | undefined): readonly PlaybackChapter[] {
+  if (!track || !state.settings.audiobookChaptersEnabled || mediaTypeOf(track, state.settings) !== "audiobook") return [];
+  const cached = chapterCache.get(track.id);
+  return cached?.track === track ? cached.chapters : [];
+}
+
+export function loadAudiobookChapters(track: Track): Promise<PlaybackChapter[]> {
+  if (!state.settings.audiobookChaptersEnabled || mediaTypeOf(track, state.settings) !== "audiobook") {
+    return Promise.resolve([]);
+  }
+  const cached = chapterCache.get(track.id);
+  if (cached?.track === track) return cached.promise;
+  const entry = { track, chapters: [] as PlaybackChapter[], loaded: false, promise: Promise.resolve([] as PlaybackChapter[]) };
+  entry.promise = ipc.audiobookChapters(track.id).then((chapters) => {
+    entry.chapters = playbackChapters(track, chapters);
+    entry.loaded = true;
+    if (chapterCache.get(track.id) === entry) {
+      invalidateNativeQueueTracks();
+      emit();
+    }
+    return entry.chapters;
+  });
+  chapterCache.set(track.id, entry);
+  return entry.promise;
+}
+
+export function seekToChapter(index: number): void {
+  const chapters = chaptersFor(currentTrack());
+  const chapter = chapters[index];
+  if (chapter) player.seek(chapter.startMs);
+}
+
+function stepAudiobookChapter(direction: number): boolean {
+  const chapters = chaptersFor(currentTrack());
+  const index = chapterIndex(chapters, player.positionMs);
+  if (index < 0) return false;
+  const target = index + direction;
+  if (target < 0 || target >= chapters.length) return false;
+  seekToChapter(target);
+  return true;
+}
+
+function ensureCurrentChapters(): void {
+  const track = currentTrack();
+  if (track && state.settings.audiobookChaptersEnabled && mediaTypeOf(track, state.settings) === "audiobook") {
+    void loadAudiobookChapters(track).catch(() => {});
+  }
+}
+
 export function loadImportCredentials(service: "spotify" | "tidal") {
   return ipc.loadImportCredentials(service);
 }
@@ -372,6 +427,9 @@ const state: AppState = {
     audiobookIdentifyByLength: false,
     audiobookExtensions: ["m4b"],
     audiobookMinMinutes: 120,
+    audiobookChaptersEnabled: true,
+    audiobookChapterProgress: false,
+    audiobookShowShuffleRepeat: false,
     audiobookProgressPercentage: false,
     audiobookPercentageOnElapsed: false,
     audiobookRewindEnabled: false,
@@ -662,7 +720,9 @@ const nativeAudio = isAndroidPlatform && window.waveNativePlayback
   ? new AndroidAudioEngine(audioHandlers, () => {
     noteTrackEnded();
     if (!uiActive()) return;
-    if (nextForegroundCut(player.snapshot(), (id) => state.tracksById.get(id))) player.next();
+    const snapshot = player.snapshot();
+    const playback = audiobookModesAllowed(currentTrack()) ? snapshot : { ...snapshot, repeat: "off" };
+    if (nextForegroundCut(playback, (id) => state.tracksById.get(id))) player.handleEnded();
   }, (path) => {
     const track = state.tracksById.get(player.currentId ?? "");
     return track?.path === path && audioStreamBase ? audioPath(track) : null;
@@ -798,7 +858,10 @@ export const player = new Player(engine, (trackId) => {
 }, (message) => setNotice(`Could not play this song: ${message}`), (trackId) => {
   if (nativeAudio?.usesNativePlayer || linuxNativeAudio?.active || linuxNativeAudio?.pending) return 0;
   return audiobookRewindMs(state.tracksById.get(trackId), state.settings);
-});
+}, (direction) => stepAudiobookChapter(direction), (trackId) => audiobookModesAllowed(state.tracksById.get(trackId)));
+
+player.onChange(ensureCurrentChapters);
+subscribe(ensureCurrentChapters);
 
 eq.onRoutingChange(() => {
   if (eq.canBypass && eq.hasSource(engine.element)) {
@@ -882,17 +945,23 @@ let audiobookSnapshots = Promise.resolve();
 
 function syncAudiobookIdentification(previous: Settings): void {
   const current = state.settings;
+  const track = currentTrack();
+  const modesPreviouslyAllowed = !track || previous.audiobookShowShuffleRepeat ||
+    mediaTypeOf(track, previous) !== "audiobook";
   const unchanged = previous.audiobookIdentifyByGenre === current.audiobookIdentifyByGenre &&
       previous.audiobookIdentifyByLength === current.audiobookIdentifyByLength &&
       sameList(previous.audiobookExtensions, current.audiobookExtensions) &&
       (!current.audiobookIdentifyByLength || previous.audiobookMinMinutes === current.audiobookMinMinutes);
-  if (!unchanged || previous.audiobookIgnoreNormalisation !== current.audiobookIgnoreNormalisation) {
+  if (!unchanged || previous.audiobookIgnoreNormalisation !== current.audiobookIgnoreNormalisation ||
+      previous.audiobookChaptersEnabled !== current.audiobookChaptersEnabled ||
+      previous.audiobookShowShuffleRepeat !== current.audiobookShowShuffleRepeat) {
     invalidateNativeQueueTracks();
   }
   if (!unchanged || previous.audiobookIgnoreNormalisation !== current.audiobookIgnoreNormalisation ||
       previous.normalizeVolume !== current.normalizeVolume) {
     player.refreshGain();
   }
+  player.reconcilePlaybackModes(modesPreviouslyAllowed);
   if ((!unchanged || !previous.analyticsEnabled) && current.analyticsEnabled && state.tracks.length > 0) {
     audiobookSnapshots = audiobookSnapshots.then(async () => {
       await rememberTracks(state.tracks);
@@ -913,8 +982,13 @@ function nativeTracksFor(order: readonly string[], revision: number): NativeQueu
     return nativeQueueTracks;
   }
 
+  const books: Track[] = [];
   nativeQueueTracks = order.flatMap((id) => {
     const track = state.tracksById.get(id);
+    if (track && nativeAudio && state.settings.audiobookChaptersEnabled &&
+        mediaTypeOf(track, state.settings) === "audiobook" && chapterCache.get(id)?.track !== track) {
+      books.push(track);
+    }
     return track ? [{
       id,
       path: track.path,
@@ -930,6 +1004,10 @@ function nativeTracksFor(order: readonly string[], revision: number): NativeQueu
       ...(track.audioCutError != null ? { audioCutError: track.audioCutError } : {}),
       codec: track.codec,
       mediaType: mediaTypeOf(track, state.settings),
+      ...(chapterCache.get(track.id)?.track === track && chapterCache.get(track.id)?.loaded
+        ? { chapterStartsMs: chaptersFor(track).map((chapter) => chapter.startMs) }
+        : state.settings.audiobookChaptersEnabled ? {} : { chapterStartsMs: [] }),
+      playbackModesAllowed: audiobookModesAllowed(track),
       artwork: track.artworkPath ?? "",
       colour: colourFor(track),
       gain: trackGain(track),
@@ -941,6 +1019,7 @@ function nativeTracksFor(order: readonly string[], revision: number): NativeQueu
   nativeQueueColours = state.colours;
   nativeQueueNormalise = state.settings.normalizeVolume;
   nativeQueueTracksVersion = nativeQueueTrackVersion;
+  if (books.length) prefetchNativeChapters(books);
   return nativeQueueTracks;
 }
 
@@ -955,6 +1034,30 @@ function linuxActivationKey(snapshot: ReturnType<Player["snapshot"]>): string {
 function blockLinuxNativeActivation(): void {
   linuxNativeActivationBlocked = true;
   linuxNativeActivationBlockedKey = linuxActivationKey(player.snapshot());
+}
+
+let prefetchingChapters = false;
+const nativeChapterPrefetch = new Map<string, Track>();
+
+function prefetchNativeChapters(books: Track[]): void {
+  for (const track of books) nativeChapterPrefetch.set(track.id, track);
+  if (prefetchingChapters) return;
+  prefetchingChapters = true;
+  void (async () => {
+    try {
+      while (nativeChapterPrefetch.size && state.settings.audiobookChaptersEnabled) {
+        const [id, track] = nativeChapterPrefetch.entries().next().value!;
+        nativeChapterPrefetch.delete(id);
+        if (trackById(id) === track && player.snapshot().order.includes(id) &&
+            mediaTypeOf(track, state.settings) === "audiobook") {
+          await loadAudiobookChapters(track).catch(() => {});
+        }
+      }
+    } finally {
+      nativeChapterPrefetch.clear();
+      prefetchingChapters = false;
+    }
+  })();
 }
 
 export function syncNativeQueue(): void {

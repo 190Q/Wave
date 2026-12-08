@@ -1,14 +1,19 @@
 import { device } from "../lib/device";
+import { chapterIndex } from "../lib/audiobook";
 import { escapeHtml } from "../lib/format";
 import {
   artworkUrlFor,
+  audiobookModesAllowed,
+  chaptersFor,
   colourFor,
+  currentTrack,
   ensureColour,
   getState,
   mayRevealArtwork,
   player,
   prioritizeNearbyArtwork,
   pruneArtworkQueue,
+  seekToChapter,
   stepTrack,
   subscribe,
   trackById,
@@ -79,9 +84,10 @@ export function mountQueue(visibility?: SheetVisibility): void {
   let pendingSweep: { signature: string; timer: number } | null = null;
   let timedOutSweep = "";
   let renderedOrder = "";
-  let cachedRevision = -1;
+  let cachedRevision = "";
   let cachedSignature = "";
   let cachedIds = new Set<string>();
+  let cachedRealIds = cachedIds;
   let renderedIds = new Set<string>();
   let renderedSourceId: string | null = null;
   let renderedLooping: boolean | null = null;
@@ -92,6 +98,42 @@ export function mountQueue(visibility?: SheetVisibility): void {
   let centerSlot = 0;
   let lastCursor = 0;
   let lastTravel = 0;
+
+  const chapterKey = (id: string, index: number): string => `${id}~chapter~${index}`;
+  const chapterPart = (id: string): { id: string; index: number } | null => {
+    const match = /^(.*)~chapter~(\d+)$/.exec(id);
+    return match ? { id: match[1], index: Number(match[2]) } : null;
+  };
+  const realId = (id: string): string => chapterPart(id)?.id ?? id;
+  const queueTrack = (id: string) => trackById(realId(id));
+  const queueTitle = (id: string): string | undefined => {
+    const part = chapterPart(id);
+    return part ? chaptersFor(trackById(part.id))[part.index]?.title : undefined;
+  };
+  const queueRevision = (snapshot: ReturnType<typeof player.snapshot>): string => {
+    const count = chaptersFor(currentTrack()).length;
+    return `${snapshot.queueRevision}:${count ? snapshot.currentId : ""}:${count}`;
+  };
+  const queueSnapshot = () => {
+    const snapshot = player.snapshot();
+    const chapters = chaptersFor(currentTrack());
+    const index = chapterIndex(chapters, snapshot.positionMs);
+    if (!snapshot.currentId || index < 0) return snapshot;
+    const order = snapshot.order.slice(0, snapshot.cursor)
+      .concat(chapters.map((_, at) => chapterKey(snapshot.currentId!, at)), snapshot.order.slice(snapshot.cursor + 1));
+    return { ...snapshot, order, cursor: snapshot.cursor + index };
+  };
+  const choose = (id: string, play: boolean): void => {
+    const part = chapterPart(id);
+    if (part && player.currentId === part.id) {
+      seekToChapter(part.index);
+      if (play) player.play();
+    } else if (play) {
+      player.playTrack(realId(id));
+    } else {
+      player.moveTo(realId(id));
+    }
+  };
 
   const rootStyles = getComputedStyle(document.documentElement);
   const remPx = parseFloat(rootStyles.fontSize) || 16;
@@ -210,7 +252,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
     visible: boolean,
   ): HTMLElement | null => {
     const index = indexAt(slot, total, looping);
-    const track = trackById(order[index]);
+    const track = queueTrack(order[index]);
     if (!track) {
       return null;
     }
@@ -231,7 +273,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
     card.innerHTML = `
       <div class="card-body" style="${coverStyle(track, tier, reveal)}">
         <div class="card-text">
-          <p class="card-title">${escapeHtml(track.title)}</p>
+          <p class="card-title">${escapeHtml(queueTitle(order[index]) ?? track.title)}</p>
           <p class="card-artist">${escapeHtml(track.artist ?? "Unknown artist")}</p>
         </div>
       </div>`;
@@ -620,7 +662,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
 
     for (const [slot, card] of cards) {
       const index = indexAt(slot, total, looping);
-      const track = trackById(order[index]);
+      const track = queueTrack(order[index]);
       if (!track) {
         continue;
       }
@@ -637,8 +679,9 @@ export function mountQueue(visibility?: SheetVisibility): void {
 
       const title = card.querySelector<HTMLElement>(".card-title");
       const artist = card.querySelector<HTMLElement>(".card-artist");
-      if (title && title.textContent !== track.title) {
-        title.textContent = track.title;
+      const titleText = queueTitle(order[index]) ?? track.title;
+      if (title && title.textContent !== titleText) {
+        title.textContent = titleText;
       }
       const artistName = track.artist ?? "Unknown artist";
       if (artist && artist.textContent !== artistName) {
@@ -685,9 +728,9 @@ export function mountQueue(visibility?: SheetVisibility): void {
   };
 
   const settle = (): void => {
-    const snapshot = player.snapshot();
+    const snapshot = queueSnapshot();
     const total = snapshot.order.length;
-    const looping = snapshot.repeat !== "off";
+    const looping = snapshot.repeat !== "off" && audiobookModesAllowed(currentTrack());
 
     const virtual = (android ? dragBase : centerSlot) - dragRem / spacingRem;
     bouncing = !looping && total > 1 && (virtual < 0 || virtual > total - 1);
@@ -708,7 +751,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
         // Move the strip first, so the render `moveTo` triggers is a no-op.
         centerSlot = targetSlot;
         lastCursor = index;
-        player.moveTo(trackId);
+        choose(trackId, false);
       }
     }
 
@@ -723,14 +766,14 @@ export function mountQueue(visibility?: SheetVisibility): void {
     }
     dragRem = (dragX - dragStartX) / remPx;
 
-    const snapshot = player.snapshot();
+    const snapshot = queueSnapshot();
     const total = snapshot.order.length;
-    const looping = snapshot.repeat !== "off";
+    const looping = snapshot.repeat !== "off" && audiobookModesAllowed(currentTrack());
     const rawCenter = (android ? dragBase : centerSlot) - dragRem / spacingRem;
     const virtualCenter = looping ? rawCenter : resist(rawCenter, total, false);
     if (
       (!visibility || visibility.visible("stack")) &&
-      snapshot.queueRevision === cachedRevision &&
+      queueRevision(snapshot) === cachedRevision &&
       snapshot.cursor === lastCursor &&
       snapshot.travel === lastTravel &&
       looping === renderedLooping &&
@@ -808,8 +851,9 @@ export function mountQueue(visibility?: SheetVisibility): void {
       return;
     }
 
-    const snapshot = player.snapshot();
-    const trackId = snapshot.order[Number(card.dataset.index)];
+    const snapshot = queueSnapshot();
+    const entryId = snapshot.order[Number(card.dataset.index)];
+    const trackId = entryId ? realId(entryId) : "";
     if (!trackId) {
       return;
     }
@@ -834,7 +878,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
     const source = getState().collections.find((collection) => collection.id === snapshot.sourceId);
     const collectionId = source?.trackIds.includes(trackId) ? source.id : null;
     openTrackMenu(card, collectionId, [trackId], { x: event.clientX, y: event.clientY }, {
-      play: () => player.playTrack(trackId),
+      play: () => choose(entryId, true),
     });
   });
 
@@ -852,16 +896,16 @@ export function mountQueue(visibility?: SheetVisibility): void {
     }
 
     const index = Number(card.dataset.index);
-    const snapshot = player.snapshot();
+    const snapshot = queueSnapshot();
     const trackId = snapshot.order[index];
     if (trackId) {
-      if (trackId === snapshot.currentId) {
+      if (!chapterPart(trackId) && trackId === snapshot.currentId) {
         player.play();
         return;
       }
       centerSlot = Number(card.dataset.slot);
       lastCursor = index;
-      player.playTrack(trackId);
+      choose(trackId, true);
     }
   });
 
@@ -908,12 +952,12 @@ export function mountQueue(visibility?: SheetVisibility): void {
   };
 
   const render = (): void => {
-    const snapshot = player.snapshot();
-    const looping = snapshot.repeat !== "off";
+    const snapshot = queueSnapshot();
+    const looping = snapshot.repeat !== "off" && audiobookModesAllowed(currentTrack());
     const total = snapshot.order.length;
 
     if (device() !== "desktop") {
-      prioritizeNearbyArtwork(snapshot.order, snapshot.cursor, looping);
+      prioritizeNearbyArtwork(chaptersFor(currentTrack()).length ? snapshot.order.map(realId) : snapshot.order, snapshot.cursor, looping);
     } else {
       prioritizeNearbyArtwork([], 0, false);
     }
@@ -923,10 +967,12 @@ export function mountQueue(visibility?: SheetVisibility): void {
     }
     dirty = false;
 
-    if (snapshot.queueRevision !== cachedRevision) {
-      cachedRevision = snapshot.queueRevision;
+    const revision = queueRevision(snapshot);
+    if (revision !== cachedRevision) {
+      cachedRevision = revision;
       cachedSignature = snapshot.order.join("|");
       cachedIds = new Set(snapshot.order);
+      cachedRealIds = chaptersFor(currentTrack()).length ? new Set([...cachedIds].map(realId)) : cachedIds;
     }
     const signature = cachedSignature;
 
@@ -1081,7 +1127,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
       for (const slot of cards.keys()) {
         window.add(snapshot.order[indexAt(slot, total, looping)]);
       }
-      pruneArtworkQueue(window, cachedIds);
+      pruneArtworkQueue(new Set([...window].map(realId)), cachedRealIds);
     }
 
     flushEntering();
@@ -1130,6 +1176,14 @@ export function mountQueue(visibility?: SheetVisibility): void {
   player.onChange((_snapshot, change) => {
     if (change !== "volume") render();
   });
+  let shownChapter = -1;
+  player.onProgress((position) => {
+    const index = chapterIndex(chaptersFor(currentTrack()), position);
+    if (index !== shownChapter) {
+      shownChapter = index;
+      render();
+    }
+  });
   subscribe(render);
   const settleAnimations = (): void => {
     if (pendingSweep) dirty = true;
@@ -1137,7 +1191,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
     timedOutSweep = "";
     if (android && positionFrame !== null) {
       stopPosition();
-      place(player.snapshot().order.length, centerSlot, false);
+      place(queueSnapshot().order.length, centerSlot, false);
     }
     endWash();
     flushPopping();

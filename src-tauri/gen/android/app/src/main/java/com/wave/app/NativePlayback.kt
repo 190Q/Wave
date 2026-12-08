@@ -605,9 +605,21 @@ internal object NativePlayback {
     val playback = saved.optJSONObject("playback") ?: return
     val order = playback.optJSONArray("order") ?: return
     if (order.length() == 0) return
+    val track = currentTrack()
+    val chapters = track?.optJSONArray("chapterStartsMs")
+    if (!finished && chapters != null && chapters.length() > 0) {
+      val current = editedPosition()
+      var index = chapters.length() - 1
+      while (index > 0 && current < chapters.optLong(index)) index--
+      val target = index + direction
+      if (target in 0 until chapters.length()) {
+        seek(chapters.optLong(target))
+        return
+      }
+    }
     var cursor = playback.optInt("cursor", 0) + direction
     if (cursor !in 0 until order.length()) {
-      if (playback.optString("repeat") != "all") {
+      if (playback.optString("repeat") != "all" || !modesAllowed(track)) {
         if (finished) pause(false)
         return
       }
@@ -627,12 +639,27 @@ internal object NativePlayback {
       listener?.invoke(JSONObject().put("type", "error"))
       return
     }
-    playback.put("cursor", cursor)
+    var nextCursor = cursor
+    if (playback.optBoolean("shuffle") && modesAllowed(currentTrack()) != modesAllowed(track)) {
+      val source = playback.optJSONArray("sourceOrder") ?: order
+      val ids = (0 until source.length()).map { source.optString(it) }
+      val target = track.optString("id")
+      val nextOrder = if (modesAllowed(track)) {
+        listOf(target) + ids.filter { it != target }.shuffled()
+      } else ids
+      nextCursor = nextOrder.indexOf(target).coerceAtLeast(0)
+      playback.put("order", JSONArray(nextOrder))
+      updateSessionQueue(app)
+    }
+    playback.put("cursor", nextCursor)
     saved.put("currentId", track.optString("id"))
     volume = track.optDouble("gain", 1.0).toFloat().coerceIn(0f, 1f)
     player?.volume = volume
     load(app, track.optString("path"), 0, true)
   }
+
+  private fun modesAllowed(track: JSONObject?): Boolean =
+    track?.optString("mediaType") != "audiobook" || track?.optBoolean("playbackModesAllowed", false) == true
 
   private fun currentTrack(): JSONObject? {
     val activePath = path

@@ -49,6 +49,11 @@ export interface AudioCut {
   endMs: number;
 }
 
+export interface AudiobookChapter {
+  startMs: number;
+  title: string | null;
+}
+
 export interface EditorLyric {
   id: number;
   timeMs: number | null;
@@ -189,6 +194,9 @@ export interface Settings {
   audiobookIdentifyByLength: boolean;
   audiobookExtensions: string[];
   audiobookMinMinutes: number;
+  audiobookChaptersEnabled: boolean;
+  audiobookChapterProgress: boolean;
+  audiobookShowShuffleRepeat: boolean;
   audiobookProgressPercentage: boolean;
   audiobookPercentageOnElapsed: boolean;
   audiobookRewindEnabled: boolean;
@@ -356,6 +364,8 @@ export interface NativePlaybackTrack {
   audioCutError?: string | null;
   codec: string;
   mediaType: MediaType;
+  chapterStartsMs?: number[];
+  playbackModesAllowed: boolean;
   artwork: string;
   colour: string;
   gain: number;

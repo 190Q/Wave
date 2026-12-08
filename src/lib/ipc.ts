@@ -7,6 +7,7 @@ import type {
   AnalyticsEvent,
   AnalyticsStats,
   AudioCut,
+  AudiobookChapter,
   CoversOutcome,
   DeezerStatus,
   EditorCutRecord,
@@ -65,6 +66,10 @@ export function countDiagnosticIpc(count: () => void): () => void {
 
 export function loadState(): Promise<PersistedState> {
   return invoke("get_state");
+}
+
+export function audiobookChapters(trackId: string): Promise<AudiobookChapter[]> {
+  return invoke("audiobook_chapters", { trackId });
 }
 
 export function audioStreamBase(): Promise<string> {

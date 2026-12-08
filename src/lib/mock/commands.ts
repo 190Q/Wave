@@ -169,6 +169,8 @@ type Handler = (args: Record<string, unknown>) => unknown;
 const handlers: Record<string, Handler> = {
   get_state: () => snapshot(),
 
+  audiobook_chapters: () => [],
+
   audio_stream_base: () => null,
 
   set_now_playing: ({ song }) => {

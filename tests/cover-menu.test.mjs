@@ -79,7 +79,7 @@ const { ensureColour, getState, player, replaceTrackCover } = await vite.ssrLoad
 const { openTrackMenu } = await vite.ssrLoadModule("/src/ui/library.ts");
 const { closeMenu } = await vite.ssrLoadModule("/src/ui/menu.ts");
 const row = { closest: () => null, getBoundingClientRect: () => ({ top: 50, right: 100, bottom: 80 }) };
-getState().tracksById.set("song", { id: "song", title: "Song" });
+getState().tracksById.set("song", { id: "song", title: "Song", path: "song.flac" });
 
 for (const device of ["desktop", "android", "linuxPhone"]) {
   test(`${device} song menu opens the native cover picker`, async () => {
@@ -106,14 +106,14 @@ test("the action is not offered for missing or multiple songs", () => {
   menu = null;
   openTrackMenu(row, null, ["missing"], { x: 100, y: 100 });
   assert.equal(menu, null);
-  getState().tracksById.set("other", { id: "other", title: "Other" });
+  getState().tracksById.set("other", { id: "other", title: "Other", path: "other.flac" });
   openTrackMenu(row, null, ["song", "other"], { x: 100, y: 100 });
   assert.doesNotMatch(menu.innerHTML, /Replace cover/);
   closeMenu();
 });
 
 test("phone menus offer jumping only for the current song", () => {
-  getState().tracksById.set("other", { id: "other", title: "Other" });
+  getState().tracksById.set("other", { id: "other", title: "Other", path: "other.flac" });
   player.order = ["song", "other"];
   player.cursor = 0;
   for (const device of ["android", "linuxPhone", "desktop"]) {

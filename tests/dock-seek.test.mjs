@@ -10,7 +10,7 @@ const { parse } = createRequire(import.meta.resolve("vite"))("postcss");
 const mocks = {
   "../assets/icons/index": "export const createIcon = () => ({});",
   "../lib/analytics": "export const mediaTypeOf = (track) => track.mediaType ?? 'music';",
-  "../lib/audiobook": "export const audiobookRewindMs = (_track, settings) => settings?.audiobookRewindEnabled ? 30000 : 0;",
+  "../lib/audiobook": "export const audiobookRewindMs = (_track, settings) => settings?.audiobookRewindEnabled ? 30000 : 0; export const chapterIndex = (chapters, position) => chapters.findLastIndex((chapter) => chapter.startMs <= position);",
   "../lib/device": `
     export const device = () => globalThis.__dockTest.kind;
     export const isTouch = () => globalThis.__dockTest.touch;
@@ -22,6 +22,8 @@ const mocks = {
     export const player = globalThis.__dockTest.player;
     export const getState = () => globalThis.__dockTest.state;
     export const currentTrack = () => globalThis.__dockTest.track;
+    export const chaptersFor = () => globalThis.__dockTest.chapters ?? [];
+    export const audiobookModesAllowed = (track) => track?.mediaType !== "audiobook" || !!globalThis.__dockTest.state.settings.audiobookShowShuffleRepeat;
     export const subscribe = () => {};
     export const setVolume = () => {};
     export const stepVolume = () => {};
@@ -133,6 +135,9 @@ function setup(kind = "android") {
   context.state.settings.audiobookRewindEnabled = false;
   context.state.settings.audiobookProgressPercentage = false;
   context.state.settings.audiobookPercentageOnElapsed = false;
+  context.state.settings.audiobookChapterProgress = false;
+  context.state.settings.audiobookShowShuffleRepeat = false;
+  context.chapters = [];
   context.state.lyrics = [{}];
   context.focused = true;
 
@@ -209,6 +214,43 @@ const vite = await createServer({
 after(() => vite.close());
 const { mountDock, toggleCurrentLike } = await vite.ssrLoadModule("/src/ui/dock.ts");
 const { createSheetVisibility } = await vite.ssrLoadModule("/src/ui/sheet-visibility.ts");
+
+test("chapter progress is optional while seeking spans the audiobook and modes follow the setting", () => {
+  const { elements, fill, windowEvents } = setup("desktop");
+  context.track.mediaType = "audiobook";
+  context.position = 45000;
+  context.chapters = [
+    { startMs: 0, endMs: 30000 },
+    { startMs: 30000, endMs: 90000 },
+    { startMs: 90000, endMs: 120000 },
+  ];
+  mountDock();
+  assert.equal(fill.style.transform, "scaleX(0.375)");
+  assert.equal(elements["dock-position"].textContent, "2 / 3");
+  assert.equal(elements.shuffle.hidden, true);
+  assert.equal(elements.repeat.disabled, true);
+
+  context.state.settings.audiobookChapterProgress = true;
+  context.state.settings.audiobookShowShuffleRepeat = true;
+  context.change();
+  assert.equal(fill.style.transform, "scaleX(0.25)");
+  assert.equal(elements["time-now"].textContent, "0:15");
+  assert.equal(elements["time-total"].textContent, "1:00");
+  assert.equal(elements.shuffle.hidden, false);
+  assert.equal(elements.repeat.disabled, false);
+
+  elements.dock.dispatch("pointerdown", pointer(elements.dock, 300, 100));
+  assert.equal(elements["time-now"].textContent, "1:30");
+  windowEvents.dispatch("pointerup");
+  assert.deepEqual(context.seeks, [0.75]);
+
+  context.track.mediaType = "music";
+  context.state.settings.audiobookShowShuffleRepeat = false;
+  context.chapters = [];
+  context.change();
+  assert.equal(elements.shuffle.hidden, false);
+  assert.equal(elements.repeat.disabled, false);
+});
 
 test("audiobook percentage follows playback and seek previews without changing other tracks", () => {
   for (const kind of ["desktop", "android", "linuxPhone"]) {

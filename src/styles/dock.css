@@ -16,6 +16,11 @@
   display: none;
 }
 
+#shuffle[hidden],
+#repeat[hidden] {
+  display: none !important;
+}
+
 .dock-fill {
   position: absolute;
   left: 0;

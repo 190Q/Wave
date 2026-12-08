@@ -9,6 +9,7 @@ mod artwork;
 mod audio_io;
 mod audio_stream;
 mod catalog;
+mod chapters;
 #[cfg(desktop)]
 mod cli;
 mod cover_fetch;
@@ -486,6 +487,7 @@ pub fn run() {
             update::update_status,
             update::install_update,
             library::scan_library,
+            chapters::audiobook_chapters,
             #[cfg(target_os = "android")]
             library::cached_library,
             library::reread_tags,

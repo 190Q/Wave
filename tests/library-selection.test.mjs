@@ -33,6 +33,7 @@ const mocks = {
   `,
   "./add-to-playlist": "export const closeAddToPlaylist = () => {}, openAddToPlaylist = () => {};",
   "./artwork": 'export const collectionCoverHtml = () => "", plainCoverStyle = () => "";',
+  "./chapter-picker": "export const openChapterPicker = (id, collection) => globalThis.__librarySelectionTest.chapterPicks.push({ id, collection });",
   "./confirm": `
     export const confirmDialog = async (options) => { globalThis.__librarySelectionTest.confirmed.push(options); return true; };
     export const promptDialog = async (...args) => {
@@ -148,6 +149,7 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
   context.prompted = [];
   context.promptResult = null;
   context.edited = [];
+  context.chapterPicks = [];
   context.state = {
     libraryOpen: true, filter: "playlists", query: "", sort: "name",
     settings: { searchAlgorithm: "substring", showAutomaticCollections: true },
@@ -348,6 +350,25 @@ test("collection highlight only appears for search results and follows keyboard 
   search.dispatch("keydown", search, { key: "ArrowDown" });
   search.dispatch("keydown", search, { key: "Enter" });
   assert.match(pane.innerHTML, /class="detail-name">Playlist two/);
+});
+
+test("audiobook context menus offer chapter selection only when enabled", () => {
+  const { list, rows } = setup();
+  const track = context.state.tracksById.get("one");
+  track.path = "book.m4b";
+  context.state.settings.audiobookExtensions = ["m4b"];
+  context.state.settings.audiobookChaptersEnabled = true;
+  rightClick(list, rows[0]);
+  context.menu.items.find(({ label }) => label === "Play from a chapter").action();
+  assert.deepEqual(context.chapterPicks, [{ id: "one", collection: "playlist" }]);
+
+  context.state.settings.audiobookChaptersEnabled = false;
+  rightClick(list, rows[0]);
+  assert.equal(context.menu.items.some(({ label }) => label === "Play from a chapter"), false);
+  context.state.settings.audiobookChaptersEnabled = true;
+  track.path = "song.flac";
+  rightClick(list, rows[0]);
+  assert.equal(context.menu.items.some(({ label }) => label === "Play from a chapter"), false);
 });
 
 test("desktop song selection never adds a toolbar and keeps the context menu", async () => {

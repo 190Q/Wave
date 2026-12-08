@@ -81,6 +81,9 @@ type ToggleKey =
   | "showAutomaticCollections"
   | "audiobookIdentifyByGenre"
   | "audiobookIdentifyByLength"
+  | "audiobookChaptersEnabled"
+  | "audiobookChapterProgress"
+  | "audiobookShowShuffleRepeat"
   | "audiobookProgressPercentage"
   | "audiobookPercentageOnElapsed"
   | "audiobookRewindEnabled"
@@ -184,6 +187,25 @@ function audiobooksHtml(settings: Settings): string {
   ) + section(
     "Audiobooks",
     `${toggleRow(
+      "audiobookChaptersEnabled",
+      "Chapters",
+      "Show and navigate embedded chapters in audiobooks.",
+      settings.audiobookChaptersEnabled,
+    )}
+    ${toggleRow(
+      "audiobookChapterProgress",
+      "Progress per chapter",
+      "Show progress for the current chapter instead of the whole audiobook.",
+      settings.audiobookChapterProgress,
+      !settings.audiobookChaptersEnabled,
+    )}
+    ${toggleRow(
+      "audiobookShowShuffleRepeat",
+      "Enable shuffle and repeat",
+      "Show and enable shuffle and repeat while listening to audiobooks.",
+      settings.audiobookShowShuffleRepeat,
+    )}
+    ${toggleRow(
       "audiobookProgressPercentage",
       "Percentage progress",
       "Show the percentage completed instead of a time for audiobooks.",
@@ -676,6 +698,10 @@ export function mountSettings(): void {
       if (key === "audiobookProgressPercentage") {
         const placement = body.querySelector<HTMLButtonElement>('[data-toggle="audiobookPercentageOnElapsed"]');
         if (placement) placement.disabled = !draft.audiobookProgressPercentage;
+      }
+      if (key === "audiobookChaptersEnabled") {
+        const progress = body.querySelector<HTMLButtonElement>('[data-toggle="audiobookChapterProgress"]');
+        if (progress) progress.disabled = !draft.audiobookChaptersEnabled;
       }
       if (key === "audiobookRewindEnabled") {
         const seconds = body.querySelector<HTMLInputElement>("#audiobook-rewind-seconds");

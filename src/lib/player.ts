@@ -43,6 +43,7 @@ type SeekListener = () => void;
 export const MIN_VOLUME = 0;
 export const MAX_VOLUME = 100;
 export const MAX_GAIN = 0.7;
+export const SEEK_STEP_MS = 10_000;
 
 /** How close to the end counts as the end, for restarting a finished track. */
 const END_SLACK_MS = 200;

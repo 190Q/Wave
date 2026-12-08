@@ -6,6 +6,7 @@ import covers from "./covers.svg?raw";
 import eq from "./eq.svg?raw";
 import eye from "./eye.svg?raw";
 import folder from "./folder.svg?raw";
+import forward from "./forward.svg?raw";
 import grip from "./grip.svg?raw";
 import importIcon from "./import.svg?raw";
 import library from "./library.svg?raw";
@@ -22,6 +23,7 @@ import queue from "./queue.svg?raw";
 import refresh from "./refresh.svg?raw";
 import repeat from "./repeat.svg?raw";
 import restore from "./restore.svg?raw";
+import rewind from "./rewind.svg?raw";
 import search from "./search.svg?raw";
 import settings from "./settings.svg?raw";
 import shuffle from "./shuffle.svg?raw";
@@ -37,6 +39,7 @@ export const icons = {
   eq,
   eye,
   folder,
+  forward,
   grip,
   import: importIcon,
   library,
@@ -53,6 +56,7 @@ export const icons = {
   refresh,
   repeat,
   restore,
+  rewind,
   search,
   settings,
   shuffle,

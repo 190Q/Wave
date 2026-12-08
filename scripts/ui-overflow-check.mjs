@@ -3124,6 +3124,78 @@ test("redesigned dialogs keep their dimensions while changing views", async (t) 
   }
 });
 
+test("audiobook seek controls replace playback modes across layouts", async (t) => {
+  for (const viewport of [
+    viewports[0],
+    { ...viewports[3], hasTouch: true },
+    { ...viewports[5], hasTouch: true },
+    { ...viewports[0], name: "mini player", mini: true },
+  ]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        await page.evaluate(async () => {
+          const { currentTrack, player } = await import("/src/lib/state.ts");
+          currentTrack().genre = "Audiobook";
+          const snapshot = player.snapshot();
+          player.setQueue(snapshot.sourceId, snapshot.sourceName, [...snapshot.order], snapshot.currentId, false);
+          player.finishTransitions();
+          player.seek(30000);
+        });
+        if (viewport.mini) {
+          await page.setViewportSize({ width: 340, height: 92 });
+          await page.evaluate(async () => (await import("/src/lib/state.ts")).toggleMiniPlayer());
+          await page.locator("html.is-mini-player").waitFor();
+        }
+        const back = page.locator("#seek-back");
+        const forward = page.locator("#seek-forward");
+        assert.equal(await page.locator("#shuffle").isHidden(), true);
+        assert.equal(await page.locator("#repeat").isHidden(), true);
+        assert.equal(await back.isVisible(), true);
+        assert.equal(await forward.isVisible(), true);
+        assert.equal(await back.getAttribute("aria-label"), "Back 10 seconds");
+        assert.equal(await forward.getAttribute("aria-label"), "Forward 10 seconds");
+        assert.equal(await back.locator("svg").count(), 1);
+        assert.equal(await forward.locator("svg").count(), 1);
+        await check(page, "#stage");
+
+        const position = () => page.evaluate(async () => (await import("/src/lib/state.ts")).player.snapshot().positionMs);
+        const press = (button) => viewport.hasTouch ? button.tap() : button.click();
+        await press(back);
+        assert.equal(await position(), 20000);
+        await press(forward);
+        assert.equal(await position(), 30000);
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).player.seek(2000));
+        await press(back);
+        assert.equal(await position(), 0);
+        const duration = await page.evaluate(async () => {
+          const { player } = await import("/src/lib/state.ts");
+          const duration = player.snapshot().durationMs;
+          player.seek(duration - 2000);
+          return duration;
+        });
+        await press(forward);
+        assert.equal(await position(), duration);
+
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({
+          audiobookShowShuffleRepeat: true, miniShowShuffleRepeat: true,
+        }));
+        assert.equal(await back.isHidden(), true);
+        assert.equal(await forward.isHidden(), true);
+        assert.equal(await page.locator("#shuffle").isVisible(), true);
+        assert.equal(await page.locator("#repeat").isVisible(), true);
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({
+          audiobookShowShuffleRepeat: false, miniShowShuffleRepeat: false,
+        }));
+        assert.equal(await back.isVisible(), true);
+        assert.equal(await forward.isVisible(), true);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("audiobook identification and playback settings work across layouts", async (t) => {
   for (const viewport of [viewports[0], viewports[3], viewports[5]]) {
     await t.test(viewport.name, async () => {

@@ -2,6 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 
 import type { ApiCommand, PlayerReport } from "../types";
 import { reportApiState } from "./ipc";
+import { SEEK_STEP_MS } from "./player";
 import {
   collectionById,
   getState,
@@ -19,9 +20,6 @@ const COMMAND_EVENT = "api-command";
 
 /** How often the position is reported while a song plays. */
 const POSITION_INTERVAL_MS = 1000;
-
-/** How far one rewind or fast forward step moves when the API sends no distance. */
-const SEEK_STEP_MS = 10_000;
 
 /** Keeps the local API in step with the player, in both directions. */
 export function mountApi(): void {

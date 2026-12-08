@@ -4,7 +4,7 @@ import { audiobookRewindMs, chapterIndex } from "../lib/audiobook";
 import { device, insets, isTouch } from "../lib/device";
 import { formatDuration } from "../lib/format";
 import { bounce, reduceMotionActive } from "../lib/motion";
-import { MAX_VOLUME, MIN_VOLUME } from "../lib/player";
+import { MAX_VOLUME, MIN_VOLUME, SEEK_STEP_MS } from "../lib/player";
 import {
   currentTrack,
   audiobookModesAllowed,
@@ -54,9 +54,11 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
   const timeTotal = element("time-total");
   const like = element<HTMLButtonElement>("like");
   const shuffle = element<HTMLButtonElement>("shuffle");
+  const seekBack = element<HTMLButtonElement>("seek-back");
   const previous = element<HTMLButtonElement>("prev");
   const play = element<HTMLButtonElement>("play");
   const next = element<HTMLButtonElement>("next");
+  const seekForward = element<HTMLButtonElement>("seek-forward");
   const repeat = element<HTMLButtonElement>("repeat");
   const queueToggle = element<HTMLButtonElement>("queue-toggle");
   const volume = element<HTMLInputElement>("volume");
@@ -65,8 +67,8 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
   const grab = element<HTMLButtonElement>("dock-grab");
 
   if (
-    !dock || !controls || !fill || !edge || !timeNow || !timePhone || !timeTotal || !like || !shuffle || !previous ||
-    !play || !next || !repeat || !queueToggle || !volume || !volumeBars || !position
+    !dock || !controls || !fill || !edge || !timeNow || !timePhone || !timeTotal || !like || !shuffle || !seekBack ||
+    !previous || !play || !next || !seekForward || !repeat || !queueToggle || !volume || !volumeBars || !position
   ) {
     return;
   }
@@ -298,6 +300,8 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
   next.addEventListener("click", () => player.next());
   shuffle.addEventListener("click", () => player.setShuffle(!player.snapshot().shuffle));
   repeat.addEventListener("click", () => player.cycleRepeat());
+  seekBack.addEventListener("click", () => player.seek(player.snapshot().positionMs - SEEK_STEP_MS));
+  seekForward.addEventListener("click", () => player.seek(player.snapshot().positionMs + SEEK_STEP_MS));
   queueToggle.addEventListener("click", () => toggleQueue());
 
   const barCount = 10;
@@ -443,6 +447,8 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
     const modesAllowed = audiobookModesAllowed(track);
     shuffle.hidden = !modesAllowed;
     repeat.hidden = !modesAllowed;
+    seekBack.hidden = modesAllowed;
+    seekForward.hidden = modesAllowed;
     showPercentage = !!track && getState().settings.audiobookProgressPercentage && mediaTypeOf(track, getState().settings) === "audiobook";
     percentageOnElapsed = getState().settings.audiobookPercentageOnElapsed;
     timeNow.disabled = idle;
@@ -492,6 +498,8 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
     }
     shuffle.disabled = idle || !modesAllowed;
     repeat.disabled = idle || !modesAllowed;
+    seekBack.disabled = idle || modesAllowed;
+    seekForward.disabled = idle || modesAllowed;
 
     if (scrubbing) setTime(paintedPosition, snapshot.durationMs);
     else paintProgress(snapshot.positionMs, snapshot.durationMs);

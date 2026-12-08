@@ -17,7 +17,9 @@
 }
 
 #shuffle[hidden],
-#repeat[hidden] {
+#repeat[hidden],
+#seek-back[hidden],
+#seek-forward[hidden] {
   display: none !important;
 }
 

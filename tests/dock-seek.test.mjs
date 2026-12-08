@@ -17,7 +17,7 @@ const mocks = {
     export const insets = () => ({ bottom: 0 });
   `,
   "../lib/motion": "export const bounce = (element) => globalThis.__dockTest.bounces.push(element); export const reduceMotionActive = () => globalThis.__dockTest.reduceMotion; export const subscribeMotion = () => {};",
-  "../lib/player": "export const MIN_VOLUME = 0; export const MAX_VOLUME = 100;",
+  "../lib/player": "export const MIN_VOLUME = 0; export const MAX_VOLUME = 100; export const SEEK_STEP_MS = 10000;",
   "../lib/state": `
     export const player = globalThis.__dockTest.player;
     export const getState = () => globalThis.__dockTest.state;
@@ -38,6 +38,7 @@ const context = {
   kind: "android",
   touch: true,
   seeks: [],
+  seekPositions: [],
   toggles: 0,
   opens: 0,
   track: { id: "track" },
@@ -56,6 +57,7 @@ const context = {
       travel: context.travel,
     }),
     seekFraction: (fraction) => context.seeks.push(fraction),
+    seek: (position) => context.seekPositions.push(position),
     toggle: () => { context.toggles += 1; },
     previous() {},
     next() {},
@@ -122,6 +124,7 @@ function setup(kind = "android") {
   context.kind = kind;
   context.touch = kind !== "desktop";
   context.seeks.length = 0;
+  context.seekPositions.length = 0;
   context.toggles = 0;
   context.opens = 0;
   context.track = { id: "track" };
@@ -142,11 +145,11 @@ function setup(kind = "android") {
   context.focused = true;
 
   const ids = [
-    "dock", "time-now", "time-now-phone", "time-total", "like", "shuffle", "prev", "play", "next",
-    "repeat", "queue-toggle", "volume-bars", "dock-position", "dock-grab",
+    "dock", "time-now", "time-now-phone", "time-total", "like", "shuffle", "seek-back", "prev", "play", "next",
+    "seek-forward", "repeat", "queue-toggle", "volume-bars", "dock-position", "dock-grab",
     "lyrics-panel", "lyrics-grab", "carousel",
   ];
-  const buttons = new Set(["time-now", "like", "shuffle", "prev", "play", "next", "repeat", "queue-toggle", "dock-grab", "lyrics-grab"]);
+  const buttons = new Set(["time-now", "like", "shuffle", "seek-back", "prev", "play", "next", "seek-forward", "repeat", "queue-toggle", "dock-grab", "lyrics-grab"]);
   const elements = Object.fromEntries(ids.map((id) => [id, new FakeElement({ button: buttons.has(id) })]));
   elements.volume = new HTMLInputElement();
   elements.dock.rect = { left: 0, width: 400, top: 80, bottom: 200 };
@@ -155,7 +158,7 @@ function setup(kind = "android") {
   const controls = new FakeElement({ rect: { top: 120 } });
   const fill = new FakeElement();
   const edge = new FakeElement();
-  controls.contains = (element) => ["like", "shuffle", "prev", "play", "next", "repeat", "queue-toggle"]
+  controls.contains = (element) => ["like", "shuffle", "seek-back", "prev", "play", "next", "seek-forward", "repeat", "queue-toggle"]
     .some((id) => elements[id] === element);
   elements.dock.querySelector = (selector) => selector === ".dock-row" ? controls
     : selector === ".dock-fill" ? fill
@@ -214,6 +217,41 @@ const vite = await createServer({
 after(() => vite.close());
 const { mountDock, toggleCurrentLike } = await vite.ssrLoadModule("/src/ui/dock.ts");
 const { createSheetVisibility } = await vite.ssrLoadModule("/src/ui/sheet-visibility.ts");
+
+test("audiobooks replace shuffle and repeat with ten-second seek controls", () => {
+  for (const kind of ["desktop", "android", "linuxPhone"]) {
+    const { elements } = setup(kind);
+    context.track.mediaType = "audiobook";
+    context.position = 45000;
+    mountDock();
+    assert.equal(elements.shuffle.hidden, true);
+    assert.equal(elements.repeat.hidden, true);
+    assert.equal(elements["seek-back"].hidden, false);
+    assert.equal(elements["seek-forward"].hidden, false);
+    assert.equal(elements["seek-back"].disabled, false);
+    assert.equal(elements["seek-forward"].disabled, false);
+    elements["seek-back"].dispatch("click");
+    elements["seek-forward"].dispatch("click");
+    assert.deepEqual(context.seekPositions, [35000, 55000]);
+
+    context.state.settings.audiobookShowShuffleRepeat = true;
+    context.change();
+    assert.equal(elements.shuffle.hidden, false);
+    assert.equal(elements.repeat.hidden, false);
+    assert.equal(elements["seek-back"].hidden, true);
+    assert.equal(elements["seek-forward"].disabled, true);
+
+    context.state.settings.audiobookShowShuffleRepeat = false;
+    context.track.mediaType = "music";
+    context.change();
+    assert.equal(elements.shuffle.hidden, false);
+    assert.equal(elements["seek-forward"].hidden, true);
+    context.track = undefined;
+    context.change();
+    assert.equal(elements["seek-back"].hidden, true);
+    assert.equal(elements["seek-back"].disabled, true);
+  }
+});
 
 test("chapter progress is optional while seeking spans the audiobook and modes follow the setting", () => {
   const { elements, fill, windowEvents } = setup("desktop");

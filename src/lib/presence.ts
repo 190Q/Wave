@@ -5,6 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { MediaControl, NowPlaying } from "../types";
 import { isAndroidPlatform, isWebKitGtk } from "./device";
 import { reportPlaybackActivity, setNowPlaying, setQueue, showMainWindow } from "./ipc";
+import { SEEK_STEP_MS } from "./player";
 import {
   colourFor,
   currentTrack,
@@ -28,9 +29,6 @@ const POSITION_INTERVAL_MS = 1000;
 const POSITION_STEP_MS = 900;
 
 const ANDROID_RETRY_MS = 5_000;
-
-/** How far one fast forward or rewind step moves. */
-const SEEK_STEP_MS = 10_000;
 
 /** How many songs of the play order are handed to the system's controls. */
 const QUEUE_LIMIT = 50;
@@ -273,8 +271,8 @@ export function mountPresence(): void {
       }],
       ["nexttrack", () => apply({ action: "next", value: null })],
       ["previoustrack", () => apply({ action: "previous", value: null })],
-      ["seekbackward", ({ seekOffset }) => apply({ action: "seekBy", value: -(seekOffset ?? 10) * 1000 })],
-      ["seekforward", ({ seekOffset }) => apply({ action: "seekBy", value: (seekOffset ?? 10) * 1000 })],
+      ["seekbackward", ({ seekOffset }) => apply({ action: "seekBy", value: -(seekOffset ?? SEEK_STEP_MS / 1000) * 1000 })],
+      ["seekforward", ({ seekOffset }) => apply({ action: "seekBy", value: (seekOffset ?? SEEK_STEP_MS / 1000) * 1000 })],
       // WebKitGTK sends MPRIS Seek offsets as seekto times.
       ["seekto", ({ seekTime }) => {
         if (seekTime !== undefined) apply({ action: "seekBy", value: seekTime * 1000 });

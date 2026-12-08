@@ -202,7 +202,7 @@ function audiobooksHtml(settings: Settings): string {
     ${toggleRow(
       "audiobookShowShuffleRepeat",
       "Enable shuffle and repeat",
-      "Show and enable shuffle and repeat while listening to audiobooks.",
+      "Show and enable shuffle and repeat while listening to audiobooks. When off, show 10-second seek buttons instead.",
       settings.audiobookShowShuffleRepeat,
     )}
     ${toggleRow(

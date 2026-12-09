@@ -3847,6 +3847,7 @@ export async function downloadPending(playlistId: string, entryIds: string[]): P
 
 let queuedRecentColours: string[] | null = null;
 let themesPending = 0;
+let themeFallback: Settings | null = null;
 
 export async function setTheme(theme: string): Promise<void> {
   const previous = queuedRecentColours ?? state.settings.recentColours;
@@ -3858,16 +3859,29 @@ export async function setTheme(theme: string): Promise<void> {
           RECENT_THEME_LIMIT,
         );
 
+  if (themesPending === 0) {
+    themeFallback = state.settings;
+  }
   queuedRecentColours = recentColours;
   themesPending += 1;
+  const patch = { theme, recentColours };
+  const versions = markSettingsPatch(patch);
+  const saving = queueSettingsWrite(patch, versions);
+  state.settings = { ...state.settings, ...patch };
+  emit();
   try {
-    await queueSettingsWrite({ theme, recentColours });
+    await saving;
   } catch (error) {
+    if (!confirmedSettings && themeFallback) {
+      applySettingsFields(themeFallback, versions);
+      emit();
+    }
     setNotice(describe(error));
   } finally {
     themesPending -= 1;
     if (themesPending === 0) {
       queuedRecentColours = null;
+      themeFallback = null;
     }
   }
 }

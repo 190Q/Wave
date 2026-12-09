@@ -423,6 +423,8 @@ test("serializes partial settings writes and preserves independently changed fie
   const start = writes.length;
   const first = app.updateSettings({ normalizeVolume: false });
   const second = app.setTheme("#123456");
+  assert.equal(app.getState().settings.theme, "#123456");
+  assert.deepEqual(app.getState().settings.recentColours, ["#123456"]);
   await tick();
   assert.deepEqual(writes.slice(start).map((entry) => entry.patch), [{ normalizeVolume: false }]);
   backend.settings.analyticsEnabled = false;
@@ -435,6 +437,25 @@ test("serializes partial settings writes and preserves independently changed fie
   assert.equal(backend.settings.analyticsEnabled, false);
   assert.equal(backend.settings.normalizeVolume, false);
   assert.equal(app.getState().settings.theme, "#123456");
+});
+
+test("rapid theme choices stay responsive and restore the latest saved theme on failure", async () => {
+  const start = writes.length;
+  const first = app.setTheme("#234567");
+  const second = app.setTheme("#345678");
+  assert.equal(app.getState().settings.theme, "#345678");
+  assert.deepEqual(app.getState().settings.recentColours, ["#345678", "#234567", "#123456"]);
+
+  await tick();
+  completeWrite(start);
+  await first;
+  assert.equal(app.getState().settings.theme, "#345678");
+  await tick();
+  writes[start + 1].reject(new Error("Theme save failed"));
+  await second;
+  assert.equal(app.getState().settings.theme, "#234567");
+  assert.deepEqual(app.getState().settings.recentColours, ["#234567", "#123456"]);
+  assert.match(app.getState().notice, /Theme save failed/);
 });
 
 test("new volume and EQ edits survive older acknowledgements and are flushed", async () => {

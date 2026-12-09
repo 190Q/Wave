@@ -32,7 +32,7 @@ const DIALOG_MS = 220;
 let appliedAccent = "";
 let appliedStage = "";
 let stageTimer: number | null = null;
-/** Set when the user picks a colour, so the next change is swept in. */
+/** Distinguishes manual picks from adaptive colour changes. */
 let wipePending = false;
 
 export function applyAccent(colour: string): void {
@@ -43,7 +43,8 @@ export function applyAccent(colour: string): void {
     return;
   }
 
-  const wipe = wipePending && !reduceMotionActive();
+  const manual = wipePending;
+  const wipe = manual && device() === "desktop" && !reduceMotionActive();
   wipePending = false;
 
   const paintAccent = (): void => {
@@ -78,7 +79,7 @@ export function applyAccent(colour: string): void {
     stageTimer = null;
   }
 
-  if (appliedStage === "" || wipe || reduceMotionActive()) {
+  if (appliedStage === "" || manual || reduceMotionActive()) {
     commit();
     return;
   }

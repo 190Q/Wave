@@ -223,6 +223,55 @@ async function openApp(viewport) {
   return { context, page };
 }
 
+test("phone theme choices update while saving without interrupting the dialog animation", async (t) => {
+  for (const viewport of [viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: true, reducedMotion: "no-preference" });
+      try {
+        await page.evaluate(() => {
+          const internals = window.__TAURI_INTERNALS__;
+          const invoke = internals.invoke;
+          internals.invoke = (command, ...args) => {
+            if (command === "patch_settings" && args[0].patch.theme) {
+              return new Promise((resolve) => {
+                window.releaseThemeWrite = () => {
+                  const saving = invoke(command, ...args);
+                  resolve(saving);
+                  return saving;
+                };
+              });
+            }
+            return invoke(command, ...args);
+          };
+          const start = document.startViewTransition?.bind(document);
+          window.themeSweeps = 0;
+          if (start) {
+            document.startViewTransition = (...args) => {
+              window.themeSweeps += 1;
+              return start(...args);
+            };
+          }
+        });
+
+        await page.locator("#theme-toggle-face").click();
+        await page.locator("#picker-hex").fill("#543210");
+        await page.locator("#picker-apply").click();
+        await page.waitForFunction(() => typeof window.releaseThemeWrite === "function");
+        assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--accent")), "#543210");
+        assert.equal(await page.evaluate(() => window.themeSweeps), 0);
+        assert.equal(await page.locator("#theme-dialog").evaluate((dialog) =>
+          getComputedStyle(dialog).transitionDuration), "0.22s, 0.2s");
+        await page.locator("#theme-dialog").waitFor({ state: "hidden" });
+        await page.evaluate(() => window.releaseThemeWrite());
+        const saved = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_state"));
+        assert.equal(saved.settings.theme, "#543210");
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("phone notices dismiss on an upward swipe while long messages can scroll", async (t) => {
   for (const viewport of [viewports[2], viewports[4]]) {
     await t.test(viewport.name, async () => {

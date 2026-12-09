@@ -33,7 +33,7 @@ const mocks = {
     };
   `,
   "./icons": "export const fillIcons = () => {};",
-  "./wipe": "export const themeWipe = (update) => { update(); return Promise.resolve(); };",
+  "./wipe": "export const themeWipe = (update) => { globalThis.__themeTest.wipes += 1; update(); return Promise.resolve(); };",
 };
 
 const vite = await createServer({
@@ -80,7 +80,10 @@ class Element extends Events {
       remove: (name) => classes.delete(name),
       contains: (name) => classes.has(name),
     };
-    this.style = { setProperty() {} };
+    this.style = {
+      values: {},
+      setProperty(name, value) { this.values[name] = value; },
+    };
     this.dataset = {};
     this.value = "";
     this.innerHTML = "";
@@ -98,6 +101,7 @@ class Element extends Events {
 function setup(device, height) {
   const context = {
     device,
+    wipes: 0,
     state: { settings: { theme: "#123456", recentColours: ["#123456"] } },
   };
   globalThis.__themeTest = context;
@@ -128,6 +132,19 @@ const { mountTheme } = await vite.ssrLoadModule("/src/ui/theme.ts");
 const { createPanel } = await vite.ssrLoadModule("/src/ui/drop.ts");
 
 for (const device of ["android", "linuxPhone"]) {
+  test(`${device} applies the whole theme immediately without a full-screen sweep`, () => {
+    const { context, elements } = setup(device, 800);
+    mountTheme();
+    elements["theme-toggle-face"].dispatch("click");
+    const swatch = new Element();
+    swatch.dataset.theme = "#456789";
+    elements["theme-list"].dispatch("click", { target: swatch });
+
+    assert.equal(document.documentElement.style.values["--accent"], "#456789");
+    assert.equal(document.documentElement.style.values["--stage-background"], "#456789");
+    assert.equal(context.wipes, 0);
+  });
+
   test(`${device} theme stays open when the full-screen background is pressed`, () => {
     const { elements, dialog } = setup(device, 800);
     mountTheme();
@@ -201,6 +218,7 @@ test("desktop theme picks keep the dialog open while it fits", () => {
   swatch.dataset.theme = "#abcdef";
   elements["theme-list"].dispatch("click", { target: swatch });
   assert.equal(context.state.settings.theme, "#abcdef");
+  assert.equal(context.wipes, 1);
   assert.equal(dialog.open, true);
   assert.equal(dialog.classList.contains("is-closed"), false);
 

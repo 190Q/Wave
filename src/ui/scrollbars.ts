@@ -3,6 +3,7 @@ import { reduceMotionActive } from "../lib/motion";
 const IDLE_MS = 700;
 const FADE_MS = 300;
 const THUMB_OPACITY = 0.16;
+const THUMB_COLOUR = `rgba(255, 255, 255, ${THUMB_OPACITY})`;
 
 export function mountScrollbars(): void {
   const timers = new WeakMap<HTMLElement, number>();
@@ -32,7 +33,9 @@ export function mountScrollbars(): void {
       frames.delete(element);
     }
 
-    element.style.setProperty("--scrollbar-thumb", `rgba(255, 255, 255, ${THUMB_OPACITY})`);
+    if (element.style.getPropertyValue("--scrollbar-thumb") !== THUMB_COLOUR) {
+      element.style.setProperty("--scrollbar-thumb", THUMB_COLOUR);
+    }
     timers.set(element, window.setTimeout(() => {
       timers.delete(element);
       if (reduceMotionActive()) {

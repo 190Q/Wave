@@ -102,13 +102,14 @@ test("phone equalisers show the scrollable side panel instead of the graph and b
   assert.equal(phoneBody.nodes.find((node) => node.prop === "grid-template-columns")?.value, "minmax(0, 1fr)");
   assert.equal(phoneBody.nodes.find((node) => node.prop === "grid-template-rows")?.value, "minmax(0, 1fr)");
   assert.equal(phoneBody.nodes.find((node) => node.prop === "grid-template-areas")?.value, '"side"');
+  assert.equal(phoneBody.nodes.find((node) => node.prop === "margin-right")?.value, "calc(-1 * var(--inset-right))");
   assert.equal(phoneBody.nodes.find((node) => node.prop === "padding")?.value, "1rem 0 1.25rem");
   assert.equal(phoneBody.nodes.find((node) => node.prop === "overflow")?.value, "hidden");
   const phoneSide = css.nodes.find((node) =>
     node.type === "rule" && node.selectors.includes(`${prefix} .eq-side`),
   );
   assert.equal(phoneSide?.nodes.find((node) => node.prop === "padding")?.value,
-    "0 max(0px, calc(1.25rem - var(--dialog-scrollbar-width, 0px))) 0 1.25rem");
+    "0 calc(max(0px, 1.25rem - var(--dialog-scrollbar-width, 0px)) + var(--inset-right)) 0 1.25rem");
   assert.equal(phoneSide?.nodes.find((node) => node.prop === "border")?.value, "0");
   assert.equal(phoneSide?.nodes.find((node) => node.prop === "overflow-y")?.value, "auto");
 

@@ -254,6 +254,11 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
     calc(1.25rem + var(--inset-bottom)) calc(1rem + var(--inset-left));
 }
 
+:is([data-device="android"], [data-device="linuxPhone"]) .sheet-list {
+  margin-right: calc(-1rem - var(--inset-right));
+  padding-right: calc(1.25rem + var(--inset-right));
+}
+
 :is([data-device="android"], [data-device="linuxPhone"]) .sheet-back {
   width: 2.75rem;
   height: 2.75rem;
@@ -320,8 +325,8 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
 
 :is([data-device="android"], [data-device="linuxPhone"]) .sheet-foot {
   display: block;
-  margin: 0 -1rem;
-  padding: 0.75rem 1rem 0;
+  margin: 0 calc(-1rem - var(--inset-right)) 0 -1rem;
+  padding: 0.75rem calc(1rem + var(--inset-right)) 0 1rem;
   overflow-wrap: anywhere;
 }
 
@@ -366,6 +371,16 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
 [data-device="linuxPhone"] .track-editor-dialog[open],
 [data-device="linuxPhone"] .update-dialog[open] {
   height: 100%;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .tabbed-layout,
+[data-device="linuxPhone"] .update-body {
+  margin-right: calc(-1 * var(--inset-right));
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) :is(.tabbed-nav, .tabbed-body),
+[data-device="linuxPhone"] .update-body {
+  padding-right: calc(max(0px, 1.25rem - var(--dialog-scrollbar-width, 0px)) + var(--inset-right));
 }
 
 :is([data-device="android"], [data-device="linuxPhone"]) .theme-dialog,
@@ -477,12 +492,13 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
   grid-template-rows: minmax(0, 1fr);
   grid-template-areas: "side";
   gap: 0;
+  margin-right: calc(-1 * var(--inset-right));
   padding: 1rem 0 1.25rem;
   overflow: hidden;
 }
 
 :is([data-device="android"], [data-device="linuxPhone"]) .eq-side {
-  padding: 0 max(0px, calc(1.25rem - var(--dialog-scrollbar-width, 0px))) 0 1.25rem;
+  padding: 0 calc(max(0px, 1.25rem - var(--dialog-scrollbar-width, 0px)) + var(--inset-right)) 0 1.25rem;
   border: 0;
   overflow-y: auto;
 }

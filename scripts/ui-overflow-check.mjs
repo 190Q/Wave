@@ -1397,6 +1397,122 @@ test("modal content keeps its width when scrolling starts and stops", async (t) 
   }
 });
 
+test("phone scrollbars reach the screen edge without moving content", async (t) => {
+  for (const viewport of [
+    viewports[2],
+    viewports[4],
+    { ...viewports[2], name: "Android landscape", width: 720, height: 360 },
+    { ...viewports[4], name: "Linux phone landscape", width: 720, height: 360 },
+    { ...viewports[2], name: "Android tablet", width: 1024, height: 800 },
+  ]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        await page.evaluate(async () => {
+          window.__WAVE_INSETS__ = { top: 0, right: 24, bottom: 0, left: 0 };
+          (await import("/src/lib/device.ts")).applyInsets();
+        });
+        const checkEdge = async (scroller, content, baseline) => {
+          await page.locator(content).first().waitFor({ state: "attached" });
+          await page.locator(scroller).evaluate(async (element) => {
+            for (let parent = element; parent; parent = parent.parentElement) {
+              await Promise.all(parent.getAnimations().map((animation) => animation.finished));
+            }
+          });
+          const result = await page.evaluate(({ scroller, content, baseline }) => {
+            const style = document.createElement("style");
+            style.textContent = baseline;
+            document.head.append(style);
+            const measure = () => {
+              const scroll = document.querySelector(scroller).getBoundingClientRect();
+              const child = document.querySelector(content).getBoundingClientRect();
+              return { right: scroll.right, left: child.left, width: child.width };
+            };
+            const before = measure();
+            style.remove();
+            return { before, after: measure(), screen: innerWidth };
+          }, { scroller, content, baseline });
+          assert.ok(Math.abs(result.after.right - result.screen) < 1, `${scroller}: ${JSON.stringify(result)}`);
+          assert.ok(Math.abs(result.after.left - result.before.left) < 1, `${content}: ${JSON.stringify(result)}`);
+          assert.ok(Math.abs(result.after.width - result.before.width) < 1, `${content}: ${JSON.stringify(result)}`);
+        };
+
+        await invoke(page, "library", "openSwell");
+        await page.locator("#sheet").evaluate(
+          (sheet) => Promise.all(sheet.getAnimations().map((animation) => animation.finished)),
+        );
+        await checkEdge("#library", "#library-pane .detail-head",
+          ".sheet-list { margin-right: 0 !important; padding-right: 0.25rem !important; }");
+        await page.evaluate(() => document.querySelector("#sheet-close").click());
+
+        await page.locator("#settings-open").click();
+        if (!await page.locator("#settings-dialog").evaluate((dialog) => dialog.open)) {
+          await page.locator('#settings-drop-list [data-command="open-settings"]').click();
+        }
+        await checkEdge("#settings-categories", "#settings-categories .settings-category-button",
+          ".tabbed-layout { margin-right: 0 !important; } .tabbed-nav { padding-right: max(0px, 1.25rem - var(--dialog-scrollbar-width, 0px)) !important; }");
+        await page.locator('[data-category="playback"]').click();
+        await checkEdge("#settings-body", "#settings-body .settings-section",
+          ".tabbed-layout { margin-right: 0 !important; } .tabbed-body { padding-right: max(0px, 1.25rem - var(--dialog-scrollbar-width, 0px)) !important; }");
+        await page.locator("#settings-close").click();
+
+        await page.evaluate(async () => {
+          (await import("/src/ui/import-dialog.ts")).openImport(document.querySelector("#sheet-close"));
+        });
+        await checkEdge("#import-nav", "#import-nav .import-nav-item",
+          ".tabbed-layout { margin-right: 0 !important; } .tabbed-nav { padding-right: max(0px, 1.25rem - var(--dialog-scrollbar-width, 0px)) !important; }");
+        await page.locator("#import-close").click();
+
+        await invoke(page, "eq", "openEq");
+        await checkEdge("#eq-side", "#eq-side .eq-group",
+          ".eq-body { margin-right: 0 !important; } .eq-side { padding-right: max(0px, 1.25rem - var(--dialog-scrollbar-width, 0px)) !important; }");
+        await page.locator("#eq-close").click();
+
+        await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+        const editorGutter = viewport.width <= 960 || viewport.height <= 608 ? "stable" : "auto";
+        const editorBaseline = `.song-editor-body { margin-right: 0 !important; padding-right: 0 !important; scrollbar-gutter: ${editorGutter} !important; }` +
+          ".song-editor-lower { margin-right: 0 !important; }" +
+          ".song-editor-cuts-panel, .song-editor-lyrics-panel { padding-right: 0.75rem !important; }" +
+          ".song-editor-lines { margin-right: 0 !important; padding-right: max(0px, 0.3rem - var(--dialog-scrollbar-width, 0px)) !important; }";
+        await checkEdge("#song-editor-lyrics-panel", ".song-editor-lyrics-head", editorBaseline);
+        await checkEdge("#song-editor-lines", "#song-editor-lines-content", editorBaseline);
+        await page.locator("#song-editor-tab-cuts").click();
+        await checkEdge("#song-editor-cuts-panel", ".song-editor-cuts-heading", editorBaseline);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("continuous Wave Swell scrolling does not repeatedly restyle its scrollbar", async () => {
+  const { context, page } = await openApp({ ...viewports[2], hasTouch: true });
+  try {
+    await invoke(page, "library", "openSwell");
+    const changes = await page.locator("#library").evaluate(async (list) => {
+      const extra = document.createElement("div");
+      extra.style.height = "3000px";
+      list.querySelector(".swell").append(extra);
+      list.scrollTop = 0;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      list.style.removeProperty("--scrollbar-thumb");
+      let writes = 0;
+      const observer = new MutationObserver(() => { writes += 1; });
+      observer.observe(list, { attributes: true, attributeFilter: ["style"] });
+      for (let index = 0; index < 12; index += 1) {
+        list.scrollTop += 20;
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+      observer.disconnect();
+      return { writes, scrollTop: list.scrollTop };
+    });
+    assert.ok(changes.scrollTop > 0);
+    assert.equal(changes.writes, 1);
+  } finally {
+    await context.close();
+  }
+});
+
 test("scrollbars appear while scrolling and fade independently", async () => {
   const { context, page } = await openApp(viewports[0]);
   try {

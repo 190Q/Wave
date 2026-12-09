@@ -220,10 +220,12 @@ fn js_args(tools: &Tools) -> Vec<String> {
     }
 }
 
-/// The clients that get round what YouTube puts in front of some videos. They
-/// are kept off the searches, which want the client the catalogue answers to.
-fn player_args() -> [&'static str; 2] {
-    ["--extractor-args", "youtube:player_client=android,ios,web_safari"]
+fn player_args(tools: &Tools, automatic: bool) -> [&'static str; 2] {
+    if automatic || tools.cookies.is_some() || tools.browser.is_some() {
+        ["--extractor-args", "youtube:player_client=default"]
+    } else {
+        ["--extractor-args", "youtube:player_client=android,ios,web_safari"]
+    }
 }
 
 fn recovery_player_args() -> [&'static str; 4] {
@@ -637,18 +639,20 @@ pub(crate) fn recovery_download(tools: &Tools, id: &str, target: &Path) -> Resul
         song: false,
     };
     let first = pull_with_clients(tools, &candidate, target, false);
-    retry_unavailable_format(first, crate::library_update::checkpoint, || {
+    retry_with_default(first, tools, crate::library_update::checkpoint, || {
         pull_with_clients(tools, &candidate, target, true)
     }).map_err(|error| friendly(&error, tools))
 }
 
-fn retry_unavailable_format<T>(
+fn retry_with_default<T>(
     result: Result<T, String>,
+    tools: &Tools,
     checkpoint: impl FnOnce() -> Result<(), String>,
     retry: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
     match result {
-        Err(error) if format_unavailable(&error) => {
+        Err(error) if format_unavailable(&error)
+            || (sign_in_required(&error) && tools.cookies.is_none() && tools.browser.is_none()) => {
             checkpoint()?;
             retry()
         }
@@ -914,7 +918,7 @@ fn text_of(entry: &Value, keys: &[&str]) -> String {
 
 /// What a hit really is: how long it runs, who it is by, and whether it is a
 /// live stream rather than a song.
-fn lookup_command(tools: &Tools, candidate: &Candidate) -> Command {
+fn lookup_command(tools: &Tools, candidate: &Candidate, automatic: bool) -> Command {
     let mut command = yt_dlp_command(&tools.yt_dlp);
     command.args(cookie_args(tools));
     command.args(js_args(tools));
@@ -922,7 +926,7 @@ fn lookup_command(tools: &Tools, candidate: &Candidate) -> Command {
         .arg("--skip-download")
         .arg("--ignore-no-formats-error")
         .arg("--no-warnings")
-        .args(player_args())
+        .args(player_args(tools, automatic))
         .arg("--print")
         .arg(FIELDS)
         .arg(candidate.target());
@@ -931,12 +935,20 @@ fn lookup_command(tools: &Tools, candidate: &Candidate) -> Command {
 }
 
 fn look_up(tools: &Tools, candidate: &Candidate) -> Result<Found, String> {
-    let mut command = lookup_command(tools, candidate);
+    retry_with_default(
+        lookup_with_clients(tools, candidate, false),
+        tools,
+        || Ok(()),
+        || lookup_with_clients(tools, candidate, true),
+    ).map_err(|error| friendly(&error, tools))
+}
+
+fn lookup_with_clients(tools: &Tools, candidate: &Candidate, automatic: bool) -> Result<Found, String> {
+    let mut command = lookup_command(tools, candidate, automatic);
     let output = command.output().map_err(|e| format!("could not run yt-dlp: {e}"))?;
     note(tools, "lookup", &candidate.title, &command, &output);
     if !output.status.success() {
         return Err(failure_reason(&output.stderr, &output.stdout)
-            .map(|reason| friendly(&reason, tools))
             .unwrap_or_else(|| "YouTube could not return video details. Try again later.".to_string()));
     }
     found_in(&String::from_utf8_lossy(&output.stdout))
@@ -1412,8 +1424,9 @@ fn is_year(word: &str) -> bool {
 
 /// Downloads one hit to where the song is going.
 fn pull(tools: &Tools, candidate: &Candidate, target: &Path) -> Result<PathBuf, String> {
-    retry_unavailable_format(
+    retry_with_default(
         pull_with_clients(tools, candidate, target, false),
+        tools,
         || Ok(()),
         || pull_with_clients(tools, candidate, target, true),
     ).map_err(|error| friendly(&error, tools))
@@ -1444,7 +1457,7 @@ fn pull_with_clients(tools: &Tools, candidate: &Candidate, target: &Path, automa
     if automatic {
         command.args(recovery_player_args());
     } else {
-        command.args(player_args());
+        command.args(player_args(tools, false));
     }
     command
         .arg("--print")
@@ -1605,14 +1618,18 @@ fn friendly(reason: &str, tools: &Tools) -> String {
     if lower.contains("video unavailable") {
         return "This YouTube video is unavailable or restricted. Try again later.".to_string();
     }
-    let walled = reason.contains("Sign in to confirm your age")
-        || reason.contains("cookies for the authentication");
-    if !walled || tools.cookies.is_some() || tools.browser.is_some() {
-        return reason.to_string();
+    if sign_in_required(reason) {
+        if tools.cookies.is_some() || tools.browser.is_some() {
+            return "YouTube still requires a sign-in. Check that your browser is signed in to YouTube or refresh the cookies file in the config .env, then try again.".to_string();
+        }
+        return "YouTube requires a sign-in. In Import, open the config folder and set YTDLP_COOKIES_FROM_BROWSER or YTDLP_COOKIES in .env, then try again.".to_string();
     }
-    "YouTube wants a sign-in for this one. Set YTDLP_COOKIES_FROM_BROWSER or YTDLP_COOKIES in the \
-     config .env, then download it again."
-        .to_string()
+    reason.to_string()
+}
+
+fn sign_in_required(reason: &str) -> bool {
+    let reason = reason.to_ascii_lowercase();
+    reason.contains("sign in to confirm") || reason.contains("cookies for the authentication")
 }
 
 fn format_unavailable(reason: &str) -> bool {
@@ -1857,7 +1874,7 @@ mod tests {
 
     #[test]
     fn lookup_does_not_require_an_audio_format() {
-        let command = lookup_command(&tools(None, None), &hit("O3tnOVideSo", "Baby Be Mine"));
+        let command = lookup_command(&tools(None, None), &hit("O3tnOVideSo", "Baby Be Mine"), false);
         let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
         assert!(args.iter().any(|arg| arg == "--ignore-no-formats-error"));
         assert!(args.iter().any(|arg| arg == "--skip-download"));
@@ -2494,24 +2511,39 @@ mod tests {
     }
 
     #[test]
-    fn says_what_to_do_about_the_age_wall() {
-        let wall = "ERROR: [youtube] XhFzKhTFY3I: Sign in to confirm your age. Use --cookies-from-browser";
-        let advice = friendly(wall, &tools(None, None));
-        assert!(advice.contains("YTDLP_COOKIES_FROM_BROWSER"), "{advice}");
+    fn says_what_to_do_about_a_sign_in_wall() {
+        for wall in [
+            "ERROR: [youtube] XhFzKhTFY3I: Sign in to confirm your age. Use --cookies-from-browser",
+            "ERROR: [youtube] GsHZBisKwxg: Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies for the authentication",
+        ] {
+            let advice = friendly(wall, &tools(None, None));
+            assert!(advice.contains("YTDLP_COOKIES_FROM_BROWSER"), "{advice}");
+            let advice = friendly(wall, &tools(None, Some("firefox")));
+            assert!(advice.contains("still requires a sign-in"), "{advice}");
+            assert!(advice.contains("refresh the cookies"), "{advice}");
+        }
 
-        // Anything else is left as yt-dlp said it.
         assert_eq!(friendly("ERROR: unknown failure", &tools(None, None)), "ERROR: unknown failure");
-
-        // With cookies set, the refusal is passed through so it can be read.
-        assert_eq!(friendly(wall, &tools(None, Some("firefox"))), wall);
     }
 
     #[test]
-    fn retries_unavailable_formats_with_default_clients() {
+    fn uses_default_clients_with_cookies() {
+        assert_eq!(player_args(&tools(None, None), false)[1], "youtube:player_client=android,ios,web_safari");
+        for tools in [tools(None, Some("firefox")), tools(Some("cookies.txt"), None)] {
+            assert_eq!(player_args(&tools, false)[1], "youtube:player_client=default");
+            let command = lookup_command(&tools, &hit("GsHZBisKwxg", "Song"), false);
+            let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+            assert!(args.windows(2).any(|args| args == ["--extractor-args", "youtube:player_client=default"]));
+        }
+        assert_eq!(player_args(&tools(None, None), true)[1], "youtube:player_client=default");
+    }
+
+    #[test]
+    fn retries_unavailable_formats_and_bot_checks_with_default_clients() {
         let error = "ERROR: [youtube] gbzYFh4W6kw: Requested format is not available. Use --list-formats for a list of available formats";
         assert_eq!(recovery_player_args(), ["--extractor-args", "youtube:player_client=default", "--format", "bestaudio/best"]);
         let mut retries = 0;
-        let result = retry_unavailable_format::<&str>(Err(error.into()), || Ok(()), || {
+        let result = retry_with_default::<&str>(Err(error.into()), &tools(None, None), || Ok(()), || {
             retries += 1;
             Ok("audio")
         });
@@ -2522,11 +2554,18 @@ mod tests {
         assert!(friendly("HTTP Error 429", &tools(None, None)).contains("Wait"));
         assert!(friendly("ERROR: Video unavailable", &tools(None, None)).contains("unavailable or restricted"));
 
-        let result = retry_unavailable_format::<&str>(Err("network error".into()), || Ok(()), || {
+        let bot_check = "ERROR: Sign in to confirm you're not a bot";
+        let result = retry_with_default(Err(bot_check.into()), &tools(None, None), || Ok(()), || Ok("audio"));
+        assert_eq!(result.unwrap(), "audio");
+        let result = retry_with_default::<&str>(Err(bot_check.into()), &tools(None, Some("firefox")), || Ok(()), || {
+            panic!("authenticated requests already use the default clients");
+        });
+        assert_eq!(result.unwrap_err(), bot_check);
+        let result = retry_with_default::<&str>(Err("network error".into()), &tools(None, None), || Ok(()), || {
             panic!("unrelated errors should not retry");
         });
         assert_eq!(result.unwrap_err(), "network error");
-        let result = retry_unavailable_format::<&str>(Err(error.into()), || Err("cancelled".into()), || {
+        let result = retry_with_default::<&str>(Err(error.into()), &tools(None, None), || Err("cancelled".into()), || {
             panic!("cancelled updates should not retry");
         });
         assert_eq!(result.unwrap_err(), "cancelled");

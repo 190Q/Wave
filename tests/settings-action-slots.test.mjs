@@ -288,7 +288,7 @@ function setup(device = "desktop", androidPlatform = false) {
     state: {
       settings: {
         shortcutSlots: [], reduceMotion: "system", searchAlgorithm: "substring",
-        showTitlebar: null, analyticsEnabled: true, localApiEnabled: false, backgroundPlayback: true,
+        showTitlebar: null, analyticsEnabled: true, localApiEnabled: false, backgroundPlayback: true, stopPlaybackOnClose: true,
         miniShowShuffleRepeat: false, miniCoverBackground: true,
         showAutomaticCollections: true,
         audiobookIdentifyByGenre: true, audiobookIdentifyByLength: false, audiobookExtensions: ["m4b"], audiobookMinMinutes: 120,
@@ -695,6 +695,34 @@ test("background playback is an Android-only setting and saves both choices", as
   body.dispatch("click", { target: toggle });
   await Promise.resolve();
   assert.deepEqual(context.saved[1], { backgroundPlayback: true });
+});
+
+test("stopping playback on close is Android-only and saves both choices", async () => {
+  for (const [device, androidPlatform, visible] of [
+    ["desktop", false, false],
+    ["linuxPhone", false, false],
+    ["android", false, true],
+    ["desktop", true, true],
+  ]) {
+    const { body } = setup(device, androidPlatform);
+    mountSettings();
+    openSettings();
+    assert.equal(body.innerHTML.includes('data-toggle="stopPlaybackOnClose"'), visible);
+    if (visible) assert.match(body.innerHTML, /aria-checked="true" data-toggle="stopPlaybackOnClose"/);
+  }
+
+  const { body, context } = setup("android", true);
+  delete context.state.settings.stopPlaybackOnClose;
+  mountSettings();
+  openSettings();
+  assert.match(body.innerHTML, /aria-checked="true" data-toggle="stopPlaybackOnClose"/);
+  const toggle = new Element();
+  toggle.dataset.toggle = "stopPlaybackOnClose";
+  body.dispatch("click", { target: toggle });
+  await Promise.resolve();
+  body.dispatch("click", { target: toggle });
+  await Promise.resolve();
+  assert.deepEqual(context.saved, [{ stopPlaybackOnClose: false }, { stopPlaybackOnClose: true }]);
 });
 
 test("headphone boost is Android-only and can be switched off", async () => {

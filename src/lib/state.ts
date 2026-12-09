@@ -448,6 +448,7 @@ const state: AppState = {
     audiobookIgnoreEq: false,
     audiobookIgnoreNormalisation: false,
     backgroundPlayback: true,
+    stopPlaybackOnClose: true,
     headphoneBoost: true,
     reduceMotion: "system",
     font: "alte-haas",
@@ -787,6 +788,7 @@ let linuxNativeStatus: LinuxNativePlaybackStatus | null = null;
 let applyingLinuxNativeStatus = false;
 
 let nativeBackgroundPlaybackSent: boolean | undefined;
+let nativeStopPlaybackOnCloseSent: boolean | undefined;
 let nativeHeadphoneBoostSent: boolean | undefined;
 let nativeAudiobookRewindSent = "";
 
@@ -796,6 +798,11 @@ function syncNativePlaybackSettings(): void {
   if (background !== nativeBackgroundPlaybackSent) {
     nativeBackgroundPlaybackSent = background;
     nativeAudio.send({ type: "background", enabled: background });
+  }
+  const stopOnClose = state.settings.stopPlaybackOnClose ?? true;
+  if (stopOnClose !== nativeStopPlaybackOnCloseSent) {
+    nativeStopPlaybackOnCloseSent = stopOnClose;
+    nativeAudio.send({ type: "stopOnClose", enabled: stopOnClose });
   }
   const boost = state.settings.headphoneBoost ?? true;
   if (boost !== nativeHeadphoneBoostSent) {

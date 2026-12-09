@@ -91,6 +91,7 @@ type ToggleKey =
   | "audiobookIgnoreEq"
   | "audiobookIgnoreNormalisation"
   | "backgroundPlayback"
+  | "stopPlaybackOnClose"
   | "headphoneBoost"
   | "rememberWindow"
   | "showTitlebar"
@@ -722,8 +723,8 @@ export function mountSettings(): void {
           getState().settings.showTitlebar == null && visible === titlebarVisible(null)
             ? null
             : visible;
-      } else if (key === "headphoneBoost") {
-        next.headphoneBoost = !(next.headphoneBoost ?? true);
+      } else if (key === "headphoneBoost" || key === "stopPlaybackOnClose") {
+        next[key] = !(next[key] ?? true);
       } else {
         next[key] = !next[key];
       }
@@ -1120,6 +1121,12 @@ function playbackHtml(settings: Settings, android: boolean): string {
       "Background playback",
       "Keep playing when Wave is not visible and allow playback to resume from system media controls. When off, playback pauses as Wave leaves the screen.",
       settings.backgroundPlayback ?? true,
+    ) : ""}
+    ${android ? toggleRow(
+      "stopPlaybackOnClose",
+      "Stop playback when Wave closes",
+      "Stop playback and remove its notification when Wave closes. When off, playback can continue after closing if background playback is enabled.",
+      settings.stopPlaybackOnClose ?? true,
     ) : ""}
     ${android ? toggleRow(
       "headphoneBoost",

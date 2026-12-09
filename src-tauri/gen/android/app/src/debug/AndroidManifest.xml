@@ -6,5 +6,6 @@
         android:roundIcon="@mipmap/ic_launcher_dev"
         tools:replace="android:icon,android:roundIcon">
         <activity android:name=".PlaybackTestActivity" android:exported="false" />
+        <service android:name=".PlaybackOwnerTestService" android:process=":playback_test_client" android:exported="false" />
     </application>
 </manifest>

@@ -6,8 +6,12 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.ResultReceiver
 import android.support.v4.media.MediaBrowserCompat
 import android.support.v4.media.session.MediaControllerCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -59,6 +63,7 @@ class NativePlaybackResumptionTest {
     assertTrue(connected.await(10, TimeUnit.SECONDS))
     instrumentation.runOnMainSync { client.setVisible(true) }
     send(JSONObject().put("type", "background").put("enabled", true))
+    send(JSONObject().put("type", "stopOnClose").put("enabled", true))
     send(JSONObject().put("type", "clear"))
     send(JSONObject().put("type", "controls").put("enabled", true))
     send(JSONObject().put("type", "queue")
@@ -92,6 +97,7 @@ class NativePlaybackResumptionTest {
     val scenario = ActivityScenario.launch(PlaybackTestActivity::class.java)
     val browser = connectBrowser()
     try {
+      send(JSONObject().put("type", "stopOnClose").put("enabled", false))
       send(JSONObject().put("type", "play"))
       assertTrue(waitFor { it.optBoolean("playing") })
       instrumentation.runOnMainSync {
@@ -107,6 +113,88 @@ class NativePlaybackResumptionTest {
       assertTrue(waitForPausedControls(controller))
     } finally {
       instrumentation.runOnMainSync { browser.disconnect() }
+      scenario.close()
+    }
+  }
+
+  @Test
+  fun removingTheAppTaskStopsPlaybackAndKeepsThePosition() {
+    allowNotifications()
+    val scenario = ActivityScenario.launch(PlaybackTestActivity::class.java)
+    val manager = context.getSystemService(NotificationManager::class.java)
+    try {
+      send(JSONObject().put("type", "play"))
+      assertTrue(waitFor { it.optBoolean("playing") && it.optLong("positionMs") >= 1_500 })
+      assertTrue(waitForController {
+        manager.activeNotifications.any { it.id == MediaPlayback.NOTIFICATION_ID }
+      })
+      instrumentation.runOnMainSync { client.setVisible(false) }
+      scenario.onActivity { it.finishAndRemoveTask() }
+      assertTrue(waitForController {
+        manager.activeNotifications.none { it.id == MediaPlayback.NOTIFICATION_ID }
+      })
+      val before = snapshots
+      instrumentation.runOnMainSync { client.connect { receive(JSONObject(it)) } }
+      assertTrue(waitForController { snapshots > before })
+      assertTrue(!snapshotState.optBoolean("playing"))
+      assertTrue(!snapshotState.optBoolean("live"))
+      assertEquals("test", snapshotState.optString("currentId"))
+      assertTrue(snapshotState.optLong("positionMs") >= 1_500)
+    } finally {
+      scenario.close()
+    }
+  }
+
+  @Test
+  fun explicitlyClosingTheAppHonoursThePreference() {
+    send(JSONObject().put("type", "play"))
+    assertTrue(waitFor { it.optBoolean("playing") })
+    send(JSONObject().put("type", "stopOnClose").put("enabled", false))
+    send(JSONObject().put("type", "appClosed"))
+    var before = snapshots
+    instrumentation.runOnMainSync { client.connect { receive(JSONObject(it)) } }
+    assertTrue(waitForController { snapshots > before })
+    assertTrue(snapshotState.optBoolean("playing"))
+
+    send(JSONObject().put("type", "stopOnClose").put("enabled", true))
+    send(JSONObject().put("type", "appClosed"))
+    before = snapshots
+    instrumentation.runOnMainSync { client.connect { receive(JSONObject(it)) } }
+    assertTrue(waitForController { snapshots > before })
+    assertTrue(!snapshotState.optBoolean("playing"))
+    assertTrue(!snapshotState.optBoolean("live"))
+  }
+
+  @Test
+  fun appProcessDeathHonoursThePreference() {
+    val scenario = ActivityScenario.launch(PlaybackTestActivity::class.java)
+    try {
+      for (stopOnClose in listOf(false, true)) {
+        send(JSONObject().put("type", "stopOnClose").put("enabled", stopOnClose))
+        send(JSONObject().put("type", "play"))
+        assertTrue(waitFor { it.optBoolean("playing") })
+
+        val ready = CountDownLatch(1)
+        var pid = 0
+        val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
+          override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+            pid = resultData?.getInt("pid") ?: 0
+            ready.countDown()
+          }
+        }
+        context.startService(Intent(context, PlaybackOwnerTestService::class.java).putExtra("ready", receiver))
+        assertTrue(ready.await(10, TimeUnit.SECONDS))
+        assertTrue(pid != 0 && pid != android.os.Process.myPid())
+        android.os.Process.killProcess(pid)
+        Thread.sleep(1_000)
+
+        val before = snapshots
+        instrumentation.runOnMainSync { client.connect { receive(JSONObject(it)) } }
+        assertTrue(waitForController { snapshots > before })
+        assertEquals(!stopOnClose, snapshotState.optBoolean("playing"))
+        assertEquals(!stopOnClose, snapshotState.optBoolean("live"))
+      }
+    } finally {
       scenario.close()
     }
   }

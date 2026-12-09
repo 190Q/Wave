@@ -186,6 +186,7 @@ pub struct Settings {
     pub audiobook_ignore_eq: bool,
     pub audiobook_ignore_normalisation: bool,
     pub background_playback: bool,
+    pub stop_playback_on_close: bool,
     #[cfg(target_os = "android")]
     pub headphone_boost: bool,
     pub reduce_motion: String,
@@ -252,6 +253,7 @@ impl Default for Settings {
             audiobook_ignore_eq: false,
             audiobook_ignore_normalisation: false,
             background_playback: true,
+            stop_playback_on_close: true,
             #[cfg(target_os = "android")]
             headphone_boost: true,
             reduce_motion: "system".to_string(),
@@ -1797,12 +1799,15 @@ mod tests {
     fn background_playback_defaults_on_and_round_trips() {
         let old: Settings = serde_json::from_str(r#"{"volume":42}"#).unwrap();
         assert!(old.background_playback);
+        assert!(old.stop_playback_on_close);
         let disabled = merge_settings(&old, patch(serde_json::json!({
-            "backgroundPlayback": false
+            "backgroundPlayback": false,
+            "stopPlaybackOnClose": false
         }))).unwrap();
         let json = serde_json::to_string(&disabled).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert!(!restored.background_playback);
+        assert!(!restored.stop_playback_on_close);
         assert_eq!(restored.volume, 42);
     }
 

@@ -119,6 +119,7 @@ backend = {
   likes: [], playlists: [], windowSlots: [], recentImports: [], artworkColours: {},
 };
 await app.init();
+const initialStopOnClose = messages.filter((message) => message.type === "stopOnClose");
 
 class CountedMap extends Map {
   reads = 0;
@@ -132,6 +133,17 @@ class CountedMap extends Map {
 function queueMessages() {
   return messages.filter((message) => message.type === "queue");
 }
+
+test("the close-playback setting is synchronised with the Android player", async () => {
+  assert.deepEqual(initialStopOnClose, [{ type: "stopOnClose", enabled: true }]);
+  messages.length = 0;
+  await app.updateSettings({ stopPlaybackOnClose: false });
+  await app.updateSettings({ stopPlaybackOnClose: true });
+  assert.deepEqual(messages.filter((message) => message.type === "stopOnClose"), [
+    { type: "stopOnClose", enabled: false },
+    { type: "stopOnClose", enabled: true },
+  ]);
+});
 
 test("native queue payloads are reused until the queue or track data changes", async () => {
   const tracks = Array.from({ length: 200 }, (_, index) => ({

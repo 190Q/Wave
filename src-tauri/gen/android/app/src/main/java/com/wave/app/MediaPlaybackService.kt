@@ -94,6 +94,7 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
 
   override fun onTaskRemoved(rootIntent: Intent?) {
     NativePlayback.setUiVisible(this, false)
+    NativePlayback.onAppClosed(this)
     super.onTaskRemoved(rootIntent)
   }
 

@@ -211,6 +211,7 @@ export interface Settings {
   audiobookIgnoreNormalisation: boolean;
   /** Allows Android playback and media resumption while Wave is not visible. */
   backgroundPlayback: boolean;
+  stopPlaybackOnClose: boolean;
   /** Boosts Android headphone and Bluetooth playback. */
   headphoneBoost?: boolean;
   /** Overrides the system animation preference. */

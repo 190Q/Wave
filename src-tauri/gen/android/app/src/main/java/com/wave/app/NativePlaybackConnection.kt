@@ -11,6 +11,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.RemoteException
 import android.util.Log
 import java.io.File
 import java.util.UUID
@@ -117,6 +118,8 @@ internal class NativePlaybackClient(private val context: Context) {
 
 class NativePlaybackConnectionService : Service() {
   private var owner: IBinder? = null
+  private var ownerDeath: IBinder.DeathRecipient? = null
+  private val handler = Handler(Looper.getMainLooper())
   private val messenger = Messenger(Handler(Looper.getMainLooper()) { message ->
     try {
       val fileName = message.data.getString("file")
@@ -130,13 +133,15 @@ class NativePlaybackConnectionService : Service() {
       when (json.getString("type")) {
         "connect" -> {
           val reply = message.replyTo ?: return@Handler true
-          owner = reply.binder
+          if (!watchOwner(reply.binder)) return@Handler true
           NativePlayback.setUiVisible(this, json.optBoolean("visible"))
           NativePlayback.listen(this, reply.binder) { state -> reply.sendState(state) }
           reply.sendState(NativePlayback.snapshot(this).put("type", "snapshot"))
         }
         "visibility" -> NativePlayback.setUiVisible(this, json.optBoolean("visible"))
         "background" -> NativePlayback.setBackgroundEnabled(this, json.optBoolean("enabled", true))
+        "stopOnClose" -> NativePlayback.setStopOnClose(this, json.optBoolean("enabled", true))
+        "appClosed" -> NativePlayback.onAppClosed(this)
         "headphoneBoost" -> NativePlayback.setHeadphoneBoostEnabled(this, json.optBoolean("enabled", true))
         "audiobookRewind" -> NativePlayback.updateAudiobookRewind(this, json)
         "controls" -> MediaPlayback.setControls(this, json.optBoolean("enabled", true))
@@ -189,12 +194,48 @@ class NativePlaybackConnectionService : Service() {
     }
   }
 
+  private fun watchOwner(binder: IBinder): Boolean {
+    if (owner === binder) return true
+    forgetOwner()
+    owner = binder
+    val death = IBinder.DeathRecipient {
+      handler.post {
+        if (owner === binder) {
+          NativePlayback.setUiVisible(this, false)
+          forgetOwner()
+          NativePlayback.onAppClosed(this)
+        }
+      }
+    }
+    ownerDeath = death
+    return try {
+      binder.linkToDeath(death, 0)
+      true
+    } catch (_: RemoteException) {
+      ownerDeath = null
+      forgetOwner()
+      NativePlayback.setUiVisible(this, false)
+      NativePlayback.onAppClosed(this)
+      false
+    }
+  }
+
+  private fun forgetOwner() {
+    owner?.let { binder ->
+      if (binder.isBinderAlive) ownerDeath?.let { binder.unlinkToDeath(it, 0) }
+      NativePlayback.unlisten(binder)
+    }
+    owner = null
+    ownerDeath = null
+  }
+
   override fun onBind(intent: Intent): IBinder = messenger.binder
 
   override fun onDestroy() {
+    val ownerDied = owner?.isBinderAlive == false
     NativePlayback.setUiVisible(this, false)
-    owner?.let { NativePlayback.unlisten(it) }
-    owner = null
+    forgetOwner()
+    if (ownerDied) NativePlayback.onAppClosed(this)
     super.onDestroy()
   }
 }

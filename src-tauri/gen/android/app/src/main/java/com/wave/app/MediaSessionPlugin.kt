@@ -212,6 +212,9 @@ class MediaSessionPlugin(private val activity: Activity) : Plugin(activity) {
 
   override fun onDestroy(activity: AppCompatActivity) {
     playing = false
+    if (activity.isFinishing) {
+      nativePlayback?.send(org.json.JSONObject().put("type", "appClosed"))
+    }
     nativePlayback?.close()
     nativePlayback = null
     if (MediaPlayback.onControl === controlCallback) MediaPlayback.onControl = null

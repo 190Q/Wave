@@ -190,14 +190,16 @@ fn fail(tools: &Tools, meta: &TrackMeta, reason: &str) {
 
 /// The downloader, whether that is the executable or the Python module.
 fn yt_dlp_command(yt_dlp: &YtDlp) -> Command {
-    match yt_dlp {
+    let mut command = match yt_dlp {
         YtDlp::Exe(path) => Command::new(path),
         YtDlp::Python(python) => {
             let mut command = Command::new(python);
             command.arg("-m").arg("yt_dlp");
             command
         }
-    }
+    };
+    command.arg("--encoding").arg("utf-8");
+    command
 }
 
 fn cookie_args(tools: &Tools) -> Vec<String> {
@@ -452,10 +454,11 @@ fn choose(tools: &Tools, meta: &TrackMeta) -> Result<Vec<Candidate>, String> {
 fn choose_with(
     meta: &TrackMeta,
     candidates: Vec<Candidate>,
-    mut lookup: impl FnMut(&Candidate) -> Option<Found>,
+    mut lookup: impl FnMut(&Candidate) -> Result<Found, String>,
 ) -> Result<Vec<Candidate>, String> {
     let mut passed: Vec<(i32, usize, Candidate)> = Vec::new();
     let mut closest: Option<u64> = None;
+    let mut lookup_error = None;
     let mut wrong = 0usize;
     let mut edited = false;
 
@@ -469,10 +472,17 @@ fn choose_with(
             continue;
         }
 
-        let Some(seen) = lookup(&candidate) else {
-            wrong += 1;
-            continue;
+        let mut seen = match lookup(&candidate) {
+            Ok(seen) => seen,
+            Err(error) => {
+                lookup_error.get_or_insert(error);
+                wrong += 1;
+                continue;
+            }
         };
+        if seen.duration_ms == 0 {
+            seen.duration_ms = candidate.duration_ms.unwrap_or_default();
+        }
         if edited_upload(meta, &candidate, &seen) {
             edited = true;
             continue;
@@ -495,6 +505,9 @@ fn choose_with(
     }
 
     if passed.is_empty() {
+        if let Some(error) = lookup_error {
+            return Err(error);
+        }
         return Err(match (edited, closest) {
             (true, _) => "no uncensored YouTube match found".to_string(),
             (_, Some(gap)) => format!("no YouTube match; the closest was {} off", seconds(gap)),
@@ -590,9 +603,12 @@ pub(crate) fn recovery_candidates(tools: &Tools, meta: &TrackMeta) -> Result<Vec
     let mut incomplete = false;
     for candidate in candidates {
         crate::library_update::checkpoint()?;
-        let Some(seen) = look_up(tools, &candidate) else {
-            incomplete = true;
-            continue;
+        let seen = match look_up(tools, &candidate) {
+            Ok(seen) => seen,
+            Err(_) => {
+                incomplete = true;
+                continue;
+            }
         };
         crate::library_update::checkpoint()?;
         if seen.live || !answers(meta, &candidate, &seen) || seen.duration_ms == 0
@@ -898,22 +914,33 @@ fn text_of(entry: &Value, keys: &[&str]) -> String {
 
 /// What a hit really is: how long it runs, who it is by, and whether it is a
 /// live stream rather than a song.
-fn look_up(tools: &Tools, candidate: &Candidate) -> Option<Found> {
+fn lookup_command(tools: &Tools, candidate: &Candidate) -> Command {
     let mut command = yt_dlp_command(&tools.yt_dlp);
     command.args(cookie_args(tools));
     command.args(js_args(tools));
     command
         .arg("--skip-download")
+        .arg("--ignore-no-formats-error")
         .arg("--no-warnings")
         .args(player_args())
         .arg("--print")
         .arg(FIELDS)
         .arg(candidate.target());
     hide_console(&mut command);
+    command
+}
 
-    let output = command.output().ok()?;
+fn look_up(tools: &Tools, candidate: &Candidate) -> Result<Found, String> {
+    let mut command = lookup_command(tools, candidate);
+    let output = command.output().map_err(|e| format!("could not run yt-dlp: {e}"))?;
     note(tools, "lookup", &candidate.title, &command, &output);
+    if !output.status.success() {
+        return Err(failure_reason(&output.stderr, &output.stdout)
+            .map(|reason| friendly(&reason, tools))
+            .unwrap_or_else(|| "YouTube could not return video details. Try again later.".to_string()));
+    }
     found_in(&String::from_utf8_lossy(&output.stdout))
+        .ok_or_else(|| "YouTube could not return video details. Try again later.".to_string())
 }
 
 /// The one line the look-up prints, in the order `FIELDS` asks for.
@@ -955,6 +982,13 @@ fn title_of<'a>(candidate: &'a Candidate, seen: &'a Found) -> &'a str {
     }
 }
 
+fn track_matches(meta: &TrackMeta, seen: &Found) -> bool {
+    let wanted = name_words(&meta.title);
+    name_words(&seen.track) == wanted
+        || (gap_of(meta, seen).is_some_and(|gap| gap <= LENGTH_WINDOW_MS)
+            && seen.track.split_once(" / ").is_some_and(|(first, _)| name_words(first) == wanted))
+}
+
 /// Whether a hit answers to the song: the same name, the artist named
 /// somewhere, and nothing about it that says it is another take.
 fn answers(meta: &TrackMeta, candidate: &Candidate, seen: &Found) -> bool {
@@ -966,7 +1000,7 @@ fn answers(meta: &TrackMeta, candidate: &Candidate, seen: &Found) -> bool {
         || stray_name(&seen.artist)
         || stray_name(&candidate.channel)
         || (!seen.track.is_empty()
-            && (name_words(&seen.track) != name_words(&meta.title)
+            && (!track_matches(meta, seen)
                 || stray_aside(&seen.track, &meta.title)))
     {
         return false;
@@ -1378,7 +1412,11 @@ fn is_year(word: &str) -> bool {
 
 /// Downloads one hit to where the song is going.
 fn pull(tools: &Tools, candidate: &Candidate, target: &Path) -> Result<PathBuf, String> {
-    pull_with_clients(tools, candidate, target, false).map_err(|error| friendly(&error, tools))
+    retry_unavailable_format(
+        pull_with_clients(tools, candidate, target, false),
+        || Ok(()),
+        || pull_with_clients(tools, candidate, target, true),
+    ).map_err(|error| friendly(&error, tools))
 }
 
 fn pull_with_clients(tools: &Tools, candidate: &Candidate, target: &Path, automatic: bool) -> Result<PathBuf, String> {
@@ -1818,6 +1856,134 @@ mod tests {
     }
 
     #[test]
+    fn lookup_does_not_require_an_audio_format() {
+        let command = lookup_command(&tools(None, None), &hit("O3tnOVideSo", "Baby Be Mine"));
+        let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        assert!(args.iter().any(|arg| arg == "--ignore-no-formats-error"));
+        assert!(args.iter().any(|arg| arg == "--skip-download"));
+        assert!(args.windows(2).any(|args| args == ["--encoding", "utf-8"]));
+    }
+
+    #[test]
+    fn lookup_failures_are_not_reported_as_missing_songs() {
+        let song = meta("Baby Be Mine", &["Michael Jackson"], 262);
+        let candidates = vec![hit("O3tnOVideSo", "Michael Jackson - Baby Be Mine (Audio)")];
+        let error = "YouTube wants a sign-in for this one.";
+        assert_eq!(choose_with(&song, candidates.clone(), |_| Err(error.into())).unwrap_err(), error);
+
+        let mut candidates_with_fallback = candidates.clone();
+        candidates_with_fallback.push(hit("q3HD_2i5ddQ", "Baby Be Mine"));
+        let chosen = choose_with(&song, candidates_with_fallback, |candidate| {
+            if candidate.id == "O3tnOVideSo" {
+                Err(error.into())
+            } else {
+                Ok(seen(262, "Michael Jackson"))
+            }
+        }).unwrap();
+        assert_eq!(chosen[0].id, "q3HD_2i5ddQ");
+    }
+
+    #[test]
+    fn search_duration_is_used_when_lookup_has_no_duration() {
+        let song = meta("Baby Be Mine", &["Michael Jackson"], 262);
+        let candidate = Candidate {
+            duration_ms: Some(300_000),
+            ..hit("O3tnOVideSo", "Michael Jackson - Baby Be Mine (Audio)")
+        };
+        let error = choose_with(&song, vec![candidate], |_| Ok(seen(0, "Michael Jackson"))).unwrap_err();
+        assert!(error.contains("closest was 38s off"), "{error}");
+    }
+
+    // Deezer metadata and YouTube results captured on 9 December 2026.
+    fn song_fixtures() -> Vec<Value> {
+        serde_json::from_str(include_str!("../../tests/fixtures/youtube-song-matches.json")).unwrap()
+    }
+
+    fn fixture_meta(fixture: &Value) -> TrackMeta {
+        meta(
+            fixture["title"].as_str().unwrap(),
+            &[fixture["artist"].as_str().unwrap()],
+            fixture["duration"].as_u64().unwrap(),
+        )
+    }
+
+    #[test]
+    fn matches_fifty_recorded_catalogue_songs() {
+        let fixtures = song_fixtures();
+        assert_eq!(fixtures.len(), 50);
+        let mut failures = Vec::new();
+        for fixture in fixtures {
+            let song = fixture_meta(&fixture);
+            let expected = fixture["expected"].as_str().unwrap();
+            let hits = fixture["hits"].as_array().unwrap().iter()
+                .filter_map(|entry| candidate_of(entry, false))
+                .collect();
+            let found = found_in(fixture["lookup"].as_str().unwrap()).unwrap();
+            let result = search_results(&song, Ok(Vec::new()), Ok(hits), false)
+                .and_then(|hits| choose_with(&song, hits, |hit| {
+                    if hit.id == expected {
+                        Ok(found.clone())
+                    } else {
+                        Err("lookup was not recorded".to_string())
+                    }
+                }))
+                .and_then(|chosen| {
+                    chosen.iter().any(|hit| hit.id == expected).then_some(())
+                        .ok_or_else(|| "expected search result was filtered out".to_string())
+                });
+            if let Err(error) = result {
+                failures.push(format!("{}: {error}", track_label(&song)));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    fn live_tools() -> Tools {
+        let env = Env {
+            yt_dlp: std::env::var("YTDLP_PATH").ok(),
+            deno: std::env::var("DENO_PATH").ok(),
+            cookies: std::env::var("YTDLP_COOKIES").ok(),
+            browser: std::env::var("YTDLP_COOKIES_FROM_BROWSER").ok(),
+            ..Env::default()
+        };
+        let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        resolve_tools(&env, Some(&bundled)).unwrap()
+    }
+
+    #[test]
+    #[ignore = "requires YouTube access"]
+    fn matches_a_michael_jackson_song_against_live_youtube() {
+        let song = fixture_meta(&song_fixtures()[0]);
+        assert!(!choose(&live_tools(), &song).unwrap().is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires YouTube access and downloads audio"]
+    fn downloads_a_michael_jackson_song_from_live_youtube() {
+        let song = fixture_meta(&song_fixtures()[0]);
+        let dir = tempfile::tempdir().unwrap();
+        let file = download(&live_tools(), &song, dir.path(), None).unwrap();
+        assert!(file.path.is_file());
+    }
+
+    #[test]
+    #[ignore = "requires YouTube access and runs many network requests"]
+    fn matches_fifty_songs_against_live_youtube() {
+        let fixtures = song_fixtures();
+        assert_eq!(fixtures.len(), 50);
+        let tools = live_tools();
+        let mut failures = Vec::new();
+        in_parallel(fixtures.len(), |position| {
+            let song = fixture_meta(&fixtures[position]);
+            (track_label(&song), choose(&tools, &song))
+        }, |(label, result)| match result {
+            Ok(_) => println!("Matched {label}"),
+            Err(error) => failures.push(format!("{label}: {error}")),
+        });
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
     fn a_hit_of_another_song_is_not_the_song() {
         let song = meta("Hey Jude", &["The Beatles"], 431);
 
@@ -1994,6 +2160,23 @@ mod tests {
     }
 
     #[test]
+    fn combined_track_titles_must_start_with_the_song_and_match_its_length() {
+        let song = meta("War Pigs (Remastered 2009)", &["Black Sabbath"], 476);
+        let mut found = Found {
+            track: "War Pigs / Luke's Wall (2012 Remaster)".into(),
+            ..seen(474, "Black Sabbath")
+        };
+        assert!(track_matches(&song, &found));
+        found.duration_ms = 500_000;
+        assert!(!track_matches(&song, &found));
+        found.duration_ms = 0;
+        assert!(!track_matches(&song, &found));
+        found.duration_ms = 474_000;
+        found.track = "Luke's Wall / War Pigs".into();
+        assert!(!track_matches(&song, &found));
+    }
+
+    #[test]
     fn a_song_of_another_length_is_not_the_song() {
         let song = meta("Duality", &["Slipknot"], 252);
 
@@ -2127,7 +2310,7 @@ mod tests {
         let mut looked_up = Vec::new();
         let found = choose_with(&song, choices, |candidate| {
             looked_up.push(candidate.id.clone());
-            Some(Found {
+            Ok(Found {
                 title: candidate.title.clone(),
                 track: if candidate.id == "wrong" { "Different Song" } else { "Duality" }.into(),
                 album: if candidate.id == "clean" { "Vol. 3 (Clean)" } else { "Vol. 3" }.into(),
@@ -2142,11 +2325,11 @@ mod tests {
         assert_eq!(choose_with(&song, only_clean, |_| panic!("labelled edits need no lookup")).unwrap_err(),
             "no uncensored YouTube match found");
         let hidden_clean = vec![candidate("clean", "Duality")];
-        assert!(choose_with(&song, hidden_clean, |_| Some(Found {
+        assert!(choose_with(&song, hidden_clean, |_| Ok(Found {
             album: "Vol. 3 (Clean)".into(), ..seen(252, "Slipknot")
         })).is_err());
         let hidden_track = vec![candidate("clean", "Duality")];
-        assert!(choose_with(&song, hidden_track, |_| Some(Found {
+        assert!(choose_with(&song, hidden_track, |_| Ok(Found {
             track: "Duality (Clean)".into(), ..seen(252, "Slipknot")
         })).is_err());
         assert!(points(&song, &candidate("explicit", "Duality (Explicit)"), &seen(252, "Slipknot"))

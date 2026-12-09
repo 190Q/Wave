@@ -200,10 +200,10 @@ key as the installed app.
 - **A YouTube download fails on desktop:** Open the download log in the import
   dialog. Check that yt-dlp, FFmpeg and Deno are available, especially with a
   slim build.
-- **YouTube asks for sign-in:** On desktop, set `YTDLP_COOKIES_FROM_BROWSER`
-  or `YTDLP_COOKIES` in the config `.env` and try again. Open the config
-  folder from **Import**. Android does not support authenticated YouTube
-  downloads.
+- **YouTube blocks a download:** Wave tries without an account first. On
+  desktop, optional cookies may help with restricted content; see the
+  [cookie guide](docs/guides.md#optional-youtube-cookies-desktop). Android
+  does not support authenticated YouTube downloads.
 - **A song will not play on Linux:** Install the GStreamer plugins for its
   format. The packaged builds include or depend on the usual plugins.
 - **A Linux window is blank or flickers:** Try launching Wave with

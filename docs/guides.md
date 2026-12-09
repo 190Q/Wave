@@ -133,7 +133,45 @@ Spotify provides track information; Wave searches YouTube for matching audio.
 Explicit YouTube links instead download the specified videos. On desktop, the
 import dialog reports missing YouTube download tools and can open the download
 log. To use your own copies instead of bundled tools, set `YTDLP_PATH`,
-`FFMPEG_PATH` or `DENO_PATH` in the same `.env` file.
+`FFMPEG_PATH` or `DENO_PATH` in the same `.env` file. Wave ignores yt-dlp's
+own configuration files, including any cookies or proxy settings in them.
+
+## Optional YouTube cookies (desktop)
+
+Wave tries YouTube without signing in first. Cookies are optional and are only
+used as a fallback; they may help with content that requires an account, but
+cannot guarantee a download. Android does not support authenticated YouTube
+downloads.
+
+To let Wave read cookies from a signed-in Firefox browser:
+
+1. Sign in to YouTube in Firefox with an account that can watch the content.
+2. In Wave, open **Import → Spotify setup → Open the config folder**, then
+   open the `.env` file in a text editor. Spotify credentials are not needed.
+3. Add `YTDLP_COOKIES_FROM_BROWSER=firefox`, or remove the `#` from that line
+   if it is already there. Save the file and retry the song or import.
+
+On Windows, Chrome and Edge may prevent yt-dlp from reading their encrypted
+cookies. Use Firefox or export a cookie file instead:
+
+1. Install a reputable extension that exports cookies in Netscape format and
+   allow it in private browsing if needed. See [yt-dlp's cookie guide](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp)
+   for examples and extension safety advice.
+2. Open a new private or incognito window with just one tab and sign in to
+   YouTube. In that same tab, go to `https://www.youtube.com/robots.txt`.
+3. Use the extension to export the `youtube.com` cookies to a text file, then
+   close the private window promptly. This helps avoid YouTube rotating the
+   exported session cookies. Follow
+   [yt-dlp's YouTube-specific instructions](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies)
+   for details.
+4. In Wave's config `.env`, add the absolute path to the exported file, for
+   example `YTDLP_COOKIES="C:\Users\YourName\youtube-cookies.txt"`. Replace
+   the example path with the actual location, save the file and retry the song
+   or import. An existing cookie file takes precedence if both settings exist.
+
+Cookie files contain account access: keep them private and never share or
+commit them. Refresh the export if it expires. Using an account with yt-dlp
+can lead to YouTube restricting or banning the account.
 
 ## Tidal setup
 

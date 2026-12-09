@@ -78,6 +78,11 @@ impl Log {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_test(path: PathBuf) -> Self {
+        Self::at(path, "test", now_ms())
+    }
+
     /// One yt-dlp run: what it was for, the command, the exit code and both
     /// streams, so a failure can be read without running it again.
     pub fn run(&self, kind: &str, label: &str, command: &Command, ran: &Ran<'_>) {

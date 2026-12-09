@@ -148,6 +148,22 @@ impl Tools {
     }
 }
 
+fn retry_with_cookies<T>(
+    tools: &Tools,
+    mut attempt: impl FnMut(bool) -> Result<T, String>,
+) -> Result<T, String> {
+    let result = attempt(false);
+    match &result {
+        Err(error) if has_cookies(tools) && (retryable_player_error(error)
+            || error.to_ascii_lowercase().contains("playlist does not exist")) => attempt(true),
+        _ => result,
+    }
+}
+
+fn retryable_player_error(error: &str) -> bool {
+    format_unavailable(error) || sign_in_required(error)
+}
+
 pub fn resolve_tools(env: &Env, bundled: Option<&Path>) -> Result<Tools, String> {
     let yt_dlp = find_yt_dlp(env.yt_dlp.as_ref(), bundled).ok_or_else(|| {
         "yt-dlp was not found. Install it, or set YTDLP_PATH in the config .env.".to_string()
@@ -198,11 +214,14 @@ fn yt_dlp_command(yt_dlp: &YtDlp) -> Command {
             command
         }
     };
-    command.arg("--encoding").arg("utf-8");
+    command.arg("--ignore-config").arg("--encoding").arg("utf-8");
     command
 }
 
-fn cookie_args(tools: &Tools) -> Vec<String> {
+fn cookie_args(tools: &Tools, authenticated: bool) -> Vec<String> {
+    if !authenticated {
+        return Vec::new();
+    }
     match (&tools.cookies, &tools.browser) {
         (Some(path), _) => vec!["--cookies".to_string(), path.to_string_lossy().into_owned()],
         (None, Some(browser)) => vec!["--cookies-from-browser".to_string(), browser.clone()],
@@ -220,16 +239,24 @@ fn js_args(tools: &Tools) -> Vec<String> {
     }
 }
 
-fn player_args(tools: &Tools, automatic: bool) -> [&'static str; 2] {
-    if automatic || tools.cookies.is_some() || tools.browser.is_some() {
-        ["--extractor-args", "youtube:player_client=default"]
-    } else {
-        ["--extractor-args", "youtube:player_client=android,ios,web_safari"]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Player {
+    Anonymous,
+    Default,
+    Alternate,
+    Authenticated,
+}
+
+fn player_args(player: Player) -> [&'static str; 2] {
+    match player {
+        Player::Anonymous => ["--extractor-args", "youtube:player_client=android,ios,web_safari"],
+        Player::Alternate => ["--extractor-args", "youtube:player_client=visionos,android_vr,web_embedded"],
+        Player::Default | Player::Authenticated => ["--extractor-args", "youtube:player_client=default"],
     }
 }
 
-fn recovery_player_args() -> [&'static str; 4] {
-    ["--extractor-args", "youtube:player_client=default", "--format", "bestaudio/best"]
+fn has_cookies(tools: &Tools) -> bool {
+    tools.cookies.is_some() || tools.browser.is_some()
 }
 
 /// One search hit: the video it points at, and what it calls itself.
@@ -638,26 +665,28 @@ pub(crate) fn recovery_download(tools: &Tools, id: &str, target: &Path) -> Resul
         url: None,
         song: false,
     };
-    let first = pull_with_clients(tools, &candidate, target, false);
-    retry_with_default(first, tools, crate::library_update::checkpoint, || {
-        pull_with_clients(tools, &candidate, target, true)
+    retry_with_clients(tools, crate::library_update::checkpoint, |player| {
+        pull_with_clients(tools, &candidate, target, player)
     }).map_err(|error| friendly(&error, tools))
 }
 
-fn retry_with_default<T>(
-    result: Result<T, String>,
+fn retry_with_clients<T>(
     tools: &Tools,
-    checkpoint: impl FnOnce() -> Result<(), String>,
-    retry: impl FnOnce() -> Result<T, String>,
+    checkpoint: impl Fn() -> Result<(), String>,
+    mut attempt: impl FnMut(Player) -> Result<T, String>,
 ) -> Result<T, String> {
-    match result {
-        Err(error) if format_unavailable(&error)
-            || (sign_in_required(&error) && tools.cookies.is_none() && tools.browser.is_none()) => {
-            checkpoint()?;
-            retry()
+    let mut result = attempt(Player::Anonymous);
+    for player in [Player::Default, Player::Alternate, Player::Authenticated] {
+        match &result {
+            Err(error) if retryable_player_error(error)
+                && (player != Player::Authenticated || has_cookies(tools)) => {
+                checkpoint()?;
+                result = attempt(player);
+            }
+            _ => break,
         }
-        result => result,
     }
+    result
 }
 
 /// The hits that could be the song: a video, named the way the song is, that
@@ -713,8 +742,14 @@ fn video_query(meta: &TrackMeta) -> String {
 
 /// A search, which reads the results rather than downloading anything.
 fn run_search(tools: &Tools, target: &str, complete: bool) -> Result<Vec<u8>, String> {
+    retry_with_cookies(tools, |authenticated| {
+        run_search_with_cookies(tools, target, complete, authenticated)
+    }).map_err(|error| friendly(&error, tools))
+}
+
+fn run_search_with_cookies(tools: &Tools, target: &str, complete: bool, authenticated: bool) -> Result<Vec<u8>, String> {
     let mut command = yt_dlp_command(&tools.yt_dlp);
-    command.args(cookie_args(tools));
+    command.args(cookie_args(tools, authenticated));
     command.args(js_args(tools));
     command
         .arg("--flat-playlist")
@@ -736,7 +771,6 @@ fn run_search(tools: &Tools, target: &str, complete: bool) -> Result<Vec<u8>, St
         .lines().any(|line| line.trim_start().starts_with("ERROR:")))
     {
         let reason = failure_reason(&output.stderr, &output.stdout)
-            .map(|line| friendly(&line, tools))
             .unwrap_or_else(|| "YouTube did not return all search results. Try again later.".to_string());
         return Err(reason);
     }
@@ -745,7 +779,6 @@ fn run_search(tools: &Tools, target: &str, complete: bool) -> Result<Vec<u8>, St
             return Ok(Vec::new());
         }
         let reason = failure_reason(&output.stderr, &output.stdout)
-            .map(|line| friendly(&line, tools))
             .unwrap_or_else(|| "the search found nothing".to_string());
         return Err(reason);
     }
@@ -803,8 +836,14 @@ pub struct LinkEntry {
 /// Reads a link the user pasted: one video, or a playlist of them. The name is
 /// the playlist's when there is one, so an album keeps the name it was given.
 pub fn read_link(tools: &Tools, url: &str) -> Result<(String, Vec<LinkEntry>), String> {
+    retry_with_cookies(tools, |authenticated| {
+        read_link_with_cookies(tools, url, authenticated)
+    }).map_err(|error| friendly(&error, tools))
+}
+
+fn read_link_with_cookies(tools: &Tools, url: &str, authenticated: bool) -> Result<(String, Vec<LinkEntry>), String> {
     let mut command = yt_dlp_command(&tools.yt_dlp);
-    command.args(cookie_args(tools));
+    command.args(cookie_args(tools, authenticated));
     command.args(js_args(tools));
     command
         .arg("--flat-playlist")
@@ -825,7 +864,6 @@ pub fn read_link(tools: &Tools, url: &str) -> Result<(String, Vec<LinkEntry>), S
     let songs: Vec<LinkEntry> = printed.iter().filter_map(link_entry).collect();
     if songs.is_empty() {
         let reason = failure_reason(&output.stderr, &output.stdout)
-            .map(|line| friendly(&line, tools))
             .unwrap_or_else(|| "that link has nothing to download".to_string());
         return Err(reason);
     }
@@ -918,15 +956,15 @@ fn text_of(entry: &Value, keys: &[&str]) -> String {
 
 /// What a hit really is: how long it runs, who it is by, and whether it is a
 /// live stream rather than a song.
-fn lookup_command(tools: &Tools, candidate: &Candidate, automatic: bool) -> Command {
+fn lookup_command(tools: &Tools, candidate: &Candidate, player: Player) -> Command {
     let mut command = yt_dlp_command(&tools.yt_dlp);
-    command.args(cookie_args(tools));
+    command.args(cookie_args(tools, player == Player::Authenticated));
     command.args(js_args(tools));
     command
         .arg("--skip-download")
         .arg("--ignore-no-formats-error")
         .arg("--no-warnings")
-        .args(player_args(tools, automatic))
+        .args(player_args(player))
         .arg("--print")
         .arg(FIELDS)
         .arg(candidate.target());
@@ -935,16 +973,13 @@ fn lookup_command(tools: &Tools, candidate: &Candidate, automatic: bool) -> Comm
 }
 
 fn look_up(tools: &Tools, candidate: &Candidate) -> Result<Found, String> {
-    retry_with_default(
-        lookup_with_clients(tools, candidate, false),
-        tools,
-        || Ok(()),
-        || lookup_with_clients(tools, candidate, true),
-    ).map_err(|error| friendly(&error, tools))
+    retry_with_clients(tools, || Ok(()), |player| {
+        lookup_with_clients(tools, candidate, player)
+    }).map_err(|error| friendly(&error, tools))
 }
 
-fn lookup_with_clients(tools: &Tools, candidate: &Candidate, automatic: bool) -> Result<Found, String> {
-    let mut command = lookup_command(tools, candidate, automatic);
+fn lookup_with_clients(tools: &Tools, candidate: &Candidate, player: Player) -> Result<Found, String> {
+    let mut command = lookup_command(tools, candidate, player);
     let output = command.output().map_err(|e| format!("could not run yt-dlp: {e}"))?;
     note(tools, "lookup", &candidate.title, &command, &output);
     if !output.status.success() {
@@ -1424,19 +1459,16 @@ fn is_year(word: &str) -> bool {
 
 /// Downloads one hit to where the song is going.
 fn pull(tools: &Tools, candidate: &Candidate, target: &Path) -> Result<PathBuf, String> {
-    retry_with_default(
-        pull_with_clients(tools, candidate, target, false),
-        tools,
-        || Ok(()),
-        || pull_with_clients(tools, candidate, target, true),
-    ).map_err(|error| friendly(&error, tools))
+    retry_with_clients(tools, || Ok(()), |player| {
+        pull_with_clients(tools, candidate, target, player)
+    }).map_err(|error| friendly(&error, tools))
 }
 
-fn pull_with_clients(tools: &Tools, candidate: &Candidate, target: &Path, automatic: bool) -> Result<PathBuf, String> {
+fn pull_with_clients(tools: &Tools, candidate: &Candidate, target: &Path, player: Player) -> Result<PathBuf, String> {
     let template = output_template(target);
 
     let mut command = yt_dlp_command(&tools.yt_dlp);
-    command.args(cookie_args(tools));
+    command.args(cookie_args(tools, player == Player::Authenticated));
     command.args(js_args(tools));
     command
         .arg("-x")
@@ -1454,10 +1486,9 @@ fn pull_with_clients(tools: &Tools, candidate: &Candidate, target: &Path, automa
         .arg("5")
         .arg("--concurrent-fragments")
         .arg("4");
-    if automatic {
-        command.args(recovery_player_args());
-    } else {
-        command.args(player_args(tools, false));
+    command.args(player_args(player));
+    if player != Player::Anonymous {
+        command.arg("--format").arg("bestaudio/best");
     }
     command
         .arg("--print")
@@ -1602,7 +1633,7 @@ fn failure_reason(stderr: &[u8], stdout: &[u8]) -> Option<String> {
     })
 }
 
-fn friendly(reason: &str, tools: &Tools) -> String {
+fn friendly(reason: &str, _tools: &Tools) -> String {
     if format_unavailable(reason) {
         return "YouTube did not provide a usable audio format. Try again later, or update Wave and any configured yt-dlp and Deno tools.".to_string();
     }
@@ -1619,17 +1650,16 @@ fn friendly(reason: &str, tools: &Tools) -> String {
         return "This YouTube video is unavailable or restricted. Try again later.".to_string();
     }
     if sign_in_required(reason) {
-        if tools.cookies.is_some() || tools.browser.is_some() {
-            return "YouTube still requires a sign-in. Check that your browser is signed in to YouTube or refresh the cookies file in the config .env, then try again.".to_string();
-        }
-        return "YouTube requires a sign-in. In Import, open the config folder and set YTDLP_COOKIES_FROM_BROWSER or YTDLP_COOKIES in .env, then try again.".to_string();
+        return "YouTube blocked access to this video. Try again later or use another network.".to_string();
     }
     reason.to_string()
 }
 
 fn sign_in_required(reason: &str) -> bool {
     let reason = reason.to_ascii_lowercase();
-    reason.contains("sign in to confirm") || reason.contains("cookies for the authentication")
+    reason.contains("sign in") || reason.contains("cookies for the authentication")
+        || reason.contains("private video") || reason.contains("private playlist")
+        || reason.contains("members-only") || reason.contains("members only")
 }
 
 fn format_unavailable(reason: &str) -> bool {
@@ -1874,10 +1904,11 @@ mod tests {
 
     #[test]
     fn lookup_does_not_require_an_audio_format() {
-        let command = lookup_command(&tools(None, None), &hit("O3tnOVideSo", "Baby Be Mine"), false);
+        let command = lookup_command(&tools(None, None), &hit("O3tnOVideSo", "Baby Be Mine"), Player::Anonymous);
         let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
         assert!(args.iter().any(|arg| arg == "--ignore-no-formats-error"));
         assert!(args.iter().any(|arg| arg == "--skip-download"));
+        assert!(args.iter().any(|arg| arg == "--ignore-config"));
         assert!(args.windows(2).any(|args| args == ["--encoding", "utf-8"]));
     }
 
@@ -1981,6 +2012,42 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = download(&live_tools(), &song, dir.path(), None).unwrap();
         assert!(file.path.is_file());
+    }
+
+    #[test]
+    #[ignore = "requires YouTube access and downloads audio"]
+    fn downloads_reported_playlist_without_cookies_against_live_youtube() {
+        let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let env = Env { browser: Some("wave-test-browser-not-installed".into()), ..Env::default() };
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("download.log");
+        let mut tools = resolve_tools(&env, Some(&bundled)).unwrap();
+        tools.log = Some(Arc::new(Log::for_test(log.clone())));
+        let songs = [
+            meta("Man in the Mirror (Remastered Version)", &["Michael Jackson"], 319),
+            meta("The Girl Is Mine (with Paul McCartney)", &["Michael Jackson", "Paul McCartney"], 222),
+            meta("Hold My Hand (with Akon)", &["Michael Jackson", "Akon"], 212),
+        ];
+        let jobs: Vec<_> = songs.iter().enumerate().map(|(key, meta)| Job {
+            key,
+            meta,
+            dir: dir.path().join(key.to_string()),
+            cover: None,
+        }).collect();
+        let mut failures = Vec::new();
+        let mut completed = 0;
+        fetch_all(&tools, &jobs, |result| {
+            match result.file {
+                Ok(file) if file.path.is_file() => completed += 1,
+                Ok(_) => failures.push(format!("{}: no file", songs[result.key].title)),
+                Err(error) => failures.push(format!("{}: {error}", songs[result.key].title)),
+            }
+        });
+        let raw_log = fs::read_to_string(log).unwrap_or_default();
+        let diagnostics = raw_log.lines().filter(|line| line.trim_start().starts_with("ERROR:"))
+            .collect::<Vec<_>>().join("\n");
+        assert!(failures.is_empty(), "{}\n{diagnostics}", failures.join("\n"));
+        assert_eq!(completed, songs.len());
     }
 
     #[test]
@@ -2498,14 +2565,15 @@ mod tests {
 
     #[test]
     fn asks_for_the_cookies_a_signed_in_download_needs() {
-        assert!(cookie_args(&tools(None, None)).is_empty());
+        assert!(cookie_args(&tools(None, None), false).is_empty());
+        assert!(cookie_args(&tools(None, Some("firefox")), false).is_empty());
         assert_eq!(
-            cookie_args(&tools(None, Some("firefox"))),
+            cookie_args(&tools(None, Some("firefox")), true),
             vec!["--cookies-from-browser", "firefox"]
         );
         // An exported file wins over the browser it may have come from.
         assert_eq!(
-            cookie_args(&tools(Some("cookies.txt"), Some("firefox"))),
+            cookie_args(&tools(Some("cookies.txt"), Some("firefox")), true),
             vec!["--cookies", "cookies.txt"]
         );
     }
@@ -2516,57 +2584,67 @@ mod tests {
             "ERROR: [youtube] XhFzKhTFY3I: Sign in to confirm your age. Use --cookies-from-browser",
             "ERROR: [youtube] GsHZBisKwxg: Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies for the authentication",
         ] {
-            let advice = friendly(wall, &tools(None, None));
-            assert!(advice.contains("YTDLP_COOKIES_FROM_BROWSER"), "{advice}");
-            let advice = friendly(wall, &tools(None, Some("firefox")));
-            assert!(advice.contains("still requires a sign-in"), "{advice}");
-            assert!(advice.contains("refresh the cookies"), "{advice}");
+            for tools in [tools(None, None), tools(None, Some("firefox"))] {
+                let advice = friendly(wall, &tools);
+                assert!(advice.contains("blocked access"), "{advice}");
+                assert!(!advice.contains("sign-in"), "{advice}");
+            }
         }
 
         assert_eq!(friendly("ERROR: unknown failure", &tools(None, None)), "ERROR: unknown failure");
     }
 
     #[test]
-    fn uses_default_clients_with_cookies() {
-        assert_eq!(player_args(&tools(None, None), false)[1], "youtube:player_client=android,ios,web_safari");
+    fn uses_anonymous_clients_before_configured_cookies() {
         for tools in [tools(None, Some("firefox")), tools(Some("cookies.txt"), None)] {
-            assert_eq!(player_args(&tools, false)[1], "youtube:player_client=default");
-            let command = lookup_command(&tools, &hit("GsHZBisKwxg", "Song"), false);
-            let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
-            assert!(args.windows(2).any(|args| args == ["--extractor-args", "youtube:player_client=default"]));
+            for player in [Player::Anonymous, Player::Default, Player::Alternate] {
+                let command = lookup_command(&tools, &hit("GsHZBisKwxg", "Song"), player);
+                let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+                assert!(args.iter().any(|arg| arg == "--ignore-config"));
+                assert!(!args.iter().any(|arg| arg == "--cookies" || arg == "--cookies-from-browser"));
+            }
         }
-        assert_eq!(player_args(&tools(None, None), true)[1], "youtube:player_client=default");
+        assert_eq!(player_args(Player::Anonymous)[1], "youtube:player_client=android,ios,web_safari");
+        assert_eq!(player_args(Player::Default)[1], "youtube:player_client=default");
     }
 
     #[test]
     fn retries_unavailable_formats_and_bot_checks_with_default_clients() {
         let error = "ERROR: [youtube] gbzYFh4W6kw: Requested format is not available. Use --list-formats for a list of available formats";
-        assert_eq!(recovery_player_args(), ["--extractor-args", "youtube:player_client=default", "--format", "bestaudio/best"]);
-        let mut retries = 0;
-        let result = retry_with_default::<&str>(Err(error.into()), &tools(None, None), || Ok(()), || {
-            retries += 1;
-            Ok("audio")
-        });
-        assert_eq!(result.unwrap(), "audio");
-        assert_eq!(retries, 1);
+        for failure in [error, "ERROR: Sign in to confirm you're not a bot"] {
+            let mut tried = Vec::new();
+            let result = retry_with_clients(&tools(None, Some("firefox")), || Ok(()), |player| {
+                tried.push(player);
+                if player == Player::Default { Ok("audio") } else { Err(failure.into()) }
+            });
+            assert_eq!(result.unwrap(), "audio");
+            assert_eq!(tried, [Player::Anonymous, Player::Default]);
+        }
         assert!(friendly(error, &tools(None, None)).contains("usable audio format"));
         assert!(!friendly(error, &tools(None, None)).contains("--list-formats"));
         assert!(friendly("HTTP Error 429", &tools(None, None)).contains("Wait"));
         assert!(friendly("ERROR: Video unavailable", &tools(None, None)).contains("unavailable or restricted"));
 
-        let bot_check = "ERROR: Sign in to confirm you're not a bot";
-        let result = retry_with_default(Err(bot_check.into()), &tools(None, None), || Ok(()), || Ok("audio"));
+        let mut tried = Vec::new();
+        let result = retry_with_clients(&tools(None, Some("firefox")), || Ok(()), |player| {
+            tried.push(player);
+            if player == Player::Authenticated { Ok("audio") } else { Err(error.into()) }
+        });
         assert_eq!(result.unwrap(), "audio");
-        let result = retry_with_default::<&str>(Err(bot_check.into()), &tools(None, Some("firefox")), || Ok(()), || {
-            panic!("authenticated requests already use the default clients");
-        });
-        assert_eq!(result.unwrap_err(), bot_check);
-        let result = retry_with_default::<&str>(Err("network error".into()), &tools(None, None), || Ok(()), || {
-            panic!("unrelated errors should not retry");
-        });
+        assert_eq!(tried, [Player::Anonymous, Player::Default, Player::Alternate, Player::Authenticated]);
+        for error in ["ERROR: This is a private playlist", "ERROR: YouTube said: The playlist does not exist."] {
+            let result = retry_with_cookies(&tools(None, Some("firefox")), |authenticated| {
+                if authenticated { Ok("playlist") } else { Err(error.into()) }
+            });
+            assert_eq!(result.unwrap(), "playlist");
+        }
+        assert!(retryable_player_error("ERROR: Private video. Sign in if you've been granted access"));
+        assert!(retryable_player_error("ERROR: This video is members-only"));
+        let result = retry_with_clients::<&str>(&tools(None, None), || Ok(()), |_| Err("network error".into()));
         assert_eq!(result.unwrap_err(), "network error");
-        let result = retry_with_default::<&str>(Err(error.into()), &tools(None, None), || Err("cancelled".into()), || {
-            panic!("cancelled updates should not retry");
+        let result = retry_with_clients::<&str>(&tools(None, None), || Err("cancelled".into()), |player| {
+            assert_eq!(player, Player::Anonymous);
+            Err(error.into())
         });
         assert_eq!(result.unwrap_err(), "cancelled");
     }
@@ -2613,6 +2691,73 @@ mod tests {
         }
         fs::write(&path, file).unwrap();
         path
+    }
+
+    #[test]
+    fn playlist_downloads_ignore_stale_cookies_and_recover_from_bot_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let executable = dir.path().join(format!("fake-yt-dlp{}", std::env::consts::EXE_SUFFIX));
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/fake-yt-dlp.rs");
+        let output = Command::new("rustc")
+            .arg("--edition=2024").arg(fixture).arg("-o").arg(&executable)
+            .output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        silent_mp3(dir.path());
+
+        let songs = ["Man in the Mirror", "The Girl Is Mine", "Hold My Hand"]
+            .map(|title| TrackMeta {
+                title: title.into(),
+                artists: vec!["Michael Jackson".into()],
+                ..TrackMeta::default()
+            });
+        let mut tools = tools(Some("expired-cookies.txt"), Some("firefox"));
+        tools.yt_dlp = YtDlp::Exe(executable);
+
+        for (block_mobile, block_default) in [(false, false), (true, false), (true, true)] {
+            fs::write(dir.path().join("calls.log"), "").unwrap();
+            if block_mobile {
+                fs::write(dir.path().join("block-mobile"), "").unwrap();
+            }
+            if block_default {
+                fs::write(dir.path().join("block-default"), "").unwrap();
+            }
+            let total = if block_default { 44 } else { songs.len() };
+            let jobs: Vec<_> = (0..total).map(|key| Job {
+                key,
+                meta: &songs[key % songs.len()],
+                dir: dir.path().join(format!("{block_mobile}-{block_default}-{key}")),
+                cover: None,
+            }).collect();
+            let mut results = Vec::new();
+            fetch_all(&tools, &jobs, |result| results.push(result));
+            assert_eq!(results.len(), total);
+            for result in results {
+                let file = result.file.unwrap_or_else(|error| panic!("song {} failed: {error}", result.key));
+                assert!(file.path.is_file());
+                assert_eq!(file.youtube_id.as_deref(), Some(["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"][result.key % songs.len()]));
+            }
+            let calls = fs::read_to_string(dir.path().join("calls.log")).unwrap();
+            assert!(!calls.contains("authenticated=true"), "{calls}");
+            assert!(calls.contains("search search"), "{calls}");
+            assert!(calls.contains("lookup youtube:player_client=android,ios,web_safari"), "{calls}");
+            assert!(calls.contains("download youtube:player_client=android,ios,web_safari"), "{calls}");
+            if block_mobile {
+                assert!(calls.contains("lookup youtube:player_client=default"), "{calls}");
+                assert!(calls.contains("download youtube:player_client=default"), "{calls}");
+            }
+            if block_default {
+                assert!(calls.contains("lookup youtube:player_client=visionos,android_vr,web_embedded"), "{calls}");
+                assert!(calls.contains("download youtube:player_client=visionos,android_vr,web_embedded"), "{calls}");
+            }
+        }
+
+        fs::write(dir.path().join("calls.log"), "").unwrap();
+        fs::write(dir.path().join("require-cookies"), "").unwrap();
+        let (_, entries) = read_link(&tools, "https://www.youtube.com/playlist?list=private").unwrap();
+        assert_eq!(entries.len(), 1);
+        let calls = fs::read_to_string(dir.path().join("calls.log")).unwrap();
+        assert!(calls.contains("search search authenticated=false"), "{calls}");
+        assert!(calls.contains("search search authenticated=true"), "{calls}");
     }
 
     #[test]

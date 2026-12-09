@@ -135,10 +135,9 @@ TIDAL_CLIENT_SECRET=
 # FFMPEG_PATH=
 # DENO_PATH=
 #
-# A video that asks for a sign-in (age-restricted, or YouTube's bot check) only
-# downloads with cookies from an account that can watch it. Set one of these and
-# download the song again. Firefox works best on Windows; Chrome and Edge
-# encrypt their cookies, so export a cookies.txt for those.
+# YouTube downloads try anonymously first. These optional settings provide
+# cookies as a fallback for content the account can access. See the guide:
+# https://github.com/190Q/Wave/blob/main/docs/guides.md#optional-youtube-cookies-desktop
 # YTDLP_COOKIES_FROM_BROWSER=firefox
 # YTDLP_COOKIES=
 #

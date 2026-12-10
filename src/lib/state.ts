@@ -1660,6 +1660,10 @@ export function artworkUrlFor(track: Track, tier: ArtworkTier = "background"): s
   return null;
 }
 
+export function artworkReady(track: Track): boolean {
+  return !track.artworkPath || artworkUrlFor(track, "queue") !== null || artworkFailed.has(track.id);
+}
+
 export function pruneArtworkQueue(window: Set<string>, queue: Set<string>): void {
   for (const [id, tier] of artworkPending) {
     const wanted = artworkPriority.has(id) ||
@@ -1859,9 +1863,7 @@ function startArtwork(trackId: string, tier: ArtworkWorkTier): void {
       }
       const url = URL.createObjectURL(new Blob([buffer], { type: imageMime(path, buffer) }));
       try {
-        if (isAndroidPlatform || device() !== "desktop") {
-          await decodeArtwork(url);
-        }
+        await decodeArtwork(url);
       } catch (error) {
         URL.revokeObjectURL(url);
         throw error;
@@ -1885,8 +1887,8 @@ function startArtwork(trackId: string, tier: ArtworkWorkTier): void {
       artworkFailed.add(trackId);
       if (artworkPriority.has(trackId)) {
         artworkPriorityNeedsRender = true;
-        scheduleEmit();
       }
+      scheduleEmit();
     })
     .finally(() => {
       artworkInFlight.delete(trackId);

@@ -64,6 +64,10 @@ const mocks = {
       track.artworkPath && !(tier === "idle" && context.idleUnloaded.has(track.id)) &&
       (context.readyIds ? context.readyIds.has(track.id) : context.ready)
         ? "url-" + track.id : null;
+    export const artworkReady = (track) => {
+      context.requestedArtwork.add(track.id);
+      return !track.artworkPath || (context.readyIds ? context.readyIds.has(track.id) : context.ready);
+    };
     export const colourFor = () => "#123456";
     export const mayRevealArtwork = () => context.kind === "desktop" || context.ready;
     export const ensureColour = () => {};
@@ -89,7 +93,7 @@ const mocks = {
   "./library": "export const openTrackMenu = () => {};",
   "./wipe": `
     export const coverWipe = (swaps) => globalThis.__queueAnimationTest.swaps.push(swaps);
-    export const finishCoverWipe = () => {};
+    export const finishCoverWipe = (body) => globalThis.__queueAnimationTest.finishedWipes.push(body);
     export const setCoverStyle = (body, style) => body.setAttribute("style", style);
   `,
 };
@@ -210,6 +214,8 @@ function setup(kind = "android", observeSize = false, visibility, idleUnloaded =
   context.missing = new Set();
   context.reducedMotion = false;
   context.swaps = [];
+  context.finishedWipes = [];
+  context.requestedArtwork = new Set();
   context.prefetches = [];
   context.pruned = null;
   context.priority = null;
@@ -873,6 +879,79 @@ test("Android sweeps a loaded shuffle in one transition", () => {
   assert.equal(live.children[1].querySelector(".card-body").style, "url-first-2");
   assert.equal(wash.animations.length, 1);
   assert.deepEqual(context.swaps.at(-1), []);
+});
+
+test("desktop waits for all visible shuffled covers before sweeping them together", () => {
+  const { carousel, live, wash, frames, timers } = setup("desktop");
+  const old = [...live.children];
+  old[1].classList.add("is-entering");
+  const shuffled = snapshot("first", 30);
+  [shuffled.order[1], shuffled.order[10]] = [shuffled.order[10], shuffled.order[1]];
+  context.snapshot = shuffled;
+  context.readyIds = new Set(["first-0", "first-2", "first-3", "first-4", "first-5"]);
+  context.change();
+
+  assert.deepEqual(live.children, old);
+  assert.equal(wash.children.length, 0);
+  assert.ok(context.requestedArtwork.has("first-10"));
+  assert.ok(context.requestedArtwork.has("first-5"));
+  assert.equal(context.requestedArtwork.has("first-6"), false);
+  assert.ok([...timers.values()].some((timer) => timer.delay === 2000));
+  carousel.dispatch("click", { target: old[1] });
+  assert.deepEqual(context.plays, []);
+
+  context.readyIds.add("first-10");
+  context.change();
+  assert.deepEqual(wash.children, old);
+  assert.equal(old[1].classList.contains("is-entering"), false);
+  assert.ok(context.finishedWipes.includes(old[1].querySelector(".card-body")));
+  assert.equal(live.children[1].dataset.trackId, "first-10");
+  assert.equal(live.children[1].querySelector(".card-body").style, "url-first-10");
+  assert.deepEqual(context.swaps.at(-1), []);
+  assert.equal(frames.size, 1);
+  assert.ok(![...timers.values()].some((timer) => timer.delay === 2000));
+});
+
+test("desktop shuffle falls back after a timeout and cancels a superseded sweep", () => {
+  const { live, wash, timers } = setup("desktop");
+  const old = [...live.children];
+  const shuffled = snapshot("first", 30);
+  [shuffled.order[1], shuffled.order[10]] = [shuffled.order[10], shuffled.order[1]];
+  context.snapshot = shuffled;
+  context.ready = false;
+  context.change();
+  const stale = [...timers.values()].find((timer) => timer.delay === 2000);
+  assert.ok(stale);
+
+  context.snapshot = snapshot("first", 30);
+  context.change();
+  stale.callback();
+  assert.deepEqual(live.children, old);
+  assert.equal(wash.children.length, 0);
+
+  context.snapshot = shuffled;
+  context.change();
+  const [id, timeout] = [...timers].find(([, timer]) => timer.delay === 2000);
+  timers.delete(id);
+  timeout.callback();
+  assert.deepEqual(wash.children, old);
+  assert.equal(live.children[1].querySelector(".card-body").style, "colour-first-10");
+});
+
+test("desktop shuffle removes cards already leaving before the sweep", () => {
+  const { live, wash } = setup("desktop");
+  context.snapshot.cursor = 15;
+  context.snapshot.currentId = context.snapshot.order[15];
+  context.change();
+  const leaving = live.children.filter((card) => card.classList.contains("is-leaving"));
+  assert.ok(leaving.length > 0);
+
+  const order = [...context.snapshot.order];
+  [order[14], order[16]] = [order[16], order[14]];
+  context.snapshot = { ...context.snapshot, order, queueRevision: order.join("|") };
+  context.change();
+  assert.ok(wash.children.length > 0);
+  assert.ok(leaving.every((card) => !live.children.includes(card) && !wash.children.includes(card)));
 });
 
 test("a cancelled Android sweep cannot remove a newer sweep", () => {

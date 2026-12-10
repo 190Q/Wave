@@ -559,6 +559,71 @@ test("automatic collections can be hidden without losing playlists or playback",
   }
 });
 
+test("desktop shuffle sweeps delayed covers together", async () => {
+  const { context, page } = await openApp({ ...viewports[0], reducedMotion: "no-preference" });
+  try {
+    await page.locator("#queue-toggle").click();
+    const tracks = await page.evaluate(async () => {
+      const { artworkUrlFor, getState, player } = await import("/src/lib/state.ts");
+      const chosen = getState().tracks.filter((track) =>
+        track.artworkPath && !artworkUrlFor(track, "idle")).slice(-24);
+      player.setQueue("shuffle-test", "Shuffle test", chosen.map((track) => track.id), undefined, false);
+      return chosen.map(({ id, artworkPath }) => ({ id, artworkPath }));
+    });
+    assert.equal(tracks.length, 24);
+    await page.waitForFunction(() => {
+      const live = document.querySelector(".carousel-live");
+      const visible = [...live.querySelectorAll(".card")].filter((card) => Math.abs(Number(card.dataset.offset)) <= 5);
+      return visible.length === 6 && visible.every((card) => card.dataset.artwork) &&
+        !live.querySelector(".card-wipe") && !document.querySelector(".carousel-wash .card");
+    });
+    const old = await page.locator(".carousel-live .card").evaluateAll((cards) => cards.map((card) => card.dataset.trackId));
+    await page.evaluate((chosen) => {
+      const paths = new Set(chosen.slice(6).map((track) => track.artworkPath));
+      const internals = window.__TAURI_INTERNALS__;
+      const invoke = internals.invoke;
+      const waiting = [];
+      let holding = true;
+      internals.invoke = (command, ...args) => {
+        if (holding && command === "artwork_bytes" && paths.has(args[0]?.path)) {
+          return new Promise((resolve) => waiting.push(() => resolve(invoke(command, ...args))));
+        }
+        return invoke(command, ...args);
+      };
+      window.waitingTestArtwork = waiting;
+      window.releaseTestArtwork = () => {
+        holding = false;
+        waiting.splice(0).forEach((release) => release());
+      };
+      Math.random = () => 0.5;
+    }, tracks);
+    await page.locator("#shuffle").click();
+    await page.waitForFunction(() => window.waitingTestArtwork.length > 0);
+    assert.deepEqual(await page.locator(".carousel-live .card").evaluateAll((cards) => cards.map((card) => card.dataset.trackId)), old);
+    assert.equal(await page.locator(".carousel-wash .card").count(), 0);
+
+    await page.evaluate(() => window.releaseTestArtwork());
+    await page.waitForFunction(() => document.querySelector(".carousel-wash .card") &&
+      document.querySelector(".carousel-live").style.clipPath);
+    const transition = await page.evaluate(async () => {
+      const { player } = await import("/src/lib/state.ts");
+      const live = document.querySelector(".carousel-live");
+      const cards = [...live.querySelectorAll(".card")].filter((card) => Math.abs(Number(card.dataset.offset)) <= 5);
+      return {
+        order: player.snapshot().order.slice(0, 6),
+        tracks: cards.map((card) => card.dataset.trackId),
+        loaded: cards.every((card) => card.dataset.artwork && card.querySelector(".card-body").style.backgroundImage.includes("url(")),
+        wipes: document.querySelectorAll(".carousel .card-wipe").length,
+      };
+    });
+    assert.deepEqual(transition.tracks, transition.order);
+    assert.equal(transition.loaded, true);
+    assert.equal(transition.wipes, 0);
+  } finally {
+    await context.close();
+  }
+});
+
 test("Android collection sweep keeps old covers until new artwork is ready", async () => {
   const { context, page } = await openApp({ ...viewports[2], reducedMotion: "no-preference" });
   try {

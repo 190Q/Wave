@@ -2,6 +2,7 @@ import { device } from "../lib/device";
 import { chapterIndex } from "../lib/audiobook";
 import { escapeHtml } from "../lib/format";
 import {
+  artworkReady,
   artworkUrlFor,
   audiobookModesAllowed,
   chaptersFor,
@@ -349,7 +350,20 @@ export function mountQueue(visibility?: SheetVisibility): void {
     flushPopping();
     endWash();
 
+    for (const card of leaving.values()) card.remove();
+    leaving.clear();
+    const arriving = [...cards.values()].filter((card) => card.classList.contains("is-entering"));
+    for (const card of arriving) {
+      card.classList.add("is-settling");
+      card.classList.remove("is-entering");
+    }
+    if (arriving.length > 0) {
+      void carousel.offsetWidth;
+      for (const card of arriving) card.classList.remove("is-settling");
+    }
     for (const card of cards.values()) {
+      const body = card.querySelector<HTMLElement>(".card-body");
+      if (body) finishCoverWipe(body);
       wash.appendChild(card);
     }
     cards.clear();
@@ -990,10 +1004,20 @@ export function mountQueue(visibility?: SheetVisibility): void {
     const reshuffle = fresh && isReshuffle(snapshot.order);
     const collectionChanged = snapshot.sourceId !== renderedSourceId;
     const shown = android || queueShown(isCramped());
-    const awaitingSweep = android && fresh && cards.size > 0 && shown && !noAnimation() &&
+    const mayWaitForSweep = fresh && cards.size > 0 && shown && !noAnimation() &&
       !document.documentElement.classList.contains("is-starting") &&
-      (reshuffle || collectionChanged) && snapshot.currentId !== null &&
-      !mayRevealArtwork(snapshot.currentId) && timedOutSweep !== signature;
+      timedOutSweep !== signature;
+    let desktopArtworkPending = false;
+    if (mayWaitForSweep && device() === "desktop" && reshuffle) {
+      for (let offset = -VISIBLE_RANGE; offset <= VISIBLE_RANGE; offset += 1) {
+        const id = snapshot.order[indexAt(snapshot.cursor + offset, total, looping)];
+        const track = id ? queueTrack(id) : undefined;
+        if (track && !artworkReady(track)) desktopArtworkPending = true;
+      }
+    }
+    const awaitingSweep = mayWaitForSweep && (desktopArtworkPending ||
+      (android && (reshuffle || collectionChanged) && snapshot.currentId !== null &&
+        !mayRevealArtwork(snapshot.currentId)));
     if (awaitingSweep) {
       if (pendingSweep?.signature !== signature) {
         cancelPendingSweep();
@@ -1035,17 +1059,6 @@ export function mountQueue(visibility?: SheetVisibility): void {
       if (android && oldCount > 0) {
         flushPopping();
         endWash();
-        const arriving = [...cards.values()].filter((card) => card.classList.contains("is-entering"));
-        for (const card of arriving) {
-          card.classList.add("is-settling");
-          card.classList.remove("is-entering");
-        }
-        if (arriving.length > 0) {
-          void carousel.offsetWidth;
-          for (const card of arriving) {
-            card.classList.remove("is-settling");
-          }
-        }
         for (const card of leaving.values()) {
           card.remove();
         }

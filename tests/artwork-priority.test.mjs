@@ -54,6 +54,7 @@ after(() => vite.close());
 
 const { nearbyArtwork } = await vite.ssrLoadModule("/src/lib/artwork-priority.ts");
 const {
+  artworkReady,
   artworkUrlFor,
   getState,
   mayRevealArtwork,
@@ -241,6 +242,24 @@ test("missing or already-cached priority covers do not block other artwork", asy
   assert.equal(mayRevealArtwork(order[3]), true);
   assert.equal(mayRevealArtwork(order[0]), true);
   assert.equal(started.includes(order[0]), true);
+});
+
+test("cover readiness requests artwork and releases failed or missing covers", async () => {
+  const [id] = tracks("readiness", 1);
+  const track = getState().tracksById.get(id);
+  let renders = 0;
+  const unsubscribe = subscribe(() => { renders += 1; });
+  try {
+    assert.equal(artworkReady({ id: "missing", artworkPath: null }), true);
+    assert.equal(artworkReady(track), false);
+    assert.deepEqual(started, [id]);
+    await finish([id], new Set([id]));
+    assert.equal(artworkReady(track), true);
+    render();
+    assert.equal(renders, 1);
+  } finally {
+    unsubscribe();
+  }
 });
 
 test("reveals nearby search-result covers together after multiple read batches", async () => {

@@ -3054,7 +3054,7 @@ test("phone song editor preserves editing, touch navigation and saved cuts", asy
         assert.equal(await page.locator("#song-editor-lyrics-panel").isVisible(), true);
         assert.equal(await page.locator("#song-editor-cuts-panel").isHidden(), true);
         assert.deepEqual(await overflow(page, "#song-editor-modal"), []);
-        for (const selector of ["#song-editor-add-line", "#song-editor-import-lyrics", "#song-editor-timing-toggle"]) {
+        for (const selector of ["#song-editor-add-line", "#song-editor-sort-lines", "#song-editor-import-lyrics", "#song-editor-timing-toggle"]) {
           assert.equal(await page.locator(selector).isVisible(), true, selector);
         }
         assert.equal(await page.locator("#song-editor-timing-controls").isHidden(), true);
@@ -3150,6 +3150,35 @@ test("phone song editor preserves editing, touch navigation and saved cuts", asy
   }
 });
 
+test("song editor sorts existing lyrics and inserts a line at the playhead", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    await page.evaluate(() => {
+      const internals = window.__TAURI_INTERNALS__;
+      const invoke = internals.invoke;
+      internals.invoke = (command, ...args) => {
+        if (command === "load_lyrics") return Promise.resolve("[00:01.000]First\nUntimed\n[00:08.000]Last\n[00:04.000]Middle");
+        if (command === "load_editor_cuts") return Promise.resolve({ record: null, lyricsMatch: true });
+        return invoke(command, ...args);
+      };
+    });
+    await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+    await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
+    const texts = page.locator("#song-editor-lines [data-lyric-text]");
+    const values = () => texts.evaluateAll((inputs) => inputs.map((input) => input.value));
+    await page.locator("#song-editor-sort-lines").click();
+    assert.deepEqual(await values(), ["First", "Untimed", "Middle", "Last"]);
+    await page.locator('#song-editor-lines [data-lyric-seek="2"]').click();
+    await page.locator("#song-editor-add-line").click();
+    const added = page.locator('#song-editor-lines [data-lyric-text="3"]');
+    assert.equal(await added.evaluate((input) => input === document.activeElement), true);
+    await added.fill("New line");
+    assert.deepEqual(await values(), ["First", "Untimed", "Middle", "New line", "Last"]);
+  } finally {
+    await context.close();
+  }
+});
+
 test("song editor playback continues while seeking and dragging lyrics", async () => {
   const { context, page } = await openApp(viewports[0]);
   try {
@@ -3171,7 +3200,7 @@ test("song editor playback continues while seeking and dragging lyrics", async (
     const toolbar = await page.locator(".song-editor-lyric-actions").evaluate((element) =>
       [...element.querySelectorAll("button")].filter((button) => button.getClientRects().length).map((button) => button.id));
     assert.deepEqual(toolbar, [
-      "song-editor-add-line", "song-editor-shift-back", "song-editor-shift-forward",
+      "song-editor-add-line", "song-editor-sort-lines", "song-editor-shift-back", "song-editor-shift-forward",
       "song-editor-shift-from-back", "song-editor-shift-from-forward", "song-editor-import-lyrics",
     ]);
     await page.locator("#song-editor-play").click();

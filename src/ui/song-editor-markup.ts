@@ -80,6 +80,7 @@ export function createSongEditor(): HTMLElement {
               <div><h3 id="song-editor-lyrics-title">Lyrics</h3><p class="settings-hint">Edit text and times, or set a line to the playhead.</p></div>
               <div class="song-editor-lyric-actions">
                 <button class="pill" id="song-editor-add-line" type="button">Add line</button>
+                <button class="pill" id="song-editor-sort-lines" type="button" title="Sort timed lines by their timestamps">Sort by time</button>
                 <button class="pill song-editor-timing-toggle" id="song-editor-timing-toggle" type="button" data-shift-from aria-expanded="false" aria-controls="song-editor-timing-controls">Timing</button>
                 <div class="song-editor-timing-controls" id="song-editor-timing-controls">
                   <div class="song-editor-shift-group">

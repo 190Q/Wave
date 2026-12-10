@@ -1293,12 +1293,60 @@ function mountSongEditor(): void {
     });
   });
   byId("add-line").addEventListener("click", () => {
-    lyrics.lines.push({ timeMs: current(), text: "", id: lyricSerial++ });
-    selectedLine = lyrics.lines.length - 1;
+    const invalid = lines.querySelector<HTMLInputElement>("input:invalid");
+    if (invalid) { invalid.reportValidity(); return; }
+    const timeMs = current();
+    const next = lyrics.lines.findIndex((line) => line.timeMs !== null && line.timeMs > timeMs);
+    selectedLine = next < 0 ? lyrics.lines.length : next;
+    // Lyric IDs also preserve the order of lines hidden by cuts.
+    const previousId = lyrics.lines[selectedLine - 1]?.id ?? -1;
+    let id = lyrics.lines[selectedLine]?.id ?? Infinity;
+    const sourceMs = sourceTime(timeMs, lyricCutRanges());
+    for (const cut of cuts) {
+      for (const removed of cut.removedLyrics) {
+        if (removed.line.id > previousId && removed.line.id < id && removed.sourceMs > sourceMs) {
+          id = removed.line.id;
+        }
+      }
+    }
+    if (id === Infinity) {
+      id = lyricSerial;
+    } else {
+      for (const line of lyrics.lines) if (line.id >= id) line.id += 1;
+      for (const cut of cuts) {
+        for (const removed of cut.removedLyrics) if (removed.line.id >= id) removed.line.id += 1;
+      }
+    }
+    lyricSerial = Math.max(lyricSerial + 1, id + 1);
+    lyrics.lines.splice(selectedLine, 0, { timeMs, text: "", id });
     record();
     paintLines();
     paintTimeline();
     lines.querySelector<HTMLInputElement>(`[data-lyric-text="${selectedLine}"]`)?.focus();
+  });
+  byId("sort-lines").addEventListener("click", () => {
+    const invalid = lines.querySelector<HTMLInputElement>("input:invalid");
+    if (invalid) { invalid.reportValidity(); return; }
+    const ranges = lyricCutRanges();
+    const entries = [
+      ...lyrics.lines.map((line) => ({
+        line, visible: true, timeMs: line.timeMs === null ? null : sourceTime(line.timeMs, ranges),
+      })),
+      ...cuts.flatMap((cut) => cut.removedLyrics.map(({ line, sourceMs }) => ({
+        line, visible: false, timeMs: sourceMs,
+      }))),
+    ].sort((a, b) => a.line.id - b.line.id);
+    const timed = entries.filter((entry) => entry.timeMs !== null)
+      .sort((a, b) => a.timeMs! - b.timeMs!);
+    let index = 0;
+    const sorted = entries.map((entry) => entry.timeMs === null ? entry : timed[index++]);
+    if (sorted.every((entry, at) => entry === entries[at])) return;
+    for (const entry of sorted) entry.line.id = lyricSerial++;
+    lyrics.lines = sorted.filter((entry) => entry.visible).map((entry) => entry.line);
+    selectedLine = null;
+    record();
+    paintLines();
+    paintTimeline();
   });
   const shift = (amount: number, from = 0): void => {
     const invalid = lines.querySelector<HTMLInputElement>("input:invalid");

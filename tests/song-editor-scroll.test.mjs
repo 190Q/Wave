@@ -1200,6 +1200,150 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     assert.equal(modal.hidden, true);
   });
 
+  await t.test("new lyric lines are inserted at the playhead and saved in order", async () => {
+    const state = globalThis.__songEditorTest;
+    state.savedCuts = null;
+    state.lyrics = "[00:02.000]First\nUntimed\n[00:08.000]Last\n";
+    openSongEditor(track.id);
+    await settle();
+    const lines = element("lines");
+    const entries = () => {
+      const html = element("lines-content").innerHTML;
+      const times = [...html.matchAll(/data-lyric-time="\d+"[^>]*value="([^"]*)"/g)].map((match) => match[1]);
+      const texts = [...html.matchAll(/data-lyric-text="\d+"[^>]*value="([^"]*)"/g)].map((match) => match[1]);
+      return times.map((time, index) => [time, texts[index]]);
+    };
+    let focused = "";
+    lines.querySelector = (selector) => selector.startsWith("[data-lyric-text=")
+      ? { focus() { focused = selector; } } : null;
+    const add = (time, index, text) => {
+      state.audio.currentTime = time;
+      element("add-line").dispatch("click");
+      assert.equal(focused, `[data-lyric-text="${index}"]`);
+      const input = new HTMLInputElement();
+      input.dataset.lyricText = String(index);
+      input.value = text;
+      lines.dispatch("input", { target: input });
+    };
+    add(5, 2, "Middle");
+    add(0, 0, "Start");
+    add(8, 5, "Same time");
+    const expected = [
+      ["00:00.000", "Start"], ["00:02.000", "First"], ["", "Untimed"],
+      ["00:05.000", "Middle"], ["00:08.000", "Last"], ["00:08.000", "Same time"],
+    ];
+    element("undo").dispatch("click");
+    element("redo").dispatch("click");
+    assert.deepEqual(entries(), expected);
+    element("undo").dispatch("click");
+    element("undo").dispatch("click");
+    assert.deepEqual(entries(), expected.slice(0, -1));
+    element("redo").dispatch("click");
+    element("redo").dispatch("click");
+    assert.deepEqual(entries(), expected);
+    lines.querySelector = () => null;
+    element("save").dispatch("click");
+    await settle();
+    openSongEditor(track.id);
+    await settle();
+    assert.deepEqual(entries(), expected);
+    element("close").dispatch("click");
+  });
+
+  await t.test("new lines retain their order when hidden lyric cuts are restored", async () => {
+    const state = globalThis.__songEditorTest;
+    state.savedCuts = null;
+    state.lyrics = "[00:01.000]Before\n[00:03.000]Hidden\n[00:08.000]After\n";
+    openSongEditor(track.id);
+    await settle();
+    element("cut-audio-lyrics").dispatch("click");
+    element("cut-start").value = "00:02.000";
+    element("cut-end").value = "00:04.000";
+    element("add-cut").dispatch("click");
+    await settle();
+    const entries = () => {
+      const html = element("lines-content").innerHTML;
+      const times = [...html.matchAll(/data-lyric-time="\d+"[^>]*value="([^"]*)"/g)].map((match) => match[1]);
+      const texts = [...html.matchAll(/data-lyric-text="\d+"[^>]*value="([^"]*)"/g)].map((match) => match[1]);
+      return times.map((time, index) => [time, texts[index]]);
+    };
+    const add = (time, index, text) => {
+      state.audio.currentTime = time;
+      element("add-line").dispatch("click");
+      const input = new HTMLInputElement();
+      input.dataset.lyricText = String(index);
+      input.value = text;
+      element("lines").dispatch("input", { target: input });
+    };
+    add(1.5, 1, "Before hidden");
+    add(2.5, 2, "After hidden");
+    element("save").dispatch("click");
+    await settle();
+    openSongEditor(track.id);
+    await settle();
+    const restore = new Element();
+    restore.dataset.removeCut = "0";
+    restore.closest = () => restore;
+    element("cuts").dispatch("click", { target: restore });
+    await settle();
+    assert.deepEqual(entries(), [
+      ["00:01.000", "Before"], ["00:01.500", "Before hidden"], ["00:03.000", "Hidden"],
+      ["00:04.500", "After hidden"], ["00:08.000", "After"],
+    ]);
+    element("save").dispatch("click");
+    await settle();
+  });
+
+  await t.test("sorting fixes existing lines without losing untimed lyrics or restored cuts", async () => {
+    const state = globalThis.__songEditorTest;
+    state.savedCuts = null;
+    state.lyrics = "[00:01.000]Before\n[00:03.000]Hidden\n[00:08.000]After\n[00:02.000]Old added\nUntimed\n";
+    openSongEditor(track.id);
+    await settle();
+    element("cut-audio-lyrics").dispatch("click");
+    element("cut-start").value = "00:02.500";
+    element("cut-end").value = "00:04.000";
+    element("add-cut").dispatch("click");
+    await settle();
+    const entries = () => {
+      const html = element("lines-content").innerHTML;
+      const times = [...html.matchAll(/data-lyric-time="\d+"[^>]*value="([^"]*)"/g)].map((match) => match[1]);
+      const texts = [...html.matchAll(/data-lyric-text="\d+"[^>]*value="([^"]*)"/g)].map((match) => match[1]);
+      return times.map((time, index) => [time, texts[index]]);
+    };
+    const unsorted = entries();
+    const sorted = [["00:01.000", "Before"], ["00:02.000", "Old added"], ["00:06.500", "After"], ["", "Untimed"]];
+    let reported = false;
+    element("lines").querySelector = (selector) => selector === "input:invalid"
+      ? { reportValidity() { reported = true; } } : null;
+    element("sort-lines").dispatch("click");
+    assert.equal(reported, true);
+    assert.deepEqual(entries(), unsorted);
+    element("lines").querySelector = () => null;
+    element("sort-lines").dispatch("click");
+    assert.deepEqual(entries(), sorted);
+    element("undo").dispatch("click");
+    assert.deepEqual(entries(), unsorted);
+    element("redo").dispatch("click");
+    assert.deepEqual(entries(), sorted);
+    element("save").dispatch("click");
+    await settle();
+    openSongEditor(track.id);
+    await settle();
+    assert.deepEqual(entries(), sorted);
+    const restore = new Element();
+    restore.dataset.removeCut = "0";
+    restore.closest = () => restore;
+    element("cuts").dispatch("click", { target: restore });
+    await settle();
+    assert.deepEqual(entries(), [
+      ["00:01.000", "Before"], ["00:02.000", "Old added"], ["00:03.000", "Hidden"],
+      ["00:08.000", "After"], ["", "Untimed"],
+    ]);
+    element("save").dispatch("click");
+    await settle();
+  });
+
   await t.test("audio and lyric cuts remove timed lines and preserve later edits", async () => {
     const state = globalThis.__songEditorTest;
     state.savedCuts = null;

@@ -32,6 +32,9 @@ const LOOK_PAST: usize = 8;
 /// the lyrics are matched in.
 const LENGTH_WINDOW_MS: u64 = 10_000;
 
+// A verified catalogue match can override an incorrect source duration.
+const CATALOGUE_LENGTH_WINDOW_MS: u64 = 30_000;
+
 /// A length difference small enough to give a match the highest length score.
 const CLOSE_ENOUGH_MS: u64 = 2_000;
 
@@ -266,6 +269,7 @@ struct Candidate {
     title: String,
     channel: String,
     duration_ms: Option<u64>,
+    verified_duration_ms: Option<u64>,
     url: Option<String>,
     /// A catalogue song rather than a video somebody made.
     song: bool,
@@ -320,8 +324,8 @@ pub fn download(
 
     fs::create_dir_all(out_dir).map_err(|e| format!("could not create {}: {e}", out_dir.display()))?;
 
-    let file = match fetch(tools, meta, out_dir, &target) {
-        Ok(file) => file,
+    let (file, duration_ms) = match fetch(tools, meta, out_dir, &target) {
+        Ok(result) => result,
         Err(error) => {
             let _ = fs::remove_dir_all(out_dir);
             fail(tools, meta, &error);
@@ -329,7 +333,11 @@ pub fn download(
         }
     };
 
-    tag(&file.path, meta, cover_bytes(cover, meta.cover_url.as_deref())).map_err(|e| {
+    let mut tag_meta = meta.clone();
+    if let Some(duration_ms) = duration_ms {
+        tag_meta.duration_ms = Some(duration_ms);
+    }
+    tag(&file.path, &tag_meta, cover_bytes(cover, meta.cover_url.as_deref())).map_err(|e| {
         let message = format!("downloaded, but could not tag it: {e}");
         fail(tools, meta, &message);
         message
@@ -417,7 +425,7 @@ pub(crate) fn fetch_all_routed(
     }, keep);
 }
 
-fn fetch(tools: &Tools, meta: &TrackMeta, out_dir: &Path, target: &Path) -> Result<Downloaded, String> {
+fn fetch(tools: &Tools, meta: &TrackMeta, out_dir: &Path, target: &Path) -> Result<(Downloaded, Option<u64>), String> {
     fetch_candidates(meta, out_dir, target, candidates(tools, meta)?, |candidate, target| {
         pull(tools, candidate, target)
     })
@@ -429,20 +437,20 @@ fn fetch_candidates(
     target: &Path,
     candidates: Vec<Candidate>,
     mut pull: impl FnMut(&Candidate, &Path) -> Result<PathBuf, String>,
-) -> Result<Downloaded, String> {
+) -> Result<(Downloaded, Option<u64>), String> {
     let mut failures: Vec<String> = Vec::new();
 
     for candidate in candidates {
         clear(out_dir, target);
 
         match pull(&candidate, target) {
-            Ok(path) => match landed(&path, meta) {
-                Ok(()) => return Ok(Downloaded {
+            Ok(path) => match landed_with_duration(&path, candidate.verified_duration_ms.or(meta.duration_ms)) {
+                Ok(length) => return Ok((Downloaded {
                     path,
                     youtube_id: crate::youtube::video_id(&candidate.id),
                     tidal_id: None,
                     source: "youtube",
-                }),
+                }, candidate.verified_duration_ms.map(|duration| if length > 0 { length } else { duration }))),
                 Err(error) => {
                     let _ = fs::remove_file(&path);
                     failures.push(error);
@@ -471,6 +479,7 @@ fn candidates(tools: &Tools, meta: &TrackMeta) -> Result<Vec<Candidate>, String>
         title: meta.title.clone(),
         channel: meta.artists.join(", "),
         duration_ms: meta.duration_ms,
+        verified_duration_ms: None,
         url: None,
         song: false,
     }])
@@ -491,7 +500,7 @@ fn choose_with(
     let mut wrong = 0usize;
     let mut edited = false;
 
-    for (order, candidate) in candidates.into_iter().enumerate() {
+    for (order, mut candidate) in candidates.into_iter().enumerate() {
         if wrong >= LOOK_PAST || passed.len() >= FALLBACKS {
             break;
         }
@@ -522,12 +531,13 @@ fn choose_with(
         }
 
         let gap = gap_of(meta, &seen);
-        // Another take of the song, or another thing entirely.
         if let Some(gap) = gap.filter(|gap| *gap > LENGTH_WINDOW_MS) {
-            if seen.duration_ms > 0 {
+            if gap <= CATALOGUE_LENGTH_WINDOW_MS && same_catalogue_recording(meta, &candidate, &seen) {
+                candidate.verified_duration_ms = Some(seen.duration_ms);
+            } else {
                 closest = Some(closest.map_or(gap, |best| best.min(gap)));
+                continue;
             }
-            continue;
         }
 
         passed.push((points(meta, &candidate, &seen), order, candidate));
@@ -662,6 +672,7 @@ pub(crate) fn recovery_download(tools: &Tools, id: &str, target: &Path) -> Resul
         title: String::new(),
         channel: String::new(),
         duration_ms: None,
+        verified_duration_ms: None,
         url: None,
         song: false,
     };
@@ -817,6 +828,7 @@ fn candidate_of(entry: &Value, song: bool) -> Option<Candidate> {
         title,
         channel: text_of(entry, &["channel", "uploader"]),
         duration_ms: seconds_of(entry),
+        verified_duration_ms: None,
         url: None,
         song,
     })
@@ -1056,6 +1068,21 @@ fn answers(meta: &TrackMeta, candidate: &Candidate, seen: &Found) -> bool {
     artist_named(meta, candidate, seen)
 }
 
+fn same_catalogue_recording(meta: &TrackMeta, candidate: &Candidate, seen: &Found) -> bool {
+    let title = words(&meta.title);
+    let album = words(&meta.album);
+    candidate.song
+        && !title.is_empty()
+        && title == words(&candidate.title)
+        && title == words(title_of(candidate, seen))
+        && title == words(&seen.track)
+        && !album.is_empty()
+        && album == words(&seen.album)
+        && same_artist(meta, &seen.artist)
+        && official_channel(meta, &seen.channel)
+        && (seen.verified || topic_channel(&seen.channel).is_some())
+}
+
 #[cfg(any(target_os = "android", test))]
 pub(crate) fn phone_search_title(meta: &TrackMeta, title: &str) -> bool {
     carries(&meta.title, title)
@@ -1084,6 +1111,7 @@ pub(crate) fn phone_match_score(
         title: title.to_string(),
         channel: channel.to_string(),
         duration_ms,
+        verified_duration_ms: None,
         url: None,
         song: false,
     };
@@ -1529,15 +1557,19 @@ fn pull_with_clients(tools: &Tools, candidate: &Candidate, target: &Path, player
 }
 
 pub(crate) fn landed(path: &Path, meta: &TrackMeta) -> Result<(), String> {
+    landed_with_duration(path, meta.duration_ms).map(|_| ())
+}
+
+fn landed_with_duration(path: &Path, duration_ms: Option<u64>) -> Result<u64, String> {
     let tagged =
         lofty::read_from_path(path).map_err(|e| format!("what came back is not audio: {e}"))?;
     let length = tagged.properties().duration().as_millis() as u64;
 
-    let Some(wanted) = meta.duration_ms.filter(|length| *length > 0) else {
-        return Ok(());
+    let Some(wanted) = duration_ms.filter(|length| *length > 0) else {
+        return Ok(length);
     };
     if length == 0 {
-        return Ok(());
+        return Ok(length);
     }
 
     let gap = length.abs_diff(wanted);
@@ -1548,7 +1580,7 @@ pub(crate) fn landed(path: &Path, meta: &TrackMeta) -> Result<(), String> {
         ));
     }
 
-    Ok(())
+    Ok(length)
 }
 
 fn clear(dir: &Path, keep: &Path) {
@@ -1769,6 +1801,7 @@ mod tests {
             title: title.to_string(),
             channel: String::new(),
             duration_ms: None,
+            verified_duration_ms: None,
             url: None,
             song: false,
         }
@@ -1940,6 +1973,66 @@ mod tests {
         };
         let error = choose_with(&song, vec![candidate], |_| Ok(seen(0, "Michael Jackson"))).unwrap_err();
         assert!(error.contains("closest was 38s off"), "{error}");
+    }
+
+    #[test]
+    fn matches_the_catalogue_recording_despite_an_incorrect_source_duration() {
+        let mut song = meta("Stranger in Moscow", &["Michael Jackson"], 322);
+        song.album = "HIStory - PAST, PRESENT AND FUTURE - BOOK I".into();
+        let video = hit("pEEMi2j6lYE", "Michael Jackson - Stranger In Moscow (Official Video)");
+        let audio = Candidate { song: true, ..hit("afi78zv0QHk", "Stranger in Moscow") };
+        let chosen = choose_with(&song, vec![video, audio], |candidate| {
+            let fields = if candidate.id == "afi78zv0QHk" {
+                "344\tStranger in Moscow\tMichael Jackson\tMichael Jackson\tHIStory - PAST, PRESENT AND FUTURE - BOOK I\tFalse\tTrue\tStranger in Moscow"
+            } else {
+                "334\tMichael Jackson - Stranger In Moscow (Official Video)\tMichael Jackson\tNA\tNA\tFalse\tTrue\tNA"
+            };
+            Ok(found_in(fields).unwrap())
+        }).unwrap();
+        assert_eq!(chosen[0].id, "afi78zv0QHk");
+        assert_eq!(chosen[0].verified_duration_ms, Some(344_000));
+    }
+
+    #[test]
+    fn longer_duration_window_requires_the_same_catalogue_recording() {
+        let mut song = meta("Stranger in Moscow", &["Michael Jackson"], 322);
+        song.album = "HIStory - PAST, PRESENT AND FUTURE - BOOK I".into();
+        let candidate = Candidate { song: true, ..hit("afi78zv0QHk", "Stranger in Moscow") };
+        let found = found_in("344\tStranger in Moscow\tMichael Jackson\tMichael Jackson\tHIStory - PAST, PRESENT AND FUTURE - BOOK I\tFalse\tTrue\tStranger in Moscow").unwrap();
+        let cases = [
+            (Candidate { song: false, ..candidate.clone() }, found.clone()),
+            (Candidate { title: "Stranger in Moscow (Single Edit)".into(), ..candidate.clone() }, found.clone()),
+            (candidate.clone(), Found { album: "Another album".into(), ..found.clone() }),
+            (candidate.clone(), Found { artist: "Another artist".into(), ..found.clone() }),
+            (candidate.clone(), Found { track: "Stranger in Moscow (Single Edit)".into(), ..found.clone() }),
+            (candidate.clone(), Found { verified: false, ..found.clone() }),
+            (candidate.clone(), Found { duration_ms: 353_000, ..found.clone() }),
+        ];
+        for (candidate, found) in cases {
+            assert!(choose_with(&song, vec![candidate], |_| Ok(found.clone())).is_err());
+        }
+    }
+
+    #[test]
+    fn checks_the_file_against_the_trusted_recording_duration() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("output");
+        fs::create_dir(&output).unwrap();
+        let fixture = silent_mp3(dir.path());
+        let song = meta("Song", &["Artist"], 23);
+        assert!(landed(&fixture, &song).is_err());
+
+        let candidate = Candidate {
+            verified_duration_ms: Some(1_000),
+            ..hit("abcdefghijk", "Song")
+        };
+        let target = output.join("audio.mp3");
+        let (downloaded, duration) = fetch_candidates(&song, &output, &target, vec![candidate], |_, target| {
+            fs::copy(&fixture, target).unwrap();
+            Ok(target.to_path_buf())
+        }).unwrap();
+        assert_eq!(duration, Some(landed_with_duration(&downloaded.path, Some(1_000)).unwrap()));
+        assert!(landed_with_duration(&downloaded.path, Some(20_000)).is_err());
     }
 
     // Deezer metadata and YouTube results captured on 9 December 2026.
@@ -2451,7 +2544,7 @@ mod tests {
         let fixture = silent_mp3(&root);
         let target = output.join("audio.mp3");
         let mut attempted = Vec::new();
-        let result = fetch_candidates(
+        let (result, _) = fetch_candidates(
             &TrackMeta::default(), &output, &target,
             vec![hit("aaaaaaaaaaa", "First"), hit("bbbbbbbbbbb", "Second")],
             |candidate, target| {

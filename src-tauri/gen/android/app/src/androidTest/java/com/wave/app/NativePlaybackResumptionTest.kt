@@ -15,6 +15,7 @@ import android.os.ResultReceiver
 import android.support.v4.media.MediaBrowserCompat
 import android.support.v4.media.session.MediaControllerCompat
 import android.support.v4.media.session.PlaybackStateCompat
+import android.view.KeyEvent
 import androidx.media.MediaBrowserServiceCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -280,6 +281,62 @@ class NativePlaybackResumptionTest {
       checkpointState.optString("currentId") == "next" && checkpointState.optLong("positionMs") >= 2_500
     })
     assertTrue(!checkpointState.has("playback"))
+  }
+
+  @Test
+  fun sessionMediaKeysNavigateAndSeek() {
+    send(JSONObject().put("type", "play"))
+    assertTrue(waitFor { it.optBoolean("playing") })
+    val browser = connectBrowser()
+    try {
+      val controller = MediaControllerCompat(context, browser.sessionToken)
+      fun press(key: Int) {
+        instrumentation.runOnMainSync {
+          controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+          controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+        }
+      }
+
+      press(KeyEvent.KEYCODE_MEDIA_NEXT)
+      assertTrue(waitFor { it.optString("currentId") == "next" && it.optBoolean("playing") })
+      press(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+      assertTrue(waitFor { it.optString("currentId") == "test" && it.optBoolean("playing") })
+
+      instrumentation.runOnMainSync { controller.transportControls.pause() }
+      assertTrue(waitFor { !it.optBoolean("playing") })
+      send(JSONObject().put("type", "seek").put("positionMs", 1_500))
+      assertPausedPosition(1_500)
+      press(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+      assertPausedPosition(11_500)
+      press(KeyEvent.KEYCODE_MEDIA_REWIND)
+      assertPausedPosition(1_500)
+    } finally {
+      instrumentation.runOnMainSync { browser.disconnect() }
+    }
+  }
+
+  @Test
+  fun systemMediaKeysReachThePlayingSession() {
+    send(JSONObject().put("type", "play"))
+    assertTrue(waitFor { it.optBoolean("playing") })
+    instrumentation.runOnMainSync { client.setVisible(false) }
+
+    fun press(key: Int) {
+      instrumentation.uiAutomation.executeShellCommand("input keyevent $key").close()
+    }
+
+    press(KeyEvent.KEYCODE_MEDIA_NEXT)
+    assertTrue(waitFor { it.optString("currentId") == "next" && it.optBoolean("playing") })
+    press(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+    assertTrue(waitFor { it.optString("currentId") == "test" && it.optBoolean("playing") })
+    press(KeyEvent.KEYCODE_MEDIA_PAUSE)
+    assertTrue(waitFor { !it.optBoolean("playing") })
+    send(JSONObject().put("type", "seek").put("positionMs", 1_500))
+    assertPausedPosition(1_500)
+    press(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+    assertPausedPosition(11_500)
+    press(KeyEvent.KEYCODE_MEDIA_REWIND)
+    assertPausedPosition(1_500)
   }
 
   @Test
@@ -582,6 +639,13 @@ class NativePlaybackResumptionTest {
       }
       "error" -> errors++
     }
+  }
+
+  private fun assertPausedPosition(positionMs: Long) {
+    val reached = waitFor {
+      !it.optBoolean("playing") && kotlin.math.abs(it.optLong("positionMs") - positionMs) <= 250
+    }
+    assertTrue("Expected paused playback near $positionMs ms, got $state", reached)
   }
 
   private fun waitFor(condition: (JSONObject) -> Boolean): Boolean {

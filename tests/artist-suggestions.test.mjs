@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { prepareSimulator } from "./helpers/simulator.mjs";
 import { createTestServer } from "./helpers/vite.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -41,16 +42,20 @@ for (const device of ["desktop", "android"]) {
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
     try {
+      await prepareSimulator(page);
       await page.route("**/artist-suggestions.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
       await page.goto(`${baseUrl}/artist-suggestions.html?device=${device}`);
-      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+      await page.waitForFunction(async () => {
+        const { getState } = await import("/src/lib/state.ts");
+        return getState().ready && !document.documentElement.classList.contains("is-starting");
+      }, null, { polling: 100 });
       await page.evaluate(async () => {
         const state = await import("/src/lib/state.ts");
         window.artistTestState = state.getState();
         await state.updateSettings({ showAutomaticCollections: false });
       });
       await page.locator("#library-open").click();
-      await page.waitForTimeout(450);
+      await page.locator("#sheet.is-open").waitFor();
 
       const openArtistPrompt = async () => {
         await page.locator("#new-playlist").click();
@@ -64,11 +69,19 @@ for (const device of ["desktop", "android"]) {
       const input = page.locator("#confirm-input");
       const picker = page.locator("#confirm-dialog [role=listbox]");
       await picker.waitFor();
-      await page.waitForTimeout(300);
-      const pickerBox = await picker.boundingBox();
-      const inputBox = await input.boundingBox();
-      assert.ok(pickerBox.y + pickerBox.height <= inputBox.y || pickerBox.y >= inputBox.y + inputBox.height);
-      assert.ok(pickerBox.x >= 0 && pickerBox.x + pickerBox.width <= page.viewportSize().width);
+      const position = await page.waitForFunction(() => {
+        const dialog = document.querySelector("#confirm-dialog");
+        if (dialog.getAnimations({ subtree: true }).some((animation) => animation.playState === "running")) return false;
+        const picker = document.querySelector("#confirm-dialog [role=listbox]").getBoundingClientRect();
+        const input = document.querySelector("#confirm-input").getBoundingClientRect();
+        const separate = picker.bottom <= input.top || picker.top >= input.bottom;
+        const onScreen = picker.left >= 0 && picker.right <= innerWidth && picker.top >= 0 && picker.bottom <= innerHeight;
+        return separate && onScreen ? { picker: picker.toJSON(), input: input.toJSON() } : false;
+      }, null, { polling: 100 });
+      const { picker: pickerBox, input: inputBox } = await position.jsonValue();
+      assert.ok(pickerBox.bottom <= inputBox.top || pickerBox.top >= inputBox.bottom);
+      assert.ok(pickerBox.left >= 0 && pickerBox.right <= page.viewportSize().width);
+      assert.ok(pickerBox.top >= 0 && pickerBox.bottom <= page.viewportSize().height);
 
       await input.fill("vela");
       const suggestion = picker.getByRole("option", { name: /Vela Nova/ });

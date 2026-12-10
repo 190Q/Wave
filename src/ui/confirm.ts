@@ -139,7 +139,10 @@ export function mountConfirm(): void {
     event.stopPropagation();
   });
   dialog.addEventListener("transitionend", (event) => {
-    if (event.target === dialog && event.propertyName === "transform") picker.reposition();
+    const target = event.target as HTMLElement | null;
+    if (event.propertyName === "transform" && (target === dialog || target?.classList.contains("confirm-panel"))) {
+      picker.reposition();
+    }
   });
 
   // Escape and a click on the backdrop both mean no.

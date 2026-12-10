@@ -4,6 +4,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BlobWriter, Uint8ArrayReader, ZipWriter } from "@zip.js/zip.js";
 import { chromium } from "playwright";
+import { prepareSimulator } from "./helpers/simulator.mjs";
 import { createTestServer } from "./helpers/vite.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -38,30 +39,13 @@ after(async () => {
 });
 
 async function openApp(page, device) {
-  await page.addInitScript(() => {
-    let internals;
-    Object.defineProperty(window, "__TAURI_INTERNALS__", {
-      configurable: true,
-      get: () => internals,
-      set(value) {
-        const invoke = value.invoke;
-        value.invoke = async (command, args, ...rest) => {
-          const result = await invoke(command, args, ...rest);
-          if (command === "patch_settings" && args.patch.font) {
-            localStorage.setItem("test-font", args.patch.font);
-          }
-          if (command === "get_state" && localStorage.getItem("test-font")) {
-            result.settings.font = localStorage.getItem("test-font");
-          }
-          return result;
-        };
-        internals = value;
-      },
-    });
-  });
+  await prepareSimulator(page, { persistFont: true });
   await page.route("**/font-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
   await page.goto(`${baseUrl}/font-test.html?device=${device}`);
-  await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+  await page.waitForFunction(async () => {
+    const { getState } = await import("/src/lib/state.ts");
+    return getState().ready && !document.documentElement.classList.contains("is-starting");
+  }, null, { polling: 100 });
 }
 
 async function openAppearance(page) {
@@ -162,8 +146,15 @@ for (const device of ["desktop", "android"]) {
       assert.equal(await page.evaluate(() => [...document.fonts].filter((face) => face.family === "Wave Custom").length), 1);
 
       await page.reload();
-      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
-      await page.waitForFunction(() => getComputedStyle(document.body).fontFamily.includes("Wave Custom"));
+      await page.waitForFunction(async () => {
+        const { getState } = await import("/src/lib/state.ts");
+        return getState().ready && !document.documentElement.classList.contains("is-starting");
+      }, null, { polling: 100 });
+      await page.waitForFunction(() => getComputedStyle(document.body).fontFamily.includes("Wave Custom"), null, { polling: 100 });
+      assert.equal(await page.evaluate(async () => {
+        const result = await window.__TAURI_INTERNALS__.invoke("patch_settings", { patch: {} });
+        return result.settings.font;
+      }), "custom");
       await openAppearance(page);
       assert.match(await page.locator('[data-font="custom"]').innerText(), /Bold.ttf/);
       assert.equal(await page.locator('[data-font="custom"]').getAttribute("aria-pressed"), "true");

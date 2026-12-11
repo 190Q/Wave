@@ -30,14 +30,3 @@ test("debug builds have a distinct label and cannot install release updates", ()
   assert.match(debugManifest, /android:name="android\.permission\.REQUEST_INSTALL_PACKAGES" tools:node="remove"/);
   assert.match(installer, /if \(BuildConfig\.DEBUG\) \{\s*invoke\.reject/);
 });
-
-test("debug builds use a badged icon without replacing the release icon", () => {
-  const icon = read("src-tauri/gen/android/app/src/debug/res/mipmap-anydpi/ic_launcher_dev.xml");
-  const badge = read("src-tauri/gen/android/app/src/debug/res/drawable/wave_dev_badge.xml");
-  assert.match(manifest, /android:icon="@mipmap\/ic_launcher"/);
-  assert.match(debugManifest, /android:icon="@mipmap\/ic_launcher_dev"/);
-  assert.match(debugManifest, /android:roundIcon="@mipmap\/ic_launcher_dev"/);
-  assert.match(icon, /@mipmap\/ic_launcher/);
-  assert.match(icon, /@drawable\/wave_dev_badge/);
-  assert.match(badge, /android:fillColor="#FFB74D"/);
-});

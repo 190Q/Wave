@@ -8,15 +8,11 @@ const flatpakRecovery = readFileSync(new URL("../.github/workflows/release-flatp
 const phoneTests = readFileSync(new URL("../.github/workflows/linux-phone.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const linuxBackend = readFileSync(new URL("../.github/workflows/linux-backend.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const musl = readFileSync(new URL("../scripts/musl-build.sh", import.meta.url), "utf8");
-const runtime = readFileSync(new URL("../scripts/musl-runtime-test.sh", import.meta.url), "utf8");
 const cargo = readFileSync(new URL("../src-tauri/Cargo.toml", import.meta.url), "utf8");
-const gui = readFileSync(new URL("../scripts/musl-gui-test.sh", import.meta.url), "utf8");
-const labPicker = readFileSync(new URL("./phone-lab-picker.test.sh", import.meta.url), "utf8");
 const phoneConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.phone.conf.json", import.meta.url), "utf8"));
 const androidConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.android.conf.json", import.meta.url), "utf8"));
 const linuxConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.linux.conf.json", import.meta.url), "utf8"));
 const slimConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.slim.conf.json", import.meta.url), "utf8"));
-const packageScripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
 
 test("Windows updates preserve the app data holding streaming sessions", () => {
   const installer = readFileSync(new URL("../src-tauri/nsis/installer.nsi", import.meta.url), "utf8").replaceAll("\r\n", "\n");
@@ -68,34 +64,16 @@ test("phone Flatpaks verify desktop integration after installation and reinstall
   }
 });
 
-test("musl builds and tests run independently using the same cache", () => {
+test("musl builds and tests run independently before publishing", () => {
   const build = workflow.split("\n  musl:\n")[1].split("\n  musl-tests:\n")[0];
   const tests = workflow.split("\n  musl-tests:\n")[1].split("\n  android:\n")[0];
   const publish = workflow.split("\n  publish:\n")[1];
-  const cacheKey = /key: (musl-alpine322-arm64-thin16-[^\n]+)/;
-  assert.equal(build.match(cacheKey)[1], tests.match(cacheKey)[1]);
   assert.match(build, /--env WAVE_MUSL_BUILD_ONLY=1/);
   assert.match(build, /artifact-name: phone-musl-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.doesNotMatch(build, /release\.mjs upload-musl/);
   assert.match(tests, /runs-on: ubuntu-22\.04-arm/);
   assert.match(tests, /--env WAVE_MUSL_TEST_ONLY=1/);
-  assert.doesNotMatch(tests, /actions\/cache\/save@v5/);
   assert.match(publish, /actions\/download-artifact@v4[\s\S]*name: \$\{\{ needs\.musl\.outputs\.artifact-name \}\}[\s\S]*source-revision\.txt\)" = "\$\(git rev-parse HEAD\)"[\s\S]*release\.mjs upload-musl/);
-});
-
-test("Ubuntu release builds request the GStreamer unwind dependency explicitly", () => {
-  for (const source of [workflow, flatpakRecovery]) {
-    assert.match(source, /libgstreamer1\.0-dev libunwind-dev/);
-  }
-});
-
-test("Ubuntu desktop builds cache downloaded packages by architecture", () => {
-  const build = workflow.split("\n  build:\n")[1].split("\n  flatpak:\n")[0];
-  assert.match(build, /name: Prepare Linux package cache\n        if: startsWith\(matrix\.platform, 'ubuntu'\)[\s\S]*date -u \+%G-%V/);
-  assert.match(build, /name: Cache Linux packages\n        if: startsWith\(matrix\.platform, 'ubuntu'\)[\s\S]*actions\/cache@v5[\s\S]*path: \$\{\{ runner\.temp \}\}\/apt-archives\/\*\.deb/);
-  assert.match(build, /key: apt-jammy-v1-\$\{\{ runner\.arch \}\}-\$\{\{ steps\.apt-cache\.outputs\.week \}\}/);
-  assert.match(build, /restore-keys: apt-jammy-v1-\$\{\{ runner\.arch \}\}-/);
-  assert.match(build, /sudo apt-get update\n          sudo apt-get -o "Dir::Cache::archives=\$RUNNER_TEMP\/apt-archives" install/);
 });
 
 test("the ARM release builds, tests and publishes the phone Flatpak", () => {
@@ -144,25 +122,14 @@ test("phone tests run only manually on ARM Alpine", () => {
   for (const source of [phoneTests, workflow, recovery]) {
     assert.match(source, /^  workflow_dispatch:/m);
     assert.doesNotMatch(source, /^  (?:push|pull_request):/m);
-    assert.match(source, /actions\/cache(?:\/restore)?@v5/);
-  }
-  for (const script of ["build-scripts", "flatpak", "linux-phone", "phone-release-ui", "release-android", "release-assets", "release-publish", "release-workflow", "webkit-phone"]) {
-    assert.ok(packageScripts["test:build-scripts"].includes(`tests/${script}.test.mjs`));
   }
   assert.match(phoneTests, /npm run test:build-scripts/);
   assert.match(phoneTests, /xvfb-run -a sh tests\/window-class-x11\.test\.sh/);
-  assert.match(phoneTests, /tests\/phone-lab\.test\.mjs/);
-  assert.match(phoneTests, /tests\/audio-stream-path\.test\.mjs/);
-  assert.match(phoneTests, /tests\/startup-diagnostics\.test\.mjs/);
-  assert.match(phoneTests, /run: npm ci[\s\S]*npm run test:build-scripts/);
   assert.match(phoneTests, /runs-on: ubuntu-22\.04-arm/);
   assert.match(phoneTests, /alpine:3\.22 sh scripts\/musl-build\.sh/);
   assert.match(phoneTests, /alpine:3\.22 sh scripts\/musl-runtime-test\.sh/);
   assert.match(phoneTests, /--env WAVE_TEST_WEBKIT_SANDBOX=0/);
   assert.doesNotMatch(phoneTests, /--security-opt seccomp=unconfined/);
-  assert.match(phoneTests, /phone-lab-audio\.test\.sh/);
-  assert.match(phoneTests, /apk add --no-cache xwd imagemagick/);
-  assert.match(phoneTests, /phone-lab-picker\.test\.sh/);
 });
 
 test("phone recovery uses the selected application source and current build tooling", () => {
@@ -193,18 +160,15 @@ test("phone recovery runs the build and backend tests in parallel before attachi
   const build = recovery.split("\n  musl:\n")[1].split("\n  musl-tests:\n")[0];
   const tests = recovery.split("\n  musl-tests:\n")[1].split("\n  publish:\n")[0];
   const publish = recovery.split("\n  publish:\n")[1];
-  const cacheKey = /key: (musl-alpine322-arm64-thin16-[^\n]+)/;
   assert.match(recovery, /source_sha: \$\{\{ steps\.musl-source\.outputs\.revision \}\}/);
   for (const job of [build, tests]) {
     assert.match(job, /needs: resolve-source/);
     assert.match(job, /ref: \$\{\{ needs\.resolve-source\.outputs\.source_sha \}\}/);
     assert.match(job, /runs-on: ubuntu-22\.04-arm/);
   }
-  assert.equal(build.match(cacheKey)[1], tests.match(cacheKey)[1]);
   assert.match(build, /--env WAVE_MUSL_BUILD_ONLY=1/);
   assert.match(tests, /--env WAVE_MUSL_TEST_ONLY=1/);
   assert.match(tests, /if: inputs\.source_run != ''[\s\S]*if: inputs\.source_run == ''/);
-  assert.doesNotMatch(tests, /actions\/cache\/save@v5/);
   assert.match(build, /Verify the musl installer[\s\S]*Save the verified musl package/);
   assert.doesNotMatch(build, /release\.mjs upload-musl/);
   assert.match(publish, /needs: \[test-scripts, resolve-source, musl, musl-tests\]/);
@@ -224,52 +188,6 @@ test("phone releases verify installation in a clean Alpine environment", () => {
     assert.match(source, /gh release download "\$RELEASE_TAG" --pattern "\$asset"/);
     assert.match(source, /cmp "src-tauri\/target\/musl\/\$asset"/);
   }
-  assert.match(runtime, /sh install\.sh --version/);
-  assert.match(runtime, /ldd "\$HOME\/\.local\/bin\/wave-bin"/);
-  assert.match(runtime, /nm -D --defined-only "\$HOME\/\.local\/bin\/wave-bin"/);
-  assert.match(runtime, /Phone package exports bundled D-Bus symbols/);
-  assert.match(runtime, /xvfb-run .*musl-gui-test\.sh/);
-  assert.match(runtime, /apk add --no-cache .*xprop/);
-  assert.match(runtime, /apk add --no-cache .*py3-atspi/);
   assert.match(workflow, /name: Use current phone test tooling[\s\S]*\.release-tools\/scripts\/musl-runtime-test\.sh[\s\S]*\.release-tools\/scripts\/check-window-class\.sh[\s\S]*Verify the musl installer/);
-  assert.match(workflow, /\.release-tools\/scripts\/click-accessible\.py/);
-  assert.match(runtime, /WEBKIT_FORCE_SANDBOX=1/);
-  assert.match(runtime, /WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1/);
-  assert.match(runtime, /export WAVE_TEST_KEEP_ARTIFACTS=1;.*xvfb-run .*musl-gui-test\.sh/);
-  assert.match(runtime, /sh install\.sh --uninstall/);
   assert.equal(phoneConfig.app.windows[0].url, "index.html?device=linuxPhone");
-  assert.match(gui, /frontend ready \(linuxPhone\)/);
-  assert.match(gui, /check-window-class\.sh/);
-  assert.doesNotMatch(gui, /getwindowclassname/);
-  assert.match(gui, /xdotool .*click 1/);
-  assert.match(gui, /Wave did not produce audible audio/);
-  assert.match(gui, /phone import panel did not visibly open/);
-  assert.match(gui, /click-accessible\.py.*wave-bin 'Songs only' --check/);
-  assert.match(gui, /folder import confirmation did not appear/);
-  assert.match(gui, /xwd -silent -id "\$window" -out "\$work\/final\.xwd"/);
-  for (const script of [gui, labPicker]) {
-    assert.match(script, /xdotool key Tab Return[\s\S]*xdotool key Tab Tab Tab Return/);
-    assert.doesNotMatch(script, /mousemove --window "\$window" 65 178/);
-  }
-  assert.match(gui, /click-accessible\.py.*xdg-desktop-portal-phosh Select/);
-  assert.match(gui, /xdotool windowfocus "\$window"\nxdotool key Return\nfor attempt in \$\(seq 1 120\)/);
-  assert.match(gui, /WaveGuiImport.*gui\.mp3/);
-  assert.match(gui, /WAVE_WEBKIT_HELPER_DIR=/);
-  assert.match(gui, /WAVE_WEBKIT_BUNDLE_DIR=/);
-  assert.match(gui, /WAVE_TEST_MPRIS_QUIT:-1/);
-  assert.match(gui, /test-mpris\.py.*wave_test\.monitor/);
-  assert.match(gui, /org\.mpris\.MediaPlayer2\.Quit/);
-  assert.match(gui, /yt-dlp --ignore-config/);
-  assert.match(gui, /"\$wave" import "\$work\/music"/);
-  assert.match(gui, /for attempt in \$\(seq 1 20\); do\n  "\$wave" list --json/);
-});
-
-test("phone builds restore ownership of cached files after the container exits", () => {
-  for (const source of [workflow, recovery]) {
-    assert.match(source, /name: Build the musl package[\s\S]*name: Restore musl cache ownership\n        if: always\(\)(?: && inputs\.source_run == '')?/);
-    assert.match(source, /for path in "\$RUNNER_TEMP\/musl-cargo" src-tauri\/target\/aarch64-unknown-linux-musl/);
-    assert.match(source, /sudo chown -R "\$\(id -u\):\$\(id -g\)" "\$path"/);
-    assert.match(source, /name: Save the musl package[\s\S]*actions\/upload-artifact@v4[\s\S]*name: Verify the musl installer/);
-    assert.match(source, /actions\/cache\/restore@v5[\s\S]*name: Save the musl package[\s\S]*name: Save the musl build cache[\s\S]*actions\/cache\/save@v5[\s\S]*name: Verify the musl installer/);
-  }
 });

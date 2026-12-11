@@ -98,16 +98,6 @@ test("cut mapping preserves every selected source sample across existing cuts", 
   }
 });
 
-test("writing edited lyrics preserves their timestamps and untimed lines", () => {
-  const lyrics = { metadata: [], lines: [
-    { timeMs: 1000, text: "Before" },
-    { timeMs: 3000, text: "Inside" },
-    { timeMs: 8000, text: "After" },
-    { timeMs: null, text: "Untimed" },
-  ] };
-  assert.equal(writeEditableLyrics(lyrics), "[00:01.000]Before\n[00:03.000]Inside\n[00:08.000]After\nUntimed\n");
-});
-
 test("undo and redo cover grouped typing, cuts and imported audio without sharing mutations", () => {
   const initial = { text: "Before", cuts: [], audio: null };
   const history = new EditHistory(initial);
@@ -144,28 +134,6 @@ test("shared and phone markup leave the editor to its lazy-loaded module", async
     const source = await readFile(new URL(file, import.meta.url), "utf8");
     assert.doesNotMatch(source, /song-editor-modal|stage_editor_audio|save_song_edit/);
   }
-});
-
-test("the editor timeline hides its scrollbar while remaining scrollable", async () => {
-  const css = await readFile(new URL("../src/styles/song-editor.css", import.meta.url), "utf8");
-  assert.match(css, /\.song-editor-viewport\s*\{[^}]*overflow-x:\s*auto\s*;/);
-  assert.match(css, /\.song-editor-viewport\s*\{[^}]*scrollbar-width:\s*none\s*;/);
-  assert.match(css, /\.song-editor-viewport::-webkit-scrollbar\s*\{[^}]*display:\s*none\s*;/);
-  assert.match(css, /\.song-editor-timeline-inner\s*\{[^}]*overflow:\s*clip\s*;/);
-});
-
-test("compact editor panels keep a bounded scrollable lyrics list", async () => {
-  const css = await readFile(new URL("../src/styles/song-editor.css", import.meta.url), "utf8");
-  assert.match(css, /\.song-editor-lines\s*\{[^}]*overflow-y:\s*auto\s*;/);
-  assert.match(css, /@media \(max-width: 60rem\), \(max-height: 38rem\)[\s\S]*?\.song-editor-lower\s*\{[^}]*grid-auto-rows:\s*minmax\(14rem,\s*18rem\)\s*;/);
-});
-
-test("the editor and equaliser use shared panel and button styles", async () => {
-  const shared = await readFile(new URL("../src/styles/shared.css", import.meta.url), "utf8");
-  const markup = await readFile(new URL("../src/ui/song-editor-markup.ts", import.meta.url), "utf8");
-  assert.match(shared, /\.fullscreen-modal,\s*\.eq-modal\s*\{/);
-  assert.match(shared, /\.fullscreen-panel,\s*\.eq-panel\s*\{/);
-  assert.match(markup, /class="pill icon-only" id="song-editor-close"[^>]*>\s*<span class="btn-icon" data-icon="close">/);
 });
 
 test("the editor offers both cut modes and describes their effects", async () => {

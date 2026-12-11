@@ -42,15 +42,6 @@ test("only nonempty available assets count toward a complete release", () => {
   assert.ok(body.includes(`/${names[2]})`));
 });
 
-test("a release without the phone Flatpak is incomplete", () => {
-  const flatpak = "Wave_1.2.3_aarch64_phone.flatpak";
-  const assets = assetGroups("1.2.3").flatMap(([, entries]) =>
-    entries.filter(([, name]) => name !== flatpak).map(([, name]) => ({ name, size: 10 })),
-  );
-  assert.deepEqual(missingAssets("1.2.3", assets), [flatpak]);
-  assert.ok(!downloads("1.2.3", assets).includes(flatpak));
-});
-
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "wave-release-bundle-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));

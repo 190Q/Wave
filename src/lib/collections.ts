@@ -4,8 +4,10 @@ import type {
   CollectionSort,
   Playlist,
   SearchAlgorithm,
+  Settings,
   Track,
 } from "../types";
+import { mediaTypeOf } from "./audiobook-identification";
 import { songCount } from "./format";
 import { scoreItems, type FieldsOf } from "./search";
 
@@ -31,7 +33,11 @@ export function visibleCollections(collections: Collection[], showAutomaticColle
   return visible;
 }
 
-export function buildCollections(tracks: Track[], playlists: Playlist[], likes: Set<string>): Collection[] {
+export function audiobookCollectionId(trackId: string): string {
+  return `audiobook:${trackId}`;
+}
+
+export function buildCollections(tracks: Track[], playlists: Playlist[], likes: Set<string>, settings?: Settings): Collection[] {
   const collections: Collection[] = [];
   const heldIds = new Set(tracks.map((track) => track.id));
 
@@ -80,6 +86,20 @@ export function buildCollections(tracks: Track[], playlists: Playlist[], likes: 
       trackIds: ids,
       entries,
     });
+  }
+
+  if (settings?.audiobookChapters) {
+    for (const track of tracks) {
+      if (mediaTypeOf(track, settings) !== "audiobook") continue;
+      collections.push({
+        id: audiobookCollectionId(track.id),
+        kind: "audiobook",
+        name: track.title,
+        subtitle: "Audiobook",
+        trackIds: [track.id],
+        entries: [track.id],
+      });
+    }
   }
 
   for (const [, group] of groupByArtist(tracks)) {

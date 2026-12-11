@@ -292,7 +292,7 @@ function runFrame(frames, time = performance.now()) {
   callback(time);
 }
 
-test("the current audiobook is projected into chapter cards that seek within the file", () => {
+test("the current audiobook has one queue card regardless of its chapters", () => {
   const { carousel, live } = setup("desktop");
   context.reducedMotion = true;
   context.bookId = "first-0";
@@ -303,15 +303,13 @@ test("the current audiobook is projected into chapter cards that seek within the
   ];
   context.snapshot.positionMs = 35000;
   context.change();
-  assert.equal(live.children.find((card) => card.dataset.slot === "1").querySelector(".card-title").textContent, "Chapter 2");
-  assert.equal(live.children.find((card) => card.dataset.slot === "2").querySelector(".card-title").textContent, "Finale");
-
-  carousel.dispatch("click", { target: live.children.find((card) => card.dataset.slot === "2") });
-  assert.deepEqual(context.chapterSeeks, [2]);
-  assert.deepEqual(context.resumes, ["first-0"]);
+  assert.equal(live.children.find((card) => card.dataset.slot === "0").querySelector(".card-title").textContent, "first-0");
+  assert.equal(live.children.find((card) => card.dataset.slot === "1").querySelector(".card-title").textContent, "first-1");
+  carousel.dispatch("click", { target: live.children.find((card) => card.dataset.slot === "0") });
+  assert.deepEqual(context.chapterSeeks, []);
+  assert.deepEqual(context.toggles, ["first-0"]);
   assert.equal(context.snapshot.currentId, "first-0");
-  assert.equal(context.snapshot.positionMs, 60000);
-  assert.equal(live.children.find((card) => card.dataset.slot === "2").dataset.offset, "0");
+  assert.equal(context.snapshot.positionMs, 35000);
 });
 
 test("Linux phone drag frames update positions without repeating artwork work", () => {

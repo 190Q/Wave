@@ -1,4 +1,5 @@
 import { COLLECTION_FILTERS, filterCollections, isCollectionVisible, isPinned, isUnknownCollection, playlistGenres, visibleCollections } from "../lib/collections";
+import type { PlaybackChapter } from "../lib/audiobook";
 import { mediaTypeOf } from "../lib/audiobook-identification";
 import { device, isTouch } from "../lib/device";
 import { escapeHtml, formatDuration, formatTotalDuration, plural, songCount } from "../lib/format";
@@ -11,6 +12,8 @@ import {
   downloadPending,
   generatePlaylist,
   getState,
+  loadAudiobookChapters,
+  playAudiobookChapter,
   playCollection,
   playFromCollection,
   playTrackInContext,
@@ -152,6 +155,7 @@ export function mountLibrary(): void {
   /** The songs the detail pane is showing, in the order they are drawn. */
   let shownIds: string[] = [];
   let selectionSource: string[] | null = null;
+  let bookDetails: { track: Track; status: "loading" | "ready" | "error"; chapters: PlaybackChapter[] } | null = null;
 
   /**
    * The rows near the viewport, with a spacer standing in for the rest, so a
@@ -373,6 +377,7 @@ export function mountLibrary(): void {
   };
 
   const openEntry = (id: string): void => {
+    if (id !== openCollectionId) bookDetails = null;
     openCollectionId = id;
     renaming = null;
     creating = false;
@@ -394,6 +399,7 @@ export function mountLibrary(): void {
   element("sheet-close")?.addEventListener("click", () => toggleLibrary(false));
   const backToLibrary = (): void => {
     openCollectionId = null;
+    bookDetails = null;
     resetSelection();
     render();
   };
@@ -479,6 +485,13 @@ export function mountLibrary(): void {
 
   list.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
+
+    const chapterButton = target.closest<HTMLElement>("[data-book-chapter]");
+    if (chapterButton && openCollectionId && bookDetails?.status === "ready" &&
+        getState().tracksById.get(bookDetails.track.id) === bookDetails.track) {
+      playAudiobookChapter(openCollectionId, Number(chapterButton.dataset.bookChapter));
+      return;
+    }
 
     const period = target.closest<HTMLElement>("[data-swell-period]");
     if (period?.dataset.swellPeriod) {
@@ -790,8 +803,25 @@ export function mountLibrary(): void {
   /** Draws the open collection, with its rows windowed when they are uniform. */
   const paintDetail = (collection: Collection | undefined): void => {
     const state = getState();
+    const book = collection?.kind === "audiobook" ? state.tracksById.get(collection.trackIds[0]) : undefined;
+    if (book && state.settings.audiobookChaptersEnabled && bookDetails?.track !== book) {
+      const entry: NonNullable<typeof bookDetails> = { track: book, status: "loading", chapters: [] };
+      bookDetails = entry;
+      void loadAudiobookChapters(book).then((chapters) => {
+        if (bookDetails !== entry) return;
+        entry.status = "ready";
+        entry.chapters = chapters;
+        render();
+      }).catch(() => {
+        if (bookDetails !== entry) return;
+        entry.status = "error";
+        render();
+      });
+    } else if (!book || !state.settings.audiobookChaptersEnabled) {
+      bookDetails = null;
+    }
     const signature = collection
-      ? `${collection.id}\u0000${state.collectionsRevision}\u0000${renaming === collection.id}`
+      ? `${collection.id}\u0000${state.collectionsRevision}\u0000${renaming === collection.id}\u0000${bookDetails?.status ?? ""}`
       : "";
 
     if (listPane.dataset.detail === signature) {
@@ -807,7 +837,7 @@ export function mountLibrary(): void {
       : 0;
     delete listPane.dataset.swell;
     listPane.dataset.detail = signature;
-    listPane.innerHTML = collection ? renderDetail(state, collection, renaming === collection.id) : "";
+    listPane.innerHTML = collection ? renderDetail(state, collection, renaming === collection.id, bookDetails) : "";
 
     detailWindow?.destroy();
     detailWindow = null;
@@ -819,7 +849,7 @@ export function mountLibrary(): void {
 
       // A generated playlist mixes waiting rows with downloaded ones, which are
       // not the same height, so it is drawn whole instead.
-      if (collection.kind !== "generated" && !collection.entries.some((id) => state.pendingById.has(id))) {
+      if (collection.kind !== "audiobook" && collection.kind !== "generated" && !collection.entries.some((id) => state.pendingById.has(id))) {
         detailWindow = new WindowedList({
           scroller: list,
           host,
@@ -1221,7 +1251,12 @@ function renderList(
   return rows.join("");
 }
 
-function renderDetail(state: AppState, collection: Collection, renaming = false): string {
+function renderDetail(
+  state: AppState,
+  collection: Collection,
+  renaming = false,
+  bookDetails: { status: "loading" | "ready" | "error"; chapters: PlaybackChapter[] } | null = null,
+): string {
   const generated = collection.kind === "generated";
   const hasPending = collection.entries.some((id) => state.pendingById.has(id));
   const tracks = collection.trackIds
@@ -1231,14 +1266,23 @@ function renderDetail(state: AppState, collection: Collection, renaming = false)
   const pendingCount = collection.entries.filter((id) => state.pendingById.has(id)).length;
 
   const summary = [
-    songCount(collection.entries.length),
+    collection.kind === "audiobook"
+      ? bookDetails?.status === "ready" ? plural(bookDetails.chapters.length, "chapter") : null
+      : songCount(collection.entries.length),
     totalMs > 0 ? formatTotalDuration(totalMs) : null,
     pendingCount > 0 ? `${pendingCount} ${device() === "android" ? "waiting for audio" : "to download"}` : null,
   ]
     .filter((part): part is string => part !== null)
     .join(", ");
 
-  const rows = generated || hasPending
+  const rows = collection.kind === "audiobook" && bookDetails?.status === "ready"
+    ? bookDetails.chapters.map((chapter, index) => `
+        <li><button class="track-row chapter-row" type="button" data-book-chapter="${index}">
+          <span class="track-index">${index + 1}</span>
+          <span class="track-title">${escapeHtml(chapter.title)}</span>
+          <span class="track-time">${formatDuration(chapter.endMs - chapter.startMs)}</span>
+        </button></li>`).join("")
+    : generated || hasPending
     ? collection.entries
         .map((id, index) => {
           const track = state.tracksById.get(id);
@@ -1271,7 +1315,11 @@ function renderDetail(state: AppState, collection: Collection, renaming = false)
         </div>
       </div>
       ${generated || collection.kind === "playlist" ? `<div class="detail-progress" id="detail-progress"></div>` : ""}
-      ${collection.entries.length > 0 ? `<ol class="tracks">${rows}</ol>` : `<p class="empty">Nothing in here yet.</p>`}
+      ${collection.kind === "audiobook"
+        ? bookDetails?.status === "ready" && bookDetails.chapters.length > 0
+          ? `<ol class="tracks">${rows}</ol>`
+          : `<p class="empty">${!state.settings.audiobookChaptersEnabled ? "Enable chapters in audiobook settings." : bookDetails?.status === "error" ? "Could not read chapters." : bookDetails?.status === "ready" ? "No chapters found." : "Reading chapters..."}</p>`
+        : collection.entries.length > 0 ? `<ol class="tracks">${rows}</ol>` : `<p class="empty">Nothing in here yet.</p>`}
     </div>`;
 }
 
@@ -1339,10 +1387,10 @@ function detailActions(collection: Collection, pendingCount: number): string {
               <span class="btn-icon" data-icon="play"></span>
               <span>Play</span>
             </button>
-            <button class="pill" type="button" data-shuffle="${id}"${collection.trackIds.length === 0 ? " disabled" : ""}>
+            ${collection.kind !== "audiobook" ? `<button class="pill" type="button" data-shuffle="${id}"${collection.trackIds.length === 0 ? " disabled" : ""}>
               <span class="btn-icon" data-icon="shuffle"></span>
               <span>Shuffle</span>
-            </button>
+            </button>` : ""}
             ${pendingCount > 0 ? `
             <button class="pill" type="button" data-download="${id}">
               <span class="btn-icon" data-icon="import"></span>
@@ -1930,8 +1978,10 @@ function openCollectionMenu(anchor: HTMLElement, id: string, onRename: () => voi
 
   const items: MenuItem[] = [
     { label: "Play", disabled: collection.trackIds.length === 0, action: () => playCollection(id) },
-    { label: "Shuffle", disabled: collection.trackIds.length === 0, action: () => shuffleCollection(id) },
   ];
+  if (collection.kind !== "audiobook") {
+    items.push({ label: "Shuffle", disabled: collection.trackIds.length === 0, action: () => shuffleCollection(id) });
+  }
   if (isEditable(collection)) {
     items.push(
       { label: "Rename", action: onRename },
@@ -2009,6 +2059,8 @@ function kindLabel(kind: CollectionKind): string {
       return "Artist";
     case "album":
       return "Album";
+    case "audiobook":
+      return "Audiobook";
     case "genre":
       return "Genre";
   }

@@ -20,6 +20,30 @@ const vite = await createServer({
 after(() => vite.close());
 const { playbackChapters, chapterIndex } = await vite.ssrLoadModule("/src/lib/audiobook.ts");
 const { Player } = await vite.ssrLoadModule("/src/lib/player.ts");
+const { buildCollections, visibleCollections } = await vite.ssrLoadModule("/src/lib/collections.ts");
+
+test("identified audiobooks get separate collections only when enabled", () => {
+  const settings = {
+    audiobookChapters: true, audiobookMatchMode: "any", audiobookIdentifyByGenre: true,
+    audiobookIdentifyByLength: false, audiobookExtensions: ["m4b"], audiobookMinMinutes: 120,
+  };
+  const tracks = [
+    { id: "book-1", title: "The Book", path: "book.m4b", artist: null, album: null, genre: null },
+    { id: "book-2", title: "The Book", path: "other.m4b", artist: null, album: null, genre: null },
+    { id: "song", title: "Song", path: "song.mp3", artist: null, album: null, genre: null },
+  ];
+  const collections = buildCollections(tracks, [], new Set(), settings);
+  const books = collections.filter((collection) => collection.kind === "audiobook");
+  assert.deepEqual(books.map(({ id, name, trackIds }) => ({ id, name, trackIds })), [
+    { id: "audiobook:book-1", name: "The Book", trackIds: ["book-1"] },
+    { id: "audiobook:book-2", name: "The Book", trackIds: ["book-2"] },
+  ]);
+  assert.equal(visibleCollections(collections, false).filter(({ kind }) => kind === "audiobook").length, 2);
+  assert.equal(buildCollections(tracks, [], new Set(), { ...settings, audiobookChapters: false })
+    .some(({ kind }) => kind === "audiobook"), false);
+  assert.equal(buildCollections(tracks, [], new Set(), { ...settings, audiobookMatchMode: "off" })
+    .some(({ kind }) => kind === "audiobook"), false);
+});
 
 test("chapters account for cuts and unnamed or removed sections", () => {
   const chapters = playbackChapters({

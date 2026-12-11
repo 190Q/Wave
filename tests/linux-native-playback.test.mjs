@@ -615,3 +615,42 @@ test("normalisation changes update the playing song and native queue", async () 
     delete globalThis.__linuxNativeIpc.patchSettings;
   }
 });
+
+test("an audiobook keeps its position when native playback changes tracks in the background", async () => {
+  const book = {
+    ...tracks[0], id: "native-book", path: "/music/native-book.m4b",
+    relativePath: "native-book.m4b", title: "Book", genre: "Audiobook", audioExtension: "m4b",
+  };
+  scannedTracks = [book, tracks[1]];
+  await app.rescan(true);
+  await tick();
+  await tick();
+  app.playFromCollection("all", book.id);
+  await tick();
+  await tick();
+  await tick();
+
+  try {
+    document.hidden = true;
+    nativeStatus = {
+      ...nativeStatus,
+      report: { ...nativeStatus.report, currentId: book.id, positionMs: 45000, playing: false },
+      revision: nativeStatus.revision + 1,
+    };
+    listeners.get("linux-native-playback-state")({ payload: clone(nativeStatus) });
+    nativeStatus = {
+      ...nativeStatus,
+      report: { ...nativeStatus.report, currentId: "two", cursor: 1, positionMs: 0, playing: false },
+      transition: { kind: "next", previousTrackId: book.id, currentTrackId: "two" },
+      revision: nativeStatus.revision + 1,
+    };
+    listeners.get("linux-native-playback-state")({ payload: clone(nativeStatus) });
+    assert.equal(app.player.currentId, "two");
+
+    app.playCollection(`audiobook:${book.id}`);
+    assert.equal(app.player.currentId, book.id);
+    assert.ok(Math.abs(app.player.positionMs - 45000) < 100);
+  } finally {
+    document.hidden = false;
+  }
+});

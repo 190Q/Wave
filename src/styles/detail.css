@@ -90,6 +90,14 @@
   color: var(--text);
 }
 
+.chapter-row {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
 .track-row.is-reorderable {
   cursor: grab;
 }

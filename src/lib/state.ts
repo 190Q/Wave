@@ -68,7 +68,7 @@ import { mountAudioWatchdog } from "./audio-watchdog";
 import { audiobookRewindMs, chapterIndex, playbackChapters, type PlaybackChapter } from "./audiobook";
 import { mediaTypeOf } from "./audiobook-identification";
 import type { EqProfile } from "./autoeq";
-import { COLLECTION_FILTERS, buildCollections, findCollection, isUnknownCollection, sortAlbumTracks } from "./collections";
+import { COLLECTION_FILTERS, audiobookCollectionId, buildCollections, findCollection, isUnknownCollection, sortAlbumTracks } from "./collections";
 import { FALLBACK_COLOUR, colourFromId, isUsableAccent } from "./colour";
 import { device, isAndroidPlatform, isWebKitGtk } from "./device";
 import { DEFAULT_EQ_BANDS, EqChain } from "./eq";
@@ -253,6 +253,9 @@ export function loadAudiobookChapters(track: Track): Promise<PlaybackChapter[]> 
       emit();
     }
     return entry.chapters;
+  }).catch((error: unknown) => {
+    if (chapterCache.get(track.id) === entry) chapterCache.delete(track.id);
+    throw error;
   });
   chapterCache.set(track.id, entry);
   return entry.promise;
@@ -439,6 +442,7 @@ const state: AppState = {
     audiobookIdentifyByLength: false,
     audiobookExtensions: ["m4b"],
     audiobookMinMinutes: 120,
+    audiobookChapters: true,
     audiobookChaptersEnabled: true,
     audiobookChapterProgress: false,
     audiobookShowShuffleRepeat: false,
@@ -724,6 +728,7 @@ const audioHandlers = {
   },
   onEnded: () => {
     noteTrackEnded();
+    rememberAudiobookPosition(player.positionMs);
     player.handleEnded();
   },
   onLoaded: () => {
@@ -771,6 +776,7 @@ const audioHandlers = {
 const nativeAudio = isAndroidPlatform && window.waveNativePlayback
   ? new AndroidAudioEngine(audioHandlers, () => {
     noteTrackEnded();
+    rememberAudiobookPosition(player.positionMs);
     if (!uiActive()) return;
     const snapshot = player.snapshot();
     const playback = audiobookModesAllowed(currentTrack()) ? snapshot : { ...snapshot, repeat: "off" };
@@ -940,6 +946,7 @@ if (nativeAudio) {
     const track = snapshot.currentId ? state.tracksById.get(snapshot.currentId) : undefined;
     if (state.ready && track && track.path === snapshot.path) {
       player.followNative(track.id, snapshot.playing);
+      if (player.currentId === track.id) rememberAudiobookPosition(player.positionMs);
     }
     if (state.ready && eqChanged) emit();
   });
@@ -1011,6 +1018,9 @@ function syncAudiobookIdentification(previous: Settings): void {
       previous.audiobookIdentifyByLength === current.audiobookIdentifyByLength &&
       sameList(previous.audiobookExtensions, current.audiobookExtensions) &&
       (!current.audiobookIdentifyByLength || previous.audiobookMinMinutes === current.audiobookMinMinutes);
+  if (!unchanged || previous.audiobookChapters !== current.audiobookChapters) {
+    refreshCollections();
+  }
   if (!unchanged || previous.audiobookIgnoreNormalisation !== current.audiobookIgnoreNormalisation ||
       previous.audiobookChaptersEnabled !== current.audiobookChaptersEnabled ||
       previous.audiobookShowShuffleRepeat !== current.audiobookShowShuffleRepeat) {
@@ -1520,6 +1530,9 @@ function applyLinuxNativeStatus(status: LinuxNativePlaybackStatus): void {
         linuxNativeFallback = null;
       }
       const snapshot = player.snapshot();
+      if (!preserveIntent && status.report.currentId === snapshot.currentId) {
+        rememberAudiobookPosition(snapshot.positionMs);
+      }
       nativeTracksFor(snapshot.order, snapshot.queueRevision);
       linuxNativeQueueSent = linuxQueueKey(snapshot);
       linuxNativeReportSent = status.report;
@@ -3416,6 +3429,20 @@ export function playTrackInContext(trackId: string): void {
   playFromCollection("all", trackId);
 }
 
+export function playAudiobookChapter(id: string, index: number): void {
+  const collection = findCollection(state.collections, id);
+  const track = collection?.kind === "audiobook" ? state.tracksById.get(collection.trackIds[0]) : undefined;
+  const chapter = chaptersFor(track)[index];
+  if (!track || !chapter) return;
+  if (player.snapshot().sourceId !== id || player.currentId !== track.id) {
+    openCollection(id, track.id, false);
+  }
+  if (player.currentId === track.id) {
+    player.seek(chapter.startMs);
+    player.play();
+  }
+}
+
 /** Starts a collection, or pauses it when that collection is already playing. */
 export function playCollection(id: string): void {
   const collection = findCollection(state.collections, id);
@@ -3424,7 +3451,10 @@ export function playCollection(id: string): void {
     player.toggle();
     return;
   }
-  const saved = state.settings.resumeCollections && snapshot.sourceId !== id
+  if (collection?.kind === "audiobook" && snapshot.currentId === collection.trackIds[0]) {
+    rememberAudiobookPosition(snapshot.positionMs);
+  }
+  const saved = (collection?.kind === "audiobook" || state.settings.resumeCollections) && snapshot.sourceId !== id
     ? collectionPlayback[id]
     : undefined;
   const playback = collection && saved ? {
@@ -4433,12 +4463,23 @@ function applyColours(next: Record<string, string>): void {
   state.colours = new Map(entries.filter(([, hex]) => isUsableAccent(hex)));
 }
 
-let collectionsFrom: { tracks: Track[]; playlists: Playlist[]; likes: Set<string> } | null = null;
+let collectionsFrom: { tracks: Track[]; playlists: Playlist[]; likes: Set<string>; audiobookSettings: string } | null = null;
+
+function chaptersAudiobookSettings(): string {
+  const settings = state.settings;
+  return JSON.stringify([
+    settings.audiobookChapters, settings.audiobookMatchMode, settings.audiobookIdentifyByGenre,
+    settings.audiobookIdentifyByLength, settings.audiobookExtensions, settings.audiobookMinMinutes,
+  ]);
+}
 
 function recomputeCollections(): void {
-  state.collections = buildCollections(state.tracks, state.playlists, state.likes);
+  state.collections = buildCollections(state.tracks, state.playlists, state.likes, state.settings);
   state.collectionsRevision += 1;
-  collectionsFrom = { tracks: state.tracks, playlists: state.playlists, likes: state.likes };
+  collectionsFrom = {
+    tracks: state.tracks, playlists: state.playlists, likes: state.likes,
+    audiobookSettings: chaptersAudiobookSettings(),
+  };
 }
 
 /** Rebuilds the collections only when something they are built from moved. */
@@ -4447,7 +4488,8 @@ function refreshCollections(): void {
     collectionsFrom !== null &&
     collectionsFrom.tracks === state.tracks &&
     collectionsFrom.playlists === state.playlists &&
-    collectionsFrom.likes === state.likes
+    collectionsFrom.likes === state.likes &&
+    collectionsFrom.audiobookSettings === chaptersAudiobookSettings()
   ) {
     return;
   }
@@ -4572,6 +4614,7 @@ function wirePersistence(): void {
   }
   persistenceWired = true;
   player.onBeforeQueueChange(rememberCurrentCollection);
+  player.onProgress(rememberAudiobookPosition);
   player.onChange((_snapshot, change) => {
     if (change !== "volume") schedulePersist();
   });
@@ -4693,14 +4736,36 @@ function currentPlayback(): Playback {
 }
 
 function rememberCurrentCollection(): void {
-  if (!state.ready || !state.settings.resumeCollections) {
+  if (!state.ready) {
     return;
   }
   const playback = currentPlayback();
-  if (playback.sourceId && playback.order.length > 0 &&
-      findCollection(state.collections, playback.sourceId)) {
-    collectionPlayback[playback.sourceId] = playback;
+  rememberAudiobookPosition(playback.positionMs);
+  const source = playback.sourceId ? findCollection(state.collections, playback.sourceId) : undefined;
+  if (state.settings.resumeCollections && source && source.kind !== "audiobook" && playback.order.length > 0) {
+    collectionPlayback[source.id] = playback;
   }
+}
+
+function rememberAudiobookPosition(positionMs: number): void {
+  if (!state.ready || !state.settings.audiobookChapters) return;
+  const track = player.currentId ? state.tracksById.get(player.currentId) : undefined;
+  if (!track || mediaTypeOf(track, state.settings) !== "audiobook") return;
+  if ((nativeAudio && nativeAudio.positionPath !== track.path) ||
+      (linuxNativeAudio?.active && linuxNativeAudio.positionPath !== track.path)) return;
+  const snapshot = player.snapshot();
+  const id = audiobookCollectionId(track.id);
+  collectionPlayback[id] = {
+    sourceId: id,
+    sourceName: track.title,
+    sourceOrder: [track.id],
+    order: [track.id],
+    cursor: 0,
+    positionMs: Math.round(positionMs),
+    shuffle: snapshot.shuffle,
+    repeat: snapshot.repeat,
+    muted: snapshot.muted,
+  };
 }
 
 function currentSession(): Session {

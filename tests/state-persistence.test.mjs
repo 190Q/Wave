@@ -1077,3 +1077,58 @@ test("audiobook normalisation responds to settings and identification changes du
   assert.equal(audio.volume, 1);
   document.hidden = false;
 });
+
+test("audiobook collections seek chapters and resume from other playback contexts", async () => {
+  const save = async (patch) => {
+    const index = writes.length;
+    const pending = app.updateSettings(patch);
+    await tick();
+    completeWrite(index);
+    await pending;
+  };
+  const originalChapters = globalThis.__testIpc.audiobookChapters;
+  globalThis.__testIpc.audiobookChapters = async () => [
+    { startMs: 0, title: "Opening" },
+    { startMs: 30000, title: "Second" },
+  ];
+  scanTracks = [
+    { id: "resume-book", title: "The Book", path: "book.m4b", audioExtension: "m4b", durationMs: 120000, artist: null, album: null, genre: "Audiobook" },
+    { id: "resume-song", title: "Song", path: "song.mp3", audioExtension: "mp3", durationMs: 120000, artist: null, album: null, genre: null },
+  ];
+  document.hidden = true;
+  try {
+    await save({
+      audiobookChapters: true, audiobookChaptersEnabled: true, audiobookMatchMode: "all",
+      audiobookIdentifyByGenre: true, audiobookIdentifyByLength: false, audiobookExtensions: ["m4b"],
+      resumeCollections: false,
+    });
+    await app.rescan(true);
+    const id = "audiobook:resume-book";
+    assert.equal(app.collectionById(id)?.name, "The Book");
+    await app.loadAudiobookChapters(app.trackById("resume-book"));
+    app.playAudiobookChapter(id, 1);
+    assert.deepEqual([...app.player.snapshot().order], ["resume-book"]);
+    assert.ok(Math.abs(app.player.positionMs - 30000) < 100);
+
+    app.player.seek(47000);
+    app.playFromCollection("all", "resume-song");
+    app.playCollection(id);
+    assert.deepEqual([...app.player.snapshot().order], ["resume-book"]);
+    assert.ok(Math.abs(app.player.positionMs - 47000) < 100);
+
+    app.playFromCollection("all", "resume-book");
+    app.player.seek(65000);
+    app.player.playTrack("resume-song");
+    app.playCollection(id);
+    assert.ok(Math.abs(app.player.positionMs - 65000) < 100);
+
+    await save({ audiobookChapters: false });
+    assert.equal(app.collectionById(id), undefined);
+    await save({ audiobookChapters: true });
+    assert.equal(app.collectionById(id)?.name, "The Book");
+  } finally {
+    globalThis.__testIpc.audiobookChapters = originalChapters;
+    scanTracks = [];
+    document.hidden = false;
+  }
+});

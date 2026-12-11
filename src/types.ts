@@ -201,6 +201,7 @@ export interface Settings {
   audiobookIdentifyByLength: boolean;
   audiobookExtensions: string[];
   audiobookMinMinutes: number;
+  audiobookChapters: boolean;
   audiobookChaptersEnabled: boolean;
   audiobookChapterProgress: boolean;
   audiobookShowShuffleRepeat: boolean;
@@ -954,6 +955,7 @@ export type CollectionKind =
   | "generated"
   | "artist"
   | "album"
+  | "audiobook"
   | "genre";
 
 export interface Collection {

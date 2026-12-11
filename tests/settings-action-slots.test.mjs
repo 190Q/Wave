@@ -294,6 +294,7 @@ function setup(device = "desktop", androidPlatform = false) {
         miniShowShuffleRepeat: false, miniCoverBackground: true,
         showAutomaticCollections: true,
         audiobookMatchMode: "all", audiobookIdentifyByGenre: true, audiobookIdentifyByLength: false, audiobookExtensions: ["m4b"], audiobookMinMinutes: 120,
+        audiobookChapters: true, audiobookChaptersEnabled: true,
         audiobookProgressPercentage: false, audiobookPercentageOnElapsed: false,
         audiobookRewindEnabled: false, audiobookRewindSeconds: 30,
         audiobookIgnoreEq: false, audiobookIgnoreNormalisation: false,
@@ -357,6 +358,19 @@ test("library updates explain the version, progress and unresolved sources", asy
   context.notify();
   assert.match(body.innerHTML, /1 source found; 2 song could not be matched/);
   assert.match(body.innerHTML, /data-command="update-library">Retry missing sources/);
+});
+
+test("audiobook chapter collections are on by default and can be switched off", async () => {
+  const { body, context } = setup();
+  mountSettings();
+  openSettings();
+  assert.match(body.innerHTML, /aria-checked="true" data-toggle="audiobookChapters"/);
+  assert.doesNotMatch(body.innerHTML, /data-toggle="audiobookChapterProgress"/);
+  const toggle = new Element();
+  toggle.dataset.toggle = "audiobookChapters";
+  body.dispatch("click", { target: toggle });
+  await Promise.resolve();
+  assert.deepEqual(context.saved, [{ audiobookChapters: false }]);
 });
 
 test("library update errors group affected songs and distinguish failed checks", () => {

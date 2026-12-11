@@ -180,6 +180,7 @@ pub struct Settings {
     pub audiobook_extensions: Vec<String>,
     #[serde(alias = "audiobookRewindMinMinutes")]
     pub audiobook_min_minutes: u32,
+    pub audiobook_chapters: bool,
     pub audiobook_chapters_enabled: bool,
     pub audiobook_chapter_progress: bool,
     pub audiobook_show_shuffle_repeat: bool,
@@ -248,6 +249,7 @@ impl Default for Settings {
             audiobook_identify_by_length: false,
             audiobook_extensions: vec!["m4b".to_string()],
             audiobook_min_minutes: 120,
+            audiobook_chapters: true,
             audiobook_chapters_enabled: true,
             audiobook_chapter_progress: false,
             audiobook_show_shuffle_repeat: false,

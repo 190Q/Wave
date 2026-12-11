@@ -20,6 +20,8 @@ const mocks = {
     export const subscribe = (listener) => { context.render = listener; };
     export const setTracksLiked = (ids, liked) => context.liked.push({ ids, liked });
     export const playFromCollection = (collectionId, id) => context.played.push({ collectionId, id });
+    export const loadAudiobookChapters = (track) => context.loadChapters(track);
+    export const playAudiobookChapter = (id, index) => context.playedChapters.push({ id, index });
     export const createPlaylist = () => {}, deletePlaylist = (id) => context.deletedPlaylists.push(id),
       deleteTracks = (ids) => context.deleted.push(ids),
       downloadPending = (id, entries) => context.downloaded.push({ id, entries }),
@@ -106,6 +108,7 @@ class FakeElement {
     if (selector === "[data-collection]" && this.dataset.collection) return this;
     if (selector === "[data-menu]" && this.dataset.menu) return this;
     if (selector === "[data-download]" && this.dataset.download) return this;
+    if (selector === "[data-book-chapter]" && this.dataset.bookChapter !== undefined) return this;
     return null;
   }
   dispatch(type, target, extra = {}) {
@@ -153,6 +156,8 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
   context.promptResult = null;
   context.edited = [];
   context.chapterPicks = [];
+  context.playedChapters = [];
+  context.loadChapters = async () => [];
   context.bookmarkPicks = [];
   context.state = {
     libraryOpen: true, filter: "playlists", query: "", sort: "name",
@@ -213,6 +218,25 @@ test("generates by an entered artist on desktop and phone, and respects cancella
     await Promise.resolve();
     assert.equal(context.generated.length, 1);
   }
+});
+
+test("audiobook collections display chapters and play the chosen entry", async () => {
+  const book = { id: "audiobook:one", kind: "audiobook", name: "The Book", subtitle: "Audiobook", entries: ["one"], trackIds: ["one"] };
+  const { list, pane } = setup({ open: false, extraCollections: [book] });
+  context.state.filter = "all";
+  context.state.settings.audiobookChaptersEnabled = true;
+  context.loadChapters = async () => [
+    { title: "Opening", startMs: 0, endMs: 30000 },
+    { title: "A <new> chapter", startMs: 30000, endMs: 90000 },
+  ];
+  list.dispatch("click", new FakeElement({ collection: book.id }));
+  assert.match(pane.innerHTML, /Reading chapters/);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(pane.innerHTML, /2 chapters/);
+  assert.match(pane.innerHTML, /A &lt;new&gt; chapter/);
+  assert.doesNotMatch(pane.innerHTML, /data-shuffle/);
+  list.dispatch("click", new FakeElement({ bookChapter: "1" }));
+  assert.deepEqual(context.playedChapters, [{ id: book.id, index: 1 }]);
 });
 
 test("collection context menus provide playback and editable playlist actions", async () => {

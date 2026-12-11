@@ -257,7 +257,7 @@ test("audiobooks replace shuffle and repeat with ten-second seek controls", () =
   }
 });
 
-test("chapter progress is optional while seeking spans the audiobook and modes follow the setting", () => {
+test("audiobook progress and seeking span the whole file, including with an old chapter preference", () => {
   const { elements, fill, windowEvents } = setup("desktop");
   context.track.mediaType = "audiobook";
   context.position = 45000;
@@ -268,16 +268,16 @@ test("chapter progress is optional while seeking spans the audiobook and modes f
   ];
   mountDock();
   assert.equal(fill.style.transform, "scaleX(0.375)");
-  assert.equal(elements["dock-position"].textContent, "2 / 3");
+  assert.equal(elements["dock-position"].textContent, "1 / 1");
   assert.equal(elements.shuffle.hidden, true);
   assert.equal(elements.repeat.disabled, true);
 
   context.state.settings.audiobookChapterProgress = true;
   context.state.settings.audiobookShowShuffleRepeat = true;
   context.change();
-  assert.equal(fill.style.transform, "scaleX(0.25)");
-  assert.equal(elements["time-now"].textContent, "0:15");
-  assert.equal(elements["time-total"].textContent, "1:00");
+  assert.equal(fill.style.transform, "scaleX(0.375)");
+  assert.equal(elements["time-now"].textContent, "0:45");
+  assert.equal(elements["time-total"].textContent, "2:00");
   assert.equal(elements.shuffle.hidden, false);
   assert.equal(elements.repeat.disabled, false);
 

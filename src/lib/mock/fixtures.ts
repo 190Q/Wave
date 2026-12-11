@@ -110,6 +110,7 @@ function defaultSettings(): Settings {
     audiobookIdentifyByLength: false,
     audiobookExtensions: ["m4b"],
     audiobookMinMinutes: 120,
+    audiobookChapters: true,
     audiobookChaptersEnabled: true,
     audiobookChapterProgress: false,
     audiobookShowShuffleRepeat: false,

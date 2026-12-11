@@ -52,6 +52,11 @@ export class LinuxNativeAudioEngine extends AudioEngine {
     return this.current;
   }
 
+  get positionPath(): string | null {
+    const id = this.current?.report.currentId;
+    return this.pendingLoad?.path ?? (id ? this.paths.get(id) ?? null : null);
+  }
+
   connect(): Promise<LinuxNativePlaybackStatus | null> {
     if (this.connected) {
       return Promise.resolve(this.current);

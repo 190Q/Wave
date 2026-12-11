@@ -338,3 +338,41 @@ test("editing a linked Android song reloads playback at its current position", a
   app.syncNativeQueue();
   assert.equal(queueMessages().at(-1).tracks[0].title, "Edited");
 });
+
+test("Android keeps an audiobook position when native playback changes tracks", async () => {
+  const book = {
+    id: "native-book", path: "content://media/book", title: "Book", audioExtension: "m4b",
+    durationMs: 120000, artist: null, album: null, genre: "Audiobook",
+  };
+  const song = {
+    id: "native-song", path: "content://media/song", title: "Song", audioExtension: "mp3",
+    durationMs: 120000, artist: null, album: null, genre: null,
+  };
+  const state = app.getState();
+  state.tracks = [book, song];
+  state.tracksById = new Map(state.tracks.map((track) => [track.id, track]));
+  await app.updateSettings({
+    audiobookChapters: true, audiobookExtensions: ["m4b"], audiobookMatchMode: "any",
+  });
+  const emit = (patch) => window.waveNativePlayback.onmessage({ data: JSON.stringify({
+    type: "state", available: true, live: true, currentId: book.id, path: book.path,
+    positionMs: 0, durationMs: 120000, playing: true, ...patch,
+  }) });
+
+  try {
+    for (const hidden of [false, true]) {
+      document.hidden = hidden;
+      app.playFromCollection("all", book.id);
+      const load = messages.filter((message) => message.type === "load").at(-1);
+      emit({ commandId: load.commandId });
+      emit({ positionMs: 45000 });
+      emit({ currentId: song.id, path: song.path, positionMs: 0 });
+      assert.equal(app.player.currentId, song.id);
+      app.playCollection(`audiobook:${book.id}`);
+      assert.equal(app.player.currentId, book.id);
+      assert.ok(Math.abs(app.player.positionMs - 45000) < 100);
+    }
+  } finally {
+    document.hidden = false;
+  }
+});

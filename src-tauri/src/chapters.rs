@@ -101,13 +101,15 @@ mod tests {
     #[test]
     fn old_settings_gain_chapter_defaults_and_new_settings_round_trip() {
         let settings: crate::state::Settings = serde_json::from_str("{}").unwrap();
+        assert!(settings.audiobook_chapters);
         assert!(settings.audiobook_chapters_enabled);
         assert!(!settings.audiobook_chapter_progress);
         assert!(!settings.audiobook_show_shuffle_repeat);
         let updated: crate::state::Settings = serde_json::from_str(
-            r#"{"audiobookChaptersEnabled":false,"audiobookChapterProgress":true,"audiobookShowShuffleRepeat":true}"#
+            r#"{"audiobookChapters":false,"audiobookChaptersEnabled":false,"audiobookChapterProgress":true,"audiobookShowShuffleRepeat":true}"#
         ).unwrap();
         let saved = serde_json::to_value(updated).unwrap();
+        assert_eq!(saved["audiobookChapters"], false);
         assert_eq!(saved["audiobookChaptersEnabled"], false);
         assert_eq!(saved["audiobookChapterProgress"], true);
         assert_eq!(saved["audiobookShowShuffleRepeat"], true);

@@ -56,7 +56,7 @@ export class AndroidAudioEngine extends AudioEngine {
   private nativeQueue: object | null = null;
   private nativeNeedsQueue = false;
   private cutStart: { id: number; autoplay: boolean; timeout: number } | null = null;
-  private pending: { id: number; positionMs: number; durationMs: number; playing: boolean; at: number } | null = null;
+  private pending: { id: number; path: string | null; positionMs: number; durationMs: number; playing: boolean; at: number } | null = null;
 
   constructor(
     private readonly nativeHandlers: AudioEngineHandlers,
@@ -143,6 +143,10 @@ export class AndroidAudioEngine extends AudioEngine {
 
   get usesNativePlayer(): boolean {
     return this.cutPath === null;
+  }
+
+  get positionPath(): string | null {
+    return this.cutPath ?? this.pending?.path ?? this.current?.path ?? null;
   }
 
   send(message: object): void {
@@ -280,7 +284,7 @@ export class AndroidAudioEngine extends AudioEngine {
     if (options.autoplay) this.send({ type: "volume", volume: 0 });
     const positionMs = Math.round(Math.max(0, options.positionMs ?? 0));
     const commandId = ++this.commandId;
-    this.pending = { id: commandId, positionMs, durationMs: 0, playing: options.autoplay ?? false, at: performance.now() };
+    this.pending = { id: commandId, path, positionMs, durationMs: 0, playing: options.autoplay ?? false, at: performance.now() };
     this.send({
       type: "load",
       path,
@@ -376,7 +380,9 @@ export class AndroidAudioEngine extends AudioEngine {
     const playing = this.isPlaying;
     const commandId = ++this.commandId;
     const position = Math.round(Math.max(0, positionMs));
-    this.pending = { id: commandId, positionMs: position, durationMs, playing, at: performance.now() };
+    this.pending = {
+      id: commandId, path: this.positionPath, positionMs: position, durationMs, playing, at: performance.now(),
+    };
     this.send({ type: "seek", positionMs: position, commandId });
   }
 

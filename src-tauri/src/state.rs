@@ -248,7 +248,7 @@ impl Default for Settings {
             show_automatic_collections: true,
             audiobooks_in_automatic_collections: false,
             audiobook_match_mode: "all".to_string(),
-            audiobook_identify_by_genre: true,
+            audiobook_identify_by_genre: false,
             audiobook_identify_by_length: false,
             audiobook_extensions: vec!["m4b".to_string()],
             audiobook_min_minutes: 120,
@@ -1938,7 +1938,7 @@ mod tests {
         assert_eq!(old.audiobook_rewind_seconds, 30);
         assert_eq!(old.audiobook_min_minutes, 120);
         assert_eq!(old.audiobook_match_mode, "all");
-        assert!(old.audiobook_identify_by_genre);
+        assert!(!old.audiobook_identify_by_genre);
         assert!(!old.audiobook_identify_by_length);
         assert_eq!(old.audiobook_extensions, ["m4b"]);
         let legacy: Settings = serde_json::from_str(r#"{"audiobookRewindMinMinutes":75,"audiobookRewindLongOnly":true}"#).unwrap();
@@ -1947,6 +1947,7 @@ mod tests {
             "audiobookRewindEnabled": true,
             "audiobookRewindSeconds": 999,
             "audiobookMinMinutes": 0,
+            "audiobookIdentifyByGenre": true,
             "audiobookIdentifyByLength": true,
             "audiobookMatchMode": "one",
             "audiobookIgnoreEq": true,
@@ -1957,6 +1958,7 @@ mod tests {
         assert_eq!(enabled.audiobook_min_minutes, 1);
         assert_eq!(enabled.audiobook_extensions, ["m4b", "mp3", "custom~audio"]);
         let restored: Settings = serde_json::from_value(serde_json::to_value(&enabled).unwrap()).unwrap();
+        assert!(restored.audiobook_identify_by_genre);
         assert!(restored.audiobook_identify_by_length);
         assert_eq!(restored.audiobook_match_mode, "one");
         assert!(restored.audiobook_ignore_eq);

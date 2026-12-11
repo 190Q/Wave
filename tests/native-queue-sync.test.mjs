@@ -271,7 +271,7 @@ test("starting a collection track sends a single native load and the selected qu
 test("native queue is reclassified when identification settings change", async () => {
   app.subscribe(app.syncNativeQueue);
   messages.length = 0;
-  await app.updateSettings({ audiobookExtensions: ["mp3"] });
+  await app.updateSettings({ audiobookExtensions: ["mp3"], audiobookIdentifyByGenre: true });
   await app.updateSettings({ audiobookMatchMode: "any" });
   assert.equal(queueMessages().at(-1).tracks[0].mediaType, "audiobook");
   await app.updateSettings({ audiobookMatchMode: "all" });

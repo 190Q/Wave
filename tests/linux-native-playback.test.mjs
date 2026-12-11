@@ -596,7 +596,9 @@ test("normalisation changes update the playing song and native queue", async () 
     const state = app.getState();
     state.tracksById = new Map(state.tracksById);
     state.tracksById.set("one", { ...state.tracksById.get("one"), genre: "Audiobook" });
-    assert.equal(await app.updateSettings({ audiobookIgnoreNormalisation: true, audiobookMatchMode: "any" }), true);
+    assert.equal(await app.updateSettings({
+      audiobookIgnoreNormalisation: true, audiobookMatchMode: "any", audiobookIdentifyByGenre: true,
+    }), true);
     await tick();
     await tick();
     assert.equal(syncs.at(-1).tracks.find((track) => track.id === "one").gain, 1);

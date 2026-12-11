@@ -10,7 +10,7 @@ export const AUDIOBOOK_MINUTES_MAX = 1440;
 
 const DEFAULT_IDENTIFICATION: IdentificationSettings = {
   audiobookMatchMode: "all",
-  audiobookIdentifyByGenre: true,
+  audiobookIdentifyByGenre: false,
   audiobookIdentifyByLength: false,
   audiobookExtensions: ["m4b"],
   audiobookMinMinutes: 120,

@@ -215,6 +215,10 @@ test("Android settings include the local API but not Discord presence", () => {
   assert.equal(app.getState().settings.localApiEnabled, false);
 });
 
+test("audiobook genre identification is disabled by default", () => {
+  assert.equal(app.getState().settings.audiobookIdentifyByGenre, false);
+});
+
 test("library updates cancel before startup and resume without retrying completed checks", async () => {
   const first = deferred();
   const calls = [];

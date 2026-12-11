@@ -77,8 +77,9 @@ test("identification matches all, any or exactly one enabled rule", () => {
   assert.equal(mediaTypeOf(none, { ...rules, audiobookMatchMode: "one" }), "music");
   assert.equal(mediaTypeOf(both, { ...rules, audiobookMatchMode: "off" }), "music");
   assert.equal(mediaTypeOf({ ...both, genre: "Audiobook, Podcast" }, { ...rules, audiobookMatchMode: "off" }), "podcast");
-  assert.equal(mediaTypeOf(book), "music");
+  assert.equal(mediaTypeOf(book), "audiobook");
   assert.equal(mediaTypeOf({ ...book, genre: "Audiobook" }), "audiobook");
+  assert.equal(mediaTypeOf({ ...book, relativePath: "story.mp3", genre: "Audiobook" }), "music");
   const disabled = { ...rules, audiobookExtensions: [], audiobookIdentifyByGenre: false, audiobookIdentifyByLength: false };
   for (const audiobookMatchMode of ["all", "any", "one", "off"]) {
     assert.equal(mediaTypeOf(both, { ...disabled, audiobookMatchMode }), "music");

@@ -2953,6 +2953,8 @@ mod tests {
             duration_ms: 7_200_000,
             ..Default::default()
         };
+        assert_eq!(media_type_for_path(&row, &settings, &row.rel_path), "audiobook");
+        settings.audiobook_identify_by_genre = true;
         assert_eq!(media_type_for_path(&row, &settings, &row.rel_path), "podcast");
         settings.audiobook_match_mode = "any".into();
         assert_eq!(media_type_for_path(&row, &settings, &row.rel_path), "audiobook");

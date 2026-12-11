@@ -439,7 +439,7 @@ const state: AppState = {
     showAutomaticCollections: true,
     audiobooksInAutomaticCollections: false,
     audiobookMatchMode: "all",
-    audiobookIdentifyByGenre: true,
+    audiobookIdentifyByGenre: false,
     audiobookIdentifyByLength: false,
     audiobookExtensions: ["m4b"],
     audiobookMinMinutes: 120,

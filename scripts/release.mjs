@@ -103,7 +103,7 @@ const fail = (message) => {
   process.exit(1);
 };
 
-function run(file, args, { capture = false, input } = {}) {
+function run(file, args, { capture = false, input, retries = 0 } = {}) {
   // A command that reads stdin has to be handed a pipe for it.
   const stdio = capture
     ? ["ignore", "pipe", "pipe"]
@@ -111,16 +111,22 @@ function run(file, args, { capture = false, input } = {}) {
       ? "inherit"
       : ["pipe", "inherit", "inherit"];
 
-  try {
-    return execFileSync(file, args, {
-      cwd: root,
-      encoding: "utf8",
-      input,
-      stdio,
-    });
-  } catch (error) {
-    if (capture) fail(error.stderr?.trim() || `${file} ${args.join(" ")} failed`);
-    fail(`${file} ${args.join(" ")} failed`);
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return execFileSync(file, args, {
+        cwd: root,
+        encoding: "utf8",
+        input,
+        stdio,
+      });
+    } catch (error) {
+      if (attempt < retries) {
+        warn(`${file} ${args.slice(0, 2).join(" ")} failed; retrying`);
+        continue;
+      }
+      if (capture) fail(error.stderr?.trim() || `${file} ${args.join(" ")} failed`);
+      fail(`${file} ${args.join(" ")} failed`);
+    }
   }
 }
 
@@ -552,7 +558,7 @@ function commandUpload(tag, files) {
   if (!tag) fail("upload needs a tag");
   if (files.length === 0) fail("upload needs at least one file");
   requireGh();
-  gh(["release", "upload", tag, ...files, "--clobber"]);
+  gh(["release", "upload", tag, ...files, "--clobber"], { retries: 2 });
 }
 
 function commandRemoveAsset(tag, names) {
@@ -684,8 +690,7 @@ function commandUploadSlim(tag) {
   const files = slimAssets();
   if (files.length === 0) fail("there are no slim installers built for this version");
 
-  requireGh();
-  gh(["release", "upload", tag, ...files, "--clobber"]);
+  commandUpload(tag, files);
 }
 
 /** What the musl package is called, target and all, so it cannot be taken for
@@ -748,8 +753,7 @@ function commandUploadMusl(tag) {
     fail(`there is no musl package for ${readVersion()}; build one with \`node scripts/release.mjs musl\``);
   }
 
-  requireGh();
-  gh(["release", "upload", tag, path, "--clobber"]);
+  commandUpload(tag, [path]);
 }
 
 /** The release filename is also the name the app looks for when updating. */
@@ -791,8 +795,7 @@ function commandUploadApk(tag) {
     fail(`there is no APK for ${readVersion()}; build one with \`node scripts/release.mjs apk\``);
   }
 
-  requireGh();
-  gh(["release", "upload", tag, path, "--clobber"]);
+  commandUpload(tag, [path]);
 }
 
 function releaseExists(tag) {
@@ -908,7 +911,7 @@ function commandPublish(options) {
   requireGh();
 
   if (releaseExists(tag)) {
-    gh(["release", "upload", tag, ...assets, "--clobber"]);
+    commandUpload(tag, assets);
     if (lines.length > 0) setBody(tag, releaseBodyOf(tag), features);
   } else {
     // gh puts the generated commit list after the notes rather than replacing

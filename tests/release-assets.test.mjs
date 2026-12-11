@@ -119,6 +119,41 @@ test("standalone slim builds still compile when no reusable build is requested",
   assert.equal(JSON.parse(readFileSync(join(root, "arguments.json"), "utf8"))[1], "build");
 });
 
+test("slim uploads retry with clobber and stop after repeated failures", (t) => {
+  for (const failures of [1, 3]) {
+    const { root, bundle, run } = fixture(t);
+    const slim = join(bundle, "Wave_1.2.3_x64-setup-slim.exe");
+    writeFileSync(slim, "slim");
+    const mock = join(root, "mock-upload.cjs");
+    const log = join(root, "uploads.jsonl");
+    writeFileSync(mock, `
+      const child = require("node:child_process");
+      const fs = require("node:fs");
+      let attempts = 0;
+      child.execFileSync = (file, args) => {
+        if (file !== "gh") throw new Error("unexpected command");
+        if (args[0] === "--version") return "";
+        fs.appendFileSync(process.env.MOCK_UPLOAD_LOG, JSON.stringify(args) + "\\n");
+        if (++attempts <= Number(process.env.MOCK_UPLOAD_FAILURES)) throw new Error("upload failed");
+        return "";
+      };
+      require("node:module").syncBuiltinESMExports();
+    `);
+    const result = run(["upload-slim", "v1.2.3"], {
+      NODE_OPTIONS: `--require "${mock.replaceAll("\\", "/")}"`,
+      MOCK_UPLOAD_LOG: log,
+      MOCK_UPLOAD_FAILURES: String(failures),
+    });
+    assert.equal(result.status, failures === 1 ? 0 : 1, result.stderr);
+    const uploads = readFileSync(log, "utf8").trim().split("\n").map(JSON.parse);
+    assert.equal(uploads.length, failures === 1 ? 2 : 3);
+    for (const args of uploads) {
+      assert.deepEqual(args, ["release", "upload", "v1.2.3", slim, "--clobber"]);
+    }
+    assert.match(result.stderr, /retrying/);
+  }
+});
+
 test("musl releases archive the launcher and the compiled phone executable", (t) => {
   const root = mkdtempSync(join(tmpdir(), "wave-release-musl-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));

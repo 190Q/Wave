@@ -238,7 +238,7 @@ edits and deletions affect your actual music.
 
 ```sh
 npm run build       # Type-check and build the frontend
-npm test            # Run the Node.js tests
+npm test            # Run the Node.js and Linux playback tests
 npm run dev:phone   # Preview the phone interface in a browser
 ```
 
@@ -246,8 +246,11 @@ npm run dev:phone   # Preview the phone interface in a browser
 3, PowerShell, a running Docker engine, and either Google Chrome or Playwright
 Chromium (install the latter with `npx playwright install chromium`). The
 WebKit test uses a temporary Alpine container and needs network access to
-install its dependencies. On Windows, the shell-script checks also need a
-working WSL Linux installation with Python 3.
+install its dependencies. The Linux playback tests use a Docker build image and
+cache Rust build files in a Docker volume; the first run needs network access
+and can take considerably longer. Run `npm run test:linux-playback` to run
+only those tests. On Windows, the shell-script checks also need a working WSL
+Linux installation with Python 3.
 
 The desktop app also has a CLI (`wave help`) and an optional local HTTP API.
 The API is disabled by default, unavailable on Android and has no

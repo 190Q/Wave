@@ -10,12 +10,13 @@ Debian and Ubuntu, or `dbus-dev` on Alpine).
 ## Commands
 
 ```sh
-npm run build              # Type-check and build the frontend
-npm test                   # Run the Node.js tests
-npm run tauri build        # Build the desktop app and installers
-npm run dev:phone          # Browser phone simulator with mock data
-npm run phone              # Tauri window with the Linux phone layout
-npx tauri android dev      # Run on an Android device or emulator
+npm run build               # Type-check and build the frontend
+npm test                    # Run the Node.js and Linux playback tests
+npm run test:linux-playback # Run the Linux playback tests in Docker
+npm run tauri build         # Build the desktop app and installers
+npm run dev:phone           # Browser phone simulator with mock data
+npm run phone               # Tauri window with the Linux phone layout
+npx tauri android dev       # Run on an Android device or emulator
 ```
 
 The browser phone simulator does not need a phone or the Rust backend. Select

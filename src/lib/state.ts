@@ -449,7 +449,7 @@ const state: AppState = {
     audiobookIgnoreEq: false,
     audiobookIgnoreNormalisation: false,
     backgroundPlayback: true,
-    stopPlaybackOnClose: true,
+    stopPlaybackOnClose: false,
     headphoneBoost: true,
     reduceMotion: "system",
     font: "alte-haas",
@@ -800,7 +800,7 @@ function syncNativePlaybackSettings(): void {
     nativeBackgroundPlaybackSent = background;
     nativeAudio.send({ type: "background", enabled: background });
   }
-  const stopOnClose = state.settings.stopPlaybackOnClose ?? true;
+  const stopOnClose = state.settings.stopPlaybackOnClose ?? false;
   if (stopOnClose !== nativeStopPlaybackOnCloseSent) {
     nativeStopPlaybackOnCloseSent = stopOnClose;
     nativeAudio.send({ type: "stopOnClose", enabled: stopOnClose });

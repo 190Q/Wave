@@ -737,7 +737,7 @@ export function mountSettings(): void {
           getState().settings.showTitlebar == null && visible === titlebarVisible(null)
             ? null
             : visible;
-      } else if (key === "headphoneBoost" || key === "stopPlaybackOnClose") {
+      } else if (key === "headphoneBoost") {
         next[key] = !(next[key] ?? true);
       } else {
         next[key] = !next[key];
@@ -1143,7 +1143,7 @@ function playbackHtml(settings: Settings, android: boolean): string {
       "stopPlaybackOnClose",
       "Stop playback when Wave closes",
       "Stop playback and remove its notification when Wave closes. When off, playback can continue after closing if background playback is enabled.",
-      settings.stopPlaybackOnClose ?? true,
+      settings.stopPlaybackOnClose ?? false,
     ) : ""}
     ${android ? toggleRow(
       "headphoneBoost",

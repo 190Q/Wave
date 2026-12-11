@@ -2651,6 +2651,11 @@ pub(crate) mod runtime {
             state.settings.normalize_volume = true;
             state.settings.audiobook_ignore_normalisation = true;
 
+            let default_track = native_track(&catalog, &state, &row).unwrap();
+            assert_eq!(default_track.media_type, "podcast");
+            assert!(default_track.gain < 1.0);
+
+            state.settings.audiobook_match_mode = "any".into();
             let book = native_track(&catalog, &state, &row).unwrap();
             assert_eq!(book.media_type, "audiobook");
             assert_eq!(book.gain, 1.0);

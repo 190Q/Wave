@@ -258,7 +258,7 @@ impl Default for Settings {
             audiobook_ignore_eq: false,
             audiobook_ignore_normalisation: false,
             background_playback: true,
-            stop_playback_on_close: true,
+            stop_playback_on_close: false,
             #[cfg(target_os = "android")]
             headphone_boost: true,
             reduce_motion: "system".to_string(),
@@ -520,6 +520,8 @@ pub struct Bookmark {
 #[serde(rename_all = "camelCase", default)]
 pub struct PersistedState {
     pub settings: Settings,
+    #[cfg(any(target_os = "android", test))]
+    android_playback_close_migrated: bool,
     pub playlists: Vec<Playlist>,
     pub likes: Vec<String>,
     pub bookmarks: HashMap<String, Vec<Bookmark>>,
@@ -551,6 +553,8 @@ impl Store {
 
     fn load_at_path(path: &Path, hyprland: bool) -> Result<Self, String> {
         let mut state = read_state_at_path(path)?;
+        #[cfg(target_os = "android")]
+        migrate_android_playback_close(&mut state);
         sanitise_geometries(&mut state);
         sanitise_audiobook_settings(&mut state.settings);
         if hyprland {
@@ -641,6 +645,14 @@ impl Store {
 
     fn save_at_path(&self, path: &Path) -> Result<(), String> {
         write_state(path, &self.guard())
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn migrate_android_playback_close(state: &mut PersistedState) {
+    if !state.android_playback_close_migrated {
+        state.settings.stop_playback_on_close = false;
+        state.android_playback_close_migrated = true;
     }
 }
 
@@ -1804,16 +1816,31 @@ mod tests {
     fn background_playback_defaults_on_and_round_trips() {
         let old: Settings = serde_json::from_str(r#"{"volume":42}"#).unwrap();
         assert!(old.background_playback);
-        assert!(old.stop_playback_on_close);
+        assert!(!old.stop_playback_on_close);
         let disabled = merge_settings(&old, patch(serde_json::json!({
             "backgroundPlayback": false,
-            "stopPlaybackOnClose": false
+            "stopPlaybackOnClose": true
         }))).unwrap();
         let json = serde_json::to_string(&disabled).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert!(!restored.background_playback);
-        assert!(!restored.stop_playback_on_close);
+        assert!(restored.stop_playback_on_close);
         assert_eq!(restored.volume, 42);
+    }
+
+    #[test]
+    fn android_close_playback_migration_runs_once() {
+        let mut state: PersistedState = serde_json::from_str(
+            r#"{"settings":{"backgroundPlayback":true,"stopPlaybackOnClose":true,"volume":42}}"#
+        ).unwrap();
+        migrate_android_playback_close(&mut state);
+        assert!(!state.settings.stop_playback_on_close);
+        assert_eq!(state.settings.volume, 42);
+
+        state.settings.stop_playback_on_close = true;
+        let mut restored: PersistedState = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        migrate_android_playback_close(&mut restored);
+        assert!(restored.settings.stop_playback_on_close);
     }
 
     #[test]

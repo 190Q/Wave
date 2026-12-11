@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Parcel
 import android.os.ResultReceiver
 import android.support.v4.media.MediaBrowserCompat
 import android.support.v4.media.session.MediaControllerCompat
@@ -101,6 +102,7 @@ class NativePlaybackResumptionTest {
       send(JSONObject().put("type", "stopOnClose").put("enabled", false))
       send(JSONObject().put("type", "play"))
       assertTrue(waitFor { it.optBoolean("playing") })
+      val before = state.optLong("positionMs")
       instrumentation.runOnMainSync {
         client.setVisible(false)
         client.close()
@@ -108,6 +110,11 @@ class NativePlaybackResumptionTest {
       scenario.onActivity { it.finishAndRemoveTask() }
       Thread.sleep(1_000)
       val controller = MediaControllerCompat(context, browser.sessionToken)
+      assertTrue(waitForController {
+        controller.playbackState?.let {
+          it.state == PlaybackStateCompat.STATE_PLAYING && it.position > before + 500
+        } == true
+      })
       instrumentation.runOnMainSync { browser.disconnect() }
       instrumentation.runOnMainSync { controller.transportControls.pause() }
       Thread.sleep(1_500)
@@ -183,7 +190,13 @@ class NativePlaybackResumptionTest {
             ready.countDown()
           }
         }
-        context.startService(Intent(context, PlaybackOwnerTestService::class.java).putExtra("ready", receiver))
+        // The helper process cannot load the instrumentation-only receiver subclass.
+        val parcel = Parcel.obtain()
+        receiver.writeToParcel(parcel, 0)
+        parcel.setDataPosition(0)
+        val remoteReceiver = ResultReceiver.CREATOR.createFromParcel(parcel)
+        parcel.recycle()
+        context.startService(Intent(context, PlaybackOwnerTestService::class.java).putExtra("ready", remoteReceiver))
         assertTrue(ready.await(10, TimeUnit.SECONDS))
         assertTrue(pid != 0 && pid != android.os.Process.myPid())
         android.os.Process.killProcess(pid)

@@ -120,7 +120,7 @@ function defaultSettings(): Settings {
     audiobookIgnoreEq: false,
     audiobookIgnoreNormalisation: false,
     backgroundPlayback: true,
-    stopPlaybackOnClose: true,
+    stopPlaybackOnClose: false,
     headphoneBoost: true,
     reduceMotion: "system",
     font: "alte-haas",

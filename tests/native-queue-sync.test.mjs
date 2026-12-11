@@ -135,13 +135,13 @@ function queueMessages() {
 }
 
 test("the close-playback setting is synchronised with the Android player", async () => {
-  assert.deepEqual(initialStopOnClose, [{ type: "stopOnClose", enabled: true }]);
+  assert.deepEqual(initialStopOnClose, [{ type: "stopOnClose", enabled: false }]);
   messages.length = 0;
-  await app.updateSettings({ stopPlaybackOnClose: false });
   await app.updateSettings({ stopPlaybackOnClose: true });
+  await app.updateSettings({ stopPlaybackOnClose: false });
   assert.deepEqual(messages.filter((message) => message.type === "stopOnClose"), [
-    { type: "stopOnClose", enabled: false },
     { type: "stopOnClose", enabled: true },
+    { type: "stopOnClose", enabled: false },
   ]);
 });
 

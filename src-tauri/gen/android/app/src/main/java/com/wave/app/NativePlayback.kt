@@ -47,7 +47,7 @@ internal object NativePlayback {
   private const val POSITION = "position"
   private const val EQUALISER = "equaliser"
   private const val BACKGROUND = "background-playback"
-  private const val STOP_ON_CLOSE = "stop-on-close"
+  private const val STOP_ON_CLOSE = "stop-on-close-v2"
   private const val HEADPHONE_BOOST = "headphone-boost"
   private const val AUDIOBOOK_REWIND = "audiobook-rewind"
   private const val CHECKPOINT_MS = 2000L
@@ -77,7 +77,7 @@ internal object NativePlayback {
   private var pendingPlay = false
   private var pendingSystemPlay = false
   private var backgroundEnabled = true
-  private var stopOnClose = true
+  private var stopOnClose = false
   private var uiVisible = false
   val uiConnected: Boolean get() = uiVisible || listenerOwner != null
   val wantsPlayback: Boolean get() = pendingPlay || player?.let {
@@ -250,7 +250,7 @@ internal object NativePlayback {
     this.context = context.applicationContext
     val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
     backgroundEnabled = preferences.getBoolean(BACKGROUND, true)
-    stopOnClose = preferences.getBoolean(STOP_ON_CLOSE, true)
+    stopOnClose = preferences.getBoolean(STOP_ON_CLOSE, false)
     headphoneBoostEnabled = preferences.getBoolean(HEADPHONE_BOOST, true)
     audiobookRewind = try {
       JSONObject(preferences.getString(AUDIOBOOK_REWIND, null) ?: "{}")

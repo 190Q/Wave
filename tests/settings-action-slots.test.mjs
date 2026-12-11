@@ -743,14 +743,14 @@ test("stopping playback on close is Android-only and saves both choices", async 
   delete context.state.settings.stopPlaybackOnClose;
   mountSettings();
   openSettings();
-  assert.match(body.innerHTML, /aria-checked="true" data-toggle="stopPlaybackOnClose"/);
+  assert.match(body.innerHTML, /aria-checked="false" data-toggle="stopPlaybackOnClose"/);
   const toggle = new Element();
   toggle.dataset.toggle = "stopPlaybackOnClose";
   body.dispatch("click", { target: toggle });
   await Promise.resolve();
   body.dispatch("click", { target: toggle });
   await Promise.resolve();
-  assert.deepEqual(context.saved, [{ stopPlaybackOnClose: false }, { stopPlaybackOnClose: true }]);
+  assert.deepEqual(context.saved, [{ stopPlaybackOnClose: true }, { stopPlaybackOnClose: false }]);
 });
 
 test("headphone boost is Android-only and can be switched off", async () => {

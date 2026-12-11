@@ -81,6 +81,7 @@ type ToggleKey =
   | "resumeOnLaunch"
   | "resumeCollections"
   | "showAutomaticCollections"
+  | "audiobooksInAutomaticCollections"
   | "audiobookIdentifyByGenre"
   | "audiobookIdentifyByLength"
   | "audiobookChapters"
@@ -1343,6 +1344,12 @@ function libraryHtml(state: AppState, settings: Settings, exportId: string): str
       "Automatic collections",
       "Show collections grouped by artist, album and genre.",
       settings.showAutomaticCollections,
+    )}
+    ${toggleRow(
+      "audiobooksInAutomaticCollections",
+      "Include audiobooks in automatic collections",
+      "Include identified audiobooks in artist, album and genre collections.",
+      settings.audiobooksInAutomaticCollections,
     )}
     <div class="settings-row is-stacked">
       <span class="settings-label">Library folder</span>

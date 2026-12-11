@@ -292,7 +292,7 @@ function setup(device = "desktop", androidPlatform = false) {
         shortcutSlots: [], reduceMotion: "system", searchAlgorithm: "substring",
         showTitlebar: null, analyticsEnabled: true, localApiEnabled: false, backgroundPlayback: true, stopPlaybackOnClose: true,
         miniShowShuffleRepeat: false, miniCoverBackground: true,
-        showAutomaticCollections: true,
+        showAutomaticCollections: true, audiobooksInAutomaticCollections: false,
         audiobookMatchMode: "all", audiobookIdentifyByGenre: true, audiobookIdentifyByLength: false, audiobookExtensions: ["m4b"], audiobookMinMinutes: 120,
         audiobookChapters: true, audiobookChaptersEnabled: true, audiobookMediaButtonsSeek: true,
         audiobookProgressPercentage: false, audiobookPercentageOnElapsed: false,
@@ -416,6 +416,22 @@ test("automatic collections are shown by default and the toggle saves both choic
   body.dispatch("click", { target: toggle });
   await Promise.resolve();
   assert.deepEqual(context.saved, [{ showAutomaticCollections: false }, { showAutomaticCollections: true }]);
+});
+
+test("audiobooks are excluded from automatic collections by default and the toggle saves both choices", async () => {
+  const { body, context } = setup();
+  mountSettings();
+  openSettings();
+  assert.match(body.innerHTML, /aria-checked="false" data-toggle="audiobooksInAutomaticCollections"/);
+  const toggle = new Element();
+  toggle.dataset.toggle = "audiobooksInAutomaticCollections";
+  body.dispatch("click", { target: toggle });
+  await Promise.resolve();
+  body.dispatch("click", { target: toggle });
+  await Promise.resolve();
+  assert.deepEqual(context.saved, [
+    { audiobooksInAutomaticCollections: true }, { audiobooksInAutomaticCollections: false },
+  ]);
 });
 
 test("mini player settings are desktop-only and save both preferences", async () => {

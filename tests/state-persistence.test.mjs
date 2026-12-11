@@ -1105,6 +1105,15 @@ test("audiobook collections seek chapters and resume from other playback context
     await app.rescan(true);
     const id = "audiobook:resume-book";
     assert.equal(app.collectionById(id)?.name, "The Book");
+    assert.deepEqual(app.collectionById("artist:")?.trackIds, ["resume-song"]);
+    await save({ audiobooksInAutomaticCollections: true });
+    assert.deepEqual(app.collectionById("artist:")?.trackIds, ["resume-song", "resume-book"]);
+    await save({ audiobooksInAutomaticCollections: false });
+    assert.deepEqual(app.collectionById("artist:")?.trackIds, ["resume-song"]);
+    await save({ audiobookMatchMode: "off" });
+    assert.deepEqual(app.collectionById("artist:")?.trackIds, ["resume-song", "resume-book"]);
+    await save({ audiobookMatchMode: "all" });
+    assert.deepEqual(app.collectionById("artist:")?.trackIds, ["resume-song"]);
     await app.loadAudiobookChapters(app.trackById("resume-book"));
     app.playAudiobookChapter(id, 1);
     assert.deepEqual([...app.player.snapshot().order], ["resume-book"]);

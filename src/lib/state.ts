@@ -437,6 +437,7 @@ const state: AppState = {
     resumeOnLaunch: true,
     resumeCollections: true,
     showAutomaticCollections: true,
+    audiobooksInAutomaticCollections: false,
     audiobookMatchMode: "all",
     audiobookIdentifyByGenre: true,
     audiobookIdentifyByLength: false,
@@ -1025,7 +1026,8 @@ function syncAudiobookIdentification(previous: Settings): void {
       previous.audiobookIdentifyByLength === current.audiobookIdentifyByLength &&
       sameList(previous.audiobookExtensions, current.audiobookExtensions) &&
       (!current.audiobookIdentifyByLength || previous.audiobookMinMinutes === current.audiobookMinMinutes);
-  if (!unchanged || previous.audiobookChapters !== current.audiobookChapters) {
+  if (!unchanged || previous.audiobookChapters !== current.audiobookChapters ||
+      previous.audiobooksInAutomaticCollections !== current.audiobooksInAutomaticCollections) {
     refreshCollections();
   }
   if (!unchanged || previous.audiobookIgnoreNormalisation !== current.audiobookIgnoreNormalisation ||
@@ -4475,7 +4477,8 @@ let collectionsFrom: { tracks: Track[]; playlists: Playlist[]; likes: Set<string
 function chaptersAudiobookSettings(): string {
   const settings = state.settings;
   return JSON.stringify([
-    settings.audiobookChapters, settings.audiobookMatchMode, settings.audiobookIdentifyByGenre,
+    settings.audiobookChapters, settings.audiobooksInAutomaticCollections,
+    settings.audiobookMatchMode, settings.audiobookIdentifyByGenre,
     settings.audiobookIdentifyByLength, settings.audiobookExtensions, settings.audiobookMinMinutes,
   ]);
 }

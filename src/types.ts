@@ -196,6 +196,7 @@ export interface Settings {
   /** Remembers the queue, cursor and position for each collection. */
   resumeCollections: boolean;
   showAutomaticCollections: boolean;
+  audiobooksInAutomaticCollections: boolean;
   audiobookMatchMode: AudiobookMatchMode;
   audiobookIdentifyByGenre: boolean;
   audiobookIdentifyByLength: boolean;

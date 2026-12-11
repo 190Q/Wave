@@ -102,7 +102,11 @@ export function buildCollections(tracks: Track[], playlists: Playlist[], likes: 
     }
   }
 
-  for (const [, group] of groupByArtist(tracks)) {
+  const automaticTracks = settings?.audiobooksInAutomaticCollections
+    ? tracks
+    : tracks.filter((track) => mediaTypeOf(track, settings) !== "audiobook");
+
+  for (const [, group] of groupByArtist(automaticTracks)) {
     const ids = group.tracks.map((track) => track.id);
     collections.push({
       id: collectionId("artist", group.name),
@@ -113,9 +117,9 @@ export function buildCollections(tracks: Track[], playlists: Playlist[], likes: 
       entries: ids,
     });
   }
-  addUnknownCollection(collections, tracks, "artist");
+  addUnknownCollection(collections, automaticTracks, "artist");
 
-  const byAlbum = groupBy(tracks, (track) => track.album);
+  const byAlbum = groupBy(automaticTracks, (track) => track.album);
   for (const [album, grouped] of byAlbum) {
     const ids = grouped.map((track) => track.id);
     collections.push({
@@ -127,9 +131,9 @@ export function buildCollections(tracks: Track[], playlists: Playlist[], likes: 
       entries: ids,
     });
   }
-  addUnknownCollection(collections, tracks, "album");
+  addUnknownCollection(collections, automaticTracks, "album");
 
-  for (const [genre, grouped] of groupBy(tracks, (track) => track.genre)) {
+  for (const [genre, grouped] of groupBy(automaticTracks, (track) => track.genre)) {
     const ids = grouped.map((track) => track.id);
     collections.push({
       id: collectionId("genre", genre),
@@ -140,7 +144,7 @@ export function buildCollections(tracks: Track[], playlists: Playlist[], likes: 
       entries: ids,
     });
   }
-  addUnknownCollection(collections, tracks, "genre");
+  addUnknownCollection(collections, automaticTracks, "genre");
 
   return collections;
 }

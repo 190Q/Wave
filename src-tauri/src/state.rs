@@ -174,6 +174,7 @@ pub struct Settings {
     pub resume_on_launch: bool,
     pub resume_collections: bool,
     pub show_automatic_collections: bool,
+    pub audiobooks_in_automatic_collections: bool,
     pub audiobook_match_mode: String,
     pub audiobook_identify_by_genre: bool,
     pub audiobook_identify_by_length: bool,
@@ -245,6 +246,7 @@ impl Default for Settings {
             resume_on_launch: true,
             resume_collections: true,
             show_automatic_collections: true,
+            audiobooks_in_automatic_collections: false,
             audiobook_match_mode: "all".to_string(),
             audiobook_identify_by_genre: true,
             audiobook_identify_by_length: false,
@@ -1829,6 +1831,18 @@ mod tests {
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert!(!restored.background_playback);
         assert!(restored.stop_playback_on_close);
+        assert_eq!(restored.volume, 42);
+    }
+
+    #[test]
+    fn audiobooks_in_automatic_collections_default_off_and_round_trip() {
+        let old: Settings = serde_json::from_str(r#"{"volume":42}"#).unwrap();
+        assert!(!old.audiobooks_in_automatic_collections);
+        let enabled = merge_settings(&old, patch(serde_json::json!({
+            "audiobooksInAutomaticCollections": true
+        }))).unwrap();
+        let restored: Settings = serde_json::from_value(serde_json::to_value(enabled).unwrap()).unwrap();
+        assert!(restored.audiobooks_in_automatic_collections);
         assert_eq!(restored.volume, 42);
     }
 

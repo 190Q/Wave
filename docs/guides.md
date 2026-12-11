@@ -66,6 +66,11 @@ The Android file browser's menu can switch between internal storage, SD cards
 and other available providers. File selection shows all file types, but only
 supported audio formats are imported. Android may restrict access to some
 folders, especially other apps' private data and certain storage roots.
+When editing tags on linked Android songs, grant write access if prompted. For
+an older import, the picker may ask you to select the original file again.
+Read-only providers cannot be edited. Wave keeps a copy of the original before
+writing tags. To retrieve a copy, browse **Wave audio backups** in an Android
+file manager and copy it to another folder; the files are grouped by song.
 
 ## Android home-screen widgets
 

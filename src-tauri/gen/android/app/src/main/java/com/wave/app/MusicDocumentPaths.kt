@@ -5,8 +5,7 @@ import java.io.FileNotFoundException
 import java.io.IOException
 
 internal object MusicDocumentPaths {
-  fun resolve(songs: File, documentId: String): File {
-    val rootId = MusicDocumentsProvider.ROOT_ID
+  fun resolve(songs: File, documentId: String, rootId: String = MusicDocumentsProvider.ROOT_ID): File {
     val relative = when {
       documentId == rootId -> ""
       documentId.startsWith("$rootId/") -> documentId.substring(rootId.length + 1)

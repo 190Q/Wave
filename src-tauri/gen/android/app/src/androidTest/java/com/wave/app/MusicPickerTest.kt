@@ -26,6 +26,7 @@ class MusicPickerTest {
     assertTrue(intent.hasCategory(Intent.CATEGORY_OPENABLE))
     assertTrue(intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
     assertTrue(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+    assertTrue(intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0)
     assertInitialStorage(intent)
   }
 
@@ -43,6 +44,7 @@ class MusicPickerTest {
     assertNull(intent.type)
     assertFalse(intent.hasCategory(Intent.CATEGORY_OPENABLE))
     assertTrue(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+    assertTrue(intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0)
     assertInitialStorage(intent)
   }
 

@@ -5,7 +5,7 @@
 //! MusicLibraryPlugin.kt. This module is the Rust half of it.
 
 use std::fs::{self, File};
-use std::io::{Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -95,6 +95,105 @@ fn open_source(uri: &str) -> Result<File, String> {
         .map_err(|e| format!("could not open the original audio: {e}"))
 }
 
+pub fn replace_content(
+    uri: &str,
+    original: &Path,
+    stamp: crate::identity::Stamp,
+    hash: &str,
+    edited: &Path,
+    backup: &Path,
+) -> Result<(), String> {
+    let app = APP.get().ok_or_else(|| "the phone's music library is not loaded".to_string())?;
+    let writable = app.state::<MusicLibrary>().writable_uri(uri)?;
+    if crate::identity::stamp_of(original)? != stamp || crate::identity::content_hash(original)? != hash {
+        return Err("The song changed while permission was being requested. Try again.".to_string());
+    }
+    let source = FilePath::from_str(&writable).map_err(|e| format!("invalid audio URI: {e}"))?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(true);
+    let mut file = app.fs().open(source, options)
+        .map_err(|e| format!("Could not open the original audio for editing: {e}"))?;
+    replace_open_file(&mut file, hash, edited, backup)
+}
+
+fn replace_open_file(file: &mut File, hash: &str, edited: &Path, backup: &Path) -> Result<(), String> {
+    if hash_file(file)? != hash {
+        return Err("The selected audio no longer matches the original song.".to_string());
+    }
+    let expected = crate::identity::content_hash(edited)?;
+    let size = file.metadata().map_err(|e| format!("Could not inspect the original audio: {e}"))?.len();
+    file.set_len(size).map_err(|e| format!("This provider cannot resize the original audio: {e}"))?;
+    file.sync_all().map_err(|e| format!("This provider cannot sync the original audio: {e}"))?;
+    let result = write_file(file, edited).and_then(|()| {
+        if hash_file(file)? != expected {
+            return Err("The provider did not save the complete edited audio.".to_string());
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        let restored = write_file(file, backup).and_then(|()| {
+            if hash_file(file)? == hash { Ok(()) } else { Err("The backup could not be verified.".to_string()) }
+        });
+        return match restored {
+            Ok(()) => Err(format!("Could not save the edited audio: {error}. The original was restored.")),
+            Err(restore_error) => Err(format!(
+                "Could not save or restore the original audio: {error}; {restore_error}. A backup is at {}.",
+                backup.display()
+            )),
+        };
+    }
+    Ok(())
+}
+
+fn hash_file(file: &mut File) -> Result<String, String> {
+    file.seek(SeekFrom::Start(0)).map_err(|e| format!("Could not seek the original audio: {e}"))?;
+    let mut hasher = crate::identity::Hasher::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(|e| format!("Could not read the original audio: {e}"))?;
+        if count == 0 {
+            return Ok(hasher.finish());
+        }
+        hasher.update(&buffer[..count]);
+    }
+}
+
+fn write_file(file: &mut File, source: &Path) -> Result<(), String> {
+    let mut input = File::open(source).map_err(|e| format!("Could not read the prepared audio: {e}"))?;
+    file.seek(SeekFrom::Start(0)).map_err(|e| format!("Could not seek the original audio: {e}"))?;
+    let bytes = std::io::copy(&mut input, &mut *file)
+        .map_err(|e| format!("Could not write the original audio: {e}"))?;
+    file.set_len(bytes).map_err(|e| format!("Could not finish the original audio: {e}"))?;
+    file.sync_all().map_err(|e| format!("Could not sync the original audio: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_replacement_verifies_access_and_writes_complete_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.wav");
+        let backup = dir.path().join("backup.wav");
+        let edited = dir.path().join("edited.wav");
+        fs::write(&original, b"original audio").unwrap();
+        fs::copy(&original, &backup).unwrap();
+        fs::write(&edited, b"edited").unwrap();
+        let hash = crate::identity::content_hash(&original).unwrap();
+
+        let mut readonly = File::open(&original).unwrap();
+        assert!(replace_open_file(&mut readonly, &hash, &edited, &backup).is_err());
+        assert_eq!(fs::read(&original).unwrap(), b"original audio");
+        let mut writable = fs::OpenOptions::new().read(true).write(true).open(&original).unwrap();
+        assert!(replace_open_file(&mut writable, "different", &edited, &backup).is_err());
+        assert_eq!(fs::read(&original).unwrap(), b"original audio");
+        replace_open_file(&mut writable, &hash, &edited, &backup).unwrap();
+        assert_eq!(fs::read(&original).unwrap(), b"edited");
+        assert_eq!(fs::read(&backup).unwrap(), b"original audio");
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct Granted {
     granted: bool,
@@ -156,6 +255,14 @@ struct UriArg<'a> {
 pub struct MusicLibrary(PluginHandle<Wry>);
 
 impl MusicLibrary {
+    fn writable_uri(&self, uri: &str) -> Result<String, String> {
+        self.0
+            .run_mobile_plugin::<Folder>("writableUri", UriArg { uri })
+            .map_err(|error| format!("Could not get permission to edit the original audio: {error}"))?
+            .uri
+            .ok_or_else(|| "The original audio was not selected.".to_string())
+    }
+
     /// Asks for the permission to read the phone's audio, and says whether it
     /// was granted. Android 13 and later ask for audio on its own; older
     /// versions ask for the whole of shared storage.

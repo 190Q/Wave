@@ -3613,9 +3613,13 @@ export async function editTrack(trackId: string, metadata: TrackMetadata): Promi
   if (player.currentId === trackId) {
     syncPlaybackEqualiser();
     player.refreshGain();
+    if (track.path.startsWith("content://")) {
+      refreshEditedCurrent(track, player.positionMs);
+    }
   }
   refreshCollections();
   rememberTracks([track]);
+  invalidateNativeQueueTracks();
   if (previousPath && cleanupId) {
     metadataCleanup.set(cleanupId, trackAudioPath(previousPath, trackId, audioStreamBase));
     cleanMetadataEdits();

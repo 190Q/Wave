@@ -86,12 +86,17 @@ pub fn probe(path: &Path) -> Result<lofty::probe::Probe<BufReader<File>>, lofty:
 }
 
 pub fn read_tags(path: &Path) -> Result<lofty::file::TaggedFile, lofty::error::FileParseError> {
-    probe(path)?.read()
+    let probe = probe(path)?;
+    if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("ogg")) {
+        return probe.guess_file_type()?.read();
+    }
+    probe.read()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lofty::prelude::TaggedFileExt;
     use std::io::{Read, Seek, SeekFrom};
 
     #[test]
@@ -112,6 +117,7 @@ mod tests {
         let probe = probe(&path).unwrap().guess_file_type().unwrap();
         assert_eq!(probe.file_type(), Some(lofty::file::FileType::Opus));
         assert!(probe.read().is_ok());
+        assert_eq!(read_tags(&path).unwrap().file_type(), lofty::file::FileType::Opus);
         let mut first = open(&path).unwrap();
         let mut second = open(&path).unwrap();
         first.seek(SeekFrom::Start(10)).unwrap();

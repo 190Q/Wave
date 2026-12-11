@@ -66,12 +66,12 @@ impl Found {
 }
 
 pub fn fill(app: &AppHandle, track_ids: &[String]) -> Result<LyricsOutcome, String> {
-    run_inner(app, track_ids, &mut Reporter::quiet())
+    run_inner(app, track_ids, &mut Reporter::quiet(), false)
 }
 
 pub fn run(app: &AppHandle, track_ids: &[String], output: Output) -> Result<LyricsOutcome, String> {
     let mut report = Reporter::new(app, PROGRESS_EVENT, output);
-    let outcome = run_inner(app, track_ids, &mut report);
+    let outcome = run_inner(app, track_ids, &mut report, true);
 
     match &outcome {
         Ok(outcome) => report.phase("done", &summary(outcome)),
@@ -85,6 +85,7 @@ fn run_inner(
     app: &AppHandle,
     track_ids: &[String],
     report: &mut Reporter,
+    request_content_write: bool,
 ) -> Result<LyricsOutcome, String> {
     let root = library_root(app)?;
     let catalog = app.state::<Catalog>();
@@ -120,7 +121,7 @@ fn run_inner(
 
         match look_up(&root, &catalog, track) {
             Ok(Some(found)) => {
-                match file_lyrics(&root, &catalog, track, &found) {
+                match file_lyrics(&root, &catalog, track, &found, request_content_write) {
                     Ok(true) => {
                         if !found.synced_lyrics.trim().is_empty() {
                             outcome.synced += 1;
@@ -148,9 +149,9 @@ fn run_inner(
 }
 
 /// Writes what was found: timings beside the song, plain text inside it.
-fn file_lyrics(root: &Path, catalog: &Catalog, track: &Track, found: &Found) -> Result<bool, String> {
+fn file_lyrics(root: &Path, catalog: &Catalog, track: &Track, found: &Found, request_content_write: bool) -> Result<bool, String> {
     let _operation = catalog.library_operation();
-    let known = crate::import::fetched_track(root, catalog, track)?;
+    let mut known = crate::import::fetched_track(root, catalog, track)?;
     let dir = library::track_dir(root, &track.id);
     if known.lyrics_path.as_deref().is_some_and(|path| root.join(path).is_file())
         || library::lyrics_in(&dir).is_some()
@@ -159,22 +160,45 @@ fn file_lyrics(root: &Path, catalog: &Catalog, track: &Track, found: &Found) -> 
     }
     let synced = found.synced_lyrics.trim();
     let plain = found.plain_lyrics.trim();
-    let writable = library::ensure_tags_writable(root, &known);
-    if synced.is_empty() && !plain.is_empty() {
-        writable.as_ref().map_err(Clone::clone)?;
-    }
-    if !synced.is_empty() {
+    let sidecar = if !synced.is_empty() {
+        synced
+    } else if track.path.starts_with("content://") {
+        plain
+    } else {
+        ""
+    };
+    if !sidecar.is_empty() {
         let target = lyrics_path(root, &track.id);
         let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&target)
             .map_err(|e| format!("could not write {}: {e}", target.display()))?;
-        file.write_all(synced.as_bytes())
+        file.write_all(sidecar.as_bytes())
             .map_err(|e| format!("could not write {}: {e}", target.display()))?;
         if let Some(relative) = library::relative(root, &target) {
             catalog.set_lyrics(&track.id, Some(&relative))?;
+            known.lyrics_path = Some(relative);
         }
     }
 
-    if !plain.is_empty() && writable.is_ok() {
+    if !plain.is_empty() {
+        #[cfg(target_os = "android")]
+        if track.path.starts_with("content://") {
+            if !request_content_write {
+                return Ok(true);
+            }
+            library::edit_content_tags(root, catalog, &known, |path| {
+                embed(&path.to_string_lossy(), plain)?;
+                let tagged = crate::audio_io::read_tags(path).map_err(|e| format!("could not read the saved lyrics: {e}"))?;
+                let lyrics = tagged.primary_tag().or_else(|| tagged.first_tag())
+                    .and_then(|tag| tag.get_string(ItemKey::UnsyncLyrics));
+                if lyrics != Some(plain) {
+                    return Err("The audio format could not preserve the lyrics.".to_string());
+                }
+                Ok(true)
+            }, |_| Ok(())).map_err(|error| format!("Lyrics were saved in Wave, but could not be embedded in the audio: {error}"))?;
+            return Ok(true);
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = request_content_write;
         let written = embed(&track.path, plain);
         let refreshed = crate::import::refresh_after_tags(root, catalog, &known);
         written?;
@@ -190,12 +214,13 @@ fn embed(path: &str, plain: &str) -> Result<(), String> {
 
     // The tag is cloned out so the reader is closed before the file is written.
     let mut tag = {
-        let tagged = lofty::read_from_path(path)
+        let tagged = crate::audio_io::read_tags(path)
             .map_err(|e| format!("could not read {}: {e}", path.display()))?;
         tagged
             .primary_tag()
+            .or_else(|| tagged.first_tag())
             .cloned()
-            .ok_or_else(|| format!("{} carries no tags to write lyrics into", path.display()))?
+            .unwrap_or_else(|| lofty::tag::Tag::new(tagged.file_type().primary_tag_type()))
     };
 
     tag.insert_text(ItemKey::UnsyncLyrics, plain.to_string());
@@ -625,11 +650,31 @@ mod tests {
         let lyrics = lyrics_path(&root, &id);
         fs::write(&lyrics, "user lyrics").unwrap();
         let found = Found { synced_lyrics: "[00:01]fetched".into(), ..Found::default() };
-        assert!(!file_lyrics(&root, &catalog, &track, &found).unwrap());
+        assert!(!file_lyrics(&root, &catalog, &track, &found, true).unwrap());
         assert_eq!(fs::read_to_string(&lyrics).unwrap(), "user lyrics");
         catalog.delete_tracks(&[id]).unwrap();
-        assert!(file_lyrics(&root, &catalog, &track, &found).is_err());
+        assert!(file_lyrics(&root, &catalog, &track, &found, true).is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn synced_and_plain_lyrics_update_the_catalogue_together() {
+        let root = tempfile::tempdir().unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        fs::create_dir_all(library::track_dir(root.path(), &id)).unwrap();
+        let audio = library::audio_path(root.path(), &id, "wav");
+        fs::write(&audio, b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x02\0\0\0\0\0").unwrap();
+        let catalog = Catalog::in_memory().unwrap();
+        let row = library::describe(root.path(), &id, &audio, "Song.wav", None).unwrap();
+        catalog.upsert_track(&row).unwrap();
+        let track = library::to_track(&row, root.path());
+        let found = Found { synced_lyrics: "[00:01]words".into(), plain_lyrics: "words".into(), ..Found::default() };
+        assert!(file_lyrics(root.path(), &catalog, &track, &found, true).unwrap());
+        let updated = catalog.track(&id).unwrap().unwrap();
+        assert_eq!(fs::read_to_string(root.path().join(updated.lyrics_path.unwrap())).unwrap(), "[00:01]words");
+        assert_eq!(updated.content_hash.as_deref(), Some(crate::identity::content_hash(&audio).unwrap().as_str()));
+        let tagged = crate::audio_io::read_tags(&audio).unwrap();
+        assert_eq!(tagged.primary_tag().unwrap().get_string(ItemKey::UnsyncLyrics), Some("words"));
     }
 
     #[test]

@@ -314,3 +314,27 @@ test("native queue classifies linked Android audio by its saved extension", asyn
   await app.updateSettings({ audiobookExtensions: [] });
   assert.equal(queueMessages().at(-1).tracks[0].mediaType, "music");
 });
+
+test("editing a linked Android song reloads playback at its current position", async () => {
+  const state = app.getState();
+  const original = {
+    ...state.tracksById.get("track-0"),
+    path: "content://media/external/audio/media/123",
+    relativePath: "songs/track-0/audio.wave-link",
+  };
+  const updated = { ...original, title: "Edited" };
+  state.tracksById = new Map(state.tracksById).set(original.id, original);
+  app.player.setQueue("selection", "Selection", [original.id], original.id, true);
+  app.player.seek(23000);
+  scanTracks = [updated];
+  globalThis.__nativeQueueIpc.editTrack = async () => ({ track: updated, previousPath: null, cleanupId: null });
+  messages.length = 0;
+
+  await app.editTrack(original.id, { title: updated.title });
+  const load = messages.find((message) => message.type === "load");
+  assert.equal(load.path, original.path);
+  assert.equal(load.autoplay, true);
+  assert.ok(load.positionMs >= 23000 && load.positionMs < 24000);
+  app.syncNativeQueue();
+  assert.equal(queueMessages().at(-1).tracks[0].title, "Edited");
+});

@@ -1240,7 +1240,7 @@ mod tests {
         assert!(matches!(placed, Placed::Added { cover: true, lyrics: true, .. }));
         let row = catalog.track(&id).unwrap().unwrap();
         assert!(library::is_audio_link(Path::new(&row.rel_path)));
-        assert_eq!(library::audio_file(library.path(), &row).unwrap(), audio);
+        assert_eq!(&*library::audio_file(library.path(), &row).unwrap(), audio.as_path());
         assert_eq!(library::to_track(&row, library.path()).audio_extension.as_deref(), Some("wav"));
         assert_eq!(fs::read(cover_path(library.path(), &id, "jpg")).unwrap(), b"cover");
         assert_eq!(fs::read_to_string(lyrics_path(library.path(), &id)).unwrap(), "[00:01]words");
@@ -1255,7 +1255,7 @@ mod tests {
         assert_eq!(recovered_id, id);
         let recovered = catalog.track(&id).unwrap().unwrap();
         assert!(!recovered.missing);
-        assert_eq!(library::audio_file(library.path(), &recovered).unwrap(), moved);
+        assert_eq!(&*library::audio_file(library.path(), &recovered).unwrap(), moved.as_path());
         assert!(lyrics_path(library.path(), &id).is_file());
         assert_eq!(fs::read_dir(library::track_dir(library.path(), &id)).unwrap()
             .filter_map(Result::ok).filter(|entry| library::is_audio_link(&entry.path())).count(), 1);

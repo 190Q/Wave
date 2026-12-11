@@ -13,6 +13,7 @@ import java.io.FileNotFoundException
 class MusicDocumentsProvider : DocumentsProvider() {
   companion object {
     const val ROOT_ID = "songs"
+    const val BACKUP_ROOT_ID = "audio-backups"
     private val ROOT_COLUMNS = arrayOf(
       DocumentsContract.Root.COLUMN_ROOT_ID,
       DocumentsContract.Root.COLUMN_DOCUMENT_ID,
@@ -31,19 +32,31 @@ class MusicDocumentsProvider : DocumentsProvider() {
     )
   }
 
-  override fun onCreate(): Boolean = true
+  private fun backupRoot(): File = File(context!!.applicationInfo.dataDir, "library/config/audio-backups")
+
+  override fun onCreate(): Boolean {
+    backupRoot().mkdirs()
+    return true
+  }
 
   override fun queryRoots(projection: Array<out String>?): Cursor {
     val result = MatrixCursor(projection ?: ROOT_COLUMNS)
+    addRoot(result, ROOT_ID, "${context!!.getString(R.string.app_name)} music")
+    if (backupRoot().isDirectory) {
+      addRoot(result, BACKUP_ROOT_ID, "${context!!.getString(R.string.app_name)} audio backups")
+    }
+    return result
+  }
+
+  private fun addRoot(result: MatrixCursor, id: String, title: String) {
     result.newRow().apply {
-      add(DocumentsContract.Root.COLUMN_ROOT_ID, ROOT_ID)
-      add(DocumentsContract.Root.COLUMN_DOCUMENT_ID, ROOT_ID)
-      add(DocumentsContract.Root.COLUMN_TITLE, "${context!!.getString(R.string.app_name)} music")
+      add(DocumentsContract.Root.COLUMN_ROOT_ID, id)
+      add(DocumentsContract.Root.COLUMN_DOCUMENT_ID, id)
+      add(DocumentsContract.Root.COLUMN_TITLE, title)
       add(DocumentsContract.Root.COLUMN_ICON, context!!.applicationInfo.icon)
       add(DocumentsContract.Root.COLUMN_FLAGS, 0)
       add(DocumentsContract.Root.COLUMN_MIME_TYPES, "*/*")
     }
-    return result
   }
 
   override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor {
@@ -93,8 +106,9 @@ class MusicDocumentsProvider : DocumentsProvider() {
   }
 
   private fun fileFor(documentId: String): File {
-    val root = File(context!!.applicationInfo.dataDir, "library/songs")
-    return MusicDocumentPaths.resolve(root, documentId)
+    val backup = documentId == BACKUP_ROOT_ID || documentId.startsWith("$BACKUP_ROOT_ID/")
+    val root = if (backup) backupRoot() else File(context!!.applicationInfo.dataDir, "library/songs")
+    return MusicDocumentPaths.resolve(root, documentId, if (backup) BACKUP_ROOT_ID else ROOT_ID)
   }
 
   private fun addDocument(cursor: MatrixCursor, id: String, file: File) {
@@ -106,7 +120,12 @@ class MusicDocumentsProvider : DocumentsProvider() {
     }
     cursor.newRow().apply {
       add(DocumentsContract.Document.COLUMN_DOCUMENT_ID, id)
-      add(DocumentsContract.Document.COLUMN_DISPLAY_NAME, if (id == ROOT_ID) "${context!!.getString(R.string.app_name)} music" else file.name)
+      val name = when (id) {
+        ROOT_ID -> "${context!!.getString(R.string.app_name)} music"
+        BACKUP_ROOT_ID -> "${context!!.getString(R.string.app_name)} audio backups"
+        else -> file.name
+      }
+      add(DocumentsContract.Document.COLUMN_DISPLAY_NAME, name)
       add(DocumentsContract.Document.COLUMN_MIME_TYPE, mime)
       add(DocumentsContract.Document.COLUMN_FLAGS, 0)
       add(DocumentsContract.Document.COLUMN_SIZE, if (file.isFile) file.length() else null)

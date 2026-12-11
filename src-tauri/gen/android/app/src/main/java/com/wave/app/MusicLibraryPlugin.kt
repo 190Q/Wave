@@ -2,6 +2,7 @@ package com.wave.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.RecoverableSecurityException
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Intent
@@ -12,6 +13,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.activity.result.ActivityResult
+import androidx.activity.result.IntentSenderRequest
 import app.tauri.PermissionState
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
@@ -39,7 +41,7 @@ internal data class IndexedMusicFile(val uri: String, val name: String, val mime
 
 internal fun musicPickerIntent(folder: Boolean, multiple: Boolean = true): Intent {
   val intent = Intent(if (folder) Intent.ACTION_OPEN_DOCUMENT_TREE else Intent.ACTION_OPEN_DOCUMENT)
-  intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+  intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
   if (!folder) {
     intent.addCategory(Intent.CATEGORY_OPENABLE)
     intent.type = "*/*"
@@ -103,7 +105,8 @@ internal fun indexedMusic(query: (Uri, Array<String>) -> Cursor?): List<IndexedM
 @TauriPlugin(
   permissions = [
     Permission(alias = "audio", strings = [Manifest.permission.READ_MEDIA_AUDIO]),
-    Permission(alias = "storage", strings = [Manifest.permission.READ_EXTERNAL_STORAGE])
+    Permission(alias = "storage", strings = [Manifest.permission.READ_EXTERNAL_STORAGE]),
+    Permission(alias = "writeStorage", strings = [Manifest.permission.WRITE_EXTERNAL_STORAGE])
   ]
 )
 class MusicLibraryPlugin(private val activity: Activity) : Plugin(activity) {
@@ -178,7 +181,7 @@ class MusicLibraryPlugin(private val activity: Activity) : Plugin(activity) {
     val files = pickedFileUris(result)
     try {
       for (uri in files) {
-        activity.contentResolver.takePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        keepAccess(Uri.parse(uri), result.data)
       }
     } catch (error: Exception) {
       invoke.reject(error.message ?: "Could not keep access to the selected files")
@@ -187,6 +190,119 @@ class MusicLibraryPlugin(private val activity: Activity) : Plugin(activity) {
     val answer = JSObject()
     answer.put("files", jsArray(files))
     invoke.resolve(answer)
+  }
+
+  private fun keepAccess(uri: Uri, data: Intent?) {
+    val flags = (data?.flags ?: 0) and
+      (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+    activity.contentResolver.takePersistableUriPermission(uri, flags)
+  }
+
+  @Command
+  fun writableUri(invoke: Invoke) {
+    val uri = Uri.parse(invoke.parseArgs(FolderUri::class.java).uri)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && uri.authority == MediaStore.AUTHORITY &&
+      getPermissionState("writeStorage") != PermissionState.GRANTED) {
+      requestPermissionForAlias("writeStorage", invoke, "writeStorageResult")
+      return
+    }
+    requestWriteAccess(invoke, uri)
+  }
+
+  @PermissionCallback
+  fun writeStorageResult(invoke: Invoke) {
+    if (getPermissionState("writeStorage") != PermissionState.GRANTED) {
+      invoke.reject("Write permission was denied.")
+      return
+    }
+    requestWriteAccess(invoke, Uri.parse(invoke.parseArgs(FolderUri::class.java).uri))
+  }
+
+  private fun requestWriteAccess(invoke: Invoke, uri: Uri) {
+    try {
+      activity.contentResolver.openFileDescriptor(uri, "rw")?.use {
+        resolveUri(invoke, uri)
+        return
+      }
+      invoke.reject("The selected provider cannot open this audio for editing.")
+    } catch (error: Exception) {
+      try {
+        val granted = activity.contentResolver.persistedUriPermissions.firstOrNull {
+          it.isWritePermission && sameDocument(uri, it.uri)
+        }?.uri
+        if (granted != null && runCatching {
+            activity.contentResolver.openFileDescriptor(granted, "rw")?.use { true } ?: false
+          }.getOrDefault(false)) {
+          resolveUri(invoke, granted)
+          return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && error is RecoverableSecurityException) {
+          startIntentSenderForResult(invoke,
+            IntentSenderRequest.Builder(error.userAction.actionIntent.intentSender).build(), "writeAccessResult")
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && uri.authority == MediaStore.AUTHORITY) {
+          val request = MediaStore.createWriteRequest(activity.contentResolver, listOf(uri))
+          startIntentSenderForResult(invoke, IntentSenderRequest.Builder(request.intentSender).build(), "writeAccessResult")
+        } else if (DocumentsContract.isDocumentUri(activity, uri)) {
+          val intent = musicPickerIntent(false, false)
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, uri)
+          }
+          startActivityForResult(invoke, intent, "writeDocumentResult")
+        } else {
+          invoke.reject("This audio provider does not allow editing: ${error.message}")
+        }
+      } catch (requestError: Exception) {
+        invoke.reject(requestError.message ?: "Could not request permission to edit the audio.")
+      }
+    }
+  }
+
+  @ActivityCallback
+  fun writeAccessResult(invoke: Invoke, result: ActivityResult) {
+    if (result.resultCode != Activity.RESULT_OK) {
+      invoke.reject("Write permission was denied.")
+      return
+    }
+    resolveUri(invoke, Uri.parse(invoke.parseArgs(FolderUri::class.java).uri))
+  }
+
+  @ActivityCallback
+  fun writeDocumentResult(invoke: Invoke, result: ActivityResult) {
+    val original = Uri.parse(invoke.parseArgs(FolderUri::class.java).uri)
+    val selected = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
+    if (selected == null) {
+      invoke.reject("Write permission was not granted.")
+      return
+    }
+    if (!sameDocument(original, selected)) {
+      invoke.reject("Select the original audio file to allow editing.")
+      return
+    }
+    try {
+      if ((result.data?.flags ?: 0) and Intent.FLAG_GRANT_WRITE_URI_PERMISSION == 0) {
+        invoke.reject("The selected provider did not grant write access.")
+        return
+      }
+      keepAccess(selected, result.data)
+      activity.contentResolver.openFileDescriptor(selected, "rw")?.use {
+        resolveUri(invoke, selected)
+        return
+      }
+      invoke.reject("The selected provider cannot open this audio for editing.")
+    } catch (error: Exception) {
+      invoke.reject("The selected provider cannot edit this audio: ${error.message}")
+    }
+  }
+
+  private fun sameDocument(first: Uri, second: Uri): Boolean =
+    first == second || (first.authority == second.authority && runCatching {
+      DocumentsContract.getDocumentId(first) == DocumentsContract.getDocumentId(second)
+    }.getOrDefault(false))
+
+  private fun resolveUri(invoke: Invoke, uri: Uri) {
+    val result = JSObject()
+    result.put("uri", uri.toString())
+    invoke.resolve(result)
   }
 
   @Command
@@ -203,7 +319,7 @@ class MusicLibraryPlugin(private val activity: Activity) : Plugin(activity) {
     val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
     if (uri != null) {
       try {
-        activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        keepAccess(uri, result.data)
       } catch (error: Exception) {
         invoke.reject(error.message ?: "Could not keep access to the selected folder")
         return

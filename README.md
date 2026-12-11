@@ -92,8 +92,10 @@ the Flatpak sandbox's security boundary.
 Wave links local imports to the original audio without copying it. Keep the
 original files in place and accessible, or the songs will become unavailable.
 Artwork and lyrics are stored in Wave's library; duplicate audio is skipped.
-Tag edits and some explicit lookups can change linked originals, although
-Android content-provider links cannot be edited in Wave. Downloaded songs are
+Tag edits and some explicit lookups can change linked originals. On Android,
+grant write access when prompted; some document providers are read-only. Wave
+keeps a backup of Android linked audio before changing its tags. Find these
+under **Wave audio backups** in the Android file picker. Downloaded songs are
 stored in the library. Open it from **Settings → Library**.
 
 To hide automatically grouped artist, album and genre collections, switch off

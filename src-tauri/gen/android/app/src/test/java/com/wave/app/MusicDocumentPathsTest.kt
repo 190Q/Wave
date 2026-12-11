@@ -35,4 +35,16 @@ class MusicDocumentPathsTest {
       }
     }
   }
+
+  @Test
+  fun backupRootCannotReachOtherLibraryFiles() {
+    val backups = temp.newFolder("audio-backups")
+    val backup = File(backups, "original.wav").apply { writeText("audio") }
+    assertEquals(backup.canonicalFile, MusicDocumentPaths.resolve(backups, "audio-backups/original.wav", "audio-backups"))
+    for (id in listOf("songs/original.wav", "audio-backups/../private.txt")) {
+      assertThrows(id, FileNotFoundException::class.java) {
+        MusicDocumentPaths.resolve(backups, id, "audio-backups")
+      }
+    }
+  }
 }

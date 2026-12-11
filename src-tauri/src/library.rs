@@ -156,13 +156,6 @@ pub(crate) fn audio_reference(root: &Path, row: &TrackRow) -> Result<Option<Stri
     Ok(read_audio_link(root, row)?.map(|link| link.source))
 }
 
-pub(crate) fn ensure_tags_writable(root: &Path, row: &TrackRow) -> Result<(), String> {
-    if audio_reference(root, row)?.is_some_and(|source| source.starts_with("content://")) {
-        return Err("Editing tags in linked Android files is not supported; edit the original with another app.".to_string());
-    }
-    Ok(())
-}
-
 pub(crate) fn audio_file(root: &Path, row: &TrackRow) -> Result<AudioPath, String> {
     let Some(link) = read_audio_link(root, row)? else {
         return Ok(root.join(&row.rel_path).into());
@@ -1311,6 +1304,76 @@ pub fn edit_track(
     })
 }
 
+#[cfg(any(target_os = "android", test))]
+fn edit_provider_tags(
+    root: &Path,
+    catalog: &Catalog,
+    previous: &TrackRow,
+    audio: &Path,
+    edit: impl FnOnce(&Path) -> Result<bool, String>,
+    validate: impl FnOnce(&TrackRow) -> Result<(), String>,
+    commit: impl FnOnce(&Path, &Path, identity::Stamp, &str) -> Result<(), String>,
+) -> Result<Option<TrackRow>, String> {
+    let stamp = identity::stamp_of(audio)?;
+    if stamp.bytes != previous.bytes || stamp.modified_ms != previous.modified_ms {
+        return Err("The song changed since the last scan. Rescan the library and try again.".to_string());
+    }
+    verify_cut_source(root, previous)?;
+    let hash = previous.content_hash.as_deref().ok_or_else(|| "The audio hash is unavailable. Rescan the library and try again.".to_string())?;
+    let extension = audio.extension().and_then(|value| value.to_str()).unwrap_or("audio");
+    let config = root.join(CONFIG_DIR);
+    fs::create_dir_all(&config).map_err(|e| format!("Could not prepare the song edit: {e}"))?;
+    let suffix = format!(".{extension}");
+    let mut original = tempfile::Builder::new().suffix(&suffix).tempfile_in(&config)
+        .map_err(|e| format!("Could not prepare the song edit: {e}"))?;
+    let mut input = crate::audio_io::open(audio).map_err(|e| format!("Could not read the original audio: {e}"))?;
+    std::io::copy(&mut input, &mut original).map_err(|e| format!("Could not back up the original audio: {e}"))?;
+    original.as_file().sync_all().map_err(|e| format!("Could not back up the original audio: {e}"))?;
+    if identity::stamp_of(audio)? != stamp || identity::content_hash(original.path())? != hash {
+        return Err("The song changed while it was being edited. Rescan the library and try again.".to_string());
+    }
+    let staged = tempfile::Builder::new().suffix(&suffix).tempfile_in(&config)
+        .map_err(|e| format!("Could not prepare the song edit: {e}"))?;
+    fs::copy(original.path(), staged.path()).map_err(|e| format!("Could not prepare the song edit: {e}"))?;
+    if !edit(staged.path())? {
+        return Ok(None);
+    }
+    let staged_row = describe_link(root, &previous.id, &root.join(&previous.rel_path), staged.path(), &previous.original_name, None)?;
+    validate(&staged_row)?;
+    let backup_dir = config.join("audio-backups").join(&previous.id);
+    fs::create_dir_all(&backup_dir).map_err(|e| format!("Could not prepare an audio backup: {e}"))?;
+    let stem = Path::new(&previous.original_name).file_stem().and_then(|value| value.to_str()).unwrap_or("audio");
+    let stem: String = stem.chars().filter(|value| !value.is_control() && *value != '/' && *value != '\\').take(40).collect();
+    let backup = backup_dir.join(format!("{}-{}.{extension}", identity::new_id(), if stem.is_empty() { "audio" } else { &stem }));
+    original.persist_noclobber(&backup).map_err(|e| format!("Could not save the audio backup: {e}"))?;
+    commit(staged.path(), &backup, stamp, hash)?;
+    let mut updated = describe_link(root, &previous.id, &root.join(&previous.rel_path), audio, &previous.original_name, None)
+        .map_err(|e| format!("The audio was saved, but could not be read again: {e}. A backup is at {}.", backup.display()))?;
+    updated.added_at = previous.added_at;
+    catalog.upsert_edited_track(&updated, previous)
+        .map_err(|e| format!("The audio was saved, but the library could not be updated: {e}. A backup is at {}.", backup.display()))?;
+    catalog.track(&updated.id)?
+        .map(Some)
+        .ok_or_else(|| "The updated song is no longer in the library.".to_string())
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn edit_content_tags(
+    root: &Path,
+    catalog: &Catalog,
+    previous: &TrackRow,
+    edit: impl FnOnce(&Path) -> Result<bool, String>,
+    validate: impl FnOnce(&TrackRow) -> Result<(), String>,
+) -> Result<Option<TrackRow>, String> {
+    let uri = audio_reference(root, previous)?
+        .filter(|source| source.starts_with("content://"))
+        .ok_or_else(|| "The song is not linked to an Android audio file.".to_string())?;
+    let audio = audio_file(root, previous)?;
+    edit_provider_tags(root, catalog, previous, &audio, edit, validate, |staged, backup, stamp, hash| {
+        crate::music_library::replace_content(&uri, &audio, stamp, hash, staged, backup)
+    })
+}
+
 fn edit_metadata(
     root: &Path,
     catalog: &Catalog,
@@ -1327,14 +1390,13 @@ fn edit_metadata(
         return Ok((previous, None));
     }
 
-    ensure_tags_writable(root, &previous)?;
     let audio = audio_file(root, &previous)?;
     let stamp = identity::stamp_of(&audio)?;
     if stamp.bytes != previous.bytes || stamp.modified_ms != previous.modified_ms {
         return Err("The song changed since the last scan. Rescan the library and try again.".to_string());
     }
     verify_cut_source(root, &previous)?;
-    let tagged = lofty::read_from_path(&audio)
+    let tagged = crate::audio_io::read_tags(&audio)
         .map_err(|e| format!("Could not read the song tags: {e}"))?;
     let tag_type = tagged.file_type().primary_tag_type();
     if !tagged.file_type().tag_support(tag_type).is_writable() {
@@ -1393,6 +1455,21 @@ fn edit_metadata(
             Some(value) => tag.set_disk(value),
             None => tag.remove_disk(),
         }
+    }
+
+    #[cfg(target_os = "android")]
+    if audio_reference(root, &previous)?.is_some_and(|source| source.starts_with("content://")) {
+        let updated = edit_content_tags(root, catalog, &previous, |path| {
+            tag.save_to_path(path, WriteOptions::default())
+                .map_err(|e| format!("Could not write the song tags: {e}"))?;
+            Ok(true)
+        }, |row| {
+            if TrackMetadata::from_row(row) != metadata {
+                return Err("This song's format or original filename could not preserve all the requested values.".to_string());
+            }
+            Ok(())
+        })?.ok_or_else(|| "No song tags were changed.".to_string())?;
+        return Ok((updated, None));
     }
 
     if is_audio_link(Path::new(&previous.rel_path)) {
@@ -1720,6 +1797,51 @@ mod tests {
         delete_track_files(&root, &edited).unwrap();
         assert!(audio.is_file());
         assert!(!link.exists());
+        drop(catalog);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn provider_backed_tag_edits_keep_a_backup_and_reject_stale_audio() {
+        let (root, catalog, original) = editable_song("Song.wav");
+        let source = root.join("original.wav");
+        fs::rename(root.join(&original.rel_path), &source).unwrap();
+        let link = track_dir(&root, &original.id).join("audio.wave-link");
+        fs::write(&link, serde_json::to_vec(&AudioLink {
+            source: source.to_string_lossy().into_owned(),
+            name: "Song.wav".into(),
+        }).unwrap()).unwrap();
+        let provider = root.join("provider.wav");
+        let registration = crate::audio_io::register(provider.clone(), {
+            let source = source.clone();
+            move || fs::File::open(&source)
+        }).unwrap();
+        let row = describe_link(&root, &original.id, &link, &provider, "Song.wav", None).unwrap();
+        catalog.upsert_track(&row).unwrap();
+        let bytes = fs::read(&source).unwrap();
+        let edited = edit_provider_tags(&root, &catalog, &row, &provider, |path| {
+            let mut tag = Tag::new(lofty::tag::TagType::Id3v2);
+            tag.set_title("Edited".into());
+            tag.save_to_path(path, WriteOptions::default()).unwrap();
+            Ok(true)
+        }, |staged| {
+            assert_eq!(staged.title, "Edited");
+            Ok(())
+        }, |staged, backup, stamp, hash| {
+            assert_eq!(identity::stamp_of(&provider).unwrap(), stamp);
+            assert_eq!(identity::content_hash(&provider).unwrap(), hash);
+            assert_eq!(fs::read(backup).unwrap(), bytes);
+            fs::copy(staged, &source).map(|_| ()).map_err(|e| e.to_string())
+        }).unwrap().unwrap();
+        assert_eq!(edited.title, "Edited");
+        assert_eq!(edited.rel_path, row.rel_path);
+        assert_eq!(catalog.track(&row.id).unwrap().unwrap().content_hash, edited.content_hash);
+        let backup_dir = root.join(CONFIG_DIR).join("audio-backups").join(&row.id);
+        let backup = fs::read_dir(&backup_dir).unwrap().next().unwrap().unwrap().path();
+        assert_eq!(fs::read(backup).unwrap(), bytes);
+        assert!(edit_provider_tags(&root, &catalog, &row, &provider, |_| Ok(true), |_| Ok(()),
+            |_, _, _, _| panic!("stale audio must not be written")).is_err());
+        drop(registration);
         drop(catalog);
         fs::remove_dir_all(root).unwrap();
     }

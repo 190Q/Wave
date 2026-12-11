@@ -60,7 +60,19 @@ pub struct GenresOutcome {
 fn file_genre(root: &Path, catalog: &Catalog, track: &library::Track, genre: &str) -> Result<(), String> {
     let _operation = catalog.library_operation();
     let known = crate::import::fetched_track(root, catalog, track)?;
-    library::ensure_tags_writable(root, &known)?;
+    #[cfg(target_os = "android")]
+    if track.path.starts_with("content://") {
+        library::edit_content_tags(root, catalog, &known, |path| {
+            write_genre(&path.to_string_lossy(), genre)?;
+            Ok(true)
+        }, |row| {
+            if row.genre.as_deref() != Some(genre) {
+                return Err("The audio format could not preserve the genre.".to_string());
+            }
+            Ok(())
+        })?;
+        return Ok(());
+    }
     let written = write_genre(&track.path, genre);
     let refreshed = crate::import::refresh_after_tags(root, catalog, &known);
     written?;
@@ -228,12 +240,13 @@ pub fn write_genre(path: &str, genre: &str) -> Result<(), String> {
 
     // The tag is cloned out so the reader is closed before the file is written.
     let mut tag = {
-        let tagged = lofty::read_from_path(path)
+        let tagged = crate::audio_io::read_tags(path)
             .map_err(|e| format!("could not read {}: {e}", path.display()))?;
         tagged
             .primary_tag()
+            .or_else(|| tagged.first_tag())
             .cloned()
-            .ok_or_else(|| format!("{} carries no tags to write a genre into", path.display()))?
+            .unwrap_or_else(|| lofty::tag::Tag::new(tagged.file_type().primary_tag_type()))
     };
 
     tag.set_genre(genre.to_string());
@@ -259,12 +272,12 @@ impl Breaker {
 }
 
 pub fn fill(app: &AppHandle, track_ids: &[String]) -> Result<GenresOutcome, String> {
-    run_inner(app, track_ids, &mut Reporter::quiet())
+    run_inner(app, track_ids, &mut Reporter::quiet(), false)
 }
 
 pub fn run(app: &AppHandle, track_ids: &[String], output: Output) -> Result<GenresOutcome, String> {
     let mut report = Reporter::new(app, PROGRESS_EVENT, output);
-    let outcome = run_inner(app, track_ids, &mut report);
+    let outcome = run_inner(app, track_ids, &mut report, true);
 
     match &outcome {
         Ok(outcome) => report.phase("done", &summary(outcome)),
@@ -278,6 +291,7 @@ fn run_inner(
     app: &AppHandle,
     track_ids: &[String],
     report: &mut Reporter,
+    request_content_write: bool,
 ) -> Result<GenresOutcome, String> {
     let catalog = app.state::<Catalog>();
     let root = library::library_root(app)?;
@@ -300,6 +314,11 @@ fn run_inner(
     for (position, track) in wanted.iter().enumerate() {
         let label = track_label(track);
         report.at(position + 1, &label);
+
+        if !request_content_write && track.path.starts_with("content://") {
+            outcome.skipped += 1;
+            continue;
+        }
 
         // A song that already carries a genre is left exactly as it is.
         if track.genre.is_some() {

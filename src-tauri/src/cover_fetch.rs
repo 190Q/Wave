@@ -79,12 +79,12 @@ struct Found {
 }
 
 pub fn fill(app: &AppHandle, track_ids: &[String]) -> Result<CoversOutcome, String> {
-    run_inner(app, track_ids, &mut Reporter::quiet())
+    run_inner(app, track_ids, &mut Reporter::quiet(), false)
 }
 
 pub fn run(app: &AppHandle, track_ids: &[String], output: Output) -> Result<CoversOutcome, String> {
     let mut report = Reporter::new(app, PROGRESS_EVENT, output);
-    let outcome = run_inner(app, track_ids, &mut report);
+    let outcome = run_inner(app, track_ids, &mut report, true);
 
     match &outcome {
         Ok(outcome) => report.phase("done", &summary(outcome)),
@@ -98,6 +98,7 @@ fn run_inner(
     app: &AppHandle,
     track_ids: &[String],
     report: &mut Reporter,
+    request_content_write: bool,
 ) -> Result<CoversOutcome, String> {
     let root = library_root(app)?;
     let catalog = app.state::<Catalog>();
@@ -132,7 +133,8 @@ fn run_inner(
             match named_by_title(&track.title, track.artist.as_deref()) {
                 Ok(Some(named)) => {
                     let linked = library::is_audio_link(Path::new(&track.relative_path));
-                    match if linked { Ok(false) } else { write_tags(&root, &catalog, &track, &named) } {
+                    let can_tag = !linked || (request_content_write && cfg!(target_os = "android") && track.path.starts_with("content://"));
+                    match if can_tag { write_tags(&root, &catalog, &track, &named) } else { Ok(false) } {
                         Ok(true) => {
                             outcome.tagged += 1;
                             if let Some(row) = catalog.track(&track.id)? {
@@ -142,7 +144,6 @@ fn run_inner(
                         Ok(false) => {}
                         Err(error) => {
                             outcome.errors.push(format!("{label}: {error}"));
-                            continue;
                         }
                     }
 
@@ -383,6 +384,13 @@ fn write_tags(
 ) -> Result<bool, String> {
     let _operation = catalog.library_operation();
     let known = crate::import::fetched_track(root, catalog, track)?;
+    #[cfg(target_os = "android")]
+    if track.path.starts_with("content://") {
+        return Ok(library::edit_content_tags(root, catalog, &known,
+            |path| write_tags_to_file(path, named),
+            |_| Ok(()),
+        )?.is_some());
+    }
     let path = Path::new(&track.path);
     let written = write_tags_to_file(path, named);
     let refreshed = crate::import::refresh_after_tags(root, catalog, &known);
@@ -395,30 +403,39 @@ fn write_tags(
 
 fn write_tags_to_file(path: &Path, named: &Named) -> Result<bool, String> {
     let tagged =
-        lofty::read_from_path(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        crate::audio_io::read_tags(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
     let mut tag = tagged.primary_tag().or_else(|| tagged.first_tag()).cloned()
         .unwrap_or_else(|| Tag::new(tagged.file_type().primary_tag_type()));
 
-    let mut wrote = false;
-    if blank(tag.artist().as_deref()) && !named.artist.trim().is_empty() {
+    let artist = blank(tag.artist().as_deref()) && !named.artist.trim().is_empty();
+    let album = blank(tag.album().as_deref()) && !named.album.trim().is_empty();
+    let genre = blank(tag.genre().as_deref()) && !named.genre.trim().is_empty();
+    if artist {
         tag.set_artist(named.artist.clone());
-        wrote = true;
     }
-    if blank(tag.album().as_deref()) && !named.album.trim().is_empty() {
+    if album {
         tag.set_album(named.album.clone());
-        wrote = true;
     }
-    if blank(tag.genre().as_deref()) && !named.genre.trim().is_empty() {
+    if genre {
         tag.set_genre(named.genre.clone());
-        wrote = true;
     }
 
-    if !wrote {
+    if !artist && !album && !genre {
         return Ok(false);
     }
 
     tag.save_to_path(path, WriteOptions::default())
         .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+    let saved = crate::audio_io::read_tags(path)
+        .map_err(|e| format!("could not read the saved tags: {e}"))?;
+    let saved = saved.primary_tag().or_else(|| saved.first_tag())
+        .ok_or_else(|| "The audio format could not preserve the fetched tags.".to_string())?;
+    if (artist && saved.artist().as_deref() != Some(named.artist.as_str()))
+        || (album && saved.album().as_deref() != Some(named.album.as_str()))
+        || (genre && saved.genre().as_deref() != Some(named.genre.as_str()))
+    {
+        return Err("The audio format could not preserve the fetched tags.".to_string());
+    }
 
     Ok(true)
 }

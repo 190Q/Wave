@@ -19,6 +19,7 @@ import { confirmDialog } from "./confirm";
 import { fillIcons } from "./icons";
 import { closeMenu, openMenu, type MenuItem } from "./menu";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
+import { paintMovingHighlight } from "./moving-highlight";
 import { claimPopup, claimPopupIfFree, isOtherPopupShowing, releasePopup } from "./popups";
 import { createSongEditor } from "./song-editor-markup";
 
@@ -448,20 +449,7 @@ function mountSongEditor(): void {
     fillIcons(linesContent);
   };
 
-  const paintHighlight = (row: HTMLElement | null): void => {
-    if (!row) {
-      linesContent.classList.remove("is-highlighted");
-      linesContent.style.removeProperty("--lyric-highlight-top");
-      linesContent.style.removeProperty("--lyric-highlight-height");
-      return;
-    }
-    linesContent.style.setProperty("--lyric-highlight-top", `${row.offsetTop}px`);
-    linesContent.style.setProperty("--lyric-highlight-height", `${row.offsetHeight}px`);
-    if (!linesContent.classList.contains("is-highlighted")) {
-      void linesContent.offsetWidth;
-      linesContent.classList.add("is-highlighted");
-    }
-  };
+  const paintHighlight = (row: HTMLElement | null): void => paintMovingHighlight(linesContent, row);
 
   const paintClock = (): void => {
     const ms = current();

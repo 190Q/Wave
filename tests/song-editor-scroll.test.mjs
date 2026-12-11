@@ -586,8 +586,8 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     audio.dispatch("timeupdate");
     assert.equal(rows[0].active, true);
     assert.equal(content.classList.contains("is-highlighted"), true);
-    assert.equal(content.style["--lyric-highlight-top"], "0px");
-    assert.equal(content.style["--lyric-highlight-height"], "40px");
+    assert.equal(content.style["--highlight-top"], "0px");
+    assert.equal(content.style["--highlight-height"], "40px");
     assert.deepEqual(lines.scrollCalls.at(-1), { top: 0, behavior: "smooth" });
 
     audio.currentTime = 3;
@@ -595,7 +595,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     assert.equal(rows[0].active, false);
     assert.equal(rows[2].active, true);
     assert.equal(content.classList.contains("is-highlighted"), true);
-    assert.equal(content.style["--lyric-highlight-top"], "240px");
+    assert.equal(content.style["--highlight-top"], "240px");
     assert.deepEqual(lines.scrollCalls.at(-1), { top: 80, behavior: "smooth" });
     const calls = lines.scrollCalls.length;
     audio.dispatch("timeupdate");
@@ -604,34 +604,34 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     rows[2].offsetTop = 250;
     rows[2].offsetHeight = 50;
     windowEvents.dispatch("resize");
-    assert.equal(content.style["--lyric-highlight-top"], "250px");
-    assert.equal(content.style["--lyric-highlight-height"], "50px");
+    assert.equal(content.style["--highlight-top"], "250px");
+    assert.equal(content.style["--highlight-height"], "50px");
 
     element("shift-forward").dispatch("click");
     assert.equal(content.classList.contains("is-highlighted"), true);
-    assert.equal(content.style["--lyric-highlight-top"], "120px");
+    assert.equal(content.style["--highlight-top"], "120px");
     element("undo").dispatch("click");
     await settle();
     assert.equal(content.classList.contains("is-highlighted"), true);
-    assert.equal(content.style["--lyric-highlight-top"], "250px");
+    assert.equal(content.style["--highlight-top"], "250px");
 
     globalThis.__songEditorTest.reducedMotion = true;
     audio.currentTime = 1;
     audio.dispatch("timeupdate");
-    assert.equal(content.style["--lyric-highlight-top"], "0px");
+    assert.equal(content.style["--highlight-top"], "0px");
     assert.deepEqual(lines.scrollCalls.at(-1), { top: 0, behavior: "instant" });
     audio.currentTime = 0;
     audio.dispatch("timeupdate");
     assert.deepEqual(lines.scrollCalls.at(-1), { top: 0, behavior: "instant" });
     assert.equal(rows[0].active, false);
     assert.equal(content.classList.contains("is-highlighted"), false);
-    assert.equal(content.style["--lyric-highlight-top"], undefined);
+    assert.equal(content.style["--highlight-top"], undefined);
 
     globalThis.__songEditorTest.reducedMotion = false;
     audio.currentTime = 3;
     audio.dispatch("timeupdate");
     assert.equal(content.classList.contains("is-highlighted"), true);
-    assert.equal(content.style["--lyric-highlight-top"], "250px");
+    assert.equal(content.style["--highlight-top"], "250px");
     globalThis.__songEditorTest.reducedMotion = true;
 
     lines.querySelectorAll = () => [];

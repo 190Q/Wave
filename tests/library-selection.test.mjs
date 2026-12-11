@@ -15,7 +15,13 @@ const mocks = {
   "../lib/state": `
     const context = globalThis.__librarySelectionTest;
     export const getState = () => context.state;
-    export const player = { snapshot: () => ({ currentId: null }), onChange: () => {} };
+    export const player = {
+      get currentId() { return context.player.currentId; },
+      get positionMs() { return context.player.positionMs; },
+      snapshot: () => context.player,
+      onChange: (listener) => { context.onPlayerChange = listener; },
+      onProgress: (listener) => { context.onPlayerProgress = listener; },
+    };
     export const collectionById = (id) => context.state.collections.find((collection) => collection.id === id);
     export const subscribe = (listener) => { context.render = listener; };
     export const setTracksLiked = (ids, liked) => context.liked.push({ ids, liked });
@@ -90,7 +96,14 @@ class FakeElement {
     this.classList = {
       contains: (name) => this.classes.has(name),
       toggle: (name, on) => on ? this.classes.add(name) : this.classes.delete(name),
+      add: (name) => this.classes.add(name),
+      remove: (name) => this.classes.delete(name),
     };
+    this.style = {
+      setProperty(name, value) { this[name] = value; },
+      removeProperty(name) { delete this[name]; },
+    };
+    this.attributes = {};
     this.innerHTML = "";
     this.children = [];
     this.scrollTop = 0;
@@ -100,6 +113,8 @@ class FakeElement {
   addEventListener(type, listener) { this.listeners[type] = listener; }
   removeEventListener() {}
   getBoundingClientRect() { return { top: 0, right: 100, bottom: 100 }; }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  removeAttribute(name) { delete this.attributes[name]; }
   querySelector() { return null; }
   querySelectorAll() { return []; }
   contains() { return false; }
@@ -158,6 +173,7 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
   context.chapterPicks = [];
   context.playedChapters = [];
   context.loadChapters = async () => [];
+  context.player = { currentId: null, positionMs: 0, sourceId: null, playing: false };
   context.bookmarkPicks = [];
   context.state = {
     libraryOpen: true, filter: "playlists", query: "", sort: "name",
@@ -179,12 +195,13 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
   const rows = entries.map((id) => new FakeElement({ track: id }));
   list.querySelectorAll = (selector) => selector === "[data-track]" ? rows : [];
   pane.querySelector = (selector) => selector === ".tracks" ? host
+    : selector === ".chapter-list" && pane.innerHTML.includes("chapter-list") ? host
     : selector === "#detail-progress" && pane.innerHTML.includes('id="detail-progress"') ? progress
     : selector === ".detail-rename" && pane.innerHTML.includes('class="search detail-rename"') ? renameInput
     : null;
   mountLibrary();
   if (open) list.dispatch("click", new FakeElement({ collection: collection.id }));
-  return { list, pane, rows, renameInput, progress };
+  return { list, pane, host, rows, renameInput, progress };
 }
 
 function rightClick(list, row) {
@@ -237,6 +254,69 @@ test("audiobook collections display chapters and play the chosen entry", async (
   assert.doesNotMatch(pane.innerHTML, /data-shuffle/);
   list.dispatch("click", new FakeElement({ bookChapter: "1" }));
   assert.deepEqual(context.playedChapters, [{ id: book.id, index: 1 }]);
+});
+
+test("audiobook chapter highlighting follows playback and only slides between visible rows", async () => {
+  const book = { id: "audiobook:one", kind: "audiobook", name: "The Book", subtitle: "Audiobook", entries: ["one"], trackIds: ["one"] };
+  const { list, pane, host } = setup({ open: false, extraCollections: [book] });
+  context.state.filter = "all";
+  context.state.settings.audiobookChaptersEnabled = true;
+  context.player.currentId = "one";
+  context.player.positionMs = 30000;
+  context.loadChapters = async () => [0, 30000, 60000].map((startMs, index) => ({
+    title: `Chapter ${index + 1}`, startMs, endMs: startMs + 30000,
+  }));
+  const chapters = [0, 1, 2].map((index) => {
+    const row = new FakeElement({ bookChapter: String(index) });
+    row.offsetTop = index * 40;
+    row.offsetHeight = 40;
+    row.getBoundingClientRect = () => ({ top: row.offsetTop - list.scrollTop, bottom: row.offsetTop + 40 - list.scrollTop });
+    return row;
+  });
+  host.querySelector = (selector) => chapters.find((row) => selector === `[data-book-chapter="${row.dataset.bookChapter}"]`) ?? null;
+  const updates = [];
+  host.style.setProperty = function (name, value) {
+    this[name] = value;
+    if (name === "--highlight-top") updates.push({ value, instant: host.classes.has("is-instant") });
+  };
+
+  list.dispatch("click", new FakeElement({ collection: book.id }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(pane.innerHTML, /chapter-list moving-highlight/);
+  assert.deepEqual(updates.at(-1), { value: "40px", instant: true });
+  assert.equal(chapters[1].attributes["aria-current"], "true");
+
+  context.player.positionMs = 0;
+  context.onPlayerProgress(0);
+  assert.deepEqual(updates.at(-1), { value: "0px", instant: false });
+  assert.equal(chapters[0].attributes["aria-current"], "true");
+  assert.equal(chapters[1].attributes["aria-current"], undefined);
+  const count = updates.length;
+  context.onPlayerProgress(5000);
+  assert.equal(updates.length, count);
+
+  context.player.positionMs = 60000;
+  context.onPlayerProgress(60000);
+  assert.deepEqual(updates.at(-1), { value: "80px", instant: false });
+  list.scrollTop = 100;
+  context.player.positionMs = 0;
+  context.onPlayerProgress(0);
+  assert.deepEqual(updates.at(-1), { value: "0px", instant: true });
+
+  context.state.libraryOpen = false;
+  context.render();
+  context.player.positionMs = 30000;
+  context.onPlayerProgress(30000);
+  assert.equal(chapters[0].attributes["aria-current"], "true");
+  context.state.libraryOpen = true;
+  context.render();
+  assert.deepEqual(updates.at(-1), { value: "40px", instant: true });
+  assert.equal(chapters[1].attributes["aria-current"], "true");
+
+  context.player.currentId = "two";
+  context.onPlayerChange(context.player);
+  assert.equal(chapters[1].attributes["aria-current"], undefined);
+  assert.equal(host.classList.contains("is-highlighted"), false);
 });
 
 test("collection context menus provide playback and editable playlist actions", async () => {

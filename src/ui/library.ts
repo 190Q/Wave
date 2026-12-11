@@ -1,6 +1,7 @@
-import { COLLECTION_FILTERS, filterCollections, isCollectionVisible, isPinned, isUnknownCollection, playlistGenres, visibleCollections } from "../lib/collections";
-import type { PlaybackChapter } from "../lib/audiobook";
+import { uiActive } from "../lib/activity";
+import { chapterIndex, type PlaybackChapter } from "../lib/audiobook";
 import { mediaTypeOf } from "../lib/audiobook-identification";
+import { COLLECTION_FILTERS, filterCollections, isCollectionVisible, isPinned, isUnknownCollection, playlistGenres, visibleCollections } from "../lib/collections";
 import { device, isTouch } from "../lib/device";
 import { escapeHtml, formatDuration, formatTotalDuration, plural, songCount } from "../lib/format";
 import { bounce } from "../lib/motion";
@@ -75,6 +76,7 @@ import { highlightHtml } from "./highlight";
 import { openImport } from "./import-dialog";
 import { openMenu, type MenuItem, type MenuPoint } from "./menu";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
+import { paintMovingHighlight } from "./moving-highlight";
 import { openSeekTime } from "./seek-time";
 import { openTrackEditor } from "./track-editor";
 import { WindowedList } from "./windowed";
@@ -156,6 +158,9 @@ export function mountLibrary(): void {
   let shownIds: string[] = [];
   let selectionSource: string[] | null = null;
   let bookDetails: { track: Track; status: "loading" | "ready" | "error"; chapters: PlaybackChapter[] } | null = null;
+  let chapterHost: HTMLElement | null = null;
+  let activeChapter: HTMLElement | null = null;
+  let activeChapterIndex = -1;
 
   /**
    * The rows near the viewport, with a spacer standing in for the rest, so a
@@ -800,6 +805,29 @@ export function mountLibrary(): void {
     clearSelection();
   });
 
+  const syncChapterHighlight = (positionMs: number, animate = true, force = false): void => {
+    if (!getState().libraryOpen || document.documentElement.classList.contains("is-mini-player") ||
+        !chapterHost || bookDetails?.status !== "ready") return;
+    const index = player.currentId === bookDetails.track.id ? chapterIndex(bookDetails.chapters, positionMs) : -1;
+    if (index === activeChapterIndex && !force) return;
+
+    const next = index < 0 ? null : chapterHost.querySelector<HTMLElement>(`[data-book-chapter="${index}"]`);
+    const bounds = list.getBoundingClientRect();
+    const visible = (row: HTMLElement | null): boolean => {
+      if (!row) return false;
+      const rect = row.getBoundingClientRect();
+      return rect.bottom > bounds.top && rect.top < bounds.bottom;
+    };
+    const slide = animate && uiActive() && visible(activeChapter) && visible(next);
+    if (activeChapter !== next) {
+      activeChapter?.removeAttribute("aria-current");
+      next?.setAttribute("aria-current", "true");
+    }
+    activeChapter = next;
+    activeChapterIndex = index;
+    paintMovingHighlight(chapterHost, next, slide);
+  };
+
   /** Draws the open collection, with its rows windowed when they are uniform. */
   const paintDetail = (collection: Collection | undefined): void => {
     const state = getState();
@@ -838,6 +866,9 @@ export function mountLibrary(): void {
     delete listPane.dataset.swell;
     listPane.dataset.detail = signature;
     listPane.innerHTML = collection ? renderDetail(state, collection, renaming === collection.id, bookDetails) : "";
+    chapterHost = listPane.querySelector<HTMLElement>(".chapter-list");
+    activeChapter = null;
+    activeChapterIndex = -1;
 
     detailWindow?.destroy();
     detailWindow = null;
@@ -967,6 +998,7 @@ export function mountLibrary(): void {
         paintSwell(listPane, state, swellLoad, swellPeriod, swellReading, swellError);
       } else {
         paintDetail(collectionById(openCollectionId));
+        syncChapterHighlight(player.positionMs, wasOpen, !wasOpen);
         syncSelection();
       }
     } else {
@@ -1057,8 +1089,16 @@ export function mountLibrary(): void {
     }
     render();
   });
-  player.onChange(paintCoverPlay);
+  player.onChange((snapshot) => {
+    paintCoverPlay();
+    syncChapterHighlight(snapshot.positionMs);
+  });
+  player.onProgress((positionMs) => syncChapterHighlight(positionMs));
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => syncChapterHighlight(player.positionMs, false, true)).observe(listPane);
+  }
   window.addEventListener("wave-mini-player-restored", () => {
+    syncChapterHighlight(player.positionMs, false, true);
     deferRender = getState().libraryOpen && (creating || renaming !== null);
     if (!deferRender) render();
   });
@@ -1317,7 +1357,7 @@ function renderDetail(
       ${generated || collection.kind === "playlist" ? `<div class="detail-progress" id="detail-progress"></div>` : ""}
       ${collection.kind === "audiobook"
         ? bookDetails?.status === "ready" && bookDetails.chapters.length > 0
-          ? `<ol class="tracks">${rows}</ol>`
+          ? `<ol class="tracks chapter-list moving-highlight">${rows}</ol>`
           : `<p class="empty">${!state.settings.audiobookChaptersEnabled ? "Enable chapters in audiobook settings." : bookDetails?.status === "error" ? "Could not read chapters." : bookDetails?.status === "ready" ? "No chapters found." : "Reading chapters..."}</p>`
         : collection.entries.length > 0 ? `<ol class="tracks">${rows}</ol>` : `<p class="empty">Nothing in here yet.</p>`}
     </div>`;

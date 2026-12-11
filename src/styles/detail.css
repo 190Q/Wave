@@ -91,11 +91,22 @@
 }
 
 .chapter-row {
+  position: relative;
   width: 100%;
   border: 0;
   background: none;
   color: inherit;
   text-align: left;
+}
+
+.chapter-list::before {
+  border: 0;
+  border-radius: 0.5rem;
+  background: var(--raise);
+}
+
+:where(:root:not([data-touch="true"])) .chapter-row[aria-current]:hover {
+  background: none;
 }
 
 .track-row.is-reorderable {

@@ -102,7 +102,7 @@ export function createSongEditor(): HTMLElement {
               </div>
             </div>
             <div class="song-editor-lines" id="song-editor-lines">
-              <div class="song-editor-lines-content" id="song-editor-lines-content"></div>
+              <div class="song-editor-lines-content moving-highlight" id="song-editor-lines-content"></div>
             </div>
             <p class="settings-hint song-editor-note">Select a line to shift it and the lines after it. Leave a time blank for an untimed line.</p>
             <input id="song-editor-lyrics-file" type="file" accept=".lrc,.txt,text/plain" hidden />

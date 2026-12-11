@@ -91,6 +91,36 @@
   color: var(--accent);
 }
 
+.moving-highlight {
+  position: relative;
+}
+
+.moving-highlight::before {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: var(--highlight-height, 0px);
+  border: 0.0625rem solid rgb(255 255 255 / 0.08);
+  border-radius: 0.8rem;
+  background: rgb(255 255 255 / 0.06);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(var(--highlight-top, 0px)) scale(0.96);
+  content: "";
+}
+
+.moving-highlight.is-highlighted::before {
+  opacity: 1;
+  transform: translateY(var(--highlight-top, 0px)) scale(1);
+  transition: transform 0.16s ease-out, height 0.16s ease-out, opacity 0.18s ease-in;
+}
+
+:root.is-reduced-motion .moving-highlight::before,
+.moving-highlight.is-instant::before {
+  transition: none;
+}
+
 input[type="number"] {
   appearance: textfield;
 }

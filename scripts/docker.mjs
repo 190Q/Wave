@@ -28,3 +28,23 @@ export async function ensureDockerRunning({ run = spawnSync, platform = process.
 
   throw new Error(`Docker must be running for the WebKit release test.\n${docker.stderr ?? ""}\n${docker.error ?? ""}`);
 }
+
+export async function ensureDockerImage(image, platform, { run = spawnSync, wait = delay } = {}) {
+  const inspect = run("docker", [
+    "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}{{if .Variant}}/{{.Variant}}{{end}}", image,
+  ], { encoding: "utf8", timeout: 15_000, windowsHide: true });
+  const available = (inspect.stdout ?? "").trim().split("/");
+  if (inspect.status === 0 && platform.split("/").every((part, index) => part === available[index])) return;
+
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const pull = run("docker", ["pull", "--platform", platform, image], {
+      stdio: "inherit", timeout: 60_000, windowsHide: true,
+    });
+    if (pull.status === 0) return;
+    if (attempt < 3) {
+      console.error(`Docker could not pull ${image}; retrying (${attempt}/3).`);
+      await wait(attempt * 5_000);
+    }
+  }
+  throw new Error(`Docker could not pull ${image} after 3 attempts.`);
+}

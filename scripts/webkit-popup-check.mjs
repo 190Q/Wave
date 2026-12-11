@@ -4,12 +4,13 @@ import { randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import { ensureDockerRunning } from "./docker.mjs";
+import { ensureDockerImage, ensureDockerRunning } from "./docker.mjs";
 
 await ensureDockerRunning();
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const image = process.env.WAVE_WEBKIT_TEST_IMAGE ?? "alpine:3.22";
 const platform = process.env.WAVE_WEBKIT_TEST_PLATFORM ?? "linux/arm64";
+await ensureDockerImage(image, platform);
 const name = `wave-popup-check-${randomUUID().slice(0, 8)}`;
 const server = await createServer({
   configFile: false,

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ensureDockerRunning } from "../scripts/docker.mjs";
+import { ensureDockerImage, ensureDockerRunning } from "../scripts/docker.mjs";
 
 test("WebKit checks reuse a running Docker engine", async () => {
   const calls = [];
@@ -31,6 +31,43 @@ test("WebKit checks report Docker Desktop startup failures", async () => {
     if (args[0] === "desktop") return { status: 1, stderr: "startup failed" };
     return { status: 1 };
   } }), /Docker Desktop could not be started\.\nstartup failed/);
+});
+
+test("WebKit checks reuse a cached image for the requested platform", async () => {
+  const calls = [];
+  await ensureDockerImage("alpine:3.22", "linux/arm64", { run: (command, args) => {
+    calls.push(args);
+    return { status: 0, stdout: "linux/arm64/v8\n" };
+  } });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].slice(0, 2), ["image", "inspect"]);
+});
+
+test("WebKit image pulls retry failures and stop after three attempts", async () => {
+  const pulls = [];
+  const waits = [];
+  const run = (command, args) => {
+    if (args[0] === "image") return { status: 0, stdout: "linux/amd64\n" };
+    pulls.push(args);
+    return { status: pulls.length === 2 ? 0 : 1 };
+  };
+  await ensureDockerImage("alpine:3.22", "linux/arm64", { run, wait: async (ms) => waits.push(ms) });
+  assert.deepEqual(pulls, [
+    ["pull", "--platform", "linux/arm64", "alpine:3.22"],
+    ["pull", "--platform", "linux/arm64", "alpine:3.22"],
+  ]);
+  assert.deepEqual(waits, [5_000]);
+
+  let attempts = 0;
+  await assert.rejects(ensureDockerImage("alpine:3.22", "linux/arm64", {
+    run: (command, args) => {
+      if (args[0] === "image") return { status: 1 };
+      attempts += 1;
+      return { status: 1 };
+    },
+    wait: async () => {},
+  }), /Docker could not pull alpine:3\.22 after 3 attempts/);
+  assert.equal(attempts, 3);
 });
 
 test("phone release interactions work in Alpine WebKitGTK", { timeout: 510_000 }, () => {

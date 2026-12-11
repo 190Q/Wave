@@ -56,7 +56,7 @@ const mocks = {
     export const usesNativePlayback = () => context.nativePlayback;
     export const syncNativeQueue = () => { context.nativeQueueUpdates++; };
     export const currentTrack = () => trackById(context.player.currentId);
-    export const trackById = (id) => id ? { id, title: id, durationMs: 120000 } : undefined;
+    export const trackById = (id) => id ? context.tracks.get(id) ?? { id, title: id, path: id, durationMs: 120000 } : undefined;
     export const colourFor = () => "#123456";
     export const setVolume = (value) => context.player.setVolume(value);
     export const stepTrack = (direction) => direction > 0 ? context.player.next() : context.player.previous();
@@ -153,7 +153,12 @@ function setup(PlayerClass = Player, mount = mountPresence, controls = true, sen
   context.nativePlayback = native;
   context.nativeQueueUpdates = 0;
   context.mediaActions = new Map();
-  context.settings = { systemMediaControls: controls, discordPresence: false, localApiEnabled: true };
+  context.tracks = new Map();
+  context.settings = {
+    systemMediaControls: controls, discordPresence: false, localApiEnabled: true,
+    audiobookMediaButtonsSeek: true, audiobookMatchMode: "any", audiobookIdentifyByGenre: true,
+    audiobookIdentifyByLength: false, audiobookExtensions: ["m4b"], audiobookMinMinutes: 120,
+  };
 
   const listeners = new Map();
   globalThis.document = {
@@ -815,6 +820,53 @@ test("Windows and Linux system seeking moves by the requested offset and clamps 
   assert.equal(engine.positionMs, 120000);
   press("seekTo", 25000);
   assert.equal(engine.positionMs, 25000);
+});
+
+test("media buttons seek audiobooks without changing in-app or music navigation", () => {
+  const { engine, player } = setup();
+  context.tracks.set("one", { id: "one", title: "Book", path: "story.m4b", durationMs: 120000 });
+  engine.element.currentTime = 30;
+  press("next");
+  assert.ok(engine.positionMs >= 40000 && engine.positionMs < 40100);
+  assert.equal(player.snapshot().playing, true);
+  press("pause");
+  player.seek(30000);
+  press("next");
+  assert.equal(engine.positionMs, 40000);
+  press("previous");
+  assert.equal(engine.positionMs, 30000);
+  press("previous");
+  press("previous");
+  press("previous");
+  press("previous");
+  assert.equal(engine.positionMs, 0);
+  player.seek(115000);
+  press("next");
+  assert.equal(engine.positionMs, 120000);
+  assert.equal(player.currentId, "one");
+
+  context.settings.audiobookMediaButtonsSeek = false;
+  press("next");
+  assert.equal(player.currentId, "two");
+  context.settings.audiobookMediaButtonsSeek = true;
+  press("next");
+  assert.equal(player.currentId, "three");
+  player.previous();
+  player.previous();
+  player.next();
+  assert.equal(player.currentId, "two");
+});
+
+test("WebKit media buttons seek when the current track matches the audiobook rules", () => {
+  const { engine, player } = setup(Player, mountWebKitPresence);
+  context.tracks.set("one", { id: "one", title: "Book", path: "story.mp3", genre: "Audiobook", durationMs: 120000 });
+  context.mediaActions.get("pause")({ action: "pause" });
+  player.seek(30000);
+  context.mediaActions.get("nexttrack")({ action: "nexttrack" });
+  assert.equal(engine.positionMs, 40000);
+  context.settings.audiobookMatchMode = "off";
+  context.mediaActions.get("nexttrack")({ action: "nexttrack" });
+  assert.equal(player.currentId, "two");
 });
 
 test("WebKitGTK media actions use the player and interpret MPRIS seek offsets", () => {

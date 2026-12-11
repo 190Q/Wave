@@ -446,6 +446,7 @@ const state: AppState = {
     audiobookChaptersEnabled: true,
     audiobookChapterProgress: false,
     audiobookShowShuffleRepeat: false,
+    audiobookMediaButtonsSeek: true,
     audiobookProgressPercentage: false,
     audiobookPercentageOnElapsed: false,
     audiobookRewindEnabled: false,
@@ -798,6 +799,7 @@ let nativeBackgroundPlaybackSent: boolean | undefined;
 let nativeStopPlaybackOnCloseSent: boolean | undefined;
 let nativeHeadphoneBoostSent: boolean | undefined;
 let nativeAudiobookRewindSent = "";
+let nativeAudiobookMediaButtonsSeekSent: boolean | undefined;
 
 function syncNativePlaybackSettings(): void {
   if (!nativeAudio) return;
@@ -815,6 +817,11 @@ function syncNativePlaybackSettings(): void {
   if (boost !== nativeHeadphoneBoostSent) {
     nativeHeadphoneBoostSent = boost;
     nativeAudio.send({ type: "headphoneBoost", enabled: boost });
+  }
+  const mediaButtonsSeek = state.settings.audiobookMediaButtonsSeek ?? true;
+  if (mediaButtonsSeek !== nativeAudiobookMediaButtonsSeekSent) {
+    nativeAudiobookMediaButtonsSeekSent = mediaButtonsSeek;
+    nativeAudio.send({ type: "audiobookMediaButtonsSeek", enabled: mediaButtonsSeek });
   }
   const rewind = {
     enabled: state.settings.audiobookRewindEnabled,

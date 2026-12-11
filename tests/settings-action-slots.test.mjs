@@ -294,7 +294,7 @@ function setup(device = "desktop", androidPlatform = false) {
         miniShowShuffleRepeat: false, miniCoverBackground: true,
         showAutomaticCollections: true,
         audiobookMatchMode: "all", audiobookIdentifyByGenre: true, audiobookIdentifyByLength: false, audiobookExtensions: ["m4b"], audiobookMinMinutes: 120,
-        audiobookChapters: true, audiobookChaptersEnabled: true,
+        audiobookChapters: true, audiobookChaptersEnabled: true, audiobookMediaButtonsSeek: true,
         audiobookProgressPercentage: false, audiobookPercentageOnElapsed: false,
         audiobookRewindEnabled: false, audiobookRewindSeconds: 30,
         audiobookIgnoreEq: false, audiobookIgnoreNormalisation: false,
@@ -371,6 +371,18 @@ test("audiobook chapter collections are on by default and can be switched off", 
   body.dispatch("click", { target: toggle });
   await Promise.resolve();
   assert.deepEqual(context.saved, [{ audiobookChapters: false }]);
+});
+
+test("audiobook media-button seeking is on by default and can be switched off", async () => {
+  const { body, context } = setup();
+  mountSettings();
+  openSettings();
+  assert.match(body.innerHTML, /aria-checked="true" data-toggle="audiobookMediaButtonsSeek"/);
+  const toggle = new Element();
+  toggle.dataset.toggle = "audiobookMediaButtonsSeek";
+  body.dispatch("click", { target: toggle });
+  await Promise.resolve();
+  assert.deepEqual(context.saved, [{ audiobookMediaButtonsSeek: false }]);
 });
 
 test("library update errors group affected songs and distinguish failed checks", () => {

@@ -205,6 +205,7 @@ export interface Settings {
   audiobookChaptersEnabled: boolean;
   audiobookChapterProgress: boolean;
   audiobookShowShuffleRepeat: boolean;
+  audiobookMediaButtonsSeek: boolean;
   audiobookProgressPercentage: boolean;
   audiobookPercentageOnElapsed: boolean;
   audiobookRewindEnabled: boolean;

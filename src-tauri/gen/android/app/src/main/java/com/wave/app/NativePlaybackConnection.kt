@@ -143,6 +143,7 @@ class NativePlaybackConnectionService : Service() {
         "stopOnClose" -> NativePlayback.setStopOnClose(this, json.optBoolean("enabled", false))
         "appClosed" -> NativePlayback.onAppClosed(this)
         "headphoneBoost" -> NativePlayback.setHeadphoneBoostEnabled(this, json.optBoolean("enabled", true))
+        "audiobookMediaButtonsSeek" -> NativePlayback.setAudiobookMediaButtonsSeek(this, json.optBoolean("enabled", true))
         "audiobookRewind" -> NativePlayback.updateAudiobookRewind(this, json)
         "controls" -> MediaPlayback.setControls(this, json.optBoolean("enabled", true))
         "queue" -> NativePlayback.updateQueue(this, json)

@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import type { MediaControl, NowPlaying } from "../types";
+import { mediaTypeOf } from "./audiobook-identification";
 import { isAndroidPlatform, isWebKitGtk } from "./device";
 import { reportPlaybackActivity, setNowPlaying, setQueue, showMainWindow } from "./ipc";
 import { SEEK_STEP_MS } from "./player";
@@ -39,6 +40,16 @@ declare global {
       postMessage(message: string): void;
       onmessage: ((event: MessageEvent<string>) => void) | null;
     };
+  }
+}
+
+function mediaStep(direction: number): void {
+  const track = currentTrack();
+  const settings = getState().settings;
+  if (track && settings.audiobookMediaButtonsSeek && mediaTypeOf(track, settings) === "audiobook") {
+    player.seek(player.snapshot().positionMs + direction * SEEK_STEP_MS);
+  } else {
+    stepTrack(direction);
   }
 }
 
@@ -363,10 +374,10 @@ function apply(control: MediaControl): void {
       player.toggle();
       return;
     case "next":
-      stepTrack(1);
+      mediaStep(1);
       return;
     case "previous":
-      stepTrack(-1);
+      mediaStep(-1);
       return;
     case "stop":
       player.pause();

@@ -86,6 +86,7 @@ type ToggleKey =
   | "audiobookChapters"
   | "audiobookChaptersEnabled"
   | "audiobookShowShuffleRepeat"
+  | "audiobookMediaButtonsSeek"
   | "audiobookProgressPercentage"
   | "audiobookPercentageOnElapsed"
   | "audiobookRewindEnabled"
@@ -228,6 +229,12 @@ function audiobooksHtml(settings: Settings): string {
       "Enable shuffle and repeat",
       "Show and enable shuffle and repeat while listening to audiobooks. When off, show 10-second seek buttons instead.",
       settings.audiobookShowShuffleRepeat,
+    )}
+    ${toggleRow(
+      "audiobookMediaButtonsSeek",
+      "Seek with media buttons",
+      "Use headset and system previous and next buttons to seek by 10 seconds instead of changing chapters or tracks.",
+      settings.audiobookMediaButtonsSeek,
     )}
     ${toggleRow(
       "audiobookProgressPercentage",

@@ -414,7 +414,7 @@ fn run_system(app: AppHandle, mut controls: MediaControls, receiver: Receiver<Sy
                             };
                             let mut command = crate::api::player::Command::new(action);
                             command.value = control.value;
-                            if let Err(error) = player.command(&app, command) {
+                            if let Err(error) = player.media_control(&app, command) {
                                 eprintln!(
                                     "the native player could not apply a media control: {error}"
                                 );

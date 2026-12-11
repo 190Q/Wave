@@ -184,6 +184,7 @@ pub struct Settings {
     pub audiobook_chapters_enabled: bool,
     pub audiobook_chapter_progress: bool,
     pub audiobook_show_shuffle_repeat: bool,
+    pub audiobook_media_buttons_seek: bool,
     pub audiobook_progress_percentage: bool,
     pub audiobook_percentage_on_elapsed: bool,
     pub audiobook_rewind_enabled: bool,
@@ -253,6 +254,7 @@ impl Default for Settings {
             audiobook_chapters_enabled: true,
             audiobook_chapter_progress: false,
             audiobook_show_shuffle_repeat: false,
+            audiobook_media_buttons_seek: true,
             audiobook_progress_percentage: false,
             audiobook_percentage_on_elapsed: false,
             audiobook_rewind_enabled: false,
@@ -1880,6 +1882,18 @@ mod tests {
         let saved = serde_json::to_string(&disabled).unwrap();
         let restored: Settings = serde_json::from_str(&saved).unwrap();
         assert!(!restored.show_automatic_collections);
+        assert_eq!(restored.volume, 42);
+    }
+
+    #[test]
+    fn audiobook_media_buttons_seek_defaults_on_and_round_trips() {
+        let old: Settings = serde_json::from_str(r#"{"volume":42}"#).unwrap();
+        assert!(old.audiobook_media_buttons_seek);
+        let disabled = merge_settings(&old, patch(serde_json::json!({
+            "audiobookMediaButtonsSeek": false
+        }))).unwrap();
+        let restored: Settings = serde_json::from_value(serde_json::to_value(disabled).unwrap()).unwrap();
+        assert!(!restored.audiobook_media_buttons_seek);
         assert_eq!(restored.volume, 42);
     }
 

@@ -114,6 +114,7 @@ function defaultSettings(): Settings {
     audiobookChaptersEnabled: true,
     audiobookChapterProgress: false,
     audiobookShowShuffleRepeat: false,
+    audiobookMediaButtonsSeek: true,
     audiobookProgressPercentage: false,
     audiobookPercentageOnElapsed: false,
     audiobookRewindEnabled: false,

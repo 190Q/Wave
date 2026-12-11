@@ -120,6 +120,7 @@ backend = {
 };
 await app.init();
 const initialStopOnClose = messages.filter((message) => message.type === "stopOnClose");
+const initialMediaButtonsSeek = messages.filter((message) => message.type === "audiobookMediaButtonsSeek");
 
 class CountedMap extends Map {
   reads = 0;
@@ -142,6 +143,17 @@ test("the close-playback setting is synchronised with the Android player", async
   assert.deepEqual(messages.filter((message) => message.type === "stopOnClose"), [
     { type: "stopOnClose", enabled: true },
     { type: "stopOnClose", enabled: false },
+  ]);
+});
+
+test("audiobook media-button seeking is synchronised with the Android player", async () => {
+  assert.deepEqual(initialMediaButtonsSeek, [{ type: "audiobookMediaButtonsSeek", enabled: true }]);
+  messages.length = 0;
+  await app.updateSettings({ audiobookMediaButtonsSeek: false });
+  await app.updateSettings({ audiobookMediaButtonsSeek: true });
+  assert.deepEqual(messages.filter((message) => message.type === "audiobookMediaButtonsSeek"), [
+    { type: "audiobookMediaButtonsSeek", enabled: false },
+    { type: "audiobookMediaButtonsSeek", enabled: true },
   ]);
 });
 

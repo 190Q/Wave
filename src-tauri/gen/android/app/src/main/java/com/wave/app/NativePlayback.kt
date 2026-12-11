@@ -49,6 +49,7 @@ internal object NativePlayback {
   private const val BACKGROUND = "background-playback"
   private const val STOP_ON_CLOSE = "stop-on-close-v2"
   private const val HEADPHONE_BOOST = "headphone-boost"
+  private const val AUDIOBOOK_MEDIA_BUTTONS_SEEK = "audiobook-media-buttons-seek"
   private const val AUDIOBOOK_REWIND = "audiobook-rewind"
   private const val CHECKPOINT_MS = 2000L
 
@@ -62,6 +63,7 @@ internal object NativePlayback {
   private var appliedEqualiserSettings: WaveEqSettings? = null
   private var headphoneBoostEnabled = true
   private var headphoneBoostActive = false
+  private var audiobookMediaButtonsSeek = true
   private var audiobookRewind = JSONObject()
   private var audioTrack: AudioTrack? = null
   private var routeListener: AudioRouting.OnRoutingChangedListener? = null
@@ -154,6 +156,13 @@ internal object NativePlayback {
     context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
       .putBoolean(HEADPHONE_BOOST, enabled).apply()
     updateHeadphoneBoost()
+  }
+
+  fun setAudiobookMediaButtonsSeek(context: Context, enabled: Boolean) {
+    initialise(context)
+    audiobookMediaButtonsSeek = enabled
+    context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+      .putBoolean(AUDIOBOOK_MEDIA_BUTTONS_SEEK, enabled).apply()
   }
 
   fun updateAudiobookRewind(context: Context, message: JSONObject) {
@@ -252,6 +261,7 @@ internal object NativePlayback {
     backgroundEnabled = preferences.getBoolean(BACKGROUND, true)
     stopOnClose = preferences.getBoolean(STOP_ON_CLOSE, false)
     headphoneBoostEnabled = preferences.getBoolean(HEADPHONE_BOOST, true)
+    audiobookMediaButtonsSeek = preferences.getBoolean(AUDIOBOOK_MEDIA_BUTTONS_SEEK, true)
     audiobookRewind = try {
       JSONObject(preferences.getString(AUDIOBOOK_REWIND, null) ?: "{}")
     } catch (_: Exception) {
@@ -495,14 +505,26 @@ internal object NativePlayback {
       "pause" -> pause()
       "toggle" -> if (player?.playWhenReady == true) pause() else play(context, true)
       "stop" -> { pause(false); seek(0) }
-      "next" -> step(1)
-      "previous" -> step(-1)
+      "next" -> mediaStep(1)
+      "previous" -> mediaStep(-1)
       "seekTo" -> seek((value ?: 0.0).toLong())
       "seekBy" -> seek(editedPosition() + (value ?: 0.0).toLong())
       "skipToQueueItem" -> jump((value ?: -1.0).toInt())
       else -> return false
     }
     return true
+  }
+
+  private fun mediaStep(direction: Int) {
+    val track = currentTrack()
+    if (audiobookMediaButtonsSeek && track?.optString("mediaType") == "audiobook") {
+      val duration = timeline?.durationMs ?: player?.duration?.takeIf { it > 0 }
+        ?: track.optLong("durationMs", 0)
+      val target = (editedPosition() + direction * MediaSeek.STEP_MS.toLong()).coerceAtLeast(0)
+      seek(if (duration > 0) target.coerceAtMost(duration) else target)
+    } else {
+      step(direction)
+    }
   }
 
   fun recentTrack(context: Context): JSONObject? {

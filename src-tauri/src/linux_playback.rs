@@ -10,6 +10,7 @@ pub const STATE_EVENT: &str = "linux-native-playback-state";
 
 const MAX_GAIN: f64 = 0.7;
 const END_SLACK_MS: f64 = 200.0;
+const SEEK_STEP_MS: f64 = 10_000.0;
 
 fn loudness_gain(row: &crate::catalog::TrackRow) -> f64 {
     let Some(lufs) = row.lufs.filter(|value| value.is_finite()) else {
@@ -105,6 +106,20 @@ impl NativeTrack {
         Ok(())
     }
 
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn media_control_command(command: &mut Command, track: Option<&NativeTrack>, enabled: bool) {
+    if !enabled || !track.is_some_and(|track| track.media_type == "audiobook") {
+        return;
+    }
+    let offset = match command.action.as_str() {
+        "next" => SEEK_STEP_MS,
+        "previous" => -SEEK_STEP_MS,
+        _ => return,
+    };
+    command.action = "seekBy".to_string();
+    command.value = Some(offset);
 }
 
 /// `replace` distinguishes an explicit queue edit from a stale reconnect.
@@ -469,7 +484,7 @@ impl Queue {
             "seek" => self.report.position_ms = command.value.unwrap_or(0.0).max(0.0),
             "seekBy" => {
                 self.report.position_ms =
-                    (self.report.position_ms + command.value.unwrap_or(10_000.0)).max(0.0);
+                    (self.report.position_ms + command.value.unwrap_or(SEEK_STEP_MS)).max(0.0);
             }
             "volume" => {
                 self.report.volume = command
@@ -823,7 +838,7 @@ pub(crate) mod runtime {
     use tauri::{AppHandle, Emitter, Manager, State};
     use zbus::blocking::{Connection, Proxy};
 
-    use super::{Effect, NativeAudioCut, NativeTrack, Queue, STATE_EVENT, Status, Sync, loudness_gain, media_type_for_path, milliseconds};
+    use super::{Effect, NativeAudioCut, NativeTrack, Queue, STATE_EVENT, Status, Sync, loudness_gain, media_control_command, media_type_for_path, milliseconds};
     use crate::analytics::{Analytics, PlayRecord, TrackSnapshot};
     use crate::api::player::{Command, Report};
     use crate::catalog::{Catalog, TrackRow};
@@ -1390,10 +1405,15 @@ pub(crate) mod runtime {
 
         pub fn command(&self, app: &AppHandle, command: Command) -> Result<Report, String> {
             let _operation = self.operation();
-            self.command_locked(app, command)
+            self.command_locked(app, command, false)
         }
 
-        fn command_locked(&self, app: &AppHandle, command: Command) -> Result<Report, String> {
+        pub fn media_control(&self, app: &AppHandle, command: Command) -> Result<Report, String> {
+            let _operation = self.operation();
+            self.command_locked(app, command, true)
+        }
+
+        fn command_locked(&self, app: &AppHandle, mut command: Command, media_control: bool) -> Result<Report, String> {
             let settings = app.state::<Store>().snapshot().settings;
             let (effect, history) = {
                 let mut inner = self.guard();
@@ -1408,6 +1428,9 @@ pub(crate) mod runtime {
                 }
                 let before = queue.report.clone();
                 ensure_current_chapters(app, queue);
+                if media_control {
+                    media_control_command(&mut command, queue.track(), settings.audiobook_media_buttons_seek);
+                }
                 let effect = resolve_command(app, queue, &command)?;
                 ensure_current_chapters(app, queue);
                 let effect = rewind_pause(queue, &before, effect, &settings);
@@ -3021,6 +3044,31 @@ mod tests {
         queue.command(&shuffle).unwrap();
         assert_eq!(queue.report.repeat, "off");
         assert!(!queue.report.shuffle);
+    }
+
+    #[test]
+    fn media_buttons_seek_only_when_enabled_for_audiobooks() {
+        let mut update = sync(false);
+        update.tracks[0].media_type = "audiobook".into();
+        update.tracks[0].chapter_starts_ms = Some(vec![0, 30_000]);
+        update.report.position_ms = 15_000.0;
+        let mut queue = Queue::default();
+        queue.sync(update).unwrap();
+
+        for (action, expected) in [("next", 25_000), ("previous", 15_000)] {
+            let mut command = Command::new(action);
+            media_control_command(&mut command, queue.track(), true);
+            assert!(matches!(queue.command(&command).unwrap(), Effect::Seek(position) if position == expected));
+            assert_eq!(queue.report.current_id.as_deref(), Some("one"));
+        }
+        let mut command = Command::new("next");
+        media_control_command(&mut command, queue.track(), false);
+        assert!(matches!(queue.command(&command).unwrap(), Effect::Seek(30_000)));
+        queue.command(&Command::new("next")).unwrap();
+        assert_eq!(queue.report.current_id.as_deref(), Some("two"));
+        let mut command = Command::new("previous");
+        media_control_command(&mut command, queue.track(), true);
+        assert_eq!(command.action, "previous");
     }
 
     #[test]

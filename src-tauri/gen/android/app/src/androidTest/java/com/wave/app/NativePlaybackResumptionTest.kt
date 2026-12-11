@@ -66,6 +66,7 @@ class NativePlaybackResumptionTest {
     instrumentation.runOnMainSync { client.setVisible(true) }
     send(JSONObject().put("type", "background").put("enabled", true))
     send(JSONObject().put("type", "stopOnClose").put("enabled", true))
+    send(JSONObject().put("type", "audiobookMediaButtonsSeek").put("enabled", true))
     send(JSONObject().put("type", "clear"))
     send(JSONObject().put("type", "controls").put("enabled", true))
     send(JSONObject().put("type", "queue")
@@ -329,6 +330,48 @@ class NativePlaybackResumptionTest {
   }
 
   @Test
+  fun audiobookMediaKeysSeekInTheBackgroundAndCanReturnToChapterNavigation() {
+    send(JSONObject().put("type", "queue")
+      .put("tracks", JSONArray()
+        .put(JSONObject().put("id", "test").put("path", audio.absolutePath)
+          .put("title", "Book").put("durationMs", 30_000).put("mediaType", "audiobook")
+          .put("chapterStartsMs", JSONArray().put(0).put(20_000)))
+        .put(JSONObject().put("id", "next").put("path", nextAudio.absolutePath)
+          .put("title", "Music").put("durationMs", 30_000).put("mediaType", "music")))
+      .put("playback", JSONObject().put("order", JSONArray().put("test").put("next")).put("cursor", 0)))
+    send(JSONObject().put("type", "seek").put("positionMs", 2_000))
+    assertPausedPosition(2_000)
+    instrumentation.runOnMainSync { client.setVisible(false) }
+    val browser = connectBrowser()
+    try {
+      val controller = MediaControllerCompat(context, browser.sessionToken)
+      fun press(key: Int) {
+        instrumentation.runOnMainSync {
+          controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+          controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+        }
+      }
+      press(KeyEvent.KEYCODE_MEDIA_NEXT)
+      assertPausedPosition(12_000)
+      press(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+      assertPausedPosition(2_000)
+      press(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+      assertPausedPosition(0)
+      assertEquals("test", state.optString("currentId"))
+
+      send(JSONObject().put("type", "audiobookMediaButtonsSeek").put("enabled", false))
+      send(JSONObject().put("type", "seek").put("positionMs", 3_000))
+      assertPausedPosition(3_000)
+      press(KeyEvent.KEYCODE_MEDIA_NEXT)
+      assertPausedPosition(20_000)
+      press(KeyEvent.KEYCODE_MEDIA_NEXT)
+      assertTrue(waitFor { it.optString("currentId") == "next" })
+    } finally {
+      instrumentation.runOnMainSync { browser.disconnect() }
+    }
+  }
+
+  @Test
   fun systemMediaKeysReachThePlayingSession() {
     send(JSONObject().put("type", "play"))
     assertTrue(waitFor { it.optBoolean("playing") })
@@ -459,6 +502,7 @@ class NativePlaybackResumptionTest {
 
   @Test
   fun audiobookEqualiserBypassFollowsBackgroundQueueChanges() {
+    send(JSONObject().put("type", "audiobookMediaButtonsSeek").put("enabled", false))
     send(JSONObject().put("type", "queue")
       .put("tracks", JSONArray()
         .put(JSONObject().put("id", "test").put("path", audio.absolutePath)

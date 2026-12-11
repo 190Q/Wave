@@ -178,7 +178,7 @@ test("audiobook exceptions bypass EQ and normalisation without changing music", 
   const originalSettings = { ...state.settings };
   const tracks = [
     { id: "music", title: "Music", path: "http://127.0.0.1:1234/music.mp3", relativePath: "music.mp3", genre: "Music", durationMs: 120000, lufs: -8, peak: null },
-    { id: "book", title: "Book", path: "http://127.0.0.1:1234/book.m4b", relativePath: "book.m4b", genre: null, durationMs: 120000, lufs: -8, peak: null },
+    { id: "book", title: "Book", path: "http://127.0.0.1:1234/book.m4b", relativePath: "book.m4b", genre: "Audiobook", durationMs: 120000, lufs: -8, peak: null },
   ];
   state.tracks = tracks;
   state.tracksById = new Map(tracks.map((track) => [track.id, track]));

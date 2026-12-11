@@ -189,6 +189,8 @@ class Element extends Events {
   getBoundingClientRect() { return { left: 50, top: 50, right: 350, bottom: 400, width: 300, height: 350 }; }
   closest(selector) {
     if (selector === "[data-toggle]" && this.dataset.toggle !== undefined) return this;
+    if (selector === "[data-motion], [data-audiobook-match]" && (this.dataset.motion || this.dataset.audiobookMatch)) return this;
+    if (selector === ".segmented") return this.group ?? null;
     if (selector === "[data-slot-open]" && this.dataset.slotOpen !== undefined) return this;
     if (selector === "[data-slot-set]" && this.dataset.slotSet !== undefined) return this;
     if (selector === "[data-command]" && this.dataset.command !== undefined) return this;
@@ -291,7 +293,7 @@ function setup(device = "desktop", androidPlatform = false) {
         showTitlebar: null, analyticsEnabled: true, localApiEnabled: false, backgroundPlayback: true, stopPlaybackOnClose: true,
         miniShowShuffleRepeat: false, miniCoverBackground: true,
         showAutomaticCollections: true,
-        audiobookIdentifyByGenre: true, audiobookIdentifyByLength: false, audiobookExtensions: ["m4b"], audiobookMinMinutes: 120,
+        audiobookMatchMode: "all", audiobookIdentifyByGenre: true, audiobookIdentifyByLength: false, audiobookExtensions: ["m4b"], audiobookMinMinutes: 120,
         audiobookProgressPercentage: false, audiobookPercentageOnElapsed: false,
         audiobookRewindEnabled: false, audiobookRewindSeconds: 30,
         audiobookIgnoreEq: false, audiobookIgnoreNormalisation: false,
@@ -473,6 +475,32 @@ test("audiobook identification and rewind settings save their controls", async (
     { audiobookExtensions: ["m4b", "mp3"] },
     { audiobookRewindEnabled: false },
   ]);
+});
+
+test("audiobook matching choices use the segmented control and save changes", async () => {
+  const { body, context } = setup();
+  mountSettings();
+  openSettings();
+  assert.match(body.innerHTML, /data-audiobook-match="all" aria-pressed="true">All/);
+  assert.match(body.innerHTML, /data-audiobook-match="any" aria-pressed="false">Any/);
+  assert.match(body.innerHTML, /data-audiobook-match="one" aria-pressed="false">One/);
+  assert.match(body.innerHTML, /data-audiobook-match="off" aria-pressed="false">Off/);
+  const buttons = ["all", "any", "one", "off"].map((value) => {
+    const button = new Element();
+    button.dataset.audiobookMatch = value;
+    return button;
+  });
+  const group = { querySelectorAll: () => buttons };
+  for (const button of buttons) button.group = group;
+  body.dispatch("click", { target: buttons[1] });
+  assert.equal(buttons[1].getAttribute("aria-pressed"), "true");
+  body.dispatch("click", { target: buttons[2] });
+  body.dispatch("click", { target: buttons[3] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(context.saved, [{ audiobookMatchMode: "any" }, { audiobookMatchMode: "one" }, { audiobookMatchMode: "off" }]);
+  assert.equal(buttons[1].getAttribute("aria-pressed"), "false");
+  assert.equal(buttons[2].getAttribute("aria-pressed"), "false");
+  assert.equal(buttons[3].getAttribute("aria-pressed"), "true");
 });
 
 test("audiobook processing exceptions save independently", async () => {

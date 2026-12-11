@@ -29,6 +29,7 @@ const { audiobookExtensions, mediaTypeOf } = await vite.ssrLoadModule("/src/lib/
 const { Player } = await vite.ssrLoadModule("/src/lib/player.ts");
 
 const settings = {
+  audiobookMatchMode: "any",
   audiobookIdentifyByGenre: true,
   audiobookIdentifyByLength: false,
   audiobookExtensions: ["m4b"],
@@ -56,6 +57,33 @@ test("identification combines extension, genre and optional minimum length rules
   assert.equal(mediaTypeOf({ ...book, durationMs: 7199999 }, length), "music");
   assert.equal(mediaTypeOf({ ...book, durationMs: 7200000 }, length), "audiobook");
   assert.equal(mediaTypeOf({ ...book, relativePath: "episode.mp3", genre: "Podcast" }, length), "podcast");
+});
+
+test("identification matches all, any or exactly one enabled rule", () => {
+  const rules = {
+    ...settings,
+    audiobookMatchMode: "all",
+    audiobookIdentifyByLength: true,
+  };
+  const both = { ...book, genre: "Audiobook", durationMs: 7200000 };
+  const one = { ...both, relativePath: "story.mp3", genre: "Music" };
+  const none = { ...one, durationMs: 1000 };
+  assert.equal(mediaTypeOf(both, rules), "audiobook");
+  assert.equal(mediaTypeOf(one, rules), "music");
+  assert.equal(mediaTypeOf(one, { ...rules, audiobookMatchMode: "any" }), "audiobook");
+  assert.equal(mediaTypeOf(both, { ...rules, audiobookMatchMode: "any" }), "audiobook");
+  assert.equal(mediaTypeOf(one, { ...rules, audiobookMatchMode: "one" }), "audiobook");
+  assert.equal(mediaTypeOf(both, { ...rules, audiobookMatchMode: "one" }), "music");
+  assert.equal(mediaTypeOf(none, { ...rules, audiobookMatchMode: "one" }), "music");
+  assert.equal(mediaTypeOf(both, { ...rules, audiobookMatchMode: "off" }), "music");
+  assert.equal(mediaTypeOf({ ...both, genre: "Audiobook, Podcast" }, { ...rules, audiobookMatchMode: "off" }), "podcast");
+  assert.equal(mediaTypeOf(book), "music");
+  assert.equal(mediaTypeOf({ ...book, genre: "Audiobook" }), "audiobook");
+  const disabled = { ...rules, audiobookExtensions: [], audiobookIdentifyByGenre: false, audiobookIdentifyByLength: false };
+  for (const audiobookMatchMode of ["all", "any", "one", "off"]) {
+    assert.equal(mediaTypeOf(both, { ...disabled, audiobookMatchMode }), "music");
+  }
+  assert.equal(mediaTypeOf(one, { ...disabled, audiobookIdentifyByLength: true }), "audiobook");
 });
 
 test("linked audio uses its actual extension rather than the library link or Android URI", () => {

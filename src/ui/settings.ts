@@ -48,6 +48,7 @@ import {
 } from "../lib/state";
 import type {
   AnalyticsStats,
+  AudiobookMatchMode,
   FontChoice,
   LibraryInfo,
   ReduceMotionMode,
@@ -72,7 +73,7 @@ import { paintSwitch } from "./switch";
 import { openUpdate } from "./update";
 
 const DIALOG_MS = 220;
-const MOTION_CHOICE_MS = 280;
+const SEGMENT_CHOICE_MS = 280;
 const SWITCH_REFRESH_MS = 250;
 
 /** The settings that are plain on/off switches. */
@@ -108,6 +109,13 @@ const MOTION_OPTIONS: { value: ReduceMotionMode; label: string }[] = [
   { value: "system", label: "System" },
   { value: "on", label: "Reduce" },
   { value: "off", label: "Full" },
+];
+
+const AUDIOBOOK_MATCH_OPTIONS: { value: AudiobookMatchMode; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "any", label: "Any" },
+  { value: "one", label: "One" },
+  { value: "off", label: "Off" },
 ];
 
 const CATEGORIES = [
@@ -155,16 +163,22 @@ function miniPlayerHtml(settings: Settings): string {
 function audiobooksHtml(settings: Settings): string {
   return section(
     "Identify audiobooks",
-    `<p class="settings-hint">A track is treated as an audiobook if it matches any of these rules.</p>
+    `<div class="settings-row is-segmented">
+      <div class="settings-text">
+        <span class="settings-label">Match rules</span>
+        <span class="settings-hint">All requires every enabled rule. Any requires at least one. One requires exactly one. Off disables identification. If no rules are enabled, no tracks match.</span>
+      </div>
+      ${segmentedHtml("Match audiobook rules", "audiobook-match", settings.audiobookMatchMode, AUDIOBOOK_MATCH_OPTIONS)}
+    </div>
     ${toggleRow(
       "audiobookIdentifyByGenre",
       "Audiobook genre",
-      "Identify tracks with audiobook in their genre tag.",
+      "Matches tracks with audiobook in their genre tag.",
       settings.audiobookIdentifyByGenre,
     )}
     <div class="settings-row is-stacked">
       <label class="settings-label" for="audiobook-extensions">File extensions</label>
-      <span class="settings-hint">Separate extensions with commas; type or choose each one. You can also type your own. Every matching file is treated as an audiobook; leave empty to disable this rule. Suggestions do not add support for importing other formats.</span>
+      <span class="settings-hint">Separate extensions with commas; type or choose each one. A file matches this rule if its extension is listed. Leave empty to disable this rule. Suggestions do not add support for importing other formats.</span>
       <input class="import-input" id="audiobook-extensions" type="text" data-setting-extensions
         value="${escapeHtml(settings.audiobookExtensions.join(", "))}" placeholder="m4b, mp3"
         role="combobox" aria-autocomplete="list" aria-expanded="false"
@@ -173,7 +187,7 @@ function audiobooksHtml(settings: Settings): string {
     ${toggleRow(
       "audiobookIdentifyByLength",
       "Identify by length",
-      "Treat tracks at least as long as the minimum length as audiobooks.",
+      "Matches tracks at least as long as the minimum length.",
       settings.audiobookIdentifyByLength,
     )}
     <div class="settings-row">
@@ -298,7 +312,7 @@ export function mountSettings(): void {
   const scrollPositions = new Map<Category, number>();
   let categoryScrollTop = 0;
   let refreshPending = false;
-  let motionTimer: number | null = null;
+  let segmentTimer: number | null = null;
   let switchTimer: number | null = null;
   let lastBodyScrollTop = body.scrollTop;
 
@@ -530,7 +544,7 @@ export function mountSettings(): void {
     const hovered = body.querySelector<HTMLElement>(".switch:hover")?.dataset.toggle;
     const active = document.activeElement as HTMLElement | null;
     const focused = [
-      ["toggle", "toggle"], ["motion", "motion"], ["algorithm", "algorithm"], ["font", "font"], ["slot-open", "slotOpen"],
+      ["toggle", "toggle"], ["motion", "motion"], ["audiobook-match", "audiobookMatch"], ["algorithm", "algorithm"], ["font", "font"], ["slot-open", "slotOpen"],
     ].map(([attribute, key]) => {
       const value = active?.closest<HTMLElement>(`[data-${attribute}]`)?.dataset[key];
       return value === undefined ? null : `[data-${attribute}="${value}"]`;
@@ -573,7 +587,7 @@ export function mountSettings(): void {
       refreshPending = true;
       return;
     }
-    if (motionTimer !== null || switchTimer !== null) {
+    if (segmentTimer !== null || switchTimer !== null) {
       refreshPending = true;
       return;
     }
@@ -692,7 +706,7 @@ export function mountSettings(): void {
 
   /** Slides the highlight under the chosen segment, rather than jumping. */
   const placeThumb = (animate: boolean): void => {
-    const group = body.querySelector<HTMLElement>(".segmented");
+    const group = body.querySelector<HTMLElement>(`[data-settings-page="${category}"] .segmented`);
     const thumb = group?.querySelector<HTMLElement>(".segmented-thumb");
     const chosen = group?.querySelector<HTMLElement>(".segment.is-on");
     if (!group || !thumb || !chosen) {
@@ -750,17 +764,20 @@ export function mountSettings(): void {
       return;
     }
 
-    const motion = target.closest<HTMLElement>("[data-motion]");
-    if (motion?.dataset.motion) {
-      if (motion.dataset.motion === draft.reduceMotion) return;
-      if (motionTimer !== null) window.clearTimeout(motionTimer);
-      motionTimer = window.setTimeout(() => {
-        motionTimer = null;
+    const segment = target.closest<HTMLElement>("[data-motion], [data-audiobook-match]");
+    if (segment) {
+      const motion = segment.dataset.motion as ReduceMotionMode | undefined;
+      const audiobookMatch = segment.dataset.audiobookMatch as AudiobookMatchMode | undefined;
+      if ((!motion && !audiobookMatch) || (motion && motion === draft.reduceMotion) ||
+          (audiobookMatch && audiobookMatch === draft.audiobookMatchMode)) return;
+      if (segmentTimer !== null) window.clearTimeout(segmentTimer);
+      segmentTimer = window.setTimeout(() => {
+        segmentTimer = null;
         if (refreshPending && dialog.open && !dialog.classList.contains("is-closed")) refresh();
-      }, MOTION_CHOICE_MS);
-      paintChoice(motion, ".segmented", "[data-motion]");
+      }, SEGMENT_CHOICE_MS);
+      paintChoice(segment, ".segmented", motion ? "[data-motion]" : "[data-audiobook-match]");
       placeThumb(true);
-      saveChange({ reduceMotion: motion.dataset.motion as ReduceMotionMode });
+      saveChange(motion ? { reduceMotion: motion } : { audiobookMatchMode: audiobookMatch });
       return;
     }
 
@@ -1176,11 +1193,6 @@ function appearanceHtml(
   busy: boolean,
   error: string,
 ): string {
-  const segments = MOTION_OPTIONS.map(
-    (option) => `
-      <button class="segment${settings.reduceMotion === option.value ? " is-on" : ""}" type="button" data-motion="${option.value}" aria-pressed="${settings.reduceMotion === option.value}">${escapeHtml(option.label)}</button>`,
-  ).join("");
-
   const selected = settings.font ?? "alte-haas";
   const choices = FONT_OPTIONS.map((option) => `
     <button class="choice${selected === option.value ? " is-on" : ""}" type="button" data-font="${option.value}" aria-pressed="${selected === option.value}"${busy ? " disabled" : ""}>
@@ -1220,15 +1232,12 @@ function appearanceHtml(
     ${error ? `<p class="settings-font-error" role="alert">${escapeHtml(error)}</p>` : ""}`,
   ) + section(
     "Appearance",
-    `<div class="settings-row is-motion">
+    `<div class="settings-row is-segmented">
       <div class="settings-text">
         <span class="settings-label">Reduce motion</span>
         <span class="settings-hint">System follows the device preference. Reduce limits motion. Full uses full motion where available. The theme sweep and queue wash are the two effects people notice most.</span>
       </div>
-      <div class="segmented" role="group" aria-label="Reduce motion">
-        <span class="segmented-thumb" aria-hidden="true"></span>
-        ${segments}
-      </div>
+      ${segmentedHtml("Reduce motion", "motion", settings.reduceMotion, MOTION_OPTIONS)}
     </div>`,
   );
 }
@@ -1743,6 +1752,15 @@ function section(title: string, inner: string): string {
     <h3 class="settings-title">${escapeHtml(title)}</h3>
     ${inner}
   </section>`;
+}
+
+function segmentedHtml(label: string, attribute: string, selected: string, options: { value: string; label: string }[]): string {
+  const segments = options.map((option) => `
+    <button class="segment${selected === option.value ? " is-on" : ""}" type="button" data-${attribute}="${option.value}" aria-pressed="${selected === option.value}">${escapeHtml(option.label)}</button>`).join("");
+  return `<div class="segmented" role="group" aria-label="${escapeHtml(label)}">
+    <span class="segmented-thumb" aria-hidden="true"></span>
+    ${segments}
+  </div>`;
 }
 
 function categoryHtml(id: Category, current: Category, inner: string): string {

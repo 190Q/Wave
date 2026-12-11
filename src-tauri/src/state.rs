@@ -39,6 +39,9 @@ fn is_hyprland_environment(signature: Option<&str>, desktop: Option<&str>, sessi
 fn sanitise_audiobook_settings(settings: &mut Settings) {
     settings.audiobook_rewind_seconds = settings.audiobook_rewind_seconds.clamp(1, 300);
     settings.audiobook_min_minutes = settings.audiobook_min_minutes.clamp(1, 1440);
+    if !matches!(settings.audiobook_match_mode.as_str(), "all" | "any" | "one" | "off") {
+        settings.audiobook_match_mode = "all".to_string();
+    }
     let mut seen = HashSet::new();
     settings.audiobook_extensions = settings.audiobook_extensions.iter()
         .map(|value| value.trim().trim_start_matches('.').to_lowercase())
@@ -171,6 +174,7 @@ pub struct Settings {
     pub resume_on_launch: bool,
     pub resume_collections: bool,
     pub show_automatic_collections: bool,
+    pub audiobook_match_mode: String,
     pub audiobook_identify_by_genre: bool,
     pub audiobook_identify_by_length: bool,
     pub audiobook_extensions: Vec<String>,
@@ -239,6 +243,7 @@ impl Default for Settings {
             resume_on_launch: true,
             resume_collections: true,
             show_automatic_collections: true,
+            audiobook_match_mode: "all".to_string(),
             audiobook_identify_by_genre: true,
             audiobook_identify_by_length: false,
             audiobook_extensions: vec!["m4b".to_string()],
@@ -1875,6 +1880,7 @@ mod tests {
         assert!(!old.audiobook_ignore_normalisation);
         assert_eq!(old.audiobook_rewind_seconds, 30);
         assert_eq!(old.audiobook_min_minutes, 120);
+        assert_eq!(old.audiobook_match_mode, "all");
         assert!(old.audiobook_identify_by_genre);
         assert!(!old.audiobook_identify_by_length);
         assert_eq!(old.audiobook_extensions, ["m4b"]);
@@ -1885,6 +1891,7 @@ mod tests {
             "audiobookRewindSeconds": 999,
             "audiobookMinMinutes": 0,
             "audiobookIdentifyByLength": true,
+            "audiobookMatchMode": "one",
             "audiobookIgnoreEq": true,
             "audiobookIgnoreNormalisation": true,
             "audiobookExtensions": [".M4B", "mp3", "MP3", "CUSTOM~AUDIO", "bad/path"]
@@ -1894,9 +1901,16 @@ mod tests {
         assert_eq!(enabled.audiobook_extensions, ["m4b", "mp3", "custom~audio"]);
         let restored: Settings = serde_json::from_value(serde_json::to_value(&enabled).unwrap()).unwrap();
         assert!(restored.audiobook_identify_by_length);
+        assert_eq!(restored.audiobook_match_mode, "one");
         assert!(restored.audiobook_ignore_eq);
         assert!(restored.audiobook_ignore_normalisation);
         assert_eq!(restored.audiobook_extensions, ["m4b", "mp3", "custom~audio"]);
+        let off = merge_settings(&restored, patch(serde_json::json!({ "audiobookMatchMode": "off" }))).unwrap();
+        let saved: Settings = serde_json::from_value(serde_json::to_value(&off).unwrap()).unwrap();
+        assert_eq!(saved.audiobook_match_mode, "off");
+        assert_eq!(saved.audiobook_extensions, restored.audiobook_extensions);
+        let invalid = merge_settings(&restored, patch(serde_json::json!({ "audiobookMatchMode": "invalid" }))).unwrap();
+        assert_eq!(invalid.audiobook_match_mode, "all");
     }
 
     #[test]

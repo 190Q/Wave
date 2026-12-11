@@ -105,6 +105,7 @@ function defaultSettings(): Settings {
     resumeOnLaunch: true,
     resumeCollections: true,
     showAutomaticCollections: true,
+    audiobookMatchMode: "all",
     audiobookIdentifyByGenre: true,
     audiobookIdentifyByLength: false,
     audiobookExtensions: ["m4b"],

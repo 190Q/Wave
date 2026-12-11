@@ -24,7 +24,8 @@ test("audiobook bookmarks can be saved, opened and edited without losing the bro
       const { context, page } = await openApp(viewport);
       try {
         const trackId = await page.evaluate(async () => {
-          const { currentTrack, player } = await import("/src/lib/state.ts");
+          const { currentTrack, getState, player } = await import("/src/lib/state.ts");
+          getState().settings.audiobookMatchMode = "any";
           const track = currentTrack();
           track.genre = "Audiobook";
           const snapshot = player.snapshot();
@@ -100,6 +101,7 @@ test("audiobook bookmark settings and song menu open the selected book", async (
   try {
     const { trackId, emptyId } = await page.evaluate(async () => {
       const { getState, saveBookmark, player } = await import("/src/lib/state.ts");
+      getState().settings.audiobookMatchMode = "any";
       const tracks = getState().tracks.filter((track) => track.id !== player.currentId).slice(0, 31);
       for (const track of tracks) {
         track.genre = "Audiobook";
@@ -3541,7 +3543,8 @@ test("audiobook seek controls replace playback modes across layouts", async (t) 
       const { context, page } = await openApp(viewport);
       try {
         await page.evaluate(async () => {
-          const { currentTrack, player } = await import("/src/lib/state.ts");
+          const { currentTrack, getState, player } = await import("/src/lib/state.ts");
+          getState().settings.audiobookMatchMode = "any";
           currentTrack().genre = "Audiobook";
           const snapshot = player.snapshot();
           player.setQueue(snapshot.sourceId, snapshot.sourceName, [...snapshot.order], snapshot.currentId, false);
@@ -3622,10 +3625,32 @@ test("audiobook identification and playback settings work across layouts", async
           const { currentTrack } = await import("/src/lib/state.ts");
           currentTrack().genre = "Audiobook";
           currentTrack().relativePath = "chapter.mp3";
+          currentTrack().audioExtension = "mp3";
         });
+        const all = page.locator('[data-audiobook-match="all"]');
+        const any = page.locator('[data-audiobook-match="any"]');
+        const one = page.locator('[data-audiobook-match="one"]');
+        const off = page.locator('[data-audiobook-match="off"]');
+        assert.equal(await all.getAttribute("aria-pressed"), "true");
+        for (const [choice, mode] of [[any, "any"], [one, "one"], [all, "all"], [off, "off"], [any, "any"]]) {
+          await choice.click();
+          await page.waitForFunction(async (value) =>
+            (await import("/src/lib/state.ts")).getState().settings.audiobookMatchMode === value, mode);
+          assert.equal(await choice.getAttribute("aria-pressed"), "true");
+          assert.equal(await choice.evaluate((button) => {
+            const thumb = button.parentElement.querySelector(".segmented-thumb");
+            const selected = button.getBoundingClientRect();
+            const highlight = thumb.getBoundingClientRect();
+            return Math.abs(selected.left - highlight.left) < 1 && Math.abs(selected.width - highlight.width) < 1;
+          }), true);
+        }
         assert.equal(await percentage.getAttribute("aria-checked"), "false");
         assert.equal(await placement.isDisabled(), true);
         await percentage.click();
+        await page.waitForFunction(() => document.querySelector("#time-total").textContent.endsWith("%"));
+        await off.click();
+        await page.waitForFunction(() => !document.querySelector("#time-total").textContent.endsWith("%"));
+        await any.click();
         await page.waitForFunction(() => document.querySelector("#time-total").textContent.endsWith("%"));
         assert.equal(await placement.isEnabled(), true);
         await placement.click();
@@ -3672,6 +3697,15 @@ test("audiobook identification and playback settings work across layouts", async
         await rewind.click();
         assert.equal(await seconds.isDisabled(), true);
         assert.equal(await minutes.isEnabled(), true);
+        await off.click();
+        await page.waitForFunction(async () =>
+          (await import("/src/lib/state.ts")).getState().settings.audiobookMatchMode === "off");
+        await page.locator("#settings-close").click();
+        await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+        await page.locator("#settings-open").click();
+        assert.equal(await off.getAttribute("aria-pressed"), "true");
+        assert.equal(await extensions.inputValue(), "m4b, mp3, m4a");
+        assert.equal(await length.getAttribute("aria-checked"), "true");
       } finally {
         await context.close();
       }
@@ -3918,7 +3952,10 @@ test("switches slide in settings and the equaliser unless motion is reduced", as
         await page.locator("#eq-close").click();
         await page.locator("#eq-modal").waitFor({ state: "hidden" });
         await page.locator("#settings-open").click();
-        if (viewport.device !== "desktop") await page.locator('[data-category="playback"]').click();
+        if (viewport.device !== "desktop" && await page.locator("#settings-back").isVisible()) {
+          await page.locator("#settings-back").click();
+        }
+        await page.locator('[data-category="playback"]').click();
         await expectSlide('[data-toggle="resumeOnLaunch"]');
         await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({ reduceMotion: "system" }));
         await page.waitForFunction(() => document.documentElement.classList.contains("is-reduced-motion"));
@@ -3943,7 +3980,7 @@ test("automatic settings saves retain focus and the motion-choice animation", as
     await page.waitForFunction(async () =>
       (await import("/src/lib/state.ts")).getState().settings.reduceMotion === "off");
     assert.equal(await choice.evaluate((button) => document.activeElement === button), true);
-    assert.ok(await page.locator(".segmented-thumb").evaluate((thumb) =>
+    assert.ok(await page.locator('[data-settings-page="appearance"] .segmented-thumb').evaluate((thumb) =>
       thumb.getAnimations().some((animation) => animation.playState === "running")));
     await page.waitForTimeout(350);
     assert.equal(await choice.evaluate((button) => document.activeElement === button), true);

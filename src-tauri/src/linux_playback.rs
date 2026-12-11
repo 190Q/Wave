@@ -27,11 +27,20 @@ fn media_type_for_path(row: &crate::catalog::TrackRow, settings: &crate::state::
     let name = path.rsplit(['/', '\\']).next().unwrap_or("");
     let extension = name.rsplit_once('.').map(|(_, extension)| extension.to_lowercase()).unwrap_or_default();
     let genre = row.genre.as_deref().unwrap_or("").to_lowercase();
-    if settings.audiobook_extensions.contains(&extension)
-        || (settings.audiobook_identify_by_genre && genre.contains("audiobook"))
-        || (settings.audiobook_identify_by_length
-            && row.duration_ms >= u64::from(settings.audiobook_min_minutes) * 60_000)
-    {
+    let rules = [
+        (!settings.audiobook_extensions.is_empty()).then(|| settings.audiobook_extensions.contains(&extension)),
+        settings.audiobook_identify_by_genre.then(|| genre.contains("audiobook")),
+        settings.audiobook_identify_by_length.then(|| row.duration_ms >= u64::from(settings.audiobook_min_minutes) * 60_000),
+    ];
+    let enabled = rules.iter().flatten().count();
+    let matched = rules.iter().flatten().filter(|&&matched| matched).count();
+    let is_audiobook = enabled > 0 && match settings.audiobook_match_mode.as_str() {
+        "any" => matched > 0,
+        "one" => matched == 1,
+        "off" => false,
+        _ => matched == enabled,
+    };
+    if is_audiobook {
         "audiobook"
     } else if genre.contains("podcast") || genre.contains("spoken word") {
         "podcast"
@@ -2916,6 +2925,8 @@ mod tests {
             duration_ms: 7_200_000,
             ..Default::default()
         };
+        assert_eq!(media_type_for_path(&row, &settings, &row.rel_path), "podcast");
+        settings.audiobook_match_mode = "any".into();
         assert_eq!(media_type_for_path(&row, &settings, &row.rel_path), "audiobook");
         settings.audiobook_extensions.clear();
         assert_eq!(media_type_for_path(&row, &settings, &row.rel_path), "podcast");
@@ -2928,6 +2939,23 @@ mod tests {
         assert_eq!(media_type_for_path(&row, &settings, &row.rel_path), "music");
         settings.audiobook_extensions.push("m4b".into());
         assert_eq!(media_type_for_path(&row, &settings, "/books/linked.m4b"), "audiobook");
+        settings.audiobook_identify_by_genre = true;
+        settings.audiobook_identify_by_length = true;
+        settings.audiobook_match_mode = "all".into();
+        assert_eq!(media_type_for_path(&row, &settings, "/books/linked.m4b"), "audiobook");
+        assert_eq!(media_type_for_path(&row, &settings, "/books/linked.mp3"), "music");
+        settings.audiobook_match_mode = "off".into();
+        assert_eq!(media_type_for_path(&row, &settings, "/books/linked.m4b"), "music");
+        settings.audiobook_match_mode = "one".into();
+        assert_eq!(media_type_for_path(&row, &settings, "/books/linked.m4b"), "music");
+        settings.audiobook_identify_by_length = false;
+        assert_eq!(media_type_for_path(&row, &settings, "/books/linked.mp3"), "audiobook");
+        settings.audiobook_identify_by_genre = false;
+        settings.audiobook_extensions.clear();
+        for mode in ["all", "any", "one", "off"] {
+            settings.audiobook_match_mode = mode.into();
+            assert_eq!(media_type_for_path(&row, &settings, "/books/linked.m4b"), "music");
+        }
     }
 
     fn track(id: &str) -> NativeTrack {

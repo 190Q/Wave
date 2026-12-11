@@ -1048,6 +1048,7 @@ test("audiobook normalisation responds to settings and identification changes du
     normalizeVolume: true,
     audiobookIgnoreNormalisation: false,
     audiobookExtensions: ["m4b"],
+    audiobookMatchMode: "all",
     audiobookIdentifyByGenre: true,
     audiobookIdentifyByLength: false,
   });
@@ -1063,6 +1064,12 @@ test("audiobook normalisation responds to settings and identification changes du
   assert.ok(Math.abs(audio.volume - 10 ** (-6 / 20)) < 0.001);
 
   await save({ audiobookIgnoreNormalisation: true });
+  assert.ok(Math.abs(audio.volume - 10 ** (-6 / 20)) < 0.001);
+  await save({ audiobookMatchMode: "any" });
+  assert.equal(audio.volume, 1);
+  await save({ audiobookMatchMode: "all" });
+  assert.ok(Math.abs(audio.volume - 10 ** (-6 / 20)) < 0.001);
+  await save({ audiobookMatchMode: "any" });
   assert.equal(audio.volume, 1);
   await save({ audiobookExtensions: [] });
   assert.ok(Math.abs(audio.volume - 10 ** (-6 / 20)) < 0.001);

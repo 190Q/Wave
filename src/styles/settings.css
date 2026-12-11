@@ -38,7 +38,7 @@
   margin-top: 0.125rem;
 }
 
-.settings-row.is-motion {
+.settings-row.is-segmented {
   flex-wrap: wrap;
 }
 

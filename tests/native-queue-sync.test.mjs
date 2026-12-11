@@ -260,6 +260,15 @@ test("native queue is reclassified when identification settings change", async (
   app.subscribe(app.syncNativeQueue);
   messages.length = 0;
   await app.updateSettings({ audiobookExtensions: ["mp3"] });
+  await app.updateSettings({ audiobookMatchMode: "any" });
+  assert.equal(queueMessages().at(-1).tracks[0].mediaType, "audiobook");
+  await app.updateSettings({ audiobookMatchMode: "all" });
+  assert.equal(queueMessages().at(-1).tracks[0].mediaType, "music");
+  await app.updateSettings({ audiobookMatchMode: "any" });
+  assert.equal(queueMessages().at(-1).tracks[0].mediaType, "audiobook");
+  await app.updateSettings({ audiobookMatchMode: "off" });
+  assert.equal(queueMessages().at(-1).tracks[0].mediaType, "music");
+  await app.updateSettings({ audiobookMatchMode: "any" });
   assert.equal(queueMessages().at(-1).tracks[0].mediaType, "audiobook");
   await app.updateSettings({ audiobookExtensions: [] });
   assert.equal(queueMessages().at(-1).tracks[0].mediaType, "music");

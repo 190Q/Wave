@@ -434,6 +434,7 @@ const state: AppState = {
     resumeOnLaunch: true,
     resumeCollections: true,
     showAutomaticCollections: true,
+    audiobookMatchMode: "all",
     audiobookIdentifyByGenre: true,
     audiobookIdentifyByLength: false,
     audiobookExtensions: ["m4b"],
@@ -1005,7 +1006,8 @@ function syncAudiobookIdentification(previous: Settings): void {
   const track = currentTrack();
   const modesPreviouslyAllowed = !track || previous.audiobookShowShuffleRepeat ||
     mediaTypeOf(track, previous) !== "audiobook";
-  const unchanged = previous.audiobookIdentifyByGenre === current.audiobookIdentifyByGenre &&
+  const unchanged = previous.audiobookMatchMode === current.audiobookMatchMode &&
+      previous.audiobookIdentifyByGenre === current.audiobookIdentifyByGenre &&
       previous.audiobookIdentifyByLength === current.audiobookIdentifyByLength &&
       sameList(previous.audiobookExtensions, current.audiobookExtensions) &&
       (!current.audiobookIdentifyByLength || previous.audiobookMinMinutes === current.audiobookMinMinutes);

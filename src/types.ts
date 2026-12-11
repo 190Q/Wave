@@ -196,6 +196,7 @@ export interface Settings {
   /** Remembers the queue, cursor and position for each collection. */
   resumeCollections: boolean;
   showAutomaticCollections: boolean;
+  audiobookMatchMode: AudiobookMatchMode;
   audiobookIdentifyByGenre: boolean;
   audiobookIdentifyByLength: boolean;
   audiobookExtensions: string[];
@@ -404,6 +405,8 @@ export type PlayReason = "open" | "ended" | "skipped" | "stopped" | "error";
 
 /** Which of the three things that play a clock is running against. */
 export type MediaType = "music" | "audiobook" | "podcast";
+
+export type AudiobookMatchMode = "all" | "any" | "one" | "off";
 
 /** One listen, as it is written to the local record. */
 export interface PlayRecord {

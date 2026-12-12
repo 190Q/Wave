@@ -225,6 +225,88 @@ async function openApp(viewport) {
   return { context, page };
 }
 
+test("dock progress moves smoothly and stays aligned in normal and mini player views", async (t) => {
+  for (const mini of [false, true]) {
+    await t.test(mini ? "mini player" : "normal player", async () => {
+      const { context, page } = await openApp({ ...viewports[0], deviceScaleFactor: 1.25 });
+      try {
+        if (mini) {
+          await page.setViewportSize({ width: 340, height: 92 });
+          await page.evaluate(async () => (await import("/src/lib/state.ts")).toggleMiniPlayer());
+          await page.locator("html.is-mini-player #dock").waitFor();
+        }
+        const dock = await page.locator("#dock").boundingBox();
+        assert.ok(dock);
+        const y = dock.y + 8;
+        await page.mouse.move(dock.x + dock.width / 2, y);
+        await page.mouse.down();
+        assert.equal(await page.locator("#dock").evaluate((element) => element.classList.contains("is-scrubbing")), true);
+        let previousPosition;
+        for (const fraction of [0, 0.137, 0.371, 0.372, 0.812, 1, 0.25]) {
+          await page.mouse.move(dock.x + dock.width * fraction, y);
+          const geometry = await page.locator("#dock").evaluate((element) => {
+            const fill = element.querySelector(".dock-fill");
+            const edge = element.querySelector(".dock-edge");
+            const transform = new DOMMatrixReadOnly(getComputedStyle(fill).transform);
+            return {
+              fill: fill.getBoundingClientRect().right,
+              width: fill.getBoundingClientRect().width,
+              start: element.getBoundingClientRect().left + element.clientLeft,
+              containerWidth: element.clientWidth,
+              edge: edge.getBoundingClientRect().right,
+              markerInFill: edge.parentElement === fill,
+              scaleX: transform.a,
+              scaleY: transform.d,
+              willChange: getComputedStyle(fill).willChange,
+            };
+          });
+          assert.ok(Math.abs(geometry.fill - geometry.edge) < 0.1, JSON.stringify(geometry));
+          assert.ok(Math.abs(geometry.fill - geometry.start - geometry.containerWidth * fraction) < 1, JSON.stringify(geometry));
+          assert.ok(Math.abs(geometry.width - geometry.containerWidth) < 1, JSON.stringify(geometry));
+          assert.equal(geometry.markerInFill, true);
+          assert.equal(geometry.scaleX, 1);
+          assert.equal(geometry.scaleY, 1);
+          assert.equal(geometry.willChange, "transform");
+          if (fraction === 0.372) {
+            assert.ok(geometry.fill - previousPosition > 0.1 && geometry.fill - previousPosition < 1, JSON.stringify(geometry));
+          }
+          previousPosition = geometry.fill;
+        }
+        await page.mouse.up();
+        await page.locator("#play").click();
+        await page.waitForFunction(async () => {
+          const { player } = await import("/src/lib/state.ts");
+          return player.snapshot().playing && player.snapshot().durationMs > 0 &&
+            !document.documentElement.classList.contains("is-theming");
+        });
+        const positions = await page.evaluate(async () => {
+          const { player } = await import("/src/lib/state.ts");
+          return new Promise((resolve, reject) => {
+            const values = [];
+            const timer = window.setTimeout(() => {
+              stop();
+              reject(new Error("Playback progress did not advance"));
+            }, 3000);
+            const stop = player.onProgress(() => {
+              const fill = document.querySelector(".dock-fill");
+              values.push(new DOMMatrixReadOnly(getComputedStyle(fill).transform).m41);
+              if (values.length === 24) {
+                window.clearTimeout(timer);
+                stop();
+                resolve(values);
+              }
+            });
+          });
+        });
+        const movement = positions.slice(1).map((position, index) => position - positions[index]);
+        assert.ok(movement.filter((distance) => distance > 0 && distance < 1).length > 10, JSON.stringify(positions));
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("phone theme choices update while saving without interrupting the dialog animation", async (t) => {
   for (const viewport of [viewports[2], viewports[4]]) {
     await t.test(viewport.name, async () => {

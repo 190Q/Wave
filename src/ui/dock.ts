@@ -91,8 +91,7 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
   let percentageOnElapsed = false;
 
   const setProgress = (fraction: number): void => {
-    fill.style.transform = `scaleX(${fraction})`;
-    edge.style.transform = `translateX(calc(${fraction * 100}% - 0.125rem))`;
+    fill.style.transform = `translateX(calc(${fraction * 100}% - 100%))`;
   };
 
   const stopReset = (): void => {

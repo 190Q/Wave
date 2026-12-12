@@ -30,34 +30,30 @@
   bottom: 0;
   width: 100%;
   background: var(--accent-soft);
-  transform-origin: 0 0;
-  transform: scaleX(var(--progress, 0));
+  transform: translateX(-100%);
+  will-change: transform;
   pointer-events: none;
 }
 
 .dock-edge {
   position: absolute;
-  left: 0;
+  right: 0;
   top: 0;
   bottom: 0;
-  width: 100%;
+  width: 0.125rem;
   border-left: 0.125rem solid var(--accent);
-  transform: translateX(calc(var(--progress, 0) * 100% - 0.125rem));
   pointer-events: none;
 }
 
-.dock.is-scrubbing .dock-fill,
-.dock.is-scrubbing .dock-edge {
+.dock.is-scrubbing .dock-fill {
   transition: none;
 }
 
-.dock.is-rewinding .dock-fill,
-.dock.is-rewinding .dock-edge {
+.dock.is-rewinding .dock-fill {
   transition: transform 0.55s var(--ease);
 }
 
-.dock.is-resetting .dock-fill,
-.dock.is-resetting .dock-edge {
+.dock.is-resetting .dock-fill {
   transition: transform 0.3s var(--ease);
 }
 

@@ -222,6 +222,8 @@ after(() => vite.close());
 const { mountDock, toggleCurrentLike } = await vite.ssrLoadModule("/src/ui/dock.ts");
 const { createSheetVisibility } = await vite.ssrLoadModule("/src/ui/sheet-visibility.ts");
 
+const progressTransform = (fraction) => `translateX(calc(${fraction * 100}% - 100%))`;
+
 test("audiobooks replace shuffle and repeat with ten-second seek controls", () => {
   for (const kind of ["desktop", "android", "linuxPhone"]) {
     const { elements } = setup(kind);
@@ -267,7 +269,7 @@ test("audiobook progress and seeking span the whole file, including with an old 
     { startMs: 90000, endMs: 120000 },
   ];
   mountDock();
-  assert.equal(fill.style.transform, "scaleX(0.375)");
+  assert.equal(fill.style.transform, progressTransform(0.375));
   assert.equal(elements["dock-position"].textContent, "1 / 1");
   assert.equal(elements.shuffle.hidden, true);
   assert.equal(elements.repeat.disabled, true);
@@ -275,7 +277,7 @@ test("audiobook progress and seeking span the whole file, including with an old 
   context.state.settings.audiobookChapterProgress = true;
   context.state.settings.audiobookShowShuffleRepeat = true;
   context.change();
-  assert.equal(fill.style.transform, "scaleX(0.375)");
+  assert.equal(fill.style.transform, progressTransform(0.375));
   assert.equal(elements["time-now"].textContent, "0:45");
   assert.equal(elements["time-total"].textContent, "2:00");
   assert.equal(elements.shuffle.hidden, false);
@@ -383,7 +385,7 @@ test("audiobook rewind animates progress and respects reduced motion", () => {
   context.position = 30000;
   context.progress(context.position, 120000);
   assert.equal(elements.dock.classList.contains("is-rewinding"), true);
-  assert.equal(fill.style.transform, "scaleX(0.25)");
+  assert.equal(fill.style.transform, progressTransform(0.25));
   const reduced = setup("desktop");
   context.state.settings.audiobookRewindEnabled = true;
   context.position = 60000;
@@ -404,20 +406,20 @@ test("track navigation resets progress smoothly before resuming playback updates
   context.reduceMotion = false;
   context.position = 60000;
   mountDock();
-  assert.equal(fill.style.transform, "scaleX(0.5)");
+  assert.equal(fill.style.transform, progressTransform(0.5));
 
   context.track = { id: "next" };
   context.travel = 1;
   context.position = 0;
   context.change();
   assert.equal(elements.dock.classList.contains("is-resetting"), true);
-  assert.equal(fill.style.transform, "scaleX(0)");
-  assert.equal(edge.style.transform, "translateX(calc(0% - 0.125rem))");
+  assert.equal(fill.style.transform, progressTransform(0));
+  assert.equal(edge.style.transform, undefined);
   assert.equal(timers.get(1).delay, 300);
 
   context.position = 500;
   context.progress(context.position, context.duration);
-  assert.equal(fill.style.transform, "scaleX(0)");
+  assert.equal(fill.style.transform, progressTransform(0));
   context.track = { id: "track" };
   context.travel = 0;
   context.position = 0;
@@ -427,12 +429,11 @@ test("track navigation resets progress smoothly before resuming playback updates
   context.position = 800;
   timers.get(1).callback();
   assert.equal(elements.dock.classList.contains("is-resetting"), false);
-  assert.equal(fill.style.transform, `scaleX(${800 / 120000})`);
+  assert.equal(fill.style.transform, progressTransform(800 / 120000));
 
   const css = parse(await readFile(new URL("../src/styles/dock.css", import.meta.url), "utf8"));
   const transition = css.nodes.find((node) => node.type === "rule" &&
-    node.selectors.includes(".dock.is-resetting .dock-fill") &&
-    node.selectors.includes(".dock.is-resetting .dock-edge"));
+    node.selectors.includes(".dock.is-resetting .dock-fill"));
   assert.equal(transition?.nodes.find((node) => node.prop === "transition")?.value, "transform 0.3s var(--ease)");
 });
 
@@ -478,7 +479,7 @@ test("seeking interrupts a track reset and reduced motion skips it", () => {
   context.progress(context.position, context.duration);
   context.seek();
   assert.equal(elements.dock.classList.contains("is-resetting"), false);
-  assert.equal(fill.style.transform, "scaleX(0.25)");
+  assert.equal(fill.style.transform, progressTransform(0.25));
   assert.equal(timers.size, 0);
 
   context.track = { id: "next-again" };
@@ -487,7 +488,7 @@ test("seeking interrupts a track reset and reduced motion skips it", () => {
   context.change();
   elements.dock.dispatch("pointerdown", pointer(elements.dock, 300, 100));
   assert.equal(elements.dock.classList.contains("is-resetting"), false);
-  assert.equal(fill.style.transform, "scaleX(0.75)");
+  assert.equal(fill.style.transform, progressTransform(0.75));
   assert.equal(timers.size, 0);
   windowEvents.dispatch("pointercancel");
 
@@ -497,7 +498,7 @@ test("seeking interrupts a track reset and reduced motion skips it", () => {
   context.position = 0;
   context.change();
   assert.equal(elements.dock.classList.contains("is-resetting"), false);
-  assert.equal(fill.style.transform, "scaleX(0)");
+  assert.equal(fill.style.transform, progressTransform(0));
   assert.equal(timers.size, 0);
 });
 
@@ -514,7 +515,7 @@ test("a hidden dock catches up without replaying a track reset", () => {
   context.change();
   visibility.update(499, 500);
   assert.equal(elements.dock.classList.contains("is-resetting"), false);
-  assert.equal(fill.style.transform, `scaleX(${500 / 120000})`);
+  assert.equal(fill.style.transform, progressTransform(500 / 120000));
 });
 
 function pointer(target, x, y) {
@@ -574,13 +575,13 @@ test("hidden dock catches up to playback and controls before the stack returns",
     },
   });
   visibility.update(499, 500);
-  assert.equal(fill.style.transform, "scaleX(0.5)");
+  assert.equal(fill.style.transform, progressTransform(0.5));
   assert.equal(elements["time-now-phone"].textContent, "1:00");
   assert.equal(elements.play.classList.contains("is-playing"), true);
   assert.ok(writes.length > 0 && writes.every((write) => write.catchingUp));
   assert.equal(elements.dock.classList.contains("is-catching-up"), false);
   context.progress(90000, 120000);
-  assert.equal(fill.style.transform, "scaleX(0.75)");
+  assert.equal(fill.style.transform, progressTransform(0.75));
   assert.equal(writes.at(-1).catchingUp, false);
 });
 
@@ -588,17 +589,17 @@ test("playback and seek previews update only the progress elements", () => {
   const { elements, windowEvents, fill, edge } = setup("desktop");
   mountDock();
   context.progress(30000, 120000);
-  assert.equal(fill.style.transform, "scaleX(0.25)");
-  assert.equal(edge.style.transform, "translateX(calc(25% - 0.125rem))");
+  assert.equal(fill.style.transform, progressTransform(0.25));
+  assert.equal(edge.style.transform, undefined);
   assert.equal(elements.dock.properties.has("--progress"), false);
 
   elements.dock.dispatch("pointerdown", pointer(elements.dock, 300, 100));
-  assert.equal(fill.style.transform, "scaleX(0.75)");
-  assert.equal(edge.style.transform, "translateX(calc(75% - 0.125rem))");
+  assert.equal(fill.style.transform, progressTransform(0.75));
+  assert.equal(edge.style.transform, undefined);
   context.progress(60000, 120000);
-  assert.equal(fill.style.transform, "scaleX(0.75)");
+  assert.equal(fill.style.transform, progressTransform(0.75));
   windowEvents.dispatch("pointercancel");
-  assert.equal(fill.style.transform, `scaleX(${10000 / 120000})`);
+  assert.equal(fill.style.transform, progressTransform(10000 / 120000));
   assert.equal(elements.dock.properties.has("--progress"), false);
 });
 
@@ -814,7 +815,7 @@ test("activating the mini player with the progress bar does not preview or seek"
   const second = { ...pointer(elements.dock, 300, 100), timeStamp: 1030 };
   windowEvents.dispatch("pointerdown", second);
   elements.dock.dispatch("pointerdown", second);
-  assert.equal(fill.style.transform, "scaleX(0.75)");
+  assert.equal(fill.style.transform, progressTransform(0.75));
   windowEvents.dispatch("pointerup");
   assert.deepEqual(context.seeks, [0.75]);
 });
@@ -896,7 +897,7 @@ test("losing focus cancels an active mini-player scrub", () => {
   const press = { ...pointer(elements.dock, 300, 100), timeStamp: 1000 };
   windowEvents.dispatch("pointerdown", press);
   elements.dock.dispatch("pointerdown", press);
-  assert.equal(fill.style.transform, "scaleX(0.75)");
+  assert.equal(fill.style.transform, progressTransform(0.75));
   assert.equal(elements.dock.hasPointerCapture(1), true);
 
   context.focused = false;

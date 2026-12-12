@@ -3687,6 +3687,61 @@ test("audiobook seek controls replace playback modes across layouts", async (t) 
   }
 });
 
+test("segmented settings wrap when their descriptions need space", async (t) => {
+  for (const viewport of [
+    { ...viewports[0], stacked: false },
+    { ...viewports[0], name: "desktop narrow", width: 480, stacked: true },
+    { ...viewports[2], stacked: true },
+    { ...viewports[3], stacked: true },
+    { ...viewports[4], stacked: true },
+    { ...viewports[5], stacked: true },
+    { ...viewports[2], name: "Android wide", width: 720, stacked: false },
+  ]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        await page.locator("#settings-open").click();
+        for (const category of ["audiobooks", "appearance"]) {
+          await page.locator(`[data-category="${category}"]`).click();
+          const row = page.locator(`[data-settings-page="${category}"] .settings-row.is-segmented`);
+          await row.waitFor({ state: "visible" });
+          const layout = await row.evaluate((element) => {
+            const text = element.querySelector(".settings-text").getBoundingClientRect();
+            const control = element.querySelector(".segmented").getBoundingClientRect();
+            const bounds = element.getBoundingClientRect();
+            const style = getComputedStyle(element);
+            return {
+              textWidth: text.width,
+              availableWidth: bounds.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+              textBottom: text.bottom,
+              controlTop: control.top,
+              controlRight: control.right,
+              rowRight: bounds.right,
+            };
+          });
+          if (viewport.stacked) {
+            assert.ok(layout.controlTop >= layout.textBottom, JSON.stringify(layout));
+            assert.ok(Math.abs(layout.textWidth - layout.availableWidth) < 1, JSON.stringify(layout));
+          } else {
+            assert.ok(layout.controlTop < layout.textBottom, JSON.stringify(layout));
+          }
+          assert.ok(layout.controlRight <= layout.rowRight, JSON.stringify(layout));
+          if (category === "audiobooks") {
+            const choice = row.locator('[data-audiobook-match="one"]');
+            await choice.click();
+            await page.waitForFunction(async () =>
+              (await import("/src/lib/state.ts")).getState().settings.audiobookMatchMode === "one");
+            assert.equal(await choice.getAttribute("aria-pressed"), "true");
+          }
+          if (viewport.device !== "desktop") await page.locator("#settings-back").click();
+        }
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("audiobook identification and playback settings work across layouts", async (t) => {
   for (const viewport of [viewports[0], viewports[3], viewports[5]]) {
     await t.test(viewport.name, async () => {

@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -554,7 +555,18 @@ pub struct Store {
 impl Store {
     pub fn load<R: Runtime>(app: &AppHandle<R>) -> Result<Self, String> {
         note_min_frame(app);
-        Self::load_at_path(&initial_state_path(app)?, is_hyprland_session())
+        let path = initial_state_path(app)?;
+        let store = Self::load_at_path(&path, is_hyprland_session())?;
+        #[cfg(desktop)]
+        let shared = crate::dev_library::shared();
+        #[cfg(not(desktop))]
+        let shared = false;
+        if !shared {
+            if let Err(error) = seed_state_backup(&path) {
+                eprintln!("could not prepare the state recovery copy: {error}");
+            }
+        }
+        Ok(store)
     }
 
     fn load_at_path(path: &Path, hyprland: bool) -> Result<Self, String> {
@@ -683,20 +695,114 @@ fn initial_state_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String>
     state_path(app)
 }
 
-fn read_state_at_path(path: &Path) -> Result<PersistedState, String> {
-    let raw = match fs::read_to_string(path) {
-        Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(PersistedState::default());
-        }
-        Err(error) => return Err(format!("could not read {}: {error}", path.display())),
-    };
-    serde_json::from_str(&raw).map_err(|e| format!("{} is not valid state: {e}", path.display()))
+fn state_backup_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".recovery");
+    PathBuf::from(name)
 }
 
-/// Writes via a temp file so a crash mid-write cannot truncate the real one.
+#[derive(Debug)]
+enum StateReadError {
+    Io(String),
+    Invalid(String),
+}
+
+impl std::fmt::Display for StateReadError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(error) | Self::Invalid(error) => formatter.write_str(error),
+        }
+    }
+}
+
+fn read_state_file(path: &Path) -> Result<Option<PersistedState>, StateReadError> {
+    let raw = match fs::read(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(StateReadError::Io(format!("could not read {}: {error}", path.display()))),
+    };
+    serde_json::from_slice(&raw)
+        .map(Some)
+        .map_err(|e| StateReadError::Invalid(format!("{} is not valid state: {e}", path.display())))
+}
+
+fn read_state_at_path(path: &Path) -> Result<PersistedState, String> {
+    let primary = match read_state_file(path) {
+        Ok(Some(state)) => return Ok(state),
+        Ok(None) => None,
+        Err(StateReadError::Invalid(error)) => Some(error),
+        Err(StateReadError::Io(error)) => return Err(error),
+    };
+    let backup = state_backup_path(path);
+    match read_state_file(&backup) {
+        Ok(Some(state)) => {
+            eprintln!("wave: using the state recovery copy at {}", backup.display());
+            Ok(state)
+        }
+        Ok(None) => primary.map_or_else(|| Ok(PersistedState::default()), Err),
+        Err(error) => match primary {
+            Some(primary) => Err(format!("{primary}; {error}")),
+            None => Err(error.to_string()),
+        },
+    }
+}
+
+fn sync_state_directory(path: &Path) {
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        if let Err(error) = fs::File::open(parent).and_then(|dir| dir.sync_all()) {
+            eprintln!("could not sync {}: {error}", parent.display());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+fn replace_state_file(
+    path: &Path,
+    bytes: &[u8],
+    replace: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let parent = path.parent().ok_or_else(|| format!("could not locate {}", path.display()))?;
+    let mut temp = tempfile::Builder::new().prefix(".wave-state-").tempfile_in(parent)
+        .map_err(|e| format!("could not prepare {}: {e}", path.display()))?;
+    temp.write_all(bytes)
+        .and_then(|_| temp.as_file().sync_all())
+        .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+    let temp = temp.into_temp_path();
+    replace(&temp, path).map_err(|e| format!("could not replace {}: {e}", path.display()))?;
+    sync_state_directory(path);
+    Ok(())
+}
+
+fn seed_state_backup(path: &Path) -> Result<(), String> {
+    let raw = match fs::read(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("could not read {}: {error}", path.display())),
+    };
+    if serde_json::from_slice::<PersistedState>(&raw).is_ok() {
+        replace_state_file(&state_backup_path(path), &raw, |temp, target| fs::rename(temp, target))?;
+    }
+    Ok(())
+}
+
+fn preserve_damaged_state(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path.parent().ok_or_else(|| format!("could not locate {}", path.display()))?;
+    let mut saved = tempfile::Builder::new().prefix("state.json.corrupt-").tempfile_in(parent)
+        .map_err(|e| format!("could not preserve {}: {e}", path.display()))?;
+    saved.write_all(bytes)
+        .and_then(|_| saved.as_file().sync_all())
+        .map_err(|e| format!("could not preserve {}: {e}", path.display()))?;
+    let (_, saved_path) = saved.keep()
+        .map_err(|e| format!("could not preserve {}: {}", path.display(), e.error))?;
+    sync_state_directory(&saved_path);
+    eprintln!("wave: preserved damaged state at {}", saved_path.display());
+    Ok(())
+}
+
 fn write_state(path: &Path, state: &PersistedState) -> Result<(), String> {
-    write_state_with(path, state, |temp, path| fs::rename(temp, path))
+    write_state_with(path, state, |temp, target| fs::rename(temp, target))
 }
 
 fn write_state_with(
@@ -705,17 +811,33 @@ fn write_state_with(
     replace: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<(), String> {
     let json = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
-    let temp = path.with_extension(format!("json.{}.tmp", identity::new_id()));
-    if let Err(error) = fs::write(&temp, json) {
-        let _ = fs::remove_file(&temp);
-        return Err(format!("could not write {}: {error}", temp.display()));
+    let backup = state_backup_path(path);
+    let previous = match fs::read(path) {
+        Ok(raw) => Some(raw),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("could not read {}: {error}", path.display())),
+    };
+    let seed_backup = match previous {
+        Some(raw) if serde_json::from_slice::<PersistedState>(&raw).is_ok() => {
+            replace_state_file(&backup, &raw, |temp, target| fs::rename(temp, target))?;
+            false
+        }
+        Some(raw) => {
+            if read_state_file(&backup).map_err(|error| error.to_string())?.is_none() {
+                return Err(format!("{} is not valid state and has no recovery copy", path.display()));
+            }
+            preserve_damaged_state(path, &raw)?;
+            false
+        }
+        None => read_state_file(&backup).map_err(|error| error.to_string())?.is_none(),
+    };
+    replace_state_file(path, json.as_bytes(), replace)?;
+    if seed_backup {
+        if let Err(error) = replace_state_file(&backup, json.as_bytes(), |temp, target| fs::rename(temp, target)) {
+            eprintln!("could not prepare the state recovery copy: {error}");
+        }
     }
-    let result = replace(&temp, path)
-        .map_err(|e| format!("could not replace {}: {e}", path.display()));
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    result
+    Ok(())
 }
 
 pub fn remap_ids<R: Runtime>(
@@ -1647,6 +1769,83 @@ mod tests {
     }
 
     #[test]
+    fn corrupt_state_recovers_the_previous_save_and_preserves_the_damage() {
+        let dir = scratch();
+        let path = dir.join(STATE_FILE);
+        let backup = state_backup_path(&path);
+        let mut state = PersistedState::default();
+        state.likes.push("kept".into());
+        write_state(&path, &state).unwrap();
+        assert_eq!(read_state_file(&backup).unwrap().unwrap().likes, ["kept"]);
+
+        state.likes.push("newer".into());
+        write_state(&path, &state).unwrap();
+        assert_eq!(read_state_at_path(&path).unwrap().likes, ["kept", "newer"]);
+        let backup_bytes = fs::read(&backup).unwrap();
+        let damaged = vec![0; 128];
+        fs::write(&path, &damaged).unwrap();
+
+        let store = Store::load_at_path(&path, false).unwrap();
+        assert_eq!(store.snapshot().likes, ["kept"]);
+        assert_eq!(fs::read(&path).unwrap(), damaged);
+        assert_eq!(fs::read(&backup).unwrap(), backup_bytes);
+
+        store.save_at_path(&path).unwrap();
+        assert_eq!(read_state_at_path(&path).unwrap().likes, ["kept"]);
+        assert_eq!(fs::read(&backup).unwrap(), backup_bytes);
+        let saved = fs::read_dir(&dir).unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.file_name().unwrap().to_string_lossy().starts_with("state.json.corrupt-"))
+            .unwrap();
+        assert_eq!(fs::read(saved).unwrap(), damaged);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn missing_or_damaged_state_never_discards_an_unreadable_recovery_copy() {
+        let dir = scratch();
+        let path = dir.join(STATE_FILE);
+        let backup = state_backup_path(&path);
+        let state = PersistedState {
+            likes: vec!["saved".into()],
+            ..PersistedState::default()
+        };
+        write_state(&path, &state).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert_eq!(read_state_at_path(&path).unwrap().likes, ["saved"]);
+
+        fs::write(&backup, b"bad backup").unwrap();
+        assert!(read_state_at_path(&path).is_err());
+        assert!(write_state(&path, &state).is_err());
+        assert!(!path.exists());
+        assert_eq!(fs::read(&backup).unwrap(), b"bad backup");
+
+        fs::write(&path, b"bad state").unwrap();
+        assert!(read_state_at_path(&path).is_err());
+        assert!(write_state(&path, &state).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"bad state");
+        assert_eq!(fs::read(&backup).unwrap(), b"bad backup");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn startup_backup_copies_valid_state_without_replacing_damaged_state() {
+        let dir = scratch();
+        let path = dir.join(STATE_FILE);
+        let backup = state_backup_path(&path);
+        let raw = br#"{"settings":{"volume":42}}"#;
+        fs::write(&path, raw).unwrap();
+        seed_state_backup(&path).unwrap();
+        assert_eq!(fs::read(&backup).unwrap(), raw);
+
+        fs::write(&path, b"bad state").unwrap();
+        seed_state_backup(&path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"bad state");
+        assert_eq!(fs::read(&backup).unwrap(), raw);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn spotify_account_is_saved_and_old_state_remains_readable() {
         let dir = scratch();
         let path = dir.join("state.json");
@@ -2109,7 +2308,7 @@ mod tests {
             assert_eq!(store.snapshot().settings.volume, 70);
             assert_eq!(fs::read(&path).unwrap(), original);
         }
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2144,6 +2343,7 @@ mod tests {
         store.save_at_path(&path).unwrap();
         let original = fs::read(&path).unwrap();
         let locked = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        assert!(read_state_at_path(&path).is_err());
         let error = patch_settings_at_path(&store, &path, patch(serde_json::json!({
             "volume": 42
         }))).unwrap_err();
@@ -2151,7 +2351,7 @@ mod tests {
         assert_eq!(store.snapshot().settings.volume, 70);
         drop(locked);
         assert_eq!(fs::read(&path).unwrap(), original);
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2222,7 +2422,7 @@ mod tests {
         let saved = read_state_at_path(&path).unwrap();
         assert_eq!(saved.likes, vec!["first", "second"]);
         assert_eq!(saved.settings.volume, 42);
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2276,6 +2476,27 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_locked_recovery_copy_prevents_state_changes() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = scratch();
+        let path = dir.join(STATE_FILE);
+        let store = test_store(PersistedState::default());
+        store.save_at_path(&path).unwrap();
+        let original = fs::read(&path).unwrap();
+        let backup = state_backup_path(&path);
+        let locked = fs::OpenOptions::new().read(true).share_mode(0).open(&backup).unwrap();
+        assert!(store.update_at_path(&path, |state| state.settings.volume = 42).is_err());
+        assert_eq!(store.snapshot().settings.volume, 70);
+        drop(locked);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn failed_replacement_keeps_the_existing_file_and_cleans_the_temp() {
         let dir = scratch();
@@ -2290,7 +2511,8 @@ mod tests {
         }).unwrap_err();
         assert!(error.contains("could not replace"));
         assert_eq!(fs::read(&path).unwrap(), original);
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(fs::read(state_backup_path(&path)).unwrap(), original);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
         fs::remove_dir_all(dir).unwrap();
     }
 

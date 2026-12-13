@@ -136,6 +136,22 @@ fn name_the_process(identifier: &str) {
     let _ = unsafe { SetCurrentProcessExplicitAppUserModelID(PCWSTR(wide.as_ptr())) };
 }
 
+#[cfg(windows)]
+fn show_startup_error(error: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    use windows::core::{PCWSTR, w};
+
+    let message: Vec<u16> = format!(
+        "Wave could not start:\n\n{error}\n\nKeep your Wave data files so they can be recovered."
+    )
+    .encode_utf16()
+    .chain(std::iter::once(0))
+    .collect();
+    unsafe {
+        MessageBoxW(None, PCWSTR(message.as_ptr()), w!("Wave could not start"), MB_OK | MB_ICONERROR);
+    }
+}
+
 fn reveal_main_window(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -361,7 +377,11 @@ pub fn run() {
                     eprintln!("diagnostics could not start: {error}");
                 }
             }
-            prepare(app.handle()).map_err(std::io::Error::other)?;
+            prepare(app.handle()).map_err(|error| {
+                #[cfg(windows)]
+                show_startup_error(&error);
+                std::io::Error::other(error)
+            })?;
 
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {

@@ -151,9 +151,13 @@ test("audio editor shortcuts share the settings reference", async () => {
   for (const keys of ["X / Delete", "Shift+X", "I / O", "Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y", "Ctrl+S", "Shift+`"]) {
     assert.ok(groups.some((group) => group.binds.some((bind) => bind.keys === keys)));
   }
-  const settings = await readFile(new URL("../src/ui/settings.ts", import.meta.url), "utf8");
+  const { shortcutResultsHtml } = await vite.ssrLoadModule("/src/ui/shortcuts-settings.ts");
+  const { escapeHtml } = await vite.ssrLoadModule("/src/lib/format.ts");
+  const settings = shortcutResultsHtml("", "editor");
   const markup = await readFile(new URL("../src/ui/song-editor-markup.ts", import.meta.url), "utf8");
-  assert.match(settings, /keybindReference\(KEYBIND_GROUPS\)/);
+  for (const group of groups) {
+    for (const bind of group.binds) assert.ok(settings.includes(escapeHtml(bind.action)));
+  }
   assert.match(markup, /keybindReference\(KEYBIND_GROUPS\.filter/);
   assert.doesNotMatch(markup, /Ctrl\+Z|Ctrl \+ scroll|Shift \+ scroll|Space plays|Hold Shift/);
 });

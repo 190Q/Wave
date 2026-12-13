@@ -225,6 +225,107 @@ async function openApp(viewport) {
   return { context, page };
 }
 
+test("shortcut settings retain assignments and work on desktop and narrow touch layouts", async (t) => {
+  for (const viewport of [viewports[0], { ...viewports[5], hasTouch: true }]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        await page.evaluate(async () => {
+          const { updateSettings, captureWindowSlot } = await import("/src/lib/state.ts");
+          await updateSettings({ shortcutSlots: ["play-pause", "play-pause", "snap-window"] });
+          await captureWindowSlot(2);
+          const internals = window.__TAURI_INTERNALS__;
+          const invoke = internals.invoke;
+          window.__slotCaptures = 0;
+          internals.invoke = (command, ...args) => {
+            if (command === "save_window_slot") window.__slotCaptures += 1;
+            return invoke(command, ...args);
+          };
+        });
+        await page.locator("#settings-open").click();
+        await page.locator('[data-category="action-slots"]').click();
+        const slots = page.locator('[data-settings-page="action-slots"]');
+        assert.equal(await slots.locator(".slot-row").count(), 9);
+        assert.match(await slots.locator(".slot-intro").innerText(), /3 of 9 assigned/);
+        assert.match(await slots.locator(".slot-row").nth(0).innerText(), /Also on Ctrl\+Shift\+2/);
+        assert.match(await slots.locator(".slot-row").nth(2).innerText(), /Snaps to .+ at/);
+        assert.equal(await page.locator("#settings-body").evaluate((body) => body.scrollWidth <= body.clientWidth + 1), true);
+        assert.equal(await page.evaluate(() => {
+          document.documentElement.style.setProperty("--accent", "rgb(21, 120, 80)");
+          return getComputedStyle(document.querySelector(".slot-row.is-set .slot-key")).backgroundColor;
+        }), "rgb(21, 120, 80)");
+
+        const trigger = slots.locator('[data-slot-open="0"]');
+        await trigger.focus();
+        await page.keyboard.press("Tab");
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).setNotice("Refresh while navigating"));
+        await page.waitForFunction(() => document.activeElement?.matches('[data-slot-clear="0"]'));
+        await page.keyboard.press("Shift+Tab");
+        await page.waitForFunction(() => {
+          const button = document.querySelector('[data-slot-open="0"]');
+          return button === document.activeElement && getComputedStyle(button).outlineStyle !== "none";
+        });
+        await page.keyboard.press("Enter");
+        assert.equal(await trigger.getAttribute("aria-expanded"), "true");
+        assert.ok(await page.locator(".slot-selector .selector-group").count() > 0);
+        assert.equal(await page.locator('.slot-selector [role="group"][aria-label="Playback"]').count(), 1);
+        await check(page, "#settings-dialog .slot-selector");
+        assert.equal(await page.locator(".slot-selector").evaluate((picker) => getComputedStyle(picker).transitionProperty), "none");
+        await page.keyboard.press("ArrowDown");
+        assert.ok(await trigger.getAttribute("aria-activedescendant"));
+        await page.keyboard.press("End");
+        assert.equal(await page.locator(".slot-selector").evaluate((picker) => {
+          const option = picker.querySelector(".is-highlighted").getBoundingClientRect();
+          const bounds = picker.getBoundingClientRect();
+          return option.top >= bounds.top && option.bottom <= bounds.bottom;
+        }), true);
+        await page.keyboard.press("Escape");
+        assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+        assert.equal(await trigger.evaluate((button) => button === document.activeElement), true);
+
+        await slots.locator('[data-slot-capture="2"]').click();
+        await page.waitForFunction(() => window.__slotCaptures === 1);
+        const frame = await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().windowSlots[2]);
+        await slots.locator("[data-slot-clear-all]").click();
+        assert.match(await slots.locator(".slot-intro").innerText(), /0 of 9 assigned/);
+        await page.waitForFunction(async () => (await import("/src/lib/mock/commands.ts")).snapshot().settings.shortcutSlots.every((slot) => !slot));
+        await slots.locator("[data-slot-undo]").click();
+        await page.waitForFunction(async () => (await import("/src/lib/mock/commands.ts")).snapshot().settings.shortcutSlots[2] === "snap-window");
+        assert.match(await slots.locator(".slot-intro").innerText(), /3 of 9 assigned/);
+        assert.deepEqual(await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().windowSlots[2]), frame);
+        await slots.locator('[data-slot-clear="0"]').click();
+        assert.match(await slots.locator(".slot-intro").innerText(), /2 of 9 assigned/);
+        assert.equal(await slots.locator('[data-slot-open="0"]').evaluate((button) => button === document.activeElement), true);
+
+        if (viewport.device !== "desktop") await page.locator("#settings-back").click();
+        await page.locator('[data-category="shortcuts"]').click();
+        const shortcuts = page.locator('[data-settings-page="shortcuts"]');
+        const search = shortcuts.locator("[data-shortcut-search]");
+        assert.equal(await page.locator("#settings-body").evaluate((body) => body.scrollWidth <= body.clientWidth + 1), true);
+        await search.fill("scroll");
+        await shortcuts.locator('[data-shortcut-filter="mouse"]').click();
+        assert.match(await shortcuts.locator(".shortcut-results").innerText(), /Zoom the timeline/);
+        await search.fill("nothing matches this");
+        assert.match(await shortcuts.locator(".shortcut-results").innerText(), /No shortcuts match/);
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).setNotice("Refresh while searching"));
+        assert.equal(await search.inputValue(), "nothing matches this");
+        assert.equal(await search.evaluate((input) => input === document.activeElement), true);
+        await page.keyboard.press("Escape");
+        assert.equal(await search.inputValue(), "");
+        assert.equal(await page.locator("#settings-dialog").isVisible(), true);
+        await page.keyboard.press("Escape");
+        if (viewport.device !== "desktop") {
+          assert.equal(await page.locator("#settings-categories").isVisible(), true);
+          await page.keyboard.press("Escape");
+        }
+        await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("dock progress moves smoothly and stays aligned in normal and mini player views", async (t) => {
   for (const mini of [false, true]) {
     await t.test(mini ? "mini player" : "normal player", async () => {
@@ -4715,9 +4816,8 @@ test("shortcut selectors support keyboard selection and dismissal", async () => 
   const { context, page } = await openApp(viewports[0]);
   try {
     await page.locator("#settings-open").click();
-    await page.locator('[data-category="shortcuts"]').click();
+    await page.locator('[data-category="action-slots"]').click();
     const trigger = page.locator('[data-slot-open="0"]');
-    await trigger.scrollIntoViewIfNeeded();
     await trigger.focus();
     await trigger.press("ArrowDown");
     const picker = page.locator("#settings-dialog .slot-selector");
@@ -4741,9 +4841,8 @@ test("new shortcut slots select actions and preserve editor drafts", async () =>
   const { context, page } = await openApp(viewports[0]);
   try {
     await page.locator("#settings-open").click();
-    await page.locator('[data-category="shortcuts"]').click();
+    await page.locator('[data-category="action-slots"]').click();
     const trigger = page.locator('[data-slot-open="0"]');
-    await trigger.scrollIntoViewIfNeeded();
     await trigger.click();
     const picker = page.locator("#settings-dialog .slot-selector");
     assert.ok(await picker.evaluate((element) => element.scrollHeight > element.clientHeight));
@@ -5357,7 +5456,7 @@ const cases = [
         const slot = page.locator("[data-slot-open]").first();
         if (viewport.device !== "android") {
           if (viewport.device !== "desktop") await page.locator("#settings-back").click();
-          await page.locator('[data-category="shortcuts"]').click();
+          await page.locator('[data-category="action-slots"]').click();
           await scrollTo(page, "[data-slot-open]");
           await slot.click();
           await check(page, "#settings-dialog .slot-selector");

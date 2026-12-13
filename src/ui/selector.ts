@@ -4,6 +4,7 @@ import { windowFrame, type Frame } from "./picker";
 export interface SelectorChoice {
   value: string;
   label: string;
+  group?: string;
 }
 
 interface SelectorOptions {
@@ -119,7 +120,25 @@ export function createSelector(host: HTMLElement, options: SelectorOptions = {})
     choices = items;
     active = Math.max(0, items.findIndex((item) => item.value === selected));
     choose = onChoose;
-    picker.replaceChildren(...items.map((item, index) => {
+    const nodes: HTMLElement[] = [];
+    let group: HTMLElement | null = null;
+    let groupName = "";
+    items.forEach((item, index) => {
+      if (item.group !== groupName) {
+        groupName = item.group ?? "";
+        group = null;
+      }
+      if (groupName && !group) {
+        group = document.createElement("div");
+        group.setAttribute("role", "group");
+        group.setAttribute("aria-label", groupName);
+        const heading = document.createElement("div");
+        heading.className = "selector-group";
+        heading.setAttribute("aria-hidden", "true");
+        heading.textContent = groupName;
+        group.append(heading);
+        nodes.push(group);
+      }
       const button = document.createElement("button");
       button.type = "button";
       button.id = `${picker.id}-${index}`;
@@ -129,8 +148,10 @@ export function createSelector(host: HTMLElement, options: SelectorOptions = {})
       button.tabIndex = -1;
       button.textContent = item.label;
       button.addEventListener("click", () => commit(index));
-      return button;
-    }));
+      if (group) group.append(button);
+      else nodes.push(button);
+    });
+    picker.replaceChildren(...nodes);
     picker.classList.add("is-closed");
     picker.hidden = false;
     owner = trigger;

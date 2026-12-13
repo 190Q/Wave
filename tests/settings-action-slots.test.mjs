@@ -311,9 +311,24 @@ function setup(device = "desktop", androidPlatform = false) {
 }
 
 const { mountSettings, openSettings } = await vite.ssrLoadModule("/src/ui/settings.ts");
+const { slotChoices, shortcutResultsHtml } = await vite.ssrLoadModule("/src/ui/shortcuts-settings.ts");
+const { KEYBIND_GROUPS, SLOT_ACTIONS } = await vite.ssrLoadModule("/src/lib/keybinds.ts");
 const { mountConfirm } = await vite.ssrLoadModule("/src/ui/confirm.ts");
 const { claimPopup, releasePopup } = await vite.ssrLoadModule("/src/ui/popups.ts");
 const { setAndroidPlatform } = await vite.ssrLoadModule("\0settings-test:../lib/device");
+
+test("shortcut settings use every real action and keybind, including ungrouped actions", () => {
+  const choices = slotChoices([...SLOT_ACTIONS, { id: "future-action", label: "Future action" }]);
+  assert.deepEqual(choices.find((choice) => choice.value === "future-action"), {
+    value: "future-action", label: "Future action", group: "More",
+  });
+  assert.deepEqual(choices.slice(1, -1).map((choice) => choice.value).sort(), SLOT_ACTIONS.map((action) => action.id).sort());
+  const reference = shortcutResultsHtml("", "all");
+  assert.equal((reference.match(/class="shortcut-row"/g) ?? []).length, KEYBIND_GROUPS.flatMap((group) => group.binds).length);
+  assert.match(shortcutResultsHtml("scroll", "mouse"), /Zoom the timeline/);
+  assert.match(shortcutResultsHtml("scroll", "editor"), /Scroll the timeline sideways/);
+  assert.match(shortcutResultsHtml("not a shortcut", "player"), /Try the All filter/);
+});
 
 test("library updates explain the version, progress and unresolved sources", async () => {
   const { body, context } = setup();

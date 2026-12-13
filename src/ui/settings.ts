@@ -27,7 +27,7 @@ import {
   resetWindowGeometry,
 } from "../lib/ipc";
 import { swellWindow } from "../lib/swell";
-import { KEYBIND_GROUPS, SLOT_ACTIONS, SLOT_COUNT, slotLabel } from "../lib/keybinds";
+import { SLOT_COUNT } from "../lib/keybinds";
 import { SEARCH_ALGORITHMS } from "../lib/search";
 import {
   captureWindowSlot,
@@ -55,7 +55,6 @@ import type {
   SearchAlgorithm,
   Settings,
   SwellSummary,
-  WindowGeometry,
 } from "../types";
 import { createPanel } from "./drop";
 import { openBookmarks } from "./bookmarks";
@@ -65,10 +64,10 @@ import { openEq } from "./eq";
 import { dialogFits } from "./fit";
 import { fillIcons } from "./icons";
 import { highlightHtml } from "./highlight";
-import { keybindReference } from "./keybind-reference";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { claimPopup, listenForBackdropPress, releasePopup, withPopupOpen } from "./popups";
 import { createSelector } from "./selector";
+import { actionSlotsHtml, SHORTCUT_FILTERS, shortcutResultsHtml, slotChoices, type ShortcutFilter } from "./shortcuts-settings";
 import { mountSuggestionPicker } from "./suggestion-picker";
 import { paintSwitch } from "./switch";
 import { openUpdate } from "./update";
@@ -130,7 +129,8 @@ const CATEGORIES = [
   { id: "library", label: "Library", hint: "Folder and playlists", icon: "folder" },
   { id: "swell", label: "Wave Swell", hint: "Listening record", icon: "swell" },
   { id: "search", label: "Search", hint: "Matching algorithm", icon: "search" },
-  { id: "shortcuts", label: "Shortcuts", hint: "Action slots and keybinds", icon: "eq", desktopOnly: true },
+  { id: "action-slots", label: "Action slots", hint: "Assign shortcut actions", icon: "grip", desktopOnly: true },
+  { id: "shortcuts", label: "Shortcuts", hint: "Keyboard and mouse", icon: "eq", desktopOnly: true },
   { id: "developer", label: "Developer", hint: "API and diagnostics", icon: "settings" },
   { id: "updates", label: "Updates", hint: "Version and update checks", icon: "repeat" },
 ] as const;
@@ -315,6 +315,9 @@ export function mountSettings(): void {
 
   /** Which slot's action list is expanded, if any. */
   let openSlot: number | null = null;
+  let clearedSlots: string[] | null = null;
+  let shortcutQuery = "";
+  let shortcutFilter: ShortcutFilter = "all";
   let category: Category = "playback";
   let showingDetail = device() === "desktop";
   const scrollPositions = new Map<Category, number>();
@@ -451,13 +454,11 @@ export function mountSettings(): void {
     const trigger = body.querySelector<HTMLElement>(`[data-slot-open="${index}"]`);
     if (!trigger) return;
     openSlot = index;
-    slotPicker.open(trigger, draft.shortcutSlots[index] ?? "", [
-      { value: "", label: "Unassigned" },
-      ...SLOT_ACTIONS.map((action) => ({ value: action.id, label: action.label })),
-    ], (action) => {
+    slotPicker.open(trigger, draft.shortcutSlots[index] ?? "", slotChoices(), (action) => {
       const slots = [...draft.shortcutSlots];
       while (slots.length < SLOT_COUNT) slots.push("");
       slots[index] = action;
+      clearedSlots = null;
       if (action.startsWith("snap-window")) void captureWindowSlot(index);
       saveChange({ shortcutSlots: slots.slice(0, SLOT_COUNT) });
       render();
@@ -553,6 +554,7 @@ export function mountSettings(): void {
     const active = document.activeElement as HTMLElement | null;
     const focused = [
       ["toggle", "toggle"], ["motion", "motion"], ["audiobook-match", "audiobookMatch"], ["algorithm", "algorithm"], ["font", "font"], ["slot-open", "slotOpen"],
+      ["slot-clear", "slotClear"], ["slot-capture", "slotCapture"], ["slot-clear-all", "slotClearAll"], ["slot-undo", "slotUndo"], ["shortcut-filter", "shortcutFilter"],
     ].map(([attribute, key]) => {
       const value = active?.closest<HTMLElement>(`[data-${attribute}]`)?.dataset[key];
       return value === undefined ? null : `[data-${attribute}="${value}"]`;
@@ -569,7 +571,13 @@ export function mountSettings(): void {
       categoryHtml("library", category, libraryHtml(state, draft, selectedExport()?.id ?? "")),
       categoryHtml("swell", category, analyticsHtml(draft, listeningStats, listeningSwell)),
       categoryHtml("search", category, searchHtml(draft)),
-      android ? "" : categoryHtml("shortcuts", category, shortcutsHtml(draft, state.windowSlots, openSlot)),
+      android ? "" : categoryHtml("action-slots", category, section("Action slots", actionSlotsHtml(draft, state.windowSlots, openSlot, clearedSlots !== null))),
+      android ? "" : categoryHtml("shortcuts", category, section("Keyboard and mouse", `
+        <div class="shortcut-tools">
+          <input class="shortcut-search" type="search" data-shortcut-search placeholder="Search shortcuts" aria-label="Search shortcuts" autocomplete="off" spellcheck="false" value="${escapeHtml(shortcutQuery)}">
+          ${segmentedHtml("Filter shortcuts", "shortcut-filter", shortcutFilter, [...SHORTCUT_FILTERS])}
+        </div>
+        <div class="shortcut-results" aria-live="polite">${shortcutResultsHtml(shortcutQuery, shortcutFilter)}</div>`)),
       categoryHtml("developer", category, developerHtml(draft, diagnosticView())),
       categoryHtml("updates", category, updatesHtml(state, draft)),
     ].join("");
@@ -591,7 +599,7 @@ export function mountSettings(): void {
       return;
     }
     const active = document.activeElement as HTMLElement | null;
-    if (active?.dataset.settingNumber || active?.dataset.settingExtensions !== undefined || active?.dataset.fontArchive !== undefined) {
+    if (active?.dataset.settingNumber || active?.dataset.settingExtensions !== undefined || active?.dataset.fontArchive !== undefined || active?.dataset.shortcutSearch !== undefined) {
       refreshPending = true;
       return;
     }
@@ -665,8 +673,34 @@ export function mountSettings(): void {
     followCaret: true,
     maxHeight: 240,
   });
+  const paintShortcutResults = (): void => {
+    const results = body.querySelector<HTMLElement>(".shortcut-results");
+    if (results) results.innerHTML = shortcutResultsHtml(shortcutQuery, shortcutFilter);
+  };
+
+  const clearShortcutSearch = (): boolean => {
+    if (category !== "shortcuts" || !shortcutQuery) return false;
+    shortcutQuery = "";
+    const input = body.querySelector<HTMLInputElement>("[data-shortcut-search]");
+    if (input) input.value = "";
+    paintShortcutResults();
+    return true;
+  };
+
+  body.addEventListener("input", (event) => {
+    const input = event.target as HTMLInputElement;
+    if (input.dataset.shortcutSearch === undefined) return;
+    shortcutQuery = input.value;
+    paintShortcutResults();
+  });
+
   body.addEventListener("keydown", (event) => {
     const input = event.target as HTMLInputElement;
+    if (event.key === "Escape" && !event.defaultPrevented && openSlot === null && clearShortcutSearch()) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (event.key === "Enter" && !event.defaultPrevented && input.dataset.settingExtensions !== undefined) {
       event.preventDefault();
       input.blur();
@@ -814,6 +848,50 @@ export function mountSettings(): void {
       return;
     }
 
+    const slotClear = target.closest<HTMLElement>("[data-slot-clear]");
+    if (slotClear?.dataset.slotClear !== undefined) {
+      const index = Number(slotClear.dataset.slotClear);
+      const slots = Array.from({ length: SLOT_COUNT }, (_, at) => draft.shortcutSlots[at] ?? "");
+      slots[index] = "";
+      clearedSlots = null;
+      saveChange({ shortcutSlots: slots });
+      render();
+      body.querySelector<HTMLElement>(`[data-slot-open="${index}"]`)?.focus({ preventScroll: true });
+      return;
+    }
+
+    if (target.closest("[data-slot-clear-all]")) {
+      clearedSlots = [...draft.shortcutSlots];
+      saveChange({ shortcutSlots: Array(SLOT_COUNT).fill("") });
+      render();
+      body.querySelector<HTMLElement>("[data-slot-undo]")?.focus({ preventScroll: true });
+      return;
+    }
+
+    if (target.closest("[data-slot-undo]") && clearedSlots) {
+      const slots = clearedSlots;
+      clearedSlots = null;
+      saveChange({ shortcutSlots: slots });
+      render();
+      body.querySelector<HTMLElement>("[data-slot-clear-all]")?.focus({ preventScroll: true });
+      return;
+    }
+
+    const slotCapture = target.closest<HTMLElement>("[data-slot-capture]");
+    if (slotCapture?.dataset.slotCapture !== undefined) {
+      void captureWindowSlot(Number(slotCapture.dataset.slotCapture));
+      return;
+    }
+
+    const filter = target.closest<HTMLElement>("[data-shortcut-filter]");
+    if (filter?.dataset.shortcutFilter && SHORTCUT_FILTERS.some((item) => item.value === filter.dataset.shortcutFilter)) {
+      shortcutFilter = filter.dataset.shortcutFilter as ShortcutFilter;
+      paintChoice(filter, ".segmented", "[data-shortcut-filter]");
+      placeThumb(true);
+      paintShortcutResults();
+      return;
+    }
+
     const command = target.closest<HTMLElement>("[data-command]");
     if (command?.dataset.command) {
       void runCommand(command.dataset.command);
@@ -843,7 +921,7 @@ export function mountSettings(): void {
   });
   body.addEventListener("focusout", (event) => {
     const input = event.target as HTMLElement;
-    if ((input.dataset.settingNumber || input.dataset.settingExtensions !== undefined || input.dataset.fontArchive !== undefined) && refreshPending) {
+    if ((input.dataset.settingNumber || input.dataset.settingExtensions !== undefined || input.dataset.fontArchive !== undefined || input.dataset.shortcutSearch !== undefined) && refreshPending) {
       window.setTimeout(() => {
         if (refreshPending && dialog.open && !dialog.classList.contains("is-closed")) refresh();
       }, 0);
@@ -1040,6 +1118,7 @@ export function mountSettings(): void {
       body.querySelector<HTMLElement>(`[data-slot-open="${index}"]`)?.focus({ preventScroll: true });
       return;
     }
+    if (clearShortcutSearch()) return;
     if (device() !== "desktop" && showingDetail) {
       backToCategories();
       return;
@@ -1637,66 +1716,6 @@ function searchHtml(settings: Settings): string {
     "Search",
     `<p class="settings-hint">Used by every search field, including the library filter.</p><div class="choices" role="group" aria-label="Search algorithm">${choices}</div>`,
   );
-}
-
-function shortcutsHtml(
-  settings: Settings,
-  windowSlots: (WindowGeometry | null)[],
-  openSlot: number | null,
-): string {
-  const slots = Array.from({ length: SLOT_COUNT }, (_, index) => {
-    const assigned = settings.shortcutSlots[index] ?? "";
-    const current = SLOT_ACTIONS.find((action) => action.id === assigned);
-    const expanded = openSlot === index;
-    const name = escapeHtml(slotLabel(index + 1));
-    const note = snapNote(assigned, windowSlots[index] ?? null);
-
-    return `
-      <div class="slot-row">
-        <div class="slot-head">
-          <span class="slot-key">${name}</span>
-          <button class="selector-trigger slot-trigger" type="button" role="combobox" data-slot-open="${index}" aria-expanded="${expanded}" aria-label="${name} action" aria-haspopup="listbox">
-            <span class="selector-label">${escapeHtml(current?.label ?? "Unassigned")}</span>
-            <span class="sort-chevron" aria-hidden="true"></span>
-          </button>
-        </div>
-        ${note}
-      </div>`;
-  }).join("");
-
-  const reference = keybindReference(KEYBIND_GROUPS);
-
-  return section(
-    "Shortcuts",
-    `<div class="settings-row is-stacked">
-      <span class="settings-label">Action slots</span>
-      <p class="settings-hint">Bound to Ctrl+Shift+1 through Ctrl+Shift+9. A snap slot remembers the window as it stands when you pick it.</p>
-      ${slots}
-    </div>
-    <div class="settings-row is-stacked">
-      <span class="settings-label">Keyboard shortcuts</span>
-      ${reference}
-    </div>`,
-  );
-}
-
-/** Where a snap slot will put the window, so the choice is not a guess. */
-function snapNote(assigned: string, frame: WindowGeometry | null): string {
-  if (!assigned.startsWith("snap-window")) {
-    return "";
-  }
-  if (!frame) {
-    return `<p class="settings-hint">No frame saved yet</p>`;
-  }
-
-  const what =
-    assigned === "snap-window-size"
-      ? `Resizes back to ${frame.width}x${frame.height}`
-      : assigned === "snap-window-position"
-        ? `Moves back to ${frame.x},${frame.y}`
-        : `Snaps back to ${frame.width}x${frame.height}`;
-
-  return `<p class="settings-hint">${what}</p>`;
 }
 
 /** The commands available from the compact list. */

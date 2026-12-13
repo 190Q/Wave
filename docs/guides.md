@@ -2,6 +2,49 @@
 
 [Back to the README](../README.md)
 
+## Editing audio and lyrics
+
+In a collection, right-click a song, or long-press it on a phone, and choose
+**Edit audio & lyrics**. The editor previews changes without changing the
+song until you save. Choose **Save changes** to keep them, or close the editor
+and discard them. **Undo** and **Redo** work while the editor is open.
+
+### Timeline and cuts
+
+Click the waveform or ruler to seek. Drag across the waveform to select a
+range, or enter start and end times in **Cut audio**. Use the flag buttons to
+set either end at the playhead. On a phone, swipe the timeline to scroll, tap
+to seek and switch on **Select range** before dragging a range.
+
+Choose **Audio only** to cut the sound while leaving lyric times unchanged, or
+**Audio and lyrics** to remove timed lines inside the range and move later
+lines with the audio. Choose **Add cut** to apply the selected mode. The list
+of cuts lets you restore them individually, including after saving. Cuts do
+not overwrite the original audio. **Import audio** replaces the song's audio;
+Wave keeps a backup of the previous file.
+
+### Lyrics and playback
+
+Edit a line's text or time directly, or leave its time blank to make it
+untimed. Add a line at the playhead, drag a lyric marker on the timeline to
+retime it, or use the line's actions to seek, set its time or remove it.
+**Timing** opens a popup for shifting every timed line or the selected line
+and those following it. **Sort by time** orders timed lines, and **Import
+lyrics** accepts `.lrc` and `.txt` files. The player preview shows timed,
+non-empty lines; the moving highlight in the list follows playback.
+
+On phones, use the **Lyrics** and **Cut audio** tabs, or swipe between them.
+Open a line's actions with its three-dot button. Tap play to preview the edit.
+On a keyboard, tap Space to play or pause; hold Space while playback is
+already running to listen at double speed until you release it.
+
+Press ``Shift+` `` in the editor to open or close its shortcut list. The full
+keyboard reference is also in **Settings → Shortcuts**. Useful starting points
+are the arrow keys to seek, `T` to stamp a selected lyric at
+the playhead, `I` and `O` to mark a range, `R` to play that range, `X` to cut
+audio, and `Shift+X` to cut audio and lyrics. `Ctrl+S` saves, and `Ctrl+Z`
+undoes an edit.
+
 ## Moving playlists and music
 
 On desktop, open **Settings → Library → Export playlist**, select a collection

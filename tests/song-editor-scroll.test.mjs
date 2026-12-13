@@ -165,6 +165,7 @@ class Audio extends Element {
     this.duration = 120;
     this.currentTime = 0;
     this.paused = true;
+    this.playbackRate = 1;
     globalThis.__songEditorTest.audio = this;
   }
 
@@ -244,6 +245,8 @@ class CutAudioPreview {
     state.cutUpdates.push(structuredClone([this.path, cuts]));
   }
 
+  setPlaybackRate(rate) { this.playbackRate = rate; }
+
   async play() {
     if (this.wanted) return;
     this.wanted = true;
@@ -280,6 +283,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     return elements.get(id);
   };
   const viewport = element("viewport");
+  element("shortcuts-backdrop").hidden = true;
   element("timeline-inner").getBoundingClientRect = () => ({ left: -viewport.scrollLeft });
   const modal = new Element();
   modal.hidden = true;
@@ -525,8 +529,8 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     audio.currentTime = 60;
     viewport.scrollLeft = 500;
     press("ArrowRight");
-    assert.equal(audio.currentTime, 62);
-    assert.ok(viewport.scrollLeft <= 620 && viewport.scrollLeft + viewport.clientWidth >= 620);
+    assert.equal(audio.currentTime, 61);
+    assert.ok(viewport.scrollLeft <= 610 && viewport.scrollLeft + viewport.clientWidth >= 610);
 
     const lyricSeek = new Element();
     lyricSeek.dataset.lyricSeek = "0";
@@ -750,13 +754,31 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     const press = (repeat) => windowEvents.dispatch("keydown", {
       target: viewport, key: " ", code: "Space", repeat,
     });
+    const release = () => windowEvents.dispatch("keyup", { target: viewport, key: " ", code: "Space" });
     press(false);
     assert.equal(audio.paused, false);
     press(true);
     press(true);
+    flushTimers(300);
+    assert.equal(audio.playbackRate, 1);
+    release();
     assert.equal(audio.paused, false);
     press(false);
+    flushTimers(300);
+    assert.equal(audio.playbackRate, 2);
+    release();
+    assert.equal(audio.playbackRate, 1);
+    assert.equal(audio.paused, false);
+    press(false);
+    release();
     assert.equal(audio.paused, true);
+    press(false);
+    release();
+    press(false);
+    flushTimers(300);
+    windowEvents.dispatch("blur");
+    assert.equal(audio.playbackRate, 1);
+    assert.equal(audio.paused, false);
   });
 
   await t.test("an interrupted play request cannot report an error after playback resumes", async () => {
@@ -1003,7 +1025,9 @@ test("song editor timeline navigation and lyric selection", async (t) => {
       assert.equal(pressSpace(button, { repeat: true }), true);
       assert.equal(audio.paused, false);
       assert.equal(clicks, 1);
+      windowEvents.dispatch("keyup", { target: button, key: " ", code: "Space" });
       assert.equal(pressSpace(button), true);
+      windowEvents.dispatch("keyup", { target: button, key: " ", code: "Space" });
       assert.equal(audio.paused, true);
       assert.equal(clicks, 1);
     }
@@ -1078,7 +1102,9 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     windowEvents.dispatch("keydown", { target: back, key: " ", code: "Space", shiftKey: true, repeat: true });
     assert.equal(globalThis.__songEditorTest.audio.paused, false);
     assert.deepEqual(times(), ["00:01.000", "00:01.900", "", "00:02.900", "00:00.000"]);
+    windowEvents.dispatch("keyup", { target: back, key: " ", code: "Space" });
     windowEvents.dispatch("keydown", { target: back, key: " ", code: "Space", shiftKey: true });
+    windowEvents.dispatch("keyup", { target: back, key: " ", code: "Space" });
     assert.equal(globalThis.__songEditorTest.audio.paused, true);
     forward.dispatch("click");
     assert.deepEqual(times(), ["00:01.000", "00:02.000", "", "00:03.000", "00:00.100"]);
@@ -1613,7 +1639,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     modal.dispatch("contextmenu", { target: viewport, clientX: 50, clientY: 70 });
     assert.match(state.menu.innerHTML, /Cut selected audio and lyrics/);
     windowEvents.dispatch("keydown", {
-      target: viewport, key: "x", stopImmediatePropagation() {},
+      target: viewport, key: "x", shiftKey: true, stopImmediatePropagation() {},
     });
     await settle();
     assert.deepEqual(entries(), [["00:01.000", "Before"], ["00:06.000", "After"]]);
@@ -1714,6 +1740,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     assert.deepEqual(state.preview.cuts, [{ startMs: 2000, endMs: 4000 }]);
     assert.equal(element("duration").textContent, "01:58.000");
     assert.equal(element("position").textContent, "00:08.000");
+    viewport.scrollLeft = 0;
     element("ruler").dispatch("pointerdown", { clientX: 70 });
     assert.equal(element("position").textContent, "00:07.000");
     assert.equal(state.audio.currentTime, 7);
@@ -1902,7 +1929,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     assert.equal(element("selection").hidden, false);
     state.audio.currentTime = 8;
     key("ArrowLeft", { shiftKey: true });
-    assert.equal(state.audio.currentTime, 7.9);
+    assert.equal(state.audio.currentTime, 7.8);
     key("ArrowRight", { shiftKey: true });
     assert.equal(state.audio.currentTime, 8);
     key("Home");
@@ -1940,7 +1967,6 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     key("x", { ctrlKey: true });
     key("x", { altKey: true });
     key("x", { metaKey: true });
-    key("x", { shiftKey: true });
     assert.equal(state.cutUpdates.length, cutsBeforeShortcut);
     assert.equal(key("x"), true);
     await settle();
@@ -1959,6 +1985,8 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     element("cut-end").value = "00:01.000";
     element("cut-end").dispatch("input");
     assert.equal(key("Backspace"), true);
+    assert.equal(element("duration").textContent, "01:51.000");
+    assert.equal(key("Delete"), true);
     await settle();
     assert.equal(element("duration").textContent, "01:50.500");
     assert.equal(key("s", { ctrlKey: true, target: input }), true);

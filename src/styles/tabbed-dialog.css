@@ -1,8 +1,12 @@
-.tabbed-dialog {
-  --tabbed-nav-width: 14rem;
+.tabbed-dialog,
+.song-editor-shortcuts {
   --tabbed-dialog-height: 38rem;
   height: min(calc(100vh - 2rem), var(--tabbed-dialog-height));
   max-height: min(calc(100vh - 2rem), var(--tabbed-dialog-height));
+}
+
+.tabbed-dialog {
+  --tabbed-nav-width: 14rem;
   padding: 0;
 }
 

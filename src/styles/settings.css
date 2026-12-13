@@ -1,4 +1,5 @@
-.settings-dialog {
+.settings-dialog,
+.song-editor-shortcuts {
   width: min(52rem, 94vw);
 }
 

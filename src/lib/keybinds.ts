@@ -5,6 +5,7 @@ export interface Keybind {
 
 export interface KeybindGroup {
   title: string;
+  shortTitle?: string;
   note?: string;
   binds: Keybind[];
 }
@@ -43,19 +44,57 @@ export const KEYBIND_GROUPS: KeybindGroup[] = [
   },
   {
     title: "Audio & lyrics editor",
-    note: "Unmodified editing shortcuts are ignored while typing in a field.",
+    shortTitle: "General",
+    note: "Shortcuts are ignored while typing, except where noted.",
     binds: [
-      { keys: "X / Delete / Backspace", action: "Cut the selected audio" },
-      { keys: "I / O", action: "Set the cut start or end at the playhead" },
-      { keys: "Ctrl+Z / Ctrl+Shift+Z", action: "Undo or redo an edit" },
-      { keys: "Ctrl+S", action: "Save changes" },
-      { keys: "Space", action: "Play or pause the preview" },
-      { keys: "Left / Right", action: "Seek back or forwards by 2 seconds" },
-      { keys: "Shift + Left / Right", action: "Seek back or forwards by 0.1 seconds" },
-      { keys: "Home / End", action: "Seek to the start or end" },
+      { keys: "Space", action: "Play or pause; hold while playing for 2× speed" },
+      { keys: "Left / Right", action: "Seek by 1 second; hold Shift for 0.2 seconds" },
+      { keys: "Page Up / Page Down", action: "Seek back or forwards by 10 seconds" },
+      { keys: "Home / End", action: "Seek to the start or end of the song" },
+      { keys: "+ / - / 0", action: "Zoom in, zoom out or fit the song" },
+      { keys: "F", action: "Toggle following the playhead" },
+      { keys: "1 / 2", action: "Select the lyrics or cuts section" },
+      { keys: "Ctrl+S", action: "Save changes, including while typing" },
+      { keys: "Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y", action: "Undo or redo an edit, including in lyric fields" },
+      { keys: "Ctrl+O / Ctrl+Shift+O", action: "Import lyrics or replace audio, including while typing" },
+      { keys: "Shift+`", action: "Open or close the editor shortcut list" },
+      { keys: "Escape", action: "Leave a field, close shortcuts or timing controls, clear the range, then close the editor" },
       { keys: "Ctrl + scroll", action: "Zoom the timeline" },
       { keys: "Shift + scroll", action: "Scroll the timeline sideways" },
       { keys: "Shift + click a lyric shift button", action: "Shift lyrics by 0.5 seconds" },
+    ],
+  },
+  {
+    title: "Audio & lyrics editor: lyrics",
+    shortTitle: "Lyrics",
+    binds: [
+      { keys: "Up / Down", action: "Select the previous or next line" },
+      { keys: "Shift+Home / Shift+End", action: "Select the first or last line" },
+      { keys: "Enter / Shift+Enter", action: "Edit the selected line's text or time" },
+      { keys: "Enter / Down / Shift+Enter / Up", action: "While editing, move to the next or previous line" },
+      { keys: "T / Shift+T", action: "Set the line to the playhead and advance, or stay on the line" },
+      { keys: "J / K", action: "Nudge the line by 0.1 seconds; hold Shift for 0.5 seconds" },
+      { keys: "Alt+J / Alt+K", action: "Shift the selected and following lines by 0.1 seconds" },
+      { keys: "Alt+Shift+J / Alt+Shift+K", action: "Shift all lines by 0.1 seconds" },
+      { keys: "S", action: "Open or close the timing popup; Left / Right shifts all lines by 0.1 seconds, or 0.5 with Shift" },
+      { keys: "Shift+S", action: "Sort lines by time" },
+      { keys: "P / Shift+P", action: "Play from the selected line, or 0.3 seconds before it" },
+      { keys: "N / U", action: "Add a line at the playhead or make the selected line untimed" },
+      { keys: "Delete / Backspace", action: "Remove the selected line when there is no range" },
+    ],
+  },
+  {
+    title: "Audio & lyrics editor: ranges and cuts",
+    shortTitle: "Ranges and cuts",
+    binds: [
+      { keys: "I / O", action: "Set the range start or end at the playhead" },
+      { keys: "Alt+Left / Alt+Right", action: "Move the range start by 0.1 seconds" },
+      { keys: "Alt+Shift+Left / Alt+Shift+Right", action: "Move the range end by 0.1 seconds" },
+      { keys: "B / E", action: "Jump to the range start or end" },
+      { keys: "R", action: "Play only the selected range" },
+      { keys: "X / Delete", action: "Cut the selected audio" },
+      { keys: "Shift+X", action: "Cut the selected audio and lyrics" },
+      { keys: "Shift+Delete", action: "Restore the last cut" },
     ],
   },
   {

@@ -203,6 +203,13 @@ function mountShortcuts(): void {
 
   window.addEventListener("keydown", (event) => {
     const target = event.target;
+    if (miniHeld && /^Digit[12]$/.test(event.code)) {
+      const editor = document.getElementById("song-editor-modal");
+      if (editor && !editor.hidden && !root.classList.contains("is-mini-player")) {
+        cornerPicked = true;
+        return;
+      }
+    }
     if (isTouch() || target instanceof HTMLInputElement || target instanceof HTMLSelectElement ||
         target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable) ||
         event.ctrlKey || event.altKey || event.metaKey) return;

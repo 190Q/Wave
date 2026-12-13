@@ -65,6 +65,7 @@ import { openEq } from "./eq";
 import { dialogFits } from "./fit";
 import { fillIcons } from "./icons";
 import { highlightHtml } from "./highlight";
+import { keybindReference } from "./keybind-reference";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { claimPopup, listenForBackdropPress, releasePopup, withPopupOpen } from "./popups";
 import { createSelector } from "./selector";
@@ -1663,22 +1664,7 @@ function shortcutsHtml(
       </div>`;
   }).join("");
 
-  const reference = KEYBIND_GROUPS.map(
-    (group) => `
-      <div class="keybind-group">
-        <h4 class="keybind-title">${escapeHtml(group.title)}</h4>
-        ${group.note ? `<p class="settings-hint">${escapeHtml(group.note)}</p>` : ""}
-        ${group.binds
-          .map(
-            (bind) => `
-              <div class="keybind-row">
-                <span class="keybind-keys">${escapeHtml(bind.keys)}</span>
-                <span class="keybind-action">${escapeHtml(bind.action)}</span>
-              </div>`,
-          )
-          .join("")}
-      </div>`,
-  ).join("");
+  const reference = keybindReference(KEYBIND_GROUPS);
 
   return section(
     "Shortcuts",

@@ -145,14 +145,15 @@ test("the editor offers both cut modes and describes their effects", async () =>
   assert.match(editor, /Lyrics keep their times from the start/);
 });
 
-test("audio editor shortcuts are listed in settings rather than the editor", async () => {
+test("audio editor shortcuts share the settings reference", async () => {
   const { KEYBIND_GROUPS } = await vite.ssrLoadModule("/src/lib/keybinds.ts");
-  const group = KEYBIND_GROUPS.find((entry) => entry.title === "Audio & lyrics editor");
-  for (const keys of ["X / Delete / Backspace", "I / O", "Ctrl+Z / Ctrl+Shift+Z", "Ctrl+S"]) {
-    assert.ok(group.binds.some((bind) => bind.keys === keys));
+  const groups = KEYBIND_GROUPS.filter((entry) => entry.title.startsWith("Audio & lyrics editor"));
+  for (const keys of ["X / Delete", "Shift+X", "I / O", "Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y", "Ctrl+S", "Shift+`"]) {
+    assert.ok(groups.some((group) => group.binds.some((bind) => bind.keys === keys)));
   }
   const settings = await readFile(new URL("../src/ui/settings.ts", import.meta.url), "utf8");
   const markup = await readFile(new URL("../src/ui/song-editor-markup.ts", import.meta.url), "utf8");
-  assert.match(settings, /KEYBIND_GROUPS\.map/);
+  assert.match(settings, /keybindReference\(KEYBIND_GROUPS\)/);
+  assert.match(markup, /keybindReference\(KEYBIND_GROUPS\.filter/);
   assert.doesNotMatch(markup, /Ctrl\+Z|Ctrl \+ scroll|Shift \+ scroll|Space plays|Hold Shift/);
 });

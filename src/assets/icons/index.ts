@@ -4,6 +4,19 @@ import bookmark from "./bookmark.svg?raw";
 import close from "./close.svg?raw";
 import closeWindow from "./close-window.svg?raw";
 import covers from "./covers.svg?raw";
+import editorClock from "./editor-clock.svg?raw";
+import editorFit from "./editor-fit.svg?raw";
+import editorFlag from "./editor-flag.svg?raw";
+import editorFollow from "./editor-follow.svg?raw";
+import editorMore from "./editor-more.svg?raw";
+import editorRange from "./editor-range.svg?raw";
+import editorRedo from "./editor-redo.svg?raw";
+import editorScissors from "./editor-scissors.svg?raw";
+import editorSort from "./editor-sort.svg?raw";
+import editorTrash from "./editor-trash.svg?raw";
+import editorUndo from "./editor-undo.svg?raw";
+import editorZoomIn from "./editor-zoom-in.svg?raw";
+import editorZoomOut from "./editor-zoom-out.svg?raw";
 import eq from "./eq.svg?raw";
 import eye from "./eye.svg?raw";
 import folder from "./folder.svg?raw";
@@ -38,6 +51,19 @@ export const icons = {
   close,
   "close-window": closeWindow,
   covers,
+  "editor-clock": editorClock,
+  "editor-fit": editorFit,
+  "editor-flag": editorFlag,
+  "editor-follow": editorFollow,
+  "editor-more": editorMore,
+  "editor-range": editorRange,
+  "editor-redo": editorRedo,
+  "editor-scissors": editorScissors,
+  "editor-sort": editorSort,
+  "editor-trash": editorTrash,
+  "editor-undo": editorUndo,
+  "editor-zoom-in": editorZoomIn,
+  "editor-zoom-out": editorZoomOut,
   eq,
   eye,
   folder,

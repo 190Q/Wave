@@ -57,6 +57,7 @@ export class CutAudioPreview {
   private cuts: AudioCut[] = [];
   private nodes: AudioBufferSourceNode[] = [];
   private position = 0;
+  private playbackRate = 1;
   private startedAt: number | null = null;
   private wanted = false;
   private revision = 0;
@@ -93,7 +94,7 @@ export class CutAudioPreview {
   }
 
   get positionMs(): number {
-    const elapsed = this.startedAt === null ? 0 : (this.context.currentTime - this.startedAt) * 1000;
+    const elapsed = this.startedAt === null ? 0 : (this.context.currentTime - this.startedAt) * 1000 * this.playbackRate;
     const position = Math.max(0, this.position + elapsed);
     return this.buffer ? Math.min(position, this.durationMs) : position;
   }
@@ -181,6 +182,13 @@ export class CutAudioPreview {
     if (this.wanted && this.startedAt !== null) this.schedule();
   }
 
+  setPlaybackRate(rate: number): void {
+    if (this.disposed || !Number.isFinite(rate) || rate <= 0 || rate === this.playbackRate) return;
+    this.position = this.positionMs;
+    this.playbackRate = rate;
+    if (this.wanted && this.startedAt !== null) this.schedule();
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.pause();
@@ -223,11 +231,12 @@ export class CutAudioPreview {
       if (end <= source) return;
       const node = this.context.createBufferSource();
       node.buffer = buffer;
+      if (this.playbackRate !== 1) node.playbackRate.value = this.playbackRate;
       node.connect(this.output);
       const length = (end - source) / 1000;
       node.start(startAt + elapsed, source / 1000, length);
       this.nodes.push(node);
-      elapsed += length;
+      elapsed += length / this.playbackRate;
     };
     for (const cut of this.cuts) {
       if (cut.endMs <= source) continue;

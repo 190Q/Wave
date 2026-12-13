@@ -29,11 +29,16 @@ import { themeWipe } from "./wipe";
 /** Matches the dialog's open/close transition in the stylesheet. */
 const DIALOG_MS = 220;
 
+let openThemePanel: (() => void) | null = null;
 let appliedAccent = "";
 let appliedStage = "";
 let stageTimer: number | null = null;
 /** Distinguishes manual picks from adaptive colour changes. */
 let wipePending = false;
+
+export function openTheme(): void {
+  openThemePanel?.();
+}
 
 export function applyAccent(colour: string): void {
   const root = document.documentElement;
@@ -288,6 +293,9 @@ export function mountTheme(): void {
       dropList.innerHTML = themeRowsHtml();
     },
   });
+  openThemePanel = () => {
+    if (!panel.isOpen) panel.toggle();
+  };
 
   dropList.addEventListener("click", (event) => {
     const value = (event.target as HTMLElement).closest<HTMLElement>("[data-theme]")?.dataset

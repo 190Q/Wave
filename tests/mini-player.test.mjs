@@ -476,9 +476,12 @@ test("mini-player shortcuts cannot change pinning or resize the window", async (
   const calls = [];
   const state = { settings: { shortcutSlots: [] }, windowSlots: [] };
   let mini = false;
+  let editor = null;
+  let modal = null;
+  class Editable { constructor() { this.isContentEditable = true; } }
   const root = { classList: { contains: () => mini, add() {}, remove() {} } };
   runInNewContext(`${script}\nmountShortcuts();`, {
-    document: { documentElement: root },
+    document: { documentElement: root, getElementById: () => editor, querySelector: () => modal },
     window: { addEventListener(type, handler) {
       const list = handlers.get(type) ?? [];
       list.push(handler);
@@ -487,7 +490,7 @@ test("mini-player shortcuts cannot change pinning or resize the window", async (
     HTMLInputElement: class {},
     HTMLSelectElement: class {},
     HTMLTextAreaElement: class {},
-    HTMLElement: class {},
+    HTMLElement: Editable,
     isTouch: () => false,
     getState: () => state,
     toggleAlwaysOnTop: () => calls.push("pin"),
@@ -531,6 +534,44 @@ test("mini-player shortcuts cannot change pinning or resize the window", async (
   press("1", { code: "Digit1", ctrlKey: true, shiftKey: true });
   press("t");
   assert.deepEqual(calls.slice(-2), ["snap-window-size", "pin"]);
+
+  calls.length = 0;
+  state.settings.shortcutSlots[0] = "open-track-editor";
+  const shortcut = (options = {}) => press("1", { code: "Digit1", ctrlKey: true, shiftKey: true, ...options });
+  shortcut();
+  shortcut({ repeat: true });
+  editor = { hidden: false };
+  shortcut();
+  editor = null;
+  modal = {};
+  shortcut();
+  modal = null;
+  shortcut({ target: new Editable() });
+  assert.deepEqual(calls, ["open-track-editor"]);
+
+  mini = true;
+  for (const action of [
+    "open-song-editor", "open-track-editor", "add-current-to-playlist", "replace-current-cover",
+    "open-bookmarks", "open-current-bookmarks", "open-settings", "open-theme", "open-eq",
+  ]) {
+    state.settings.shortcutSlots[0] = action;
+    shortcut();
+  }
+  assert.deepEqual(calls, ["open-track-editor"]);
+  for (const action of ["jump-to-time", "seek-back", "volume-up", "like-current", "toggle-eq", "toggle-normalisation"]) {
+    state.settings.shortcutSlots[0] = action;
+    shortcut();
+  }
+  assert.deepEqual(calls.slice(1), ["jump-to-time", "seek-back", "volume-up", "like-current", "toggle-eq", "toggle-normalisation"]);
+  modal = {};
+  state.settings.shortcutSlots[0] = "jump-to-time";
+  shortcut();
+  state.settings.shortcutSlots[0] = "like-current";
+  shortcut({ repeat: true });
+  state.settings.shortcutSlots[0] = "seek-back";
+  shortcut({ repeat: true });
+  assert.equal(calls.at(-1), "seek-back");
+  assert.equal(calls.length, 8);
 });
 
 test("native mini-player sizing locks and restores window resizing", async () => {

@@ -200,6 +200,10 @@ function mountShortcuts(): void {
 
   let miniHeld = false;
   let cornerPicked = false;
+  const fullSizeActions = [
+    "open-song-editor", "open-track-editor", "add-current-to-playlist", "replace-current-cover",
+    "open-bookmarks", "open-current-bookmarks", "open-settings", "open-theme", "open-eq",
+  ];
 
   window.addEventListener("keydown", (event) => {
     const target = event.target;
@@ -253,7 +257,7 @@ function mountShortcuts(): void {
     if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) {
       return;
     }
-    if (target instanceof HTMLTextAreaElement) {
+    if (target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable)) {
       return;
     }
 
@@ -268,9 +272,16 @@ function mountShortcuts(): void {
         const action = settings.shortcutSlots[slot];
         if (action) {
           event.preventDefault();
+          const opensPanel = fullSizeActions.includes(action) || action === "jump-to-time";
+          if (event.repeat && (opensPanel || ["like-current", "toggle-eq", "toggle-normalisation"].includes(action))) return;
+          if (opensPanel) {
+            const editor = document.getElementById("song-editor-modal");
+            if ((!mini && editor && !editor.hidden) || document.querySelector("dialog:modal")) return;
+          }
           if (!mini || ![
             "toggle-queue", "focus-search", "open-swell", "toggle-always-on-top",
             "snap-window", "snap-window-size", "toggle-maximise",
+            ...fullSizeActions,
           ].includes(action) || (action === "snap-window" && windowSlots?.[slot]?.miniPlayer)) {
             void runSlotAction(action, slot);
           }

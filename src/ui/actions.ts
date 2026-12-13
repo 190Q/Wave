@@ -1,10 +1,15 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+import { mediaTypeOf } from "../lib/audiobook-identification";
 import { applyWindowSlot } from "../lib/ipc";
+import { SEEK_STEP_MS } from "../lib/player";
 import {
+  currentTrack,
   cycleAccent,
   getState,
   player,
+  replaceTrackCover,
+  setEqEnabled,
   setNotice,
   toggleAlwaysOnTop,
   toggleMiniPlayer,
@@ -12,10 +17,20 @@ import {
   updateSettings,
 } from "../lib/state";
 import type { SnapPart } from "../types";
+import { openAddToPlaylist } from "./add-to-playlist";
+import { openBookmarks } from "./bookmarks";
+import { stepVolumeFromKey, toggleCurrentLike } from "./dock";
+import { openEq } from "./eq";
 import { openSwell } from "./library";
+import { openSeekTime } from "./seek-time";
+import { openSettings } from "./settings";
+import { openTheme } from "./theme";
 import { focusSearch } from "./topbar";
+import { openTrackEditor } from "./track-editor";
 
 type AppWindow = ReturnType<typeof getCurrentWindow>;
+
+let normalisationWrites: Promise<void> = Promise.resolve();
 
 async function withWindow(run: (window: AppWindow) => Promise<void>): Promise<void> {
   let window: AppWindow;
@@ -43,6 +58,12 @@ async function snapWindow(slot: number, part: SnapPart): Promise<void> {
   } catch {
     setNotice("No window position or size is saved for this shortcut. Set it up in Settings first.");
   }
+}
+
+function currentSong() {
+  const track = currentTrack();
+  if (!track) setNotice("Choose a song to use this shortcut.");
+  return track;
 }
 
 /** Runs the action a `Ctrl+Shift+<slot>` is bound to. */
@@ -95,6 +116,76 @@ export async function runSlotAction(action: string, slot: number): Promise<void>
       return;
     case "open-swell":
       openSwell();
+      return;
+    case "open-song-editor": {
+      const track = currentSong();
+      if (!track) return;
+      const { openSongEditor } = await import("./song-editor");
+      const editor = document.getElementById("song-editor-modal");
+      if (currentTrack()?.id === track.id && !document.documentElement.classList.contains("is-mini-player") &&
+          !document.querySelector("dialog:modal") && (!editor || editor.hidden)) {
+        openSongEditor(track.id);
+      }
+      return;
+    }
+    case "open-track-editor": {
+      const track = currentSong();
+      if (track) openTrackEditor(track.id);
+      return;
+    }
+    case "add-current-to-playlist": {
+      const track = currentSong();
+      const anchor = document.getElementById("like");
+      if (track && anchor) openAddToPlaylist(anchor, [track.id]);
+      return;
+    }
+    case "replace-current-cover": {
+      const track = currentSong();
+      if (track) await replaceTrackCover(track.id);
+      return;
+    }
+    case "like-current":
+      if (currentSong()) toggleCurrentLike();
+      return;
+    case "jump-to-time":
+      if (currentSong()) openSeekTime();
+      return;
+    case "seek-back":
+    case "seek-forward":
+      if (currentSong()) {
+        player.seek(player.snapshot().positionMs + (action === "seek-back" ? -SEEK_STEP_MS : SEEK_STEP_MS));
+      }
+      return;
+    case "volume-up":
+    case "volume-down":
+      stepVolumeFromKey(action === "volume-up" ? 1 : -1);
+      return;
+    case "open-bookmarks":
+      openBookmarks();
+      return;
+    case "open-current-bookmarks": {
+      const track = currentTrack();
+      if (track && mediaTypeOf(track, getState().settings) === "audiobook") openBookmarks(track.id);
+      else setNotice("Choose an audiobook to view its bookmarks.");
+      return;
+    }
+    case "open-settings":
+      openSettings();
+      return;
+    case "open-theme":
+      openTheme();
+      return;
+    case "open-eq":
+      openEq();
+      return;
+    case "toggle-eq":
+      setEqEnabled(!getState().settings.eqEnabled);
+      return;
+    case "toggle-normalisation":
+      normalisationWrites = normalisationWrites.then(async () => {
+        await updateSettings({ normalizeVolume: !getState().settings.normalizeVolume });
+      });
+      await normalisationWrites;
       return;
     case "cycle-accent":
       cycleAccent();

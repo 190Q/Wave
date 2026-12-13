@@ -977,6 +977,28 @@ test("selecting a slot saves it, keeps the scroll position and captures snap slo
   assert.equal(body.scrollTop, 1100);
 });
 
+test("new actions can be selected without changing the other saved slots", async () => {
+  const { body, context } = setup();
+  const slots = ["play-pause", "next", "previous", "mute", "toggle-queue", "focus-search", "open-swell", "cycle-accent", "snap-window"];
+  context.state.settings.shortcutSlots = [...slots];
+  mountSettings();
+  openSettings();
+  body.dispatch("click", { target: body.slots[2] });
+  const values = body.picker.choices.map((choice) => choice.value);
+  for (const action of [
+    "open-song-editor", "open-track-editor", "add-current-to-playlist", "replace-current-cover",
+    "like-current", "jump-to-time", "seek-back", "seek-forward", "volume-up", "volume-down",
+    "open-bookmarks", "open-current-bookmarks", "open-settings", "open-theme", "open-eq",
+    "toggle-eq", "toggle-normalisation",
+  ]) assert.ok(values.includes(action), action);
+  context.chooseSlot("open-song-editor");
+  await Promise.resolve();
+  slots[2] = "open-song-editor";
+  assert.deepEqual(context.saved[0].shortcutSlots, slots);
+  assert.match(body.innerHTML, /Edit current audio and lyrics/);
+  assert.deepEqual(context.captured, []);
+});
+
 test("switching slots and scrolling dismiss the current picker", () => {
   const { body, context } = setup();
   mountSettings();

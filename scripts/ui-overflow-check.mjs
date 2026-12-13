@@ -4737,6 +4737,136 @@ test("shortcut selectors support keyboard selection and dismissal", async () => 
   }
 });
 
+test("new shortcut slots select actions and preserve editor drafts", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    await page.locator("#settings-open").click();
+    await page.locator('[data-category="shortcuts"]').click();
+    const trigger = page.locator('[data-slot-open="0"]');
+    await trigger.scrollIntoViewIfNeeded();
+    await trigger.click();
+    const picker = page.locator("#settings-dialog .slot-selector");
+    assert.ok(await picker.evaluate((element) => element.scrollHeight > element.clientHeight));
+    await picker.getByRole("option", { name: "Edit current audio and lyrics" }).click();
+    await page.waitForFunction(async () =>
+      (await import("/src/lib/state.ts")).getState().settings.shortcutSlots[0] === "open-song-editor");
+    const saved = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_state"));
+    assert.equal(saved.settings.shortcutSlots[0], "open-song-editor");
+    await page.locator("#settings-close").click();
+    await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+
+    const trackId = await page.evaluate(async () => {
+      const { getState, updateSettings, currentTrack, player } = await import("/src/lib/state.ts");
+      const slots = [...getState().settings.shortcutSlots];
+      slots[1] = "open-settings";
+      slots[2] = "jump-to-time";
+      slots[3] = "seek-forward";
+      slots[4] = "add-current-to-playlist";
+      await updateSettings({ shortcutSlots: slots });
+      player.pause();
+      return currentTrack().id;
+    });
+    await page.keyboard.press("Control+Shift+5");
+    await page.getByRole("dialog", { name: "Add to playlist" }).waitFor({ state: "visible" });
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog", { name: "Add to playlist" }).waitFor({ state: "hidden" });
+    await page.keyboard.press("Control+Shift+1");
+    await page.waitForFunction(() => document.querySelector(".song-editor-body") && !document.querySelector(".song-editor-body").inert);
+    assert.equal(await page.evaluate(async () => (await import("/src/lib/state.ts")).currentTrack().id), trackId);
+    await page.locator("#song-editor-add-line").click();
+    const line = page.locator("#song-editor-lines [data-lyric-text]").last();
+    await line.fill("Unsaved shortcut edit");
+    await page.locator("#song-editor-close").focus();
+    await page.keyboard.press("Control+Shift+2");
+    assert.equal(await page.locator("#settings-dialog").isVisible(), false);
+    assert.equal(await line.inputValue(), "Unsaved shortcut edit");
+
+    await delayMiniWrites(page);
+    await page.keyboard.press("m");
+    await settleMiniWrite(page);
+    await page.setViewportSize({ width: 340, height: 92 });
+    await page.keyboard.press("Control+Shift+1");
+    assert.equal(await page.locator("#song-editor-modal").isVisible(), false);
+    await page.keyboard.press("Control+Shift+3");
+    await page.locator("#seek-dialog").waitFor({ state: "visible" });
+    await page.locator("#seek-input").fill("0:12");
+    await page.locator("#seek-cancel").focus();
+    await page.keyboard.press("Control+Shift+3");
+    assert.equal(await page.locator("#seek-input").inputValue(), "0:12");
+    await page.keyboard.press("m");
+    await settleMiniWrite(page);
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.locator("#seek-cancel").click();
+    await page.locator("#seek-dialog").waitFor({ state: "hidden" });
+    await page.locator("#song-editor-modal").waitFor({ state: "visible" });
+    assert.equal(await line.inputValue(), "Unsaved shortcut edit");
+  } finally {
+    await context.close();
+  }
+});
+
+test("shortcut slots open song, bookmark and sound panels", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    const trackId = await page.evaluate(async () => {
+      const { currentTrack, updateSettings, player } = await import("/src/lib/state.ts");
+      const track = currentTrack();
+      track.genre = "Audiobook";
+      player.pause();
+      await updateSettings({
+        audiobookMatchMode: "any", audiobookIdentifyByGenre: true,
+        shortcutSlots: [
+          "open-track-editor", "open-theme", "open-eq", "open-bookmarks", "open-current-bookmarks",
+          "toggle-eq", "toggle-normalisation", "", "",
+        ],
+      });
+      return track.id;
+    });
+    const press = async (number) => {
+      await page.locator("#play").focus();
+      await page.keyboard.press(`Control+Shift+${number}`);
+    };
+    await press(1);
+    await page.locator("#track-editor-dialog").waitFor({ state: "visible" });
+    assert.equal(await page.locator('#track-editor-form [name="title"]').inputValue(),
+      await page.evaluate(async () => (await import("/src/lib/state.ts")).currentTrack().title));
+    await page.locator("#track-editor-cancel").click();
+    await page.locator("#track-editor-dialog").waitFor({ state: "hidden" });
+
+    await press(2);
+    await page.locator("#theme-dialog").waitFor({ state: "visible" });
+    await page.locator("#theme-close").click();
+    await page.locator("#theme-dialog").waitFor({ state: "hidden" });
+    await press(3);
+    await page.locator("#eq-modal").waitFor({ state: "visible" });
+    await page.locator("#eq-close").click();
+    await page.locator("#eq-modal").waitFor({ state: "hidden" });
+
+    await press(4);
+    await page.locator("#bookmark-dialog").waitFor({ state: "visible" });
+    await page.locator("#bookmark-close").click();
+    await page.locator("#bookmark-dialog").waitFor({ state: "hidden" });
+    await press(5);
+    await page.locator("#bookmark-dialog").waitFor({ state: "visible" });
+    assert.equal(await page.locator(`#bookmark-categories [data-book="${trackId}"]`).getAttribute("aria-current"), "page");
+    await page.locator("#bookmark-close").click();
+    await page.locator("#bookmark-dialog").waitFor({ state: "hidden" });
+
+    const before = await page.evaluate(async () => {
+      const { settings } = (await import("/src/lib/state.ts")).getState();
+      return { eq: settings.eqEnabled, normalisation: settings.normalizeVolume };
+    });
+    await press(6);
+    await press(7);
+    await page.waitForFunction(async (previous) => {
+      const { settings } = (await import("/src/lib/state.ts")).getState();
+      return settings.eqEnabled !== previous.eq && settings.normalizeVolume !== previous.normalisation;
+    }, before);
+  } finally {
+    await context.close();
+  }
+});
+
 test("Tidal quality selection is usable and remembered", async (t) => {
   for (const viewport of [viewports[0], viewports[1], viewports[3], viewports[5]]) {
     await t.test(viewport.name, async () => {

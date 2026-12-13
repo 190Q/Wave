@@ -128,8 +128,19 @@ function setup(device, height) {
   return { context, elements, dialog };
 }
 
-const { mountTheme } = await vite.ssrLoadModule("/src/ui/theme.ts");
+const { mountTheme, openTheme } = await vite.ssrLoadModule("/src/ui/theme.ts");
 const { createPanel } = await vite.ssrLoadModule("/src/ui/drop.ts");
+
+test("the theme shortcut opens the appropriate panel without closing an open drop", () => {
+  for (const height of [800, 350]) {
+    const { elements, dialog } = setup("desktop", height);
+    mountTheme();
+    openTheme();
+    assert.equal(height === 800 ? dialog.open : elements["theme-toggle"].classList.contains("is-open"), true);
+    openTheme();
+    assert.equal(height === 800 ? dialog.open : elements["theme-toggle"].classList.contains("is-open"), true);
+  }
+});
 
 for (const device of ["android", "linuxPhone"]) {
   test(`${device} applies the whole theme immediately without a full-screen sweep`, () => {

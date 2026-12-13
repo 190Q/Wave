@@ -31,7 +31,7 @@ export function createSongEditor(): HTMLElement {
             <div class="song-editor-phone-controls">
               <button class="pill icon-only" id="song-editor-zoom-out" type="button" aria-label="Zoom out" title="Zoom out"><span class="btn-icon" data-icon="editor-zoom-out"></span></button>
               <button class="pill icon-only" id="song-editor-zoom-in" type="button" aria-label="Zoom in" title="Zoom in"><span class="btn-icon" data-icon="editor-zoom-in"></span></button>
-              <button class="pill" id="song-editor-select-mode" type="button" aria-pressed="false"><span class="btn-icon" data-icon="editor-range"></span><span class="song-editor-control-label">Select range</span></button>
+              <button class="pill" id="song-editor-select-mode" type="button" aria-label="Select range" aria-pressed="false" title="Select range"><span class="btn-icon" data-icon="editor-range"></span><span class="song-editor-control-label">Select</span></button>
             </div>
             <button class="pill song-editor-view-control" id="song-editor-follow" type="button" aria-pressed="true" title="Follow the playhead"><span class="btn-icon" data-icon="editor-follow"></span>Follow</button>
             <button class="pill song-editor-view-control" id="song-editor-zoom-fit" type="button" title="Fit the whole song"><span class="btn-icon" data-icon="editor-fit"></span>Fit</button>
@@ -87,10 +87,10 @@ export function createSongEditor(): HTMLElement {
             <div class="song-editor-lyrics-head">
               <div><h3 id="song-editor-lyrics-title">Lyrics</h3><p class="settings-hint">Edit text and times, or set a line to the playhead.</p></div>
               <div class="song-editor-lyric-actions">
-                <button class="pill" id="song-editor-add-line" type="button"><span class="btn-icon" data-icon="add"></span>Add line</button>
-                <button class="pill" id="song-editor-sort-lines" type="button" title="Sort timed lines by their timestamps"><span class="btn-icon" data-icon="editor-sort"></span>Sort by time</button>
+                <button class="pill" id="song-editor-add-line" type="button" aria-label="Add line" title="Add line"><span class="btn-icon" data-icon="add"></span><span class="song-editor-action-label">Add line</span></button>
+                <button class="pill" id="song-editor-sort-lines" type="button" aria-label="Sort by time" title="Sort timed lines by their timestamps"><span class="btn-icon" data-icon="editor-sort"></span><span class="song-editor-action-label">Sort by time</span></button>
                 <button class="pill song-editor-timing-toggle" id="song-editor-timing-toggle" type="button" data-shift-from aria-haspopup="dialog" aria-expanded="false" aria-controls="song-editor-timing-controls"><span class="btn-icon" data-icon="editor-clock"></span>Timing</button>
-                <button class="pill" id="song-editor-import-lyrics" type="button"><span class="btn-icon" data-icon="import"></span>Import lyrics</button>
+                <button class="pill" id="song-editor-import-lyrics" type="button" aria-label="Import lyrics" title="Import lyrics"><span class="btn-icon" data-icon="import"></span><span class="song-editor-action-label">Import lyrics</span></button>
               </div>
             </div>
             <div class="song-editor-lines" id="song-editor-lines">

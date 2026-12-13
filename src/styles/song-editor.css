@@ -723,7 +723,7 @@
 
 :is([data-device="android"], [data-device="linuxPhone"]) .song-editor-transport {
   display: grid;
-  grid-template-columns: 2.5rem minmax(0, 1fr) 2.25rem 2.25rem auto;
+  grid-template-columns: 2.5rem minmax(0, 1fr) 2.75rem 2.75rem auto;
   gap: 0.2rem;
   margin-bottom: 0.5rem;
 }
@@ -786,11 +786,12 @@
 :is([data-device="android"], [data-device="linuxPhone"]) #song-editor-select-mode {
   gap: 0;
   min-width: 3.3rem;
-  padding-inline: 0.4rem;
+  padding-inline: 0.65rem;
   border-radius: 0.65rem;
+  font-size: 0.75rem;
 }
 
-:is([data-device="android"], [data-device="linuxPhone"]) #song-editor-select-mode .song-editor-control-label {
+:is([data-device="android"], [data-device="linuxPhone"]) #song-editor-select-mode .btn-icon {
   display: none;
 }
 
@@ -961,15 +962,26 @@
 }
 
 :is([data-device="android"], [data-device="linuxPhone"]) .song-editor-lyric-actions {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 0.4rem;
   padding: 0.5rem 0 0;
 }
 
 :is([data-device="android"], [data-device="linuxPhone"]) .song-editor-lyric-actions > .pill {
+  flex: none;
   justify-content: center;
   border-radius: 0.65rem;
   font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .song-editor-lyric-actions.is-compact .song-editor-action-label {
+  display: none;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .song-editor-lyric-actions.is-compact :is(#song-editor-add-line, #song-editor-sort-lines, #song-editor-import-lyrics) {
+  width: 2.75rem;
+  padding: 0;
 }
 
 :is([data-device="android"], [data-device="linuxPhone"]) #song-editor-add-line {

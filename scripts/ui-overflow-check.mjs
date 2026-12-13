@@ -3286,6 +3286,62 @@ test("phone editor controls are centred and zoom follows the playhead", async (t
   }
 });
 
+test("phone editor actions fit and restore their labels when space permits", async (t) => {
+  for (const viewport of [viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: true });
+      try {
+        await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+        await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
+        const check = async (compact) => {
+          await page.waitForFunction((expected) =>
+            document.querySelector(".song-editor-lyric-actions").classList.contains("is-compact") === expected, compact);
+          const layout = await page.evaluate(() => {
+            const bounds = (element) => {
+              const { left, right, top, bottom } = element.getBoundingClientRect();
+              return { left, right, top, bottom };
+            };
+            const transport = document.querySelector(".song-editor-transport");
+            const actions = document.querySelector(".song-editor-lyric-actions");
+            const controls = ["#song-editor-play", ".song-editor-clock", "#song-editor-zoom-out", "#song-editor-zoom-in", "#song-editor-select-mode"];
+            return {
+              transport: bounds(transport),
+              controls: controls.map((selector) => bounds(document.querySelector(selector))),
+              select: document.querySelector("#song-editor-select-mode .song-editor-control-label").innerText,
+              selectName: document.querySelector("#song-editor-select-mode").getAttribute("aria-label"),
+              actions: bounds(actions),
+              buttons: [...actions.querySelectorAll("button")].map(bounds),
+              labels: [...actions.querySelectorAll(".song-editor-action-label")].map((label) => getComputedStyle(label).display),
+            };
+          });
+          assert.equal(layout.select, "Select");
+          assert.equal(layout.selectName, "Select range");
+          assert.equal(layout.labels.every((display) => (display === "none") === compact), true, JSON.stringify(layout));
+          for (const [container, elements] of [[layout.transport, layout.controls], [layout.actions, layout.buttons]]) {
+            for (const [index, element] of elements.entries()) {
+              assert.ok(element.left >= container.left - 1 && element.right <= container.right + 1, JSON.stringify(layout));
+              assert.ok(Math.abs(element.top + element.bottom - elements[0].top - elements[0].bottom) < 4, JSON.stringify(layout));
+              if (index) assert.ok(element.left >= elements[index - 1].right - 1, JSON.stringify(layout));
+            }
+          }
+        };
+
+        await check(true);
+        await page.setViewportSize({ width: 520, height: 720 });
+        await check(false);
+        await page.evaluate(() => document.documentElement.style.setProperty("--inset-right", "160px"));
+        await check(true);
+        await page.evaluate(() => document.documentElement.style.setProperty("--inset-right", "0px"));
+        await check(false);
+        await page.setViewportSize({ width: 320, height: 640 });
+        await check(true);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("phone song editor preserves editing, touch navigation and saved cuts", async (t) => {
   for (const viewport of [viewports[2], viewports[3], viewports[5], { ...viewports[2], name: "Android landscape", width: 720, height: 360 }]) {
     await t.test(viewport.name, async () => {

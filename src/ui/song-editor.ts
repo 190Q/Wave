@@ -73,6 +73,7 @@ function mountSongEditor(): void {
   const body = modal.querySelector<HTMLElement>(".song-editor-body")!;
   const lower = byId("lower");
   const lyricsPanel = byId("lyrics-panel");
+  const lyricActions = modal.querySelector<HTMLElement>(".song-editor-lyric-actions")!;
   const cutsPanel = byId("cuts-panel");
   const tabs = modal.querySelector<HTMLElement>(".song-editor-tabs")!;
   const lyricsTab = byId<HTMLButtonElement>("tab-lyrics");
@@ -1330,6 +1331,15 @@ function mountSongEditor(): void {
   byId("zoom-in").addEventListener("click", () => zoom(2));
   byId("zoom-out").addEventListener("click", () => zoom(0.5));
   byId("zoom-fit").addEventListener("click", () => zoom(1, true));
+  const fitLyricActions = (): void => {
+    if (device() === "desktop") {
+      lyricActions.classList.remove("is-compact");
+      return;
+    }
+    if (!lyricActions.clientWidth) return;
+    lyricActions.classList.remove("is-compact");
+    lyricActions.classList.toggle("is-compact", lyricActions.scrollWidth > lyricActions.clientWidth);
+  };
   followButton.addEventListener("click", () => {
     setFollow(!followPlayback);
     if (followPlayback) followPlayhead();
@@ -1344,16 +1354,18 @@ function mountSongEditor(): void {
     lines.scrollTop = lyricsScrollTop;
   };
   window.addEventListener("resize", fitEditor);
+  window.addEventListener("resize", fitLyricActions);
   window.addEventListener("resize", positionTiming);
   window.addEventListener("scroll", positionTiming, true);
   window.addEventListener("wave-mini-player-restored", fitEditor);
   if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(fitLyricActions).observe(lyricActions);
     new ResizeObserver(() => {
       if (activeRow) paintHighlight(activeRow);
     }).observe(linesContent);
     if (previewLines.parentElement) new ResizeObserver(fitPreview).observe(previewLines.parentElement);
   }
-  void document.fonts?.ready.then(fitPreview);
+  void document.fonts?.ready.then(() => { fitPreview(); fitLyricActions(); });
   ruler.addEventListener("pointerdown", (event) => { if (event.button === 0) seekTo(timeAt(event.clientX), true); });
   waveTrack.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || !duration()) return;

@@ -43,7 +43,10 @@ test("identified audiobooks are excluded from automatic collections unless enabl
     assert.deepEqual(findCollection(hidden, `${kind}:shared`).trackIds, ["song"]);
     assert.equal(findCollection(hidden, `${kind}:`), undefined);
   }
-  for (const id of ["all", "liked", "custom", "generated", "audiobook:book", "audiobook:unknown-book"]) {
+  assert.deepEqual(findCollection(hidden, "all").trackIds, ["song"]);
+  assert.deepEqual(findCollection(hidden, "all").entries, ["song"]);
+  assert.equal(findCollection(hidden, "all").subtitle, "1 song");
+  for (const id of ["liked", "custom", "generated", "audiobook:book", "audiobook:unknown-book"]) {
     assert.ok(findCollection(hidden, id).trackIds.includes(id === "audiobook:unknown-book" ? "unknown-book" : "book"));
   }
 
@@ -54,14 +57,36 @@ test("identified audiobooks are excluded from automatic collections unless enabl
     assert.deepEqual(findCollection(included, `${kind}:shared`).trackIds, ["song", "book"]);
     assert.deepEqual(findCollection(included, `${kind}:`).trackIds, ["unknown-book"]);
   }
+  assert.deepEqual(findCollection(included, "all").trackIds, ["song"]);
   const noChapters = buildCollections(tracks, playlists, new Set(), { ...settings, audiobookChapters: false });
   assert.deepEqual(findCollection(noChapters, "artist:shared").trackIds, ["song"]);
+  assert.deepEqual(findCollection(noChapters, "all").trackIds, ["song"]);
   const unidentified = buildCollections(tracks, playlists, new Set(), { ...settings, audiobookMatchMode: "off" });
   assert.deepEqual(findCollection(unidentified, "artist:shared").trackIds, ["song", "book"]);
+  assert.deepEqual(findCollection(unidentified, "all").trackIds, ["song", "book", "unknown-book"]);
 
   const defaults = collections([{ ...track("default-book", "Author", "Book", "Audiobook"), path: "book.m4b" }]);
   assert.equal(findCollection(defaults, "artist:author"), undefined);
-  assert.deepEqual(findCollection(defaults, "all").trackIds, ["default-book"]);
+  assert.deepEqual(findCollection(defaults, "all").trackIds, []);
+  assert.equal(findCollection(defaults, "all").subtitle, "0 songs");
+});
+
+test("All songs uses configured audiobook identification without excluding podcasts", () => {
+  const tracks = [
+    track("song", null, null, null),
+    track("podcast", null, null, "Podcast"),
+    track("genre-book", null, null, "Audiobook"),
+    { ...track("long-book", null, null, null), durationMs: 120 * 60_000 },
+    { ...track("linked-book", null, null, null), path: "content://book", audioExtension: "m4b" },
+  ];
+  const settings = {
+    audiobookMatchMode: "any", audiobookIdentifyByGenre: true, audiobookIdentifyByLength: true,
+    audiobookExtensions: ["m4b"], audiobookMinMinutes: 120,
+  };
+  const all = findCollection(buildCollections(tracks, [], new Set(), settings), "all");
+  assert.deepEqual(all.trackIds, ["song", "podcast"]);
+  assert.deepEqual(all.entries, ["song", "podcast"]);
+  assert.equal(all.subtitle, "2 songs");
 });
 
 test("hiding automatic collections preserves playlists and the underlying groups", () => {

@@ -565,6 +565,36 @@ function assertPosition(actual, expected) {
   assert.ok(actual >= expected && actual < expected + 100, `Expected ${expected}ms, got ${actual}ms`);
 }
 
+test("audiobooks play outside All songs with or without audiobook collections", async () => {
+  const book = { ...tracks[0], id: "book", title: "Book", path: "book.m4b" };
+  const reading = [{ id: "reading", name: "Reading", kind: "custom", entries: ["book"],
+    trackIds: ["book"], pending: [], createdAt: 0 }];
+  try {
+    for (const audiobookChapters of [true, false]) {
+      values.clear();
+      scannedTracks = audiobookChapters ? [book, tracks[1]] : [book];
+      const app = await boot(null, false, { audiobookChapters }, reading);
+      assert.deepEqual(app.getState().collections.find(({ id }) => id === "all").trackIds,
+        audiobookChapters ? ["b"] : []);
+
+      app.playTrackInContext("book");
+      assert.equal(app.player.currentId, "book");
+      assert.equal(app.player.snapshot().playing, true);
+      assert.equal(app.player.snapshot().sourceId, audiobookChapters ? "audiobook:book" : null);
+      assert.deepEqual(app.player.snapshot().order, ["book"]);
+
+      app.playFromCollection("reading", "book");
+      app.playTrackInContext("book");
+      assert.equal(app.player.snapshot().sourceId, "reading");
+      app.playFromCollection("all", "book");
+      assert.equal(app.player.currentId, "book");
+      assert.equal(app.player.snapshot().sourceId, audiobookChapters ? "audiobook:book" : null);
+    }
+  } finally {
+    scannedTracks = tracks;
+  }
+});
+
 test("switching playlists restores the exact queue and position while retaining global controls", async () => {
   values.clear();
   const app = await boot(null, false, {}, playlists);

@@ -41,12 +41,13 @@ export function buildCollections(tracks: Track[], playlists: Playlist[], likes: 
   const collections: Collection[] = [];
   const heldIds = new Set(tracks.map((track) => track.id));
 
-  const allIds = tracks.map((track) => track.id);
+  const songTracks = tracks.filter((track) => mediaTypeOf(track, settings) !== "audiobook");
+  const allIds = songTracks.map((track) => track.id);
   collections.push({
     id: "all",
     kind: "all",
     name: "All songs",
-    subtitle: songCount(tracks.length),
+    subtitle: songCount(allIds.length),
     trackIds: allIds,
     entries: allIds,
   });
@@ -104,7 +105,7 @@ export function buildCollections(tracks: Track[], playlists: Playlist[], likes: 
 
   const automaticTracks = settings?.audiobooksInAutomaticCollections
     ? tracks
-    : tracks.filter((track) => mediaTypeOf(track, settings) !== "audiobook");
+    : songTracks;
 
   for (const [, group] of groupByArtist(automaticTracks)) {
     const ids = group.tracks.map((track) => track.id);

@@ -3442,6 +3442,16 @@ export function playFromCollection(id: string, trackId: string): void {
   if (collection?.trackIds.includes(trackId)) {
     openCollection(id, trackId, true);
   } else {
+    const track = state.tracksById.get(trackId);
+    if (track && mediaTypeOf(track, state.settings) === "audiobook") {
+      const book = findCollection(state.collections, audiobookCollectionId(trackId));
+      if (book) {
+        openCollection(book.id, trackId, true);
+      } else {
+        player.setQueue(null, track.title, [trackId], trackId, true);
+      }
+      return;
+    }
     openCollection(id, trackId);
     player.playTrack(trackId);
   }

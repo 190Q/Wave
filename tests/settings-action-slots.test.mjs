@@ -189,6 +189,7 @@ class Element extends Events {
   getBoundingClientRect() { return { left: 50, top: 50, right: 350, bottom: 400, width: 300, height: 350 }; }
   closest(selector) {
     if (selector === "[data-toggle]" && this.dataset.toggle !== undefined) return this;
+    if (selector === "[data-shuffle-mode]" && this.dataset.shuffleMode !== undefined) return this;
     if (selector === "[data-motion], [data-audiobook-match]" && (this.dataset.motion || this.dataset.audiobookMatch)) return this;
     if (selector === ".segmented") return this.group ?? null;
     if (selector === "[data-slot-open]" && this.dataset.slotOpen !== undefined) return this;
@@ -730,6 +731,23 @@ test("a different popup dismisses both the CPU confirmation and settings", async
   assert.deepEqual(context.diagnosticActions, []);
   releasePopup(otherPopup);
   flush();
+});
+
+test("shuffle modes appear in playback settings and save the selected mode", async () => {
+  for (const [device, androidPlatform] of [["desktop", false], ["android", true]]) {
+    const { body, context } = setup(device, androidPlatform);
+    mountSettings();
+    openSettings();
+    for (const mode of ["no-repeats", "true-random", "true-random-all", "artist-mix", "album-order", "genre-order", "artist-order"]) {
+      assert.ok(body.innerHTML.includes(`data-shuffle-mode="${mode}"`));
+    }
+    assert.match(body.innerHTML, /data-shuffle-mode="no-repeats" aria-pressed="true"/);
+    const choice = new Element();
+    choice.dataset.shuffleMode = "true-random-all";
+    body.dispatch("click", { target: choice });
+    await Promise.resolve();
+    assert.deepEqual(context.saved, [{ shuffleMode: "true-random-all" }]);
+  }
 });
 
 test("Discord presence appears on desktop and Linux phones, not Android", () => {

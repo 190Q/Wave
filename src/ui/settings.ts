@@ -54,6 +54,7 @@ import type {
   ReduceMotionMode,
   SearchAlgorithm,
   Settings,
+  ShuffleMode,
   SwellSummary,
 } from "../types";
 import { createPanel } from "./drop";
@@ -118,6 +119,16 @@ const AUDIOBOOK_MATCH_OPTIONS: { value: AudiobookMatchMode; label: string }[] = 
   { value: "any", label: "Any" },
   { value: "one", label: "One" },
   { value: "off", label: "Off" },
+];
+
+const SHUFFLE_OPTIONS: { value: ShuffleMode; label: string; description: string }[] = [
+  { value: "no-repeats", label: "No Repeats", description: "Play each song once in a random order." },
+  { value: "true-random", label: "True Random", description: "Pick each queue slot independently, so songs can repeat." },
+  { value: "true-random-all", label: "True Random (All Songs)", description: "Keep picking randomly until every song has appeared. Songs can repeat, making the queue longer." },
+  { value: "artist-mix", label: "Artist Mix", description: "Spread songs by the same artist apart where possible." },
+  { value: "album-order", label: "Album Order", description: "Shuffle albums while keeping their songs in disc and track order." },
+  { value: "genre-order", label: "Genre Order", description: "Shuffle genres while keeping songs in their original order." },
+  { value: "artist-order", label: "Artist Order", description: "Shuffle artists while keeping songs in their original order." },
 ];
 
 const CATEGORIES = [
@@ -553,7 +564,7 @@ export function mountSettings(): void {
     const hovered = body.querySelector<HTMLElement>(".switch:hover")?.dataset.toggle;
     const active = document.activeElement as HTMLElement | null;
     const focused = [
-      ["toggle", "toggle"], ["motion", "motion"], ["audiobook-match", "audiobookMatch"], ["algorithm", "algorithm"], ["font", "font"], ["slot-open", "slotOpen"],
+      ["toggle", "toggle"], ["motion", "motion"], ["audiobook-match", "audiobookMatch"], ["algorithm", "algorithm"], ["shuffle-mode", "shuffleMode"], ["font", "font"], ["slot-open", "slotOpen"],
       ["slot-clear", "slotClear"], ["slot-capture", "slotCapture"], ["slot-clear-all", "slotClearAll"], ["slot-undo", "slotUndo"], ["shortcut-filter", "shortcutFilter"],
     ].map(([attribute, key]) => {
       const value = active?.closest<HTMLElement>(`[data-${attribute}]`)?.dataset[key];
@@ -823,6 +834,13 @@ export function mountSettings(): void {
     if (algorithm?.dataset.algorithm) {
       paintChoice(algorithm, ".choices", "[data-algorithm]");
       saveChange({ searchAlgorithm: algorithm.dataset.algorithm as SearchAlgorithm });
+      return;
+    }
+
+    const shuffleMode = target.closest<HTMLElement>("[data-shuffle-mode]");
+    if (shuffleMode?.dataset.shuffleMode && SHUFFLE_OPTIONS.some((option) => option.value === shuffleMode.dataset.shuffleMode)) {
+      paintChoice(shuffleMode, ".choices", "[data-shuffle-mode]");
+      saveChange({ shuffleMode: shuffleMode.dataset.shuffleMode as ShuffleMode });
       return;
     }
 
@@ -1247,6 +1265,17 @@ function playbackHtml(settings: Settings, android: boolean): string {
       </div>
       <button class="pill" type="button" data-command="open-eq">Open</button>
     </div>`,
+  ) + section(
+    "Shuffle",
+    `<p class="settings-hint">Choose how songs are arranged when shuffle is on.</p>
+    <div class="choices" role="group" aria-label="Shuffle mode">${SHUFFLE_OPTIONS.map((option) => `
+      <button class="choice${(settings.shuffleMode ?? "no-repeats") === option.value ? " is-on" : ""}" type="button" data-shuffle-mode="${option.value}" aria-pressed="${(settings.shuffleMode ?? "no-repeats") === option.value}">
+        <span class="choice-mark" aria-hidden="true"></span>
+        <span class="choice-text">
+          <span class="settings-label">${escapeHtml(option.label)}</span>
+          <span class="settings-hint">${escapeHtml(option.description)}</span>
+        </span>
+      </button>`).join("")}</div>`,
   );
 }
 

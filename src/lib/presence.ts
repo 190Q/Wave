@@ -390,11 +390,7 @@ function apply(control: MediaControl): void {
       player.seek(control.value ?? 0);
       return;
     case "skipToQueueItem": {
-      const order = player.snapshot().order;
-      const id = order[Math.round(control.value ?? -1)];
-      if (id !== undefined) {
-        player.playTrack(id);
-      }
+      player.playAt(Math.round(control.value ?? -1));
       return;
     }
     case "volume":

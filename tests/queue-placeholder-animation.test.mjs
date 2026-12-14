@@ -17,9 +17,10 @@ const context = {
     get currentId() { return context.snapshot.currentId; },
     onChange: (callback) => { context.change = callback; },
     onProgress: (callback) => { context.progress = callback; },
-    moveTo: (id) => {
+    moveToIndex: (index) => {
+      const id = context.snapshot.order[index];
       context.moves.push(id);
-      context.snapshot.cursor = context.snapshot.order.indexOf(id);
+      context.snapshot.cursor = index;
       context.snapshot.currentId = id;
       context.change();
     },
@@ -31,7 +32,10 @@ const context = {
       context.toggles.push(context.snapshot.currentId);
       context.snapshot.playing = !context.snapshot.playing;
     },
-    playTrack: (id) => { context.plays.push(id); },
+    playAt: (index) => {
+      context.playIndexes.push(index);
+      context.plays.push(context.snapshot.order[index]);
+    },
   },
 };
 globalThis.__queueAnimationTest = context;
@@ -223,6 +227,7 @@ function setup(kind = "android", observeSize = false, visibility, idleUnloaded =
   context.pruneRuns = 0;
   context.moves = [];
   context.plays = [];
+  context.playIndexes = [];
   context.resumes = [];
   context.toggles = [];
   context.bookId = null;
@@ -310,6 +315,16 @@ test("the current audiobook has one queue card regardless of its chapters", () =
   assert.deepEqual(context.toggles, ["first-0"]);
   assert.equal(context.snapshot.currentId, "first-0");
   assert.equal(context.snapshot.positionMs, 35000);
+});
+
+test("clicking a duplicate queue card selects its own occurrence", () => {
+  const { carousel, live } = setup("desktop");
+  context.reducedMotion = true;
+  context.snapshot.order[1] = context.snapshot.order[0];
+  context.change();
+  carousel.dispatch("click", { target: live.children.find((card) => card.dataset.slot === "1") });
+  assert.deepEqual(context.playIndexes, [1]);
+  assert.deepEqual(context.toggles, []);
 });
 
 test("Linux phone drag frames update positions without repeating artwork work", () => {

@@ -148,6 +148,18 @@ test("listens follow real media progress through background gaps and boundaries"
     assert.equal(ended.msPlayed, 5000);
     assert.equal(ended.completed, true);
     assert.equal(ended.listenId, pausedListenId);
+
+    records.length = 0;
+    player.setQueue("repeated", "Repeated", ["repeat", "repeat"], "repeat", true);
+    clock += 3000;
+    engine.element.currentTime = 3;
+    player.next();
+    clock += 2000;
+    engine.element.currentTime = 2;
+    await analytics.flushAnalytics();
+    assert.deepEqual(records.map((record) => [record.reason, record.msPlayed]), [
+      ["skipped", 3000], ["stopped", 2000],
+    ]);
   } finally {
     globalThis.performance = realPerformance;
   }

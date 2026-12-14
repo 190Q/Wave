@@ -157,10 +157,7 @@ export class LinuxNativeAudioEngine extends AudioEngine {
 
   override load(path: string, options: LoadOptions = {}): void {
     if (this.nativeControlled()) {
-      const currentId = this.current?.report.currentId;
-      if (this.activationPending || this.pendingLoad || !currentId || this.paths.get(currentId) !== path) {
-        this.pendingLoad = { path, positionMs: Math.max(options.positionMs ?? 0, 0) };
-      }
+      this.pendingLoad = { path, positionMs: Math.max(options.positionMs ?? 0, 0) };
     } else {
       this.pendingLoad = null;
       super.load(path, options);

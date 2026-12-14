@@ -174,6 +174,8 @@ export type EqContextKind = "album" | "artist" | "playlist" | "genre";
 
 export type TidalQuality = "low96" | "low320" | "high" | "max";
 
+export type ShuffleMode = "no-repeats" | "true-random" | "true-random-all" | "artist-mix" | "album-order" | "genre-order" | "artist-order";
+
 /** A curve that is picked automatically for one album, artist, playlist or genre. */
 export interface EqContextRule {
   kind: EqContextKind;
@@ -195,6 +197,7 @@ export interface Settings {
   resumeOnLaunch: boolean;
   /** Remembers the queue, cursor and position for each collection. */
   resumeCollections: boolean;
+  shuffleMode: ShuffleMode;
   showAutomaticCollections: boolean;
   audiobooksInAutomaticCollections: boolean;
   audiobookMatchMode: AudiobookMatchMode;
@@ -368,6 +371,8 @@ export interface NativePlaybackTrack {
   album: string;
   albumArtist: string;
   genre: string;
+  trackNo?: number | null;
+  discNo?: number | null;
   year: number | null;
   durationMs: number;
   sourceDurationMs?: number;
@@ -401,6 +406,7 @@ export interface LinuxNativePlaybackSync {
   tracks: NativePlaybackTrack[];
   equaliserEnabled: boolean;
   replace: boolean;
+  shuffleMode?: ShuffleMode;
 }
 
 /** How far a listen got, and how it ended. */

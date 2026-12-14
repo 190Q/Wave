@@ -1,8 +1,9 @@
-import type { AudioCut, MediaType, Playback, RepeatMode } from "../types";
+import type { AudioCut, MediaType, Playback, RepeatMode, ShuffleMode, Track } from "../types";
 import { subscribeActivity, uiActive } from "./activity";
 import type { AudioEngine } from "./audio";
 import { isAndroidPlatform } from "./device";
 import { FADE_MS, smoothstep } from "./fade";
+import { shuffledOrder, shuffleInPlace } from "./shuffle";
 
 export interface PlayerSnapshot {
   sourceId: string | null;
@@ -108,6 +109,8 @@ export class Player {
     private readonly rewindOnPause?: (trackId: string, durationMs: number) => number,
     private readonly stepChapter?: (direction: number) => boolean,
     private readonly allowPlaybackModes?: (trackId: string) => boolean,
+    private readonly shuffleMode: () => ShuffleMode = () => "no-repeats",
+    private readonly trackOf: (trackId: string) => Track | undefined = () => undefined,
   ) {
     this.engine = engine;
     this.sourceOf = sourceOf;
@@ -131,8 +134,8 @@ export class Player {
     this.emitProgress();
   }
 
-  followNative(trackId: string, playing: boolean): void {
-    const index = this.order.indexOf(trackId);
+  followNative(trackId: string, playing: boolean, cursor?: number): void {
+    const index = cursor !== undefined && this.order[cursor] === trackId ? cursor : this.order.indexOf(trackId);
     if (index < 0) return;
     const error = this.sourceOf(trackId)?.audioCutError;
     if (error != null) {
@@ -267,10 +270,13 @@ export class Player {
 
     const current = this.currentId;
     if (this.shuffle && this.modesAllowed()) {
-      // Songs already queued keep the places they were shuffled into.
-      const fresh = [...arrived];
-      shuffleInPlace(fresh);
-      this.order = [...this.order, ...fresh];
+      if (this.shuffleMode() === "no-repeats") {
+        const fresh = [...arrived];
+        shuffleInPlace(fresh);
+        this.order = [...this.order, ...fresh];
+      } else {
+        this.rebuildOrder(current);
+      }
     } else {
       this.order = [...this.sourceOrder];
     }
@@ -333,18 +339,22 @@ export class Player {
   /** Jumps to a track that is already in the queue and starts playing it. */
   playTrack(trackId: string): void {
     const index = this.order.indexOf(trackId);
-    if (index < 0) {
-      return;
-    }
+    this.playAt(index);
+  }
+
+  playAt(index: number): void {
+    if (index < 0 || index >= this.order.length) return;
     this.moveCursor(index);
     this.startCurrent();
   }
 
   moveTo(trackId: string): void {
     const index = this.order.indexOf(trackId);
-    if (index < 0) {
-      return;
-    }
+    this.moveToIndex(index);
+  }
+
+  moveToIndex(index: number): void {
+    if (index < 0 || index >= this.order.length) return;
     this.moveCursor(index);
     this.loadCurrent(this.playing, 0);
     this.emitChange();
@@ -372,6 +382,12 @@ export class Player {
       this.startFade(this.targetLevel());
     }
 
+    this.emitChange();
+  }
+
+  refreshShuffle(): void {
+    if (!this.shuffle || !this.hasQueue || !this.modesAllowed()) return;
+    this.rebuildOrder(this.currentId);
     this.emitChange();
   }
 
@@ -605,7 +621,7 @@ export class Player {
       return;
     }
     this.order.push(trackId);
-    this.sourceOrder.push(trackId);
+    if (!this.sourceOrder.includes(trackId)) this.sourceOrder.push(trackId);
     this.orderRevision += 1;
     this.emitChange();
   }
@@ -616,34 +632,34 @@ export class Player {
       return;
     }
     this.order.splice(this.cursor + 1, 0, trackId);
-    this.sourceOrder.push(trackId);
+    if (!this.sourceOrder.includes(trackId)) this.sourceOrder.push(trackId);
     this.orderRevision += 1;
     this.emitChange();
   }
 
   removeFromQueue(trackId: string): void {
-    const index = this.order.indexOf(trackId);
-    if (index < 0) {
+    if (!this.order.includes(trackId) && !this.sourceOrder.includes(trackId)) {
       return;
     }
     const previouslyAllowed = this.modesAllowed();
-    const wasCurrent = index === this.cursor;
+    const wasCurrent = this.currentId === trackId;
     if (wasCurrent) {
       this.sampleListening();
     }
-    this.order.splice(index, 1);
+    const remainingBefore = this.order.slice(0, this.cursor).filter((id) => id !== trackId).length;
+    this.order = this.order.filter((id) => id !== trackId);
     this.sourceOrder = this.sourceOrder.filter((id) => id !== trackId);
 
     if (this.order.length === 0) {
       this.cursor = 0;
       this.playing = false;
       this.loadCurrent(false);
-    } else if (index < this.cursor) {
-      this.cursor -= 1;
-    } else if (wasCurrent) {
-      this.cursor = Math.min(this.cursor, this.order.length - 1);
-      if (this.shuffle && previouslyAllowed !== this.modesAllowed()) this.rebuildOrder(this.currentId);
-      this.loadCurrent(this.playing);
+    } else {
+      this.cursor = Math.min(remainingBefore, this.order.length - 1);
+      if (wasCurrent) {
+        if (this.shuffle && previouslyAllowed !== this.modesAllowed()) this.rebuildOrder(this.currentId);
+        this.loadCurrent(this.playing);
+      }
     }
     this.orderRevision += 1;
     this.emitChange();
@@ -712,9 +728,7 @@ export class Player {
 
   private rebuildOrder(keepId: string | null): void {
     if (this.shuffle && (!keepId || (this.allowPlaybackModes?.(keepId) ?? true))) {
-      const rest = this.sourceOrder.filter((id) => id !== keepId);
-      shuffleInPlace(rest);
-      this.order = keepId ? [keepId, ...rest] : rest;
+      this.order = shuffledOrder(this.sourceOrder, keepId, this.shuffleMode(), this.trackOf);
     } else {
       this.order = [...this.sourceOrder];
     }
@@ -757,7 +771,7 @@ export class Player {
     this.engine.load(source.path, {
       autoplay, positionMs, audioCuts: source.audioCuts,
       sourceDurationMs: source.sourceDurationMs, audioCutError: source.audioCutError,
-      mediaType: source.mediaType,
+      mediaType: source.mediaType, queueCursor: this.cursor,
     });
     this.resetListeningClock();
 
@@ -969,14 +983,6 @@ export class Player {
     for (const listener of this.progressListeners) {
       listener(position, duration);
     }
-  }
-}
-
-/** Fisher-Yates, in place. */
-function shuffleInPlace(items: string[]): void {
-  for (let index = items.length - 1; index > 0; index -= 1) {
-    const swap = Math.floor(Math.random() * (index + 1));
-    [items[index], items[swap]] = [items[swap], items[index]];
   }
 }
 

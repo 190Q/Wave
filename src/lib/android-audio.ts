@@ -7,6 +7,7 @@ export interface NativeSnapshot {
   available: boolean;
   live: boolean;
   currentId: string | null;
+  cursor?: number;
   path: string | null;
   positionMs: number;
   durationMs: number;
@@ -274,7 +275,9 @@ export class AndroidAudioEngine extends AudioEngine {
         playback?: { order?: string[]; cursor?: number; positionMs?: number };
       };
       const id = queue.tracks?.find((track) => track.path === path)?.id;
-      const cursor = id === undefined ? -1 : queue.playback?.order?.indexOf(id) ?? -1;
+      const savedCursor = queue.playback?.cursor;
+      const cursor = id === undefined ? -1 : savedCursor !== undefined && queue.playback?.order?.[savedCursor] === id
+        ? savedCursor : queue.playback?.order?.indexOf(id) ?? -1;
       this.send(cursor < 0 ? this.nativeQueue : {
         ...this.nativeQueue,
         playback: { ...queue.playback, cursor, positionMs: options.positionMs ?? 0 },
@@ -294,6 +297,7 @@ export class AndroidAudioEngine extends AudioEngine {
       sourceDurationMs: this.nativeLoadedSourceDurationMs,
       audioCutError: options.audioCutError,
       mediaType: options.mediaType,
+      queueCursor: options.queueCursor,
       commandId,
     });
     for (const listener of this.nativeReleaseListeners) listener();

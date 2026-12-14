@@ -1,6 +1,6 @@
 //! GStreamer playback, with WebKit retained as a compatibility fallback.
 
-use std::collections::HashMap;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -61,6 +61,8 @@ pub struct NativeTrack {
     pub album: String,
     pub album_artist: String,
     pub genre: String,
+    pub track_no: Option<u32>,
+    pub disc_no: Option<u32>,
     pub year: Option<u16>,
     pub duration_ms: u64,
     pub source_duration_ms: u64,
@@ -130,6 +132,7 @@ pub struct Sync {
     pub tracks: Vec<NativeTrack>,
     pub equaliser_enabled: bool,
     pub replace: bool,
+    pub shuffle_mode: String,
 }
 
 impl Default for Sync {
@@ -139,6 +142,7 @@ impl Default for Sync {
             tracks: Vec::new(),
             equaliser_enabled: false,
             replace: false,
+            shuffle_mode: "no-repeats".to_string(),
         }
     }
 }
@@ -189,7 +193,26 @@ struct Queue {
     reason: Option<String>,
     revision: u64,
     shuffle_seed: u64,
+    shuffle_mode: String,
     transition: Option<Transition>,
+}
+
+fn random_order_until_covered(
+    source: &[String], current: Option<&str>, mut random_index: impl FnMut(usize) -> usize,
+) -> Vec<String> {
+    if source.is_empty() { return Vec::new(); }
+    let mut remaining: HashSet<&str> = source.iter().map(String::as_str).collect();
+    let mut result = Vec::new();
+    if let Some(id) = current {
+        result.push(id.to_string());
+        remaining.remove(id);
+    }
+    while !remaining.is_empty() {
+        let id = &source[random_index(source.len())];
+        result.push(id.clone());
+        remaining.remove(id.as_str());
+    }
+    result
 }
 
 impl Queue {
@@ -227,19 +250,7 @@ impl Queue {
             .clone()
             .filter(|order| !order.is_empty())
             .unwrap_or_else(|| self.report.order.clone().unwrap_or_default());
-        let order = if enabled {
-            let mut remaining: Vec<String> = source
-                .iter()
-                .filter(|id| Some(id.as_str()) != current.as_deref())
-                .cloned()
-                .collect();
-            self.shuffle_in_place(&mut remaining);
-            let mut order = current.clone().into_iter().collect::<Vec<_>>();
-            order.append(&mut remaining);
-            order
-        } else {
-            source
-        };
+        let order = if enabled { self.shuffled_order(&source, current.as_deref()) } else { source };
         self.report.cursor = current
             .as_ref()
             .and_then(|id| order.iter().position(|candidate| candidate == id))
@@ -255,13 +266,103 @@ impl Queue {
 
     fn shuffle_in_place(&mut self, values: &mut [String]) {
         for at in (1..values.len()).rev() {
-            self.shuffle_seed = self
-                .shuffle_seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1);
-            let other = (self.shuffle_seed as usize) % (at + 1);
+            let other = self.random_index(at + 1);
             values.swap(at, other);
         }
+    }
+
+    fn random_index(&mut self, length: usize) -> usize {
+        self.shuffle_seed = self.shuffle_seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        ((self.shuffle_seed >> 32) as usize) % length
+    }
+
+    fn group_key(&self, id: &str) -> String {
+        let track = self.tracks.get(id);
+        let key = |value: &str| value.trim().to_lowercase();
+        match self.shuffle_mode.as_str() {
+            "genre-order" => track.map(|track| key(&track.genre)).unwrap_or_default(),
+            "album-order" => track.map(|track| {
+                let artist = if track.album_artist.trim().is_empty() { &track.artist } else { &track.album_artist };
+                format!("{}\0{}", key(&track.album), key(artist))
+            }).unwrap_or_default(),
+            _ => track.map(|track| key(&track.artist)).unwrap_or_default(),
+        }
+    }
+
+    fn shuffled_order(&mut self, source: &[String], current: Option<&str>) -> Vec<String> {
+        if source.is_empty() { return Vec::new(); }
+        self.shuffle_seed = uuid::Uuid::new_v4().as_u128() as u64;
+        if self.shuffle_mode == "true-random-all" {
+            return random_order_until_covered(source, current, |length| self.random_index(length));
+        }
+        if self.shuffle_mode == "true-random" {
+            let mut result: Vec<String> = (0..source.len())
+                .map(|_| source[self.random_index(source.len())].clone()).collect();
+            if let Some(id) = current { result[0] = id.to_string(); }
+            return result;
+        }
+        if !matches!(self.shuffle_mode.as_str(), "artist-mix" | "album-order" | "genre-order" | "artist-order") {
+            let mut rest: Vec<String> = source.iter().filter(|id| Some(id.as_str()) != current).cloned().collect();
+            self.shuffle_in_place(&mut rest);
+            let mut result: Vec<String> = current.map(str::to_string).into_iter().collect();
+            result.extend(rest);
+            return result;
+        }
+
+        let mut groups: HashMap<String, Vec<String>> = HashMap::new();
+        for id in source {
+            groups.entry(self.group_key(id)).or_default().push(id.clone());
+        }
+        let current_key = current.map(|id| self.group_key(id));
+        if self.shuffle_mode == "artist-mix" {
+            if let (Some(id), Some(key)) = (current, current_key.as_ref()) {
+                if let Some(group) = groups.get_mut(key) {
+                    if let Some(index) = group.iter().position(|item| item == id) { group.remove(index); }
+                }
+            }
+            let mut heap = BinaryHeap::new();
+            for (key, ids) in &mut groups {
+                self.shuffle_in_place(ids);
+                if !ids.is_empty() { heap.push((ids.len(), self.random_index(usize::MAX), key.clone())); }
+            }
+            let mut result: Vec<String> = current.map(str::to_string).into_iter().collect();
+            let mut previous = current_key;
+            while let Some(mut group) = heap.pop() {
+                if previous.as_deref() == Some(group.2.as_str()) {
+                    if let Some(next) = heap.pop() {
+                        heap.push(group);
+                        group = next;
+                    }
+                }
+                let ids = groups.get_mut(&group.2).expect("artist group exists");
+                result.push(ids.pop().expect("artist group is not empty"));
+                previous = Some(group.2.clone());
+                if !ids.is_empty() { heap.push((ids.len(), group.1, group.2)); }
+            }
+            return result;
+        }
+
+        let mut keys: Vec<String> = groups.keys().cloned().collect();
+        self.shuffle_in_place(&mut keys);
+        if let Some(key) = current_key {
+            if let Some(index) = keys.iter().position(|item| *item == key) {
+                keys.swap(0, index);
+            }
+        }
+        let mut result = Vec::with_capacity(source.len());
+        for key in keys {
+            let mut ids = groups.remove(&key).unwrap_or_default();
+            if self.shuffle_mode == "album-order" {
+                ids.sort_by(|a, b| match (self.tracks.get(a), self.tracks.get(b)) {
+                    (Some(a), Some(b)) => a.disc_no.unwrap_or(0).cmp(&b.disc_no.unwrap_or(0))
+                        .then(a.track_no.unwrap_or(0).cmp(&b.track_no.unwrap_or(0)))
+                        .then(a.title.cmp(&b.title)),
+                    _ => std::cmp::Ordering::Equal,
+                });
+            }
+            result.extend(ids);
+        }
+        result
     }
 
     fn now_playing(&self) -> Option<crate::presence::NowPlaying> {
@@ -334,6 +435,7 @@ impl Queue {
     }
 
     fn sync(&mut self, sync: Sync) -> Result<Effect, String> {
+        self.shuffle_mode = sync.shuffle_mode.clone();
         let previous_track_id = self.report.current_id.clone();
         if sync.equaliser_enabled {
             self.deactivate("the equaliser is active, so Wave is using the WebKit playback path");
@@ -396,6 +498,7 @@ impl Queue {
         }
         let retain_slot = was_active
             && previous.current_id == self.report.current_id
+            && (previous.cursor == self.report.cursor || previous.order != self.report.order)
             && previous_track
                 .as_ref()
                 .is_some_and(|before| before.path == track.path
@@ -540,7 +643,9 @@ impl Queue {
     }
 
     fn effect_after(&self, before: &Report, action: &str) -> Result<Effect, String> {
-        if before.current_id != self.report.current_id {
+        if before.current_id != self.report.current_id
+            || (before.cursor != self.report.cursor && before.order == self.report.order)
+        {
             let Some(track) = self.track().cloned() else {
                 return Ok(Effect::Stop);
             };
@@ -678,24 +783,17 @@ impl Queue {
             .filter(|id| track_ids.iter().any(|candidate| candidate == id))
             .map(ToString::to_string)
             .or_else(|| track_ids.first().cloned());
-        let mut order = track_ids.clone();
-        if self.report.shuffle && current.as_deref().and_then(|id| self.tracks.get(id))
-            .is_none_or(|track| track.media_type != "audiobook" || track.playback_modes_allowed)
-        {
-            order.retain(|id| Some(id) != current.as_ref());
-            self.shuffle_in_place(&mut order);
-            if let Some(current) = current.as_ref() {
-                order.insert(0, current.clone());
-            }
-        }
         self.report.source_id = source_id;
         self.report.source_name = source_name;
-        self.report.source_order = Some(track_ids);
-        self.report.order = Some(order);
+        self.report.source_order = Some(track_ids.clone());
+        self.report.order = Some(track_ids);
         self.report.cursor = 0;
-        self.report.current_id = None;
+        self.report.current_id = current.clone();
         self.report.position_ms = 0.0;
         self.report.playing = false;
+        if self.report.shuffle && self.modes_allowed() {
+            self.arrange_order(true);
+        }
         if let Some(id) = current.as_deref() {
             self.select(id, playing)?;
         }
@@ -718,10 +816,10 @@ impl Queue {
                 order.push(id.to_string());
             }
         }
-        self.report
-            .source_order
-            .get_or_insert_with(Vec::new)
-            .push(id.to_string());
+        let source = self.report.source_order.get_or_insert_with(Vec::new);
+        if !source.iter().any(|candidate| candidate == id) {
+            source.push(id.to_string());
+        }
         if self.report.current_id.is_none() {
             self.select(id, false)?;
         }
@@ -731,19 +829,13 @@ impl Queue {
     fn remove(&mut self, id: Option<&str>) -> Result<(), String> {
         let id = id.ok_or_else(|| "the queue command needs trackId".to_string())?;
         let previously_allowed = self.modes_allowed();
-        let Some(index) = self
-            .report
-            .order
-            .as_ref()
-            .and_then(|order| order.iter().position(|candidate| candidate == id))
-        else {
-            return Ok(());
-        };
         let was_current = self.report.current_id.as_deref() == Some(id);
-        let order = self.report.order.as_mut().expect("queue was checked");
-        order.remove(index);
+        let Some(order) = self.report.order.as_mut() else { return Ok(()); };
+        let remaining_before = order.iter().take(self.report.cursor).filter(|candidate| *candidate != id).count();
+        order.retain(|candidate| candidate != id);
         let empty = order.is_empty();
-        let next_id = (!empty).then(|| order[self.report.cursor.min(order.len() - 1)].clone());
+        let next_cursor = remaining_before.min(order.len().saturating_sub(1));
+        let next_id = (!empty).then(|| order[next_cursor].clone());
         if let Some(source) = self.report.source_order.as_mut() {
             source.retain(|candidate| candidate != id);
         }
@@ -754,10 +846,7 @@ impl Queue {
             self.report.duration_ms = 0.0;
             self.report.playing = false;
         } else if was_current {
-            self.report.cursor = self
-                .report
-                .cursor
-                .min(self.report.order.as_ref().expect("not empty").len() - 1);
+            self.report.cursor = next_cursor;
             self.report.current_id = next_id;
             self.report.position_ms = 0.0;
             self.report.duration_ms = self
@@ -765,8 +854,8 @@ impl Queue {
                 .map(|track| track.duration_ms as f64)
                 .unwrap_or_default();
             self.reconcile_shuffle(previously_allowed);
-        } else if index < self.report.cursor {
-            self.report.cursor -= 1;
+        } else {
+            self.report.cursor = next_cursor;
         }
         Ok(())
     }
@@ -824,7 +913,7 @@ fn level_for(report: &Report, track: Option<&NativeTrack>) -> f64 {
 
 #[cfg(target_os = "linux")]
 pub(crate) mod runtime {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -1300,8 +1389,13 @@ pub(crate) mod runtime {
             if order.is_empty() {
                 return;
             }
-            let tracks = match resolve_tracks(app, &order) {
-                Ok(tracks) if tracks.len() == order.len() => tracks,
+            let mut included = HashSet::new();
+            let requested: Vec<String> = order.iter().chain(&playback.source_order)
+                .filter(|id| included.insert((*id).clone()))
+                .cloned()
+                .collect();
+            let tracks = match resolve_tracks(app, &requested) {
+                Ok(tracks) if tracks.len() == requested.len() => tracks,
                 Ok(_) => return,
                 Err(error) => {
                     eprintln!("the native playback session could not be restored: {error}");
@@ -1329,6 +1423,7 @@ pub(crate) mod runtime {
                     tracks,
                     equaliser_enabled: saved.settings.eq_enabled,
                     replace: true,
+                    shuffle_mode: saved.settings.shuffle_mode,
                 },
             );
         }
@@ -1386,7 +1481,9 @@ pub(crate) mod runtime {
                 }
                 let reason = if !queue.active {
                     Some("stopped")
-                } else if before.current_id != queue.report.current_id {
+                } else if before.current_id != queue.report.current_id
+                    || (before.cursor != queue.report.cursor && before.order == queue.report.order)
+                {
                     Some("skipped")
                 } else {
                     None
@@ -1436,7 +1533,10 @@ pub(crate) mod runtime {
                 let effect = rewind_pause(queue, &before, effect, &settings);
                 let reason = if command.action == "stop" {
                     Some("stopped")
-                } else if before.current_id != queue.report.current_id {
+                } else if before.current_id != queue.report.current_id
+                    || (before.cursor != queue.report.cursor && before.order == queue.report.order)
+                    || (command.action == "next" && matches!(&effect, Effect::Load { .. }))
+                {
                     Some("skipped")
                 } else {
                     None
@@ -1793,7 +1893,7 @@ pub(crate) mod runtime {
                             BusAction::Ended => {
                                 let before = queue.report.clone();
                                 queue.step(1);
-                                if before.current_id == queue.report.current_id
+                                if before.current_id == queue.report.current_id && before.cursor == queue.report.cursor
                                     && (queue.report.repeat != "all" || !queue.modes_allowed())
                                 {
                                     queue.report.playing = false;
@@ -1922,6 +2022,7 @@ pub(crate) mod runtime {
         queue: &mut Queue,
         command: &Command,
     ) -> Result<Effect, String> {
+        queue.shuffle_mode = app.state::<Store>().snapshot().settings.shuffle_mode;
         if !queue.active {
             return Err(queue.reason.clone().unwrap_or_else(|| {
                 "the Linux native player is not active; use the WebKit playback path".to_string()
@@ -2194,6 +2295,8 @@ pub(crate) mod runtime {
             album: row.album.clone().unwrap_or_default(),
             album_artist: row.album_artist.clone().unwrap_or_default(),
             genre: row.genre.clone().unwrap_or_default(),
+            track_no: row.track_no,
+            disc_no: row.disc_no,
             year: row.year,
             duration_ms: row.duration_ms - removed,
             source_duration_ms: row.duration_ms,
@@ -3018,6 +3121,70 @@ mod tests {
             replace,
             ..Sync::default()
         }
+    }
+
+    #[test]
+    fn shuffle_modes_keep_groups_and_the_current_song() {
+        let mut queue = Queue::default();
+        let mut update = sync(false);
+        update.tracks[0].artist = "Artist A".into();
+        update.tracks[0].album = "Album".into();
+        update.tracks[0].track_no = Some(2);
+        update.tracks[1].artist = "Artist A".into();
+        update.tracks[1].album = "Album".into();
+        update.tracks[1].track_no = Some(1);
+        queue.sync(update).unwrap();
+        let source = vec!["one".to_string(), "two".to_string()];
+        for mode in ["no-repeats", "true-random", "artist-mix", "album-order", "genre-order", "artist-order"] {
+            queue.shuffle_mode = mode.into();
+            let order = queue.shuffled_order(&source, Some("one"));
+            assert_eq!(order.len(), source.len());
+            assert!(order.contains(&"one".to_string()));
+            if mode == "album-order" {
+                assert_eq!(order, ["two", "one"]);
+            } else {
+                assert_eq!(order[0], "one");
+            }
+            if mode != "true-random" {
+                assert!(order.contains(&"two".to_string()));
+            }
+        }
+    }
+
+    #[test]
+    fn all_songs_random_draws_until_every_distinct_song_is_covered() {
+        let source = vec!["one".to_string(), "two".to_string(), "one".to_string(), "three".to_string()];
+        let mut draws = [0, 1, 2, 3].into_iter();
+        let order = random_order_until_covered(&source, Some("one"), |_| draws.next().unwrap());
+        assert_eq!(order, ["one", "one", "two", "one", "three"]);
+        assert!(random_order_until_covered(&[], None, |_| panic!("unexpected random draw")).is_empty());
+        let one = vec!["one".to_string(), "one".to_string()];
+        assert_eq!(random_order_until_covered(&one, Some("one"), |_| panic!("unexpected random draw")), ["one"]);
+        let mut draws = [1, 1, 0].into_iter();
+        assert_eq!(random_order_until_covered(&source[..2], None, |_| draws.next().unwrap()), ["two", "two", "one"]);
+
+        let mut queue = Queue::default();
+        queue.shuffle_mode = "true-random-all".into();
+        let order = queue.shuffled_order(&source, Some("one"));
+        assert_eq!(order.first().map(String::as_str), Some("one"));
+        assert!(source.iter().all(|id| order.contains(id)));
+    }
+
+    #[test]
+    fn repeated_slots_reload_and_queue_edits_keep_source_consistent() {
+        let mut update = sync(false);
+        update.report.order = Some(vec!["one".into(), "one".into(), "one".into()]);
+        update.shuffle_mode = "true-random".into();
+        let mut queue = Queue::default();
+        queue.sync(update).unwrap();
+        assert!(matches!(queue.command(&Command::new("next")).unwrap(), Effect::Load { position_ms: 0, .. }));
+        assert_eq!(queue.report.cursor, 1);
+        queue.append(Some("two"), true).unwrap();
+        assert_eq!(queue.report.source_order, Some(vec!["one".into(), "two".into()]));
+        queue.remove(Some("one")).unwrap();
+        assert_eq!(queue.report.order, Some(vec!["two".into()]));
+        assert_eq!(queue.report.current_id.as_deref(), Some("two"));
+        assert_eq!(queue.report.cursor, 0);
     }
 
     #[test]

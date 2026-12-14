@@ -99,11 +99,11 @@ export function mountQueue(visibility?: SheetVisibility): void {
   const queueTrack = (id: string) => trackById(id);
   const queueRevision = (snapshot: ReturnType<typeof player.snapshot>): string => String(snapshot.queueRevision);
   const queueSnapshot = () => player.snapshot();
-  const choose = (id: string, play: boolean): void => {
+  const choose = (index: number, play: boolean): void => {
     if (play) {
-      player.playTrack(id);
+      player.playAt(index);
     } else {
-      player.moveTo(id);
+      player.moveToIndex(index);
     }
   };
 
@@ -736,7 +736,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
         // Move the strip first, so the render `moveTo` triggers is a no-op.
         centerSlot = targetSlot;
         lastCursor = index;
-        choose(trackId, false);
+        choose(index, false);
       }
     }
 
@@ -862,7 +862,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
     const source = getState().collections.find((collection) => collection.id === snapshot.sourceId);
     const collectionId = source?.trackIds.includes(trackId) ? source.id : null;
     openTrackMenu(card, collectionId, [trackId], { x: event.clientX, y: event.clientY }, {
-      play: () => choose(trackId, true),
+      play: () => choose(Number(card.dataset.index), true),
     });
   });
 
@@ -884,13 +884,13 @@ export function mountQueue(visibility?: SheetVisibility): void {
     const trackId = snapshot.order[index];
     if (trackId) {
       // The centred cover toggles playback instead of only starting it.
-      if (trackId === snapshot.currentId) {
+      if (index === snapshot.cursor) {
         player.toggle();
         return;
       }
       centerSlot = Number(card.dataset.slot);
       lastCursor = index;
-      choose(trackId, true);
+      choose(index, true);
     }
   });
 

@@ -66,6 +66,8 @@ let context: AnalyticsContext | null = null;
 let draft: ListenDraft | null = null;
 let queued: PlayRecord[] = [];
 let lastId: string | null = null;
+let lastCursor: number | null = null;
+let lastQueueRevision: number | null = null;
 let flushTimer: number | null = null;
 let checkpointTimer: number | null = null;
 let counter = 0;
@@ -217,11 +219,15 @@ export async function flushAnalytics(): Promise<void> {
 }
 
 function handleChange(snapshot: PlayerSnapshot): void {
+  const changedOccurrence = lastQueueRevision !== null && snapshot.queueRevision === lastQueueRevision &&
+    snapshot.cursor !== lastCursor;
+  lastCursor = snapshot.cursor;
+  lastQueueRevision = snapshot.queueRevision;
   if (!ownsPlayback()) {
     lastId = snapshot.currentId;
     return;
   }
-  if (snapshot.currentId !== lastId) {
+  if (snapshot.currentId !== lastId || changedOccurrence) {
     close("skipped");
     lastId = snapshot.currentId;
   }

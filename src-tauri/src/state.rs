@@ -37,7 +37,12 @@ fn is_hyprland_environment(signature: Option<&str>, desktop: Option<&str>, sessi
         })
 }
 
-fn sanitise_audiobook_settings(settings: &mut Settings) {
+fn sanitise_settings(settings: &mut Settings) {
+    if !matches!(settings.shuffle_mode.as_str(),
+        "no-repeats" | "true-random" | "true-random-all" | "artist-mix" | "album-order" | "genre-order" | "artist-order")
+    {
+        settings.shuffle_mode = "no-repeats".to_string();
+    }
     settings.audiobook_rewind_seconds = settings.audiobook_rewind_seconds.clamp(1, 300);
     settings.audiobook_min_minutes = settings.audiobook_min_minutes.clamp(1, 1440);
     if !matches!(settings.audiobook_match_mode.as_str(), "all" | "any" | "one" | "off") {
@@ -174,6 +179,7 @@ pub struct Settings {
     pub recent_colours: Vec<String>,
     pub resume_on_launch: bool,
     pub resume_collections: bool,
+    pub shuffle_mode: String,
     pub show_automatic_collections: bool,
     pub audiobooks_in_automatic_collections: bool,
     pub audiobook_match_mode: String,
@@ -246,6 +252,7 @@ impl Default for Settings {
             recent_colours: Vec::new(),
             resume_on_launch: true,
             resume_collections: true,
+            shuffle_mode: "no-repeats".to_string(),
             show_automatic_collections: true,
             audiobooks_in_automatic_collections: false,
             audiobook_match_mode: "all".to_string(),
@@ -574,7 +581,7 @@ impl Store {
         #[cfg(target_os = "android")]
         migrate_android_playback_close(&mut state);
         sanitise_geometries(&mut state);
-        sanitise_audiobook_settings(&mut state.settings);
+        sanitise_settings(&mut state.settings);
         if hyprland {
             state.settings.mini_player = false;
         }
@@ -954,7 +961,7 @@ fn merge_settings(current: &Settings, patch: Map<String, Value>) -> Result<Setti
     }
     let mut settings = serde_json::from_value(merged)
         .map_err(|error| SettingsPatchError::Invalid(format!("the settings could not be read: {error}")))?;
-    sanitise_audiobook_settings(&mut settings);
+    sanitise_settings(&mut settings);
     Ok(settings)
 }
 
@@ -1033,7 +1040,7 @@ pub fn set_settings(
     store: State<'_, Store>,
     mut settings: Settings,
 ) -> Result<PersistedState, String> {
-    sanitise_audiobook_settings(&mut settings);
+    sanitise_settings(&mut settings);
     let _operation = store.settings_operation();
     let path = state_path(&app)?;
     let before = store.snapshot().settings;
@@ -1751,6 +1758,20 @@ mod tests {
 
     fn patch(value: Value) -> Map<String, Value> {
         value.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn shuffle_mode_defaults_persists_and_rejects_unknown_values() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.shuffle_mode, "no-repeats");
+        for mode in ["no-repeats", "true-random", "true-random-all", "artist-mix", "album-order", "genre-order", "artist-order"] {
+            let settings = merge_settings(&old, patch(serde_json::json!({ "shuffleMode": mode }))).unwrap();
+            let saved = serde_json::to_string(&settings).unwrap();
+            let restored: Settings = serde_json::from_str(&saved).unwrap();
+            assert_eq!(restored.shuffle_mode, mode);
+        }
+        let unknown = merge_settings(&old, patch(serde_json::json!({ "shuffleMode": "unknown" }))).unwrap();
+        assert_eq!(unknown.shuffle_mode, "no-repeats");
     }
 
     #[test]

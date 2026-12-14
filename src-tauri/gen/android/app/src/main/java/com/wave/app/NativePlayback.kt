@@ -40,6 +40,21 @@ internal fun audioMediaItems(uri: Uri, timeline: AudioCutTimeline): List<MediaIt
       .build()
   }
 
+internal fun randomOrderUntilCovered(
+  ids: List<String>, current: String, draw: () -> String = { ids.random() },
+): List<String> {
+  if (ids.isEmpty()) return emptyList()
+  val remaining = ids.toMutableSet()
+  val order = mutableListOf(current)
+  remaining.remove(current)
+  while (remaining.isNotEmpty()) {
+    val id = draw()
+    order.add(id)
+    remaining.remove(id)
+  }
+  return order
+}
+
 @OptIn(UnstableApi::class)
 internal object NativePlayback {
   private const val PREFERENCES = "wave-native-playback"
@@ -76,6 +91,7 @@ internal object NativePlayback {
   private var listener: ((JSONObject) -> Unit)? = null
   private var listenerOwner: Any? = null
   private var loading = false
+  private var queueChanged = false
   private var pendingPlay = false
   private var pendingSystemPlay = false
   private var backgroundEnabled = true
@@ -313,6 +329,7 @@ internal object NativePlayback {
       .put("available", track != null)
       .put("live", playback?.currentMediaItem != null)
       .put("currentId", track?.optString("id") ?: JSONObject.NULL)
+      .put("cursor", saved.optJSONObject("playback")?.optInt("cursor", 0) ?: 0)
       .put("path", path ?: track?.optString("path") ?: JSONObject.NULL)
       .put("positionMs", currentPosition)
       .put("durationMs", duration)
@@ -390,6 +407,11 @@ internal object NativePlayback {
     val track = trackForPath(path!!)
     track?.let {
       saved.put("currentId", it.optString("id"))
+      val playbackState = saved.optJSONObject("playback")
+      val cursor = metadata?.optInt("queueCursor", -1) ?: -1
+      if (cursor >= 0 && playbackState?.optJSONArray("order")?.optString(cursor) == it.optString("id")) {
+        playbackState.put("cursor", cursor)
+      }
       for (field in listOf("audioCuts", "sourceDurationMs", "durationMs", "audioCutError", "mediaType")) {
         if (metadata?.has(field) == true) it.put(field, metadata.opt(field))
       }
@@ -683,11 +705,10 @@ internal object NativePlayback {
       val source = playback.optJSONArray("sourceOrder") ?: order
       val ids = (0 until source.length()).map { source.optString(it) }
       val target = track.optString("id")
-      val nextOrder = if (modesAllowed(track)) {
-        listOf(target) + ids.filter { it != target }.shuffled()
-      } else ids
+      val nextOrder = if (modesAllowed(track)) shuffledOrder(ids, target, playback.optString("shuffleMode", "no-repeats")) else ids
       nextCursor = nextOrder.indexOf(target).coerceAtLeast(0)
       playback.put("order", JSONArray(nextOrder))
+      queueChanged = true
       updateSessionQueue(app)
     }
     playback.put("cursor", nextCursor)
@@ -699,6 +720,62 @@ internal object NativePlayback {
 
   private fun modesAllowed(track: JSONObject?): Boolean =
     track?.optString("mediaType") != "audiobook" || track?.optBoolean("playbackModesAllowed", false) == true
+
+  private fun shuffledOrder(ids: List<String>, current: String, mode: String): List<String> {
+    if (ids.isEmpty()) return emptyList()
+    if (mode == "true-random-all") return randomOrderUntilCovered(ids, current)
+    if (mode == "true-random") return listOf(current) + List(ids.size - 1) { ids.random() }
+    if (mode !in listOf("artist-mix", "album-order", "genre-order", "artist-order")) {
+      return listOf(current) + ids.filter { it != current }.shuffled()
+    }
+    val tracks = saved.optJSONArray("tracks") ?: JSONArray()
+    val byId = HashMap<String, JSONObject>()
+    for (index in 0 until tracks.length()) {
+      tracks.optJSONObject(index)?.let { byId[it.optString("id")] = it }
+    }
+    fun key(id: String): String {
+      val track = byId[id]
+      fun field(name: String) = track?.optString(name, "")?.trim()?.lowercase() ?: ""
+      return when (mode) {
+        "genre-order" -> field("genre")
+        "album-order" -> field("album") + "\u0000" + field("albumArtist").ifEmpty { field("artist") }
+        else -> field("artist")
+      }
+    }
+    val groups = ids.groupBy(::key).mapValues { it.value.toMutableList() }.toMutableMap()
+    val currentKey = key(current)
+    if (mode == "artist-mix") {
+      groups[currentKey]?.remove(current)
+      val ranks = groups.keys.associateWith { Math.random() }
+      val heap = java.util.PriorityQueue<String>(compareByDescending<String> { groups[it]?.size ?: 0 }
+        .thenByDescending { ranks[it] ?: 0.0 })
+      groups.forEach { (key, tracks) -> tracks.shuffle(); if (tracks.isNotEmpty()) heap.add(key) }
+      val result = mutableListOf(current)
+      var previous = currentKey
+      while (heap.isNotEmpty()) {
+        var next = heap.remove()
+        if (next == previous && heap.isNotEmpty()) {
+          val other = heap.remove()
+          heap.add(next)
+          next = other
+        }
+        val group = groups.getValue(next)
+        result.add(group.removeAt(group.lastIndex))
+        previous = next
+        if (group.isNotEmpty()) heap.add(next)
+      }
+      return result
+    }
+    val keys = groups.keys.shuffled().toMutableList()
+    keys.remove(currentKey)
+    keys.add(0, currentKey)
+    return keys.flatMap { key ->
+      val group = groups[key] ?: emptyList()
+      if (mode == "album-order") group.sortedWith(compareBy<String> { byId[it]?.optInt("discNo", 0) ?: 0 }
+        .thenBy { byId[it]?.optInt("trackNo", 0) ?: 0 }
+        .thenBy { byId[it]?.optString("title", "") ?: "" }) else group
+    }
+  }
 
   private fun currentTrack(): JSONObject? {
     val activePath = path
@@ -725,20 +802,23 @@ internal object NativePlayback {
 
   private fun publish() {
     val app = context ?: return
-    val state = snapshot(app, includePlayback = false)
-    position = state.optLong("positionMs", 0)
-    saved.put("positionMs", position)
     currentTrack()?.let { track ->
       saved.put("currentId", track.optString("id"))
-      val order = saved.optJSONObject("playback")?.optJSONArray("order")
-      if (order != null) {
+      val playback = saved.optJSONObject("playback")
+      val order = playback?.optJSONArray("order")
+      if (playback != null && order != null && order.optString(playback.optInt("cursor", 0)) != track.optString("id")) {
         for (index in 0 until order.length()) {
           if (order.optString(index) == track.optString("id")) {
-            saved.optJSONObject("playback")?.put("cursor", index)
+            playback.put("cursor", index)
             break
           }
         }
       }
+    }
+    val state = snapshot(app, includePlayback = false)
+    position = state.optLong("positionMs", 0)
+    saved.put("positionMs", position)
+    currentTrack()?.let { track ->
       if (backgroundEnabled || uiVisible) {
         MediaPlayback.show(app, Song().apply {
           title = track.optString("title")
@@ -753,7 +833,9 @@ internal object NativePlayback {
       }
     }
     app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit().putLong(POSITION, position).apply()
+    if (queueChanged) state.put("playback", saved.optJSONObject("playback"))
     listener?.invoke(state.put("type", "state"))
+    queueChanged = false
     handler.removeCallbacks(checkpoint)
     if (player?.isPlaying == true) handler.postDelayed(checkpoint, CHECKPOINT_MS)
   }

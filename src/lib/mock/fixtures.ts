@@ -104,6 +104,7 @@ function defaultSettings(): Settings {
     recentColours: [],
     resumeOnLaunch: true,
     resumeCollections: true,
+    shuffleMode: "no-repeats",
     showAutomaticCollections: true,
     audiobooksInAutomaticCollections: false,
     audiobookMatchMode: "all",

@@ -436,6 +436,7 @@ const state: AppState = {
     recentColours: [],
     resumeOnLaunch: true,
     resumeCollections: true,
+    shuffleMode: "no-repeats",
     showAutomaticCollections: true,
     audiobooksInAutomaticCollections: false,
     audiobookMatchMode: "all",
@@ -581,6 +582,7 @@ function applySettingsFields(
   const previous = state.settings;
   state.settings = { ...state.settings, ...patch };
   syncAudiobookIdentification(previous);
+  if (previous.shuffleMode !== state.settings.shuffleMode) player.refreshShuffle();
   syncNativePlaybackSettings();
   applyEqualiser();
 }
@@ -930,7 +932,8 @@ export const player = new Player(engine, (trackId) => {
 }, (message) => setNotice(`Could not play this song: ${message}`), (trackId) => {
   if (nativeAudio?.usesNativePlayer || linuxNativeAudio?.active || linuxNativeAudio?.pending) return 0;
   return audiobookRewindMs(state.tracksById.get(trackId), state.settings);
-}, (direction) => stepAudiobookChapter(direction), (trackId) => audiobookModesAllowed(state.tracksById.get(trackId)));
+}, (direction) => stepAudiobookChapter(direction), (trackId) => audiobookModesAllowed(state.tracksById.get(trackId)),
+  () => state.settings.shuffleMode ?? "no-repeats", (trackId) => state.tracksById.get(trackId));
 
 player.onChange(ensureCurrentChapters);
 subscribe(ensureCurrentChapters);
@@ -953,7 +956,10 @@ if (nativeAudio) {
     nativeSnapshot = snapshot;
     const track = snapshot.currentId ? state.tracksById.get(snapshot.currentId) : undefined;
     if (state.ready && track && track.path === snapshot.path) {
-      player.followNative(track.id, snapshot.playing);
+      if (snapshot.playback?.order?.length && !sameNativeOrder(player.snapshot().order, snapshot.playback.order)) {
+        restorePlayback(snapshot.playback, { playing: snapshot.playing }, true);
+      }
+      player.followNative(track.id, snapshot.playing, snapshot.cursor);
       if (player.currentId === track.id) rememberAudiobookPosition(player.positionMs);
     }
     if (state.ready && eqChanged) emit();
@@ -1049,7 +1055,7 @@ function syncAudiobookIdentification(previous: Settings): void {
   }
 }
 
-function nativeTracksFor(order: readonly string[], revision: number): NativeQueueTrack[] {
+function nativeTracksFor(order: readonly string[], revision: number, sourceOrder: readonly string[] = []): NativeQueueTrack[] {
   if (
     revision === nativeQueueTracksRevision &&
     state.tracksById === nativeQueueTracksById &&
@@ -1061,7 +1067,8 @@ function nativeTracksFor(order: readonly string[], revision: number): NativeQueu
   }
 
   const books: Track[] = [];
-  nativeQueueTracks = order.flatMap((id) => {
+  const included = new Set([...order, ...sourceOrder]);
+  nativeQueueTracks = [...included].flatMap((id) => {
     const track = state.tracksById.get(id);
     if (track && nativeAudio && state.settings.audiobookChaptersEnabled &&
         mediaTypeOf(track, state.settings) === "audiobook" && chapterCache.get(id)?.track !== track) {
@@ -1075,6 +1082,8 @@ function nativeTracksFor(order: readonly string[], revision: number): NativeQueu
       album: track.album ?? "",
       albumArtist: track.albumArtist ?? "",
       genre: track.genre ?? "",
+      ...(track.trackNo === undefined ? {} : { trackNo: track.trackNo }),
+      ...(track.discNo === undefined ? {} : { discNo: track.discNo }),
       year: nativeTrackYear(track.year),
       durationMs: track.durationMs,
       ...(track.sourceDurationMs === undefined ? {} : { sourceDurationMs: track.sourceDurationMs }),
@@ -1099,6 +1108,10 @@ function nativeTracksFor(order: readonly string[], revision: number): NativeQueu
   nativeQueueTracksVersion = nativeQueueTrackVersion;
   if (books.length) prefetchNativeChapters(books);
   return nativeQueueTracks;
+}
+
+function nativeTracksForSnapshot(snapshot: ReturnType<Player["snapshot"]>): NativeQueueTrack[] {
+  return nativeTracksFor(snapshot.order, snapshot.queueRevision, snapshot.sourceOrder);
 }
 
 function nativeTrackYear(year: number | null): number | null {
@@ -1158,10 +1171,11 @@ function syncAndroidNativeQueue(): void {
     cursor: snapshot.cursor,
     positionMs: Math.round(snapshot.positionMs),
     shuffle: snapshot.shuffle,
+    shuffleMode: state.settings.shuffleMode ?? "no-repeats",
     repeat: snapshot.repeat,
     muted: snapshot.muted,
   };
-  const tracks = nativeTracksFor(snapshot.order, snapshot.queueRevision);
+  const tracks = nativeTracksForSnapshot(snapshot);
   nativeAudio.rememberTracks(tracks);
   // Native track loads and seeks update the cursor directly, so queue entries stay cached.
   const playbackKey = JSON.stringify({
@@ -1169,6 +1183,7 @@ function syncAndroidNativeQueue(): void {
     sourceName: playback.sourceName,
     queueRevision: snapshot.queueRevision,
     shuffle: playback.shuffle,
+    shuffleMode: playback.shuffleMode,
     repeat: playback.repeat,
     muted: playback.muted,
   });
@@ -1211,6 +1226,7 @@ function linuxQueueKey(snapshot: ReturnType<Player["snapshot"]>): string {
     coloursCurrent: state.colours === nativeQueueColours,
     normalizeVolume: state.settings.normalizeVolume,
     equaliserEnabled: state.settings.eqEnabled,
+    shuffleMode: state.settings.shuffleMode ?? "no-repeats",
   });
 }
 
@@ -1321,7 +1337,7 @@ function syncLinuxNativePlayback(): void {
     return;
   }
   const report = reportForNative(snapshot);
-  nativeTracksFor(snapshot.order, snapshot.queueRevision);
+  nativeTracksForSnapshot(snapshot);
   const queueKey = linuxQueueKey(snapshot);
   const controlKey = linuxControlKey(report);
   const pendingKey = `${queueKey}|${controlKey}`;
@@ -1383,7 +1399,7 @@ function syncLinuxNativePlayback(): void {
   const replace = linuxNativeAudio.active || linuxNativePending !== "";
   linuxNativePending = pendingKey;
   const operation = ++linuxNativeOperation;
-  const tracks = nativeTracksFor(snapshot.order, snapshot.queueRevision);
+  const tracks = nativeTracksForSnapshot(snapshot);
   linuxNativeQueueSent = queueKey;
   linuxNativeReportSent = report;
   linuxNativeSourceRefresh = null;
@@ -1392,6 +1408,7 @@ function syncLinuxNativePlayback(): void {
     tracks,
     equaliserEnabled: state.settings.eqEnabled,
     replace,
+    shuffleMode: state.settings.shuffleMode ?? "no-repeats",
   }).catch((error) => {
     if (operation !== linuxNativeOperation) {
       return;
@@ -1542,7 +1559,7 @@ function applyLinuxNativeStatus(status: LinuxNativePlaybackStatus): void {
       if (!preserveIntent && status.report.currentId === snapshot.currentId) {
         rememberAudiobookPosition(snapshot.positionMs);
       }
-      nativeTracksFor(snapshot.order, snapshot.queueRevision);
+      nativeTracksForSnapshot(snapshot);
       linuxNativeQueueSent = linuxQueueKey(snapshot);
       linuxNativeReportSent = status.report;
     } else if (wasActive || linuxNativeFallback) {
@@ -1555,12 +1572,12 @@ function applyLinuxNativeStatus(status: LinuxNativePlaybackStatus): void {
         }
       }
       const snapshot = player.snapshot();
-      nativeTracksFor(snapshot.order, snapshot.queueRevision);
+      nativeTracksForSnapshot(snapshot);
       linuxNativeQueueSent = linuxQueueKey(snapshot);
       linuxNativeReportSent = reportForNative(snapshot);
     } else {
       const snapshot = player.snapshot();
-      nativeTracksFor(snapshot.order, snapshot.queueRevision);
+      nativeTracksForSnapshot(snapshot);
       linuxNativeQueueSent = linuxQueueKey(snapshot);
       linuxNativeReportSent = reportForNative(snapshot);
     }
@@ -2188,7 +2205,9 @@ export async function init(): Promise<string | null> {
       const nativePlaying = linuxNativeStatus?.active
         ? { playing: linuxNativeStatus.report.playing }
         : native?.live ? native : null;
-      const index = nativeCurrentId ? resumable?.order.indexOf(nativeCurrentId) ?? -1 : -1;
+      const index = nativeCurrentId
+        ? resumable?.order[resumable.cursor] === nativeCurrentId ? resumable.cursor : resumable?.order.indexOf(nativeCurrentId) ?? -1
+        : -1;
       const playback = resumable && native && index >= 0
         ? { ...resumable, cursor: index, positionMs: nativePositionMs }
         : resumable;
@@ -2443,7 +2462,7 @@ async function applyScan(
   }
   if (!pendingPlayback) {
     for (const id of summary.removed) {
-      while (player.snapshot().order.includes(id)) player.removeFromQueue(id);
+      player.removeFromQueue(id);
     }
   }
   if (!deferQueueRepair && !pendingPlayback) {
@@ -4394,6 +4413,7 @@ function applyPersisted(next: PersistedState, settings = false, likes = false, p
       ...(volumeUnsaved ? { volume: player.snapshot().volume } : {}),
     };
     syncAudiobookIdentification(previous);
+    if (previous.shuffleMode !== state.settings.shuffleMode) player.refreshShuffle();
     syncNativePlaybackSettings();
     if (!volumeUnsaved && next.settings.volume !== player.snapshot().volume) {
       player.setVolume(next.settings.volume);

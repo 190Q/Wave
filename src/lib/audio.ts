@@ -34,6 +34,7 @@ export interface LoadOptions {
   sourceDurationMs?: number;
   audioCutError?: string | null;
   mediaType?: MediaType;
+  queueCursor?: number;
 }
 
 export interface CutPreviewHandlers {

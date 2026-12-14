@@ -388,3 +388,74 @@ test("Android keeps an audiobook position when native playback changes tracks", 
     document.hidden = false;
   }
 });
+
+test("Android synchronises random queues, omitted source tracks and duplicate cursors", async () => {
+  const tracks = ["one", "two", "three"].map((id) => ({
+    id, path: `content://media/${id}`, title: id, artist: "Artist", album: "Album",
+    genre: null, durationMs: 120000, artworkPath: null, lufs: null, peak: null,
+  }));
+  const state = app.getState();
+  state.tracks = tracks;
+  state.tracksById = new Map(tracks.map((track) => [track.id, track]));
+  app.player.setShuffle(false);
+  app.player.setQueue("queue", "Queue", tracks.map((track) => track.id), "one", false);
+  const load = messages.filter((message) => message.type === "load").at(-1);
+  const emit = (patch) => window.waveNativePlayback.onmessage({ data: JSON.stringify({
+    type: "state", available: true, live: true, currentId: "one", path: tracks[0].path,
+    positionMs: 0, durationMs: 120000, playing: false, ...patch,
+  }) });
+  emit({ commandId: load.commandId, cursor: 0 });
+  const original = Math.random;
+  Math.random = () => 0;
+  try {
+    await app.updateSettings({ shuffleMode: "true-random" });
+    app.player.setShuffle(true);
+    app.syncNativeQueue();
+    const queue = queueMessages().at(-1);
+    assert.equal(backend.settings.shuffleMode, "true-random");
+    assert.equal(queue.playback.shuffleMode, "true-random");
+    assert.deepEqual(queue.playback.order, ["one", "one", "one"]);
+    assert.deepEqual(queue.tracks.map((track) => track.id), ["one", "two", "three"]);
+
+    const queueCount = queueMessages().length;
+    app.player.playAt(2);
+    const duplicateLoad = messages.filter((message) => message.type === "load").at(-1);
+    assert.equal(duplicateLoad.queueCursor, 2);
+    app.syncNativeQueue();
+    assert.equal(queueMessages().length, queueCount);
+    emit({ cursor: 2, commandId: duplicateLoad.commandId, playing: true });
+    assert.equal(app.player.snapshot().cursor, 2);
+    emit({ cursor: 2, playing: true, playback: { ...queue.playback, order: ["one", "two", "one"], cursor: 2 } });
+    assert.deepEqual(app.player.snapshot().order, ["one", "two", "one"]);
+    assert.equal(app.player.snapshot().cursor, 2);
+
+    const draws = [0, 0.4, 0, 0.8];
+    Math.random = () => {
+      assert.ok(draws.length, "unexpected random draw");
+      return draws.shift();
+    };
+    await app.updateSettings({ shuffleMode: "true-random-all" });
+    app.syncNativeQueue();
+    const allQueue = queueMessages().at(-1);
+    assert.equal(backend.settings.shuffleMode, "true-random-all");
+    assert.equal(allQueue.playback.shuffleMode, "true-random-all");
+    assert.deepEqual(allQueue.playback.order, ["one", "one", "two", "one", "three"]);
+    assert.deepEqual(allQueue.playback.sourceOrder, ["one", "two", "three"]);
+    assert.deepEqual(allQueue.tracks.map((track) => track.id), ["one", "two", "three"]);
+    const allQueueCount = queueMessages().length;
+    app.player.playAt(3);
+    const allLoad = messages.filter((message) => message.type === "load").at(-1);
+    assert.equal(allLoad.queueCursor, 3);
+    app.syncNativeQueue();
+    assert.equal(queueMessages().length, allQueueCount);
+    emit({ cursor: 3, commandId: allLoad.commandId, playing: true });
+    assert.equal(app.player.snapshot().cursor, 3);
+    const nativeOrder = ["one", "two", "two", "one", "three", "one"];
+    emit({ cursor: 3, playing: true, playback: { ...allQueue.playback, order: nativeOrder, cursor: 3 } });
+    assert.deepEqual(app.player.snapshot().order, nativeOrder);
+    assert.equal(app.player.snapshot().cursor, 3);
+  } finally {
+    Math.random = original;
+    await app.updateSettings({ shuffleMode: "no-repeats" });
+  }
+});

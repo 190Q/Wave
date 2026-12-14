@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -297,6 +298,11 @@ struct Found {
     verified: bool,
 }
 
+pub(crate) struct RecoveryInfo {
+    json: Vec<u8>,
+    player: Player,
+}
+
 /// The file it wrote, which is the one to file into the library. A file that was
 /// already there is left as it stands, so a re-run picks up where the last one
 /// left off.
@@ -364,9 +370,18 @@ pub struct Fetched {
     pub file: Result<Downloaded, String>,
 }
 
-fn in_parallel<T: Send>(total: usize, work: impl Fn(usize) -> T + Sync, mut keep: impl FnMut(T)) {
+fn in_parallel<T: Send>(total: usize, work: impl Fn(usize) -> T + Sync, keep: impl FnMut(T)) {
+    in_parallel_with(total, CONCURRENCY, work, keep);
+}
+
+pub(crate) fn in_parallel_with<T: Send>(
+    total: usize,
+    concurrency: usize,
+    work: impl Fn(usize) -> T + Sync,
+    mut keep: impl FnMut(T),
+) {
     let next = AtomicUsize::new(0);
-    let workers = CONCURRENCY.min(total).max(1);
+    let workers = concurrency.min(total).max(1);
     let (sender, results) = mpsc::channel();
 
     std::thread::scope(|scope| {
@@ -633,7 +648,12 @@ fn search_results(
     Ok(unique)
 }
 
-pub(crate) fn recovery_candidates(tools: &Tools, meta: &TrackMeta) -> Result<Vec<String>, String> {
+pub(crate) fn recovery_candidates(
+    tools: &Tools,
+    meta: &TrackMeta,
+    details: &mut HashMap<String, RecoveryInfo>,
+) -> Result<Vec<String>, String> {
+    details.clear();
     let mut found = Vec::new();
     let candidates = match search_with(tools, meta, true, crate::library_update::checkpoint) {
         Err(error) if error == "no YouTube match" => return Ok(found),
@@ -642,7 +662,7 @@ pub(crate) fn recovery_candidates(tools: &Tools, meta: &TrackMeta) -> Result<Vec
     let mut incomplete = false;
     for candidate in candidates {
         crate::library_update::checkpoint()?;
-        let seen = match look_up(tools, &candidate) {
+        let (seen, info, no_audio) = match recovery_lookup(tools, &candidate) {
             Ok(seen) => seen,
             Err(_) => {
                 incomplete = true;
@@ -655,6 +675,10 @@ pub(crate) fn recovery_candidates(tools: &Tools, meta: &TrackMeta) -> Result<Vec
         {
             continue;
         }
+        let info = reusable_recovery_info(tools, &candidate, info, no_audio)?;
+        if let Some(info) = info {
+            details.insert(candidate.id.clone(), info);
+        }
         found.push(candidate.id);
         if found.len() == 6 {
             break;
@@ -666,7 +690,12 @@ pub(crate) fn recovery_candidates(tools: &Tools, meta: &TrackMeta) -> Result<Vec
     Ok(found)
 }
 
-pub(crate) fn recovery_download(tools: &Tools, id: &str, target: &Path) -> Result<PathBuf, String> {
+pub(crate) fn recovery_download(
+    tools: &Tools,
+    id: &str,
+    target: &Path,
+    details: Option<&RecoveryInfo>,
+) -> Result<PathBuf, String> {
     let candidate = Candidate {
         id: crate::youtube::video_id(id).ok_or("Invalid YouTube video ID.")?,
         title: String::new(),
@@ -676,6 +705,13 @@ pub(crate) fn recovery_download(tools: &Tools, id: &str, target: &Path) -> Resul
         url: None,
         song: false,
     };
+    if let Some(details) = details {
+        crate::library_update::checkpoint()?;
+        if let Ok(path) = pull_with_info(tools, &candidate, target, details) {
+            return Ok(path);
+        }
+        crate::library_update::checkpoint()?;
+    }
     retry_with_clients(tools, crate::library_update::checkpoint, |player| {
         pull_with_clients(tools, &candidate, target, player)
     }).map_err(|error| friendly(&error, tools))
@@ -988,6 +1024,53 @@ fn look_up(tools: &Tools, candidate: &Candidate) -> Result<Found, String> {
     retry_with_clients(tools, || Ok(()), |player| {
         lookup_with_clients(tools, candidate, player)
     }).map_err(|error| friendly(&error, tools))
+}
+
+fn recovery_lookup(tools: &Tools, candidate: &Candidate) -> Result<(Found, Option<RecoveryInfo>, bool), String> {
+    if let Some((seen, info, no_audio)) = recovery_lookup_with(tools, candidate, Player::Anonymous) {
+        return Ok((seen, info.map(|json| RecoveryInfo { json, player: Player::Anonymous }), no_audio));
+    }
+    crate::library_update::checkpoint()?;
+    retry_with_clients(tools, crate::library_update::checkpoint, |player| {
+        lookup_with_clients(tools, candidate, player)
+    }).map(|seen| (seen, None, false)).map_err(|error| friendly(&error, tools))
+}
+
+fn reusable_recovery_info(
+    tools: &Tools,
+    candidate: &Candidate,
+    info: Option<RecoveryInfo>,
+    no_audio: bool,
+) -> Result<Option<RecoveryInfo>, String> {
+    if info.is_none() && no_audio {
+        crate::library_update::checkpoint()?;
+        if let Some((_, Some(json), _)) = recovery_lookup_with(tools, candidate, Player::Default) {
+            return Ok(Some(RecoveryInfo { json, player: Player::Default }));
+        }
+    }
+    Ok(info)
+}
+
+fn recovery_lookup_with(tools: &Tools, candidate: &Candidate, player: Player) -> Option<(Found, Option<Vec<u8>>, bool)> {
+    let mut command = lookup_command(tools, candidate, player);
+    command.arg("--dump-single-json");
+    let output = command.output().ok()?;
+    output.status.success().then(|| recovery_details(&output.stdout)).flatten()
+}
+
+fn recovery_details(stdout: &[u8]) -> Option<(Found, Option<Vec<u8>>, bool)> {
+    let output = std::str::from_utf8(stdout).ok()?;
+    let start = output.rfind("\n{")? + 1;
+    let json = output[start..].trim();
+    let seen = found_in(&output[..start])?;
+    let info: Value = serde_json::from_str(json).ok()?;
+    let formats = info["formats"].as_array();
+    let has_audio = formats.is_some_and(|formats| formats.iter().any(|format| {
+        format["acodec"].as_str().is_some_and(|codec| !codec.is_empty() && codec != "none")
+    }));
+    let no_audio = formats.is_some_and(|formats| !formats.is_empty()
+        && formats.iter().all(|format| format["acodec"].as_str() == Some("none")));
+    Some((seen, has_audio.then(|| json.as_bytes().to_vec()), no_audio))
 }
 
 fn lookup_with_clients(tools: &Tools, candidate: &Candidate, player: Player) -> Result<Found, String> {
@@ -1493,6 +1576,20 @@ fn pull(tools: &Tools, candidate: &Candidate, target: &Path) -> Result<PathBuf, 
 }
 
 fn pull_with_clients(tools: &Tools, candidate: &Candidate, target: &Path, player: Player) -> Result<PathBuf, String> {
+    pull_with_source(tools, candidate, target, player, None)
+}
+
+fn pull_with_info(tools: &Tools, candidate: &Candidate, target: &Path, info: &RecoveryInfo) -> Result<PathBuf, String> {
+    pull_with_source(tools, candidate, target, info.player, Some(&info.json))
+}
+
+fn pull_with_source(
+    tools: &Tools,
+    candidate: &Candidate,
+    target: &Path,
+    player: Player,
+    info: Option<&[u8]>,
+) -> Result<PathBuf, String> {
     let template = output_template(target);
 
     let mut command = yt_dlp_command(&tools.yt_dlp);
@@ -1528,12 +1625,24 @@ fn pull_with_clients(tools: &Tools, candidate: &Candidate, target: &Path, player
         command.arg("--ffmpeg-location").arg(dir);
     }
 
-    command.arg(candidate.target());
+    if info.is_some() {
+        command.arg("--load-info-json").arg("-").stdin(Stdio::piped());
+    } else {
+        command.arg(candidate.target());
+    }
     hide_console(&mut command);
 
-    let output = command
-        .output()
-        .map_err(|e| format!("could not run yt-dlp: {e}"))?;
+    let output = if let Some(info) = info {
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = command.spawn().map_err(|e| format!("could not run yt-dlp: {e}"))?;
+        let written = child.stdin.take().ok_or_else(|| "could not pass video details to yt-dlp".to_string())
+            .and_then(|mut stdin| stdin.write_all(info).map_err(|e| format!("could not pass video details to yt-dlp: {e}")));
+        let output = child.wait_with_output().map_err(|e| format!("could not run yt-dlp: {e}"))?;
+        written?;
+        output
+    } else {
+        command.output().map_err(|e| format!("could not run yt-dlp: {e}"))?
+    };
     note(tools, "download", &candidate.title, &command, &output);
 
     let produced = produced_path(&output.stdout).filter(|path| path.is_file());
@@ -2089,6 +2198,38 @@ mod tests {
         };
         let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
         resolve_tools(&env, Some(&bundled)).unwrap()
+    }
+
+    #[test]
+    fn recovery_details_keep_matching_fields_and_reuse_audio_formats() {
+        let fields = "200\tSong\tArtist\tArtist\tAlbum\tFalse\tTrue\tSong";
+        let audio = r#"{"formats":[{"acodec":"none"},{"acodec":"aac"}]}"#;
+        let output = format!("{fields}\n{audio}\n");
+        let (seen, details, no_audio) = recovery_details(output.as_bytes()).unwrap();
+        assert_eq!(seen, found_in(fields).unwrap());
+        assert_eq!(details.as_deref(), Some(audio.as_bytes()));
+        assert!(!no_audio);
+
+        let output = format!("{fields}\n{{\"formats\":[{{\"acodec\":\"none\"}}]}}\n");
+        let (_, details, no_audio) = recovery_details(output.as_bytes()).unwrap();
+        assert!(details.is_none());
+        assert!(no_audio);
+        assert!(recovery_details(fields.as_bytes()).is_none());
+    }
+
+    #[test]
+    #[ignore = "requires YouTube access and downloads audio"]
+    fn downloads_recovery_audio_using_live_video_details() {
+        let tools = resolve_tools(&Env::default(), None).unwrap();
+        let candidate = hit("zk62uUqcNyo", "Aerials");
+        let (_, info, no_audio) = recovery_lookup(&tools, &candidate).unwrap();
+        let details = reusable_recovery_info(&tools, &candidate, info, no_audio).unwrap();
+        let details = details.expect("YouTube did not provide reusable audio formats");
+        let dir = tempfile::tempdir().unwrap();
+        let file = pull_with_info(&tools, &candidate, &dir.path().join("audio.mp3"), &details).unwrap();
+        assert!(file.is_file());
+        let original = pull(&tools, &candidate, &dir.path().join("original.mp3")).unwrap();
+        assert_eq!(crate::loudness::audio_digest(&file).unwrap(), crate::loudness::audio_digest(&original).unwrap());
     }
 
     #[test]

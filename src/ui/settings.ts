@@ -1473,7 +1473,7 @@ function libraryUpdateHtml(state: AppState): string {
     : "";
   const left = progress && !state.libraryUpdateCancelling ? remainingLabel(progress) : "";
   const report = progress
-    ? `${state.libraryUpdateCancelling ? "Stopping after the current request or download." : `Checking ${progress.done} of ${progress.total}.`} ${plural(progress.found, "source")} found.${progress.title ? ` ${progress.title}` : ""}`
+    ? `${state.libraryUpdateCancelling ? "Stopping after the current requests and downloads." : `Checked ${progress.done} of ${progress.total}.`} ${plural(progress.found, "source")} found.${progress.title ? ` ${progress.title}` : ""}`
     : result
       ? `${result.cancelled ? "Update cancelled. " : ""}${plural(result.found, "source")} found; ${plural(result.unresolved, "song")} could not be matched.${result.failed ? ` ${plural(result.failed, "song")} could not be fully checked and can be retried.` : ""}`
       : "";

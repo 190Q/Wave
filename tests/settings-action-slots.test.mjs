@@ -350,7 +350,7 @@ test("library updates explain the version, progress and unresolved sources", asy
 
   context.state.libraryUpdateProgress = { done: 1, total: 3, found: 1, title: "A song", startedAt: Date.now() - 30_000 };
   context.notify();
-  assert.match(body.innerHTML, /Checking 1 of 3/);
+  assert.match(body.innerHTML, /Checked 1 of 3/);
   assert.match(body.innerHTML, /About 1 min left/);
   assert.match(body.innerHTML, /data-command="update-library" disabled>Updating/);
   assert.match(body.innerHTML, /data-command="cancel-library-update">Cancel/);
@@ -359,7 +359,7 @@ test("library updates explain the version, progress and unresolved sources", asy
   body.dispatch("click", { target: cancel });
   await Promise.resolve();
   assert.equal(context.libraryCancels, 1);
-  assert.match(body.innerHTML, /Stopping after the current request or download/);
+  assert.match(body.innerHTML, /Stopping after the current requests and downloads/);
   assert.match(body.innerHTML, /data-command="cancel-library-update" disabled>Cancelling/);
   context.state.libraryUpdateProgress = null;
   context.state.libraryUpdateCancelling = false;

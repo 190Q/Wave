@@ -145,6 +145,31 @@ pub(crate) fn checkpoint() -> Result<(), String> {
     if cancelled() { Err("The library update was cancelled.".to_string()) } else { Ok(()) }
 }
 
+fn workers() -> usize {
+    #[cfg(target_os = "android")]
+    { 4 }
+    #[cfg(not(target_os = "android"))]
+    {
+        std::thread::available_parallelism().map_or(4, |count| count.get().saturating_mul(2).clamp(4, 24))
+    }
+}
+
+fn check_in_parallel<T: Send>(
+    total: usize,
+    concurrency: usize,
+    stopped: impl Fn() -> bool + Sync,
+    check: impl Fn(usize) -> T + Sync,
+    mut keep: impl FnMut(T),
+) {
+    crate::download::in_parallel_with(total, concurrency, |position| {
+        if stopped() { None } else { Some(check(position)) }
+    }, |result| {
+        if let Some(result) = result {
+            keep(result);
+        }
+    });
+}
+
 fn matching_id(
     candidates: &[String],
     mut compare: impl FnMut(&str) -> Result<AudioMatch, String>,
@@ -153,12 +178,16 @@ fn matching_id(
     let mut failed = Vec::new();
     for id in candidates {
         match compare(id) {
-            Ok(quality) => matches.push((id.clone(), quality)),
+            Ok(quality) => {
+                matches.push((id.clone(), quality));
+                if quality == AudioMatch::Exact
+                    && matches.iter().filter(|(_, quality)| *quality == AudioMatch::Exact).count() > 1
+                {
+                    return Ok(None);
+                }
+            }
             Err(_) => failed.push(id),
         }
-    }
-    if matches.iter().filter(|(_, quality)| *quality == AudioMatch::Exact).count() > 1 {
-        return Ok(None);
     }
     let mut failure = None;
     for id in failed {
@@ -216,28 +245,35 @@ fn run(app: &AppHandle, retry_checked: bool) -> Result<UpdateOutcome, String> {
         if retry && !cancelled() {
             catalog.clear_library_source_checks()?;
         }
-        for row in rows {
-            if cancelled() { break; }
-            progress.title = row.title.clone();
-            let _ = app.emit(PROGRESS_EVENT, &progress);
-            let result = recover(&catalog, &row, temporary.path(), checkpoint, |meta| {
+        check_in_parallel(rows.len(), workers(), cancelled, |position| {
+            let row = &rows[position];
+            #[cfg(not(target_os = "android"))]
+            let details = std::cell::RefCell::new(std::collections::HashMap::new());
+            let result = recover(&catalog, row, temporary.path(), checkpoint, |meta| {
                 #[cfg(not(target_os = "android"))]
-                { crate::download::recovery_candidates(&tools, meta) }
+                { crate::download::recovery_candidates(&tools, meta, &mut details.borrow_mut()) }
                 #[cfg(target_os = "android")]
                 { crate::youtube_phone::recovery_candidates(&tools, meta) }
             }, |id, meta, dir| {
                 #[cfg(not(target_os = "android"))]
-                { let _ = meta; crate::download::recovery_download(&tools, id, &dir.join("audio.mp3")) }
+                {
+                    let _ = meta;
+                    crate::download::recovery_download(&tools, id, &dir.join("audio.mp3"),
+                        details.borrow().get(id))
+                }
                 #[cfg(target_os = "android")]
                 { crate::youtube_phone::recovery_download(&tools, id, meta, dir) }
             });
+            (position, result)
+        }, |(position, result)| {
+            let row = &rows[position];
             match result {
                 Ok(Some(updated)) => {
                     progress.found += 1;
                     let _ = app.emit(crate::import::LANDED_EVENT, vec![library::to_track(&updated, catalog.root())]);
                 }
                 Ok(None) => unresolved += 1,
-                Err(_) if cancelled() => break,
+                Err(_) if cancelled() => return,
                 Err(error) => {
                     failed += 1;
                     if errors.len() < 20 {
@@ -246,8 +282,9 @@ fn run(app: &AppHandle, retry_checked: bool) -> Result<UpdateOutcome, String> {
                 }
             }
             progress.done += 1;
+            progress.title = row.title.clone();
             let _ = app.emit(PROGRESS_EVENT, &progress);
-        }
+        });
     }
 
     let cancelled = cancelled();
@@ -353,6 +390,60 @@ mod tests {
     }
 
     #[test]
+    fn checks_run_concurrently_and_cancel_before_starting_more() {
+        use std::sync::Barrier;
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+        let barrier = Barrier::new(4);
+        let stopped = AtomicBool::new(false);
+        let started = AtomicUsize::new(0);
+        let mut completed = Vec::new();
+        check_in_parallel(40, 4, || stopped.load(Ordering::Acquire), |position| {
+            started.fetch_add(1, Ordering::Relaxed);
+            barrier.wait();
+            if position == 0 {
+                stopped.store(true, Ordering::Release);
+            }
+            barrier.wait();
+            position
+        }, |position| completed.push(position));
+        completed.sort_unstable();
+        assert_eq!(started.load(Ordering::Relaxed), 4);
+        assert_eq!(completed, [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn concurrent_recovery_saves_each_result() {
+        fn assert_sync<T: Sync>() {}
+        assert_sync::<crate::youtube_phone::PhoneYoutube>();
+
+        let root = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(root.path()).unwrap();
+        let rows: Vec<_> = (0..6).map(|index| {
+            let id = crate::identity::new_id();
+            let dir = library::track_dir(root.path(), &id);
+            std::fs::create_dir_all(&dir).unwrap();
+            let audio = dir.join("audio.wav");
+            wav(&audio, index);
+            let mut row = library::describe(root.path(), &id, &audio, "Artist - Song.wav", None).unwrap();
+            row.title = format!("Song {index}");
+            row.artist = Some("Artist".into());
+            catalog.upsert_track(&row).unwrap();
+            row
+        }).collect();
+        let mut results = Vec::new();
+        check_in_parallel(rows.len(), 4, || false, |position| {
+            let row = &rows[position];
+            recover(&catalog, row, root.path(), || Ok(()), |_| Ok(vec!["abcdefghijk".into()]),
+                |_, _, _| Ok(root.path().join(&row.rel_path)))
+        }, |result| results.push(result.unwrap()));
+        assert_eq!(results.len(), rows.len());
+        assert!(results.iter().all(Option::is_some));
+        assert_eq!(status(&catalog).unwrap().linked, rows.len());
+        assert_eq!(status(&catalog).unwrap().pending, 0);
+    }
+
+    #[test]
     fn only_one_matching_candidate_can_be_saved() {
         let candidates = vec!["first".into(), "second".into()];
         assert_eq!(matching_id(&candidates, |id| Ok(if id == "first" { AudioMatch::Recording } else { AudioMatch::Different })).unwrap(), Some("first".into()));
@@ -360,6 +451,14 @@ mod tests {
         assert_eq!(matching_id(&candidates, |id| Ok(if id == "first" { AudioMatch::Recording } else { AudioMatch::Exact })).unwrap(), Some("second".into()));
         assert_eq!(matching_id(&candidates, |_| Ok(AudioMatch::Exact)).unwrap(), None);
         assert!(matching_id(&candidates, |id| if id == "first" { Ok(AudioMatch::Exact) } else { Err("unavailable".into()) }).is_err());
+        let mut checked = Vec::new();
+        let candidates = vec!["first".into(), "second".into(), "third".into()];
+        assert_eq!(matching_id(&candidates, |id| {
+            checked.push(id.to_string());
+            Ok(AudioMatch::Exact)
+        }).unwrap(), None);
+        assert_eq!(checked, ["first", "second"]);
+        let candidates = vec!["first".into(), "second".into()];
         let mut checked = Vec::new();
         let result = matching_id(&candidates, |id| {
             checked.push(id.to_string());

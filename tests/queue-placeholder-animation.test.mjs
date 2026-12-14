@@ -205,7 +205,7 @@ class FakeElement {
 
 function snapshot(sourceId, count, cursor = 0) {
   const order = Array.from({ length: count }, (_, index) => `${sourceId}-${index}`);
-  return { sourceId, order, cursor, currentId: order[cursor], repeat: "off", travel: 0,
+  return { sourceId, order, cursor, currentId: order[cursor], shuffle: false, repeat: "off", travel: 0,
     get queueRevision() { return this.order.join("|"); } };
 }
 
@@ -892,6 +892,82 @@ test("Android sweeps a loaded shuffle in one transition", () => {
   assert.equal(live.children[1].querySelector(".card-body").style, "url-first-2");
   assert.equal(wash.animations.length, 1);
   assert.deepEqual(context.swaps.at(-1), []);
+});
+
+test("shuffle toggles sweep queues with repeated or omitted tracks", () => {
+  for (const kind of ["desktop", "android", "linuxPhone"]) {
+    for (const longer of [false, true]) {
+      const { live, wash } = setup(kind);
+      const original = snapshot("first", 30);
+      const shuffled = snapshot("first", 30);
+      shuffled.shuffle = true;
+      if (longer) {
+        shuffled.order.push(shuffled.order[1], shuffled.order[2]);
+      } else {
+        shuffled.order[1] = shuffled.order[2];
+      }
+
+      const beforeShuffle = [...live.children];
+      context.snapshot = shuffled;
+      context.change();
+      assert.equal(wash.children.length, beforeShuffle.length);
+      assert.deepEqual(wash.children, beforeShuffle);
+
+      const beforeUnshuffle = [...live.children];
+      context.snapshot = original;
+      context.change();
+      assert.equal(wash.children.length, beforeUnshuffle.length);
+      assert.deepEqual(wash.children, beforeUnshuffle);
+    }
+  }
+});
+
+test("shuffle toggles sweep even when the queue order stays the same", () => {
+  for (const kind of ["desktop", "android", "linuxPhone"]) {
+    const { live, wash } = setup(kind);
+    for (const shuffle of [true, false]) {
+      const old = [...live.children];
+      context.snapshot = { ...snapshot("first", 30), shuffle };
+      context.change();
+      assert.equal(wash.children.length, old.length);
+      assert.deepEqual(wash.children, old);
+      assert.ok(live.children.every((card) => !card.classList.contains("is-entering")));
+    }
+  }
+});
+
+test("shuffle waits for artwork when the shuffled queue has repeated tracks", () => {
+  for (const kind of ["desktop", "android"]) {
+    const { live, wash, timers } = setup(kind);
+    const old = [...live.children];
+    const shuffled = snapshot("first", 30);
+    shuffled.shuffle = true;
+    shuffled.order[1] = shuffled.order[10];
+    shuffled.order.push(shuffled.order[10]);
+    context.snapshot = shuffled;
+    context.ready = false;
+    context.change();
+
+    assert.deepEqual(live.children, old);
+    assert.equal(wash.children.length, 0);
+    assert.ok([...timers.values()].some((timer) => timer.delay === 2000));
+
+    context.ready = true;
+    context.change();
+    assert.deepEqual(wash.children, old);
+  }
+});
+
+test("shuffle still sweeps after switching to a collection with the same order", () => {
+  const { live, wash } = setup("desktop");
+  context.snapshot = { ...snapshot("first", 30), sourceId: "second" };
+  context.change();
+  const old = [...live.children];
+
+  context.snapshot.shuffle = true;
+  context.change();
+  assert.equal(wash.children.length, old.length);
+  assert.deepEqual(wash.children, old);
 });
 
 test("desktop waits for all visible shuffled covers before sweeping them together", () => {

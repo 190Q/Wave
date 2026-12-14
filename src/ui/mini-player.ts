@@ -10,6 +10,8 @@ import {
 import { resumePopup, suspendPopup } from "./popups";
 
 const RESTORE_TIMEOUT_MS = 500;
+const MINI_WIDTH = 340;
+const MINI_HEIGHT = 92;
 
 export interface MiniPlayer {
   startCoverWipe(edge: HTMLElement): void;
@@ -24,6 +26,10 @@ export function mountMiniPlayer(): MiniPlayer {
   let shownCover: string | null = null;
   let previousCover: string | null = null;
   let coverChanged = false;
+  let prepared: {
+    scroll: { element: HTMLElement; top: number; left: number }[];
+    focus: HTMLElement | null;
+  } | null = null;
   let suspended: {
     dialogs: HTMLDialogElement[];
     scroll: { element: HTMLElement; top: number; left: number }[];
@@ -38,30 +44,38 @@ export function mountMiniPlayer(): MiniPlayer {
   const normalSize = (): boolean => suspended !== null
     && window.innerWidth > suspended.miniWidth * 1.2 && window.innerHeight > suspended.miniHeight * 1.5;
 
+  const miniSize = (): boolean =>
+    window.innerWidth <= MINI_WIDTH * 1.2 && window.innerHeight <= MINI_HEIGHT * 1.5;
+
   const measureMiniSize = (): void => {
     if (!suspended || window.innerWidth <= 0 || window.innerHeight <= 0) return;
     suspended.miniWidth = Math.min(suspended.miniWidth, window.innerWidth);
     suspended.miniHeight = Math.min(suspended.miniHeight, window.innerHeight);
   };
 
+  const prepareInterface = () => ({
+    scroll: Array.from(document.querySelectorAll<HTMLElement>("body *"))
+      .filter((element) => element.scrollTop !== 0 || element.scrollLeft !== 0)
+      .map((element) => ({ element, top: element.scrollTop, left: element.scrollLeft })),
+    focus: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+  });
+
   const suspendInterface = (): void => {
     const dialogs = Array.from(document.querySelectorAll<HTMLDialogElement>("dialog:modal:not(#seek-dialog)"));
-    const scroll = Array.from(document.querySelectorAll<HTMLElement>("body *"))
-      .filter((element) => element.scrollTop !== 0 || element.scrollLeft !== 0)
-      .map((element) => ({ element, top: element.scrollTop, left: element.scrollLeft }));
     suspended = {
       dialogs,
-      scroll,
-      focus: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+      ...(prepared ?? prepareInterface()),
       miniWidth: window.innerWidth,
       miniHeight: window.innerHeight,
     };
+    prepared = null;
     suspendPopup();
     root.classList.add("is-mini-player");
     for (const dialog of dialogs) {
       dialog.close();
       dialog.show();
     }
+    window.dispatchEvent(new Event("wave-mini-player-entered"));
   };
 
   const restoreInterface = (): void => {
@@ -101,6 +115,10 @@ export function mountMiniPlayer(): MiniPlayer {
   };
 
   window.addEventListener("resize", () => {
+    if (!root.classList.contains("is-mini-player")) {
+      if (miniSize()) render();
+      return;
+    }
     measureMiniSize();
     if (!normalSize() || getState().settings.miniPlayer ||
         (miniPlayerTransitionPending() && !miniPlayerExitInProgress())) return;
@@ -109,6 +127,21 @@ export function mountMiniPlayer(): MiniPlayer {
       restoreTimer = null;
     }
     restoreOnFrame();
+  });
+
+  window.addEventListener("scroll", (event) => {
+    if (!prepared || miniSize() || !(event.target instanceof HTMLElement)) return;
+    const element = event.target;
+    const saved = prepared.scroll.find((entry) => entry.element === element);
+    if (saved) {
+      saved.top = element.scrollTop;
+      saved.left = element.scrollLeft;
+    } else {
+      prepared.scroll.push({ element, top: element.scrollTop, left: element.scrollLeft });
+    }
+  }, true);
+  window.addEventListener("focusin", (event) => {
+    if (prepared && !miniSize() && event.target instanceof HTMLElement) prepared.focus = event.target;
   });
 
   const stopCoverWipe = (): void => {
@@ -137,12 +170,15 @@ export function mountMiniPlayer(): MiniPlayer {
     const settings = getState().settings;
     const mini = device() === "desktop" && settings.miniPlayer;
     const wasMini = root.classList.contains("is-mini-player");
-    if (mini && !wasMini) {
+    if (!wasMini && mini && !miniSize() && !prepared) prepared = prepareInterface();
+    if (!wasMini && !mini && !miniPlayerTransitionPending()) prepared = null;
+    if (!wasMini && device() === "desktop" && miniSize() && (mini || miniPlayerTransitionPending())) {
       suspendInterface();
-    } else if (mini && restoreTimer !== null) {
+    }
+    if (mini && restoreTimer !== null) {
       window.clearTimeout(restoreTimer);
       restoreTimer = null;
-    } else if (!mini && wasMini) {
+    } else if (!mini && root.classList.contains("is-mini-player")) {
       measureMiniSize();
       if (miniPlayerTransitionPending()) {
         if (restoreTimer !== null) window.clearTimeout(restoreTimer);

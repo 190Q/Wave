@@ -87,6 +87,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
   let cachedIds = new Set<string>();
   let renderedIds = new Set<string>();
   let renderedSourceId: string | null = null;
+  let renderedShuffle: boolean | null = null;
   let renderedLooping: boolean | null = null;
   let windowCenter = Number.NaN;
   let artworkCenter = Number.NaN;
@@ -969,10 +970,12 @@ export function mountQueue(visibility?: SheetVisibility): void {
     }
 
     const fresh = renderedOrder !== signature;
-    const reshuffle = fresh && isReshuffle(snapshot.order);
     const collectionChanged = snapshot.sourceId !== renderedSourceId;
+    const shuffleChanged = renderedShuffle !== null && snapshot.shuffle !== renderedShuffle && !collectionChanged;
+    const reshuffle = shuffleChanged || (fresh && isReshuffle(snapshot.order));
+    const queueChanged = fresh || shuffleChanged;
     const shown = android || queueShown(isCramped());
-    const mayWaitForSweep = fresh && cards.size > 0 && shown && !noAnimation() &&
+    const mayWaitForSweep = queueChanged && cards.size > 0 && shown && !noAnimation() &&
       !document.documentElement.classList.contains("is-starting") &&
       timedOutSweep !== signature;
     let desktopArtworkPending = false;
@@ -1019,8 +1022,10 @@ export function mountQueue(visibility?: SheetVisibility): void {
     timedOutSweep = "";
     let washed = false;
     let grown = 0;
+    renderedShuffle = snapshot.shuffle;
+    renderedSourceId = snapshot.sourceId;
 
-    if (fresh) {
+    if (queueChanged) {
       const oldCentre = centerSlot;
       const oldCount = cards.size;
 
@@ -1042,7 +1047,6 @@ export function mountQueue(visibility?: SheetVisibility): void {
       lastTravel = snapshot.travel;
       renderedOrder = signature;
       renderedLooping = looping;
-      renderedSourceId = snapshot.sourceId;
       const awaitingArtwork = !android && device() !== "desktop" &&
         snapshot.currentId !== null && !mayRevealArtwork(snapshot.currentId);
       if (awaitingArtwork) {
@@ -1095,7 +1099,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
         total,
         looping,
         materialCenter,
-        fresh ? (grown > 0 ? grown : null) : phoneDrag ? null : "all",
+        queueChanged ? (grown > 0 ? grown : null) : phoneDrag ? null : "all",
         phoneDrag,
       );
     }

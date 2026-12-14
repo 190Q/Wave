@@ -11,6 +11,8 @@ const { parse } = createRequire(import.meta.resolve("vite"))("postcss");
 const context = {
   kind: "desktop",
   mini: false,
+  pending: false,
+  exiting: false,
   showShuffleRepeat: false,
   coverBackground: true,
   artwork: null,
@@ -33,8 +35,8 @@ const mocks = {
   "../lib/device": "export const device = () => globalThis.__miniTest.kind;",
   "../lib/state": `
     export const getState = () => ({ settings: { miniPlayer: globalThis.__miniTest.mini, miniShowShuffleRepeat: globalThis.__miniTest.showShuffleRepeat, miniCoverBackground: globalThis.__miniTest.coverBackground } });
-    export const miniPlayerExitInProgress = () => false;
-    export const miniPlayerTransitionPending = () => false;
+    export const miniPlayerExitInProgress = () => globalThis.__miniTest.exiting;
+    export const miniPlayerTransitionPending = () => globalThis.__miniTest.pending;
     export const subscribe = (listener) => globalThis.__miniTest.listeners.push(listener);
     export const currentTrack = () => globalThis.__miniTest.track;
     export const artworkUrlFor = () => globalThis.__miniTest.artwork;
@@ -111,6 +113,8 @@ function element() {
 function setup() {
   context.kind = "desktop";
   context.mini = false;
+  context.pending = false;
+  context.exiting = false;
   context.showShuffleRepeat = false;
   context.coverBackground = true;
   context.artwork = null;
@@ -171,6 +175,12 @@ function render() {
   for (const listener of context.listeners) listener();
 }
 
+function resize(width, height) {
+  window.innerWidth = width;
+  window.innerHeight = height;
+  window.dispatchEvent(new Event("resize"));
+}
+
 function flushTimers() {
   const timers = [...context.timers.entries()];
   for (const [id, callback] of timers) {
@@ -186,13 +196,18 @@ test("mini mode follows desktop settings and suspends the interface once", () =>
   assert.equal(title.attributes.get("aria-hidden"), "true");
 
   context.mini = true;
+  context.pending = true;
   render();
+  assert.equal(root.classList.contains("is-mini-player"), false);
+  assert.equal(context.suspended, 0);
+  resize(340, 92);
   render();
   assert.equal(root.classList.contains("is-mini-player"), true);
   assert.equal(title.attributes.get("aria-hidden"), "false");
   assert.equal(context.suspended, 1);
 
   context.kind = "android";
+  context.pending = false;
   render();
   flushTimers();
   assert.equal(root.classList.contains("is-mini-player"), false);
@@ -204,6 +219,8 @@ test("mini mode is rendered when it is already enabled at startup", () => {
   context.mini = true;
   mountMiniPlayer();
 
+  assert.equal(root.classList.contains("is-mini-player"), false);
+  resize(340, 92);
   assert.equal(root.classList.contains("is-mini-player"), true);
   assert.equal(title.attributes.get("aria-hidden"), "false");
 });
@@ -230,11 +247,30 @@ test("startup in mini mode waits for the window to expand before restoring", () 
   assert.equal(context.restored, 1);
 });
 
+test("a queued exit keeps the normal layout until the window shrinks", () => {
+  const { root } = setup();
+  mountMiniPlayer();
+  context.pending = true;
+  context.mini = true;
+  render();
+  context.mini = false;
+  render();
+  assert.equal(root.classList.contains("is-mini-player"), false);
+
+  resize(340, 92);
+  assert.equal(root.classList.contains("is-mini-player"), true);
+  context.exiting = true;
+  resize(900, 655);
+  flushTimers();
+  assert.equal(root.classList.contains("is-mini-player"), false);
+});
+
 test("mini mode resumes the interface once, including after a rapid re-entry", () => {
   const { root } = setup();
   mountMiniPlayer();
   context.mini = true;
   render();
+  resize(340, 92);
   flushTimers();
   assert.equal(root.classList.contains("is-mini-player"), true);
   assert.equal(context.suspended, 1);
@@ -312,6 +348,7 @@ test("mini player artwork follows the track, preference and available cover", ()
 
 test("mini player wipes from the progress edge and retains the outgoing cover during rapid skips", () => {
   const { dock } = setup();
+  resize(340, 92);
   context.mini = true;
   context.track = { id: "first" };
   context.artwork = "blob:first";
@@ -386,6 +423,7 @@ test("dragging the title moves only the native mini player", () => {
 
   context.mini = true;
   render();
+  resize(340, 92);
   title.handlers.get("pointerdown")({ ...event, button: 2 });
   assert.equal(context.drags, 0);
   title.handlers.get("pointerdown")(event);
@@ -408,6 +446,7 @@ test("the track title is shown in mini mode even when the hero has not folded", 
 
   context.mini = true;
   render();
+  resize(340, 92);
   assert.equal(root.classList.contains("is-title-folded"), false);
   for (const callback of [...context.timers.values()]) callback();
   assert.equal(title.classList.contains("is-shown"), true);

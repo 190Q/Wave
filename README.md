@@ -1,8 +1,9 @@
 # Wave
 
-Wave is a local-first music player for Windows, Linux and Android. Import your
-music, organise it into playlists and listen with synced lyrics, an equaliser
-and colours that follow the artwork.
+Wave is a local-first music and audiobook player for Windows, Linux and
+Android. Import your audio, organise your music into playlists, listen to
+audiobooks with chapters and bookmarks, and keep separate libraries with
+profiles.
 
 [Download Wave](https://github.com/190Q/Wave/releases/latest) ·
 [Getting started](#getting-started) ·
@@ -11,18 +12,29 @@ and colours that follow the artwork.
 
 ## Features
 
-- **Music library:** Import files or folders and search your music. Wave
-  automatically groups songs into artist, album and genre collections.
-- **Library profiles:** Keep separate named libraries, settings, listening
-  history and playback positions, and switch between them.
-- **Playlists and likes:** Create and reorder playlists, save liked songs and
-  transfer playlists between Wave installations.
+- **Local library:** Import music and audiobooks from files or folders and
+  listen offline.
+- **Library profiles:** Switch between named libraries with separate music,
+  audiobooks, playlists, likes, bookmarks, settings, listening history and
+  playback positions.
+- **Audiobooks:** Browse recognised audiobooks in their own collections,
+  resume each book and navigate embedded chapters. Configure identification
+  by file extension, genre or length.
+- **Audiobook playback:** Save named bookmarks, seek in 10-second steps and
+  optionally rewind when pausing.
+- **Music library and playlists:** Search your music, browse by artist,
+  album and genre, create and reorder playlists, and save likes.
+- **Shuffle modes:** Choose from several modes, including true random,
+  spreading songs by the same artist apart, or shuffling albums while keeping
+  their tracks in order.
 - **Generated playlists:** Make a mix based on an artist, a genre or your
   listening history, using Deezer's catalogue. Taste-based mixes need enough
   listening history; missing songs can be downloaded from YouTube.
-- **Playback:** Listen offline, use the queue, shuffle and repeat, and resume
-  where you left off. Use system media controls and media keys, including
-  notification and lock-screen controls on Android.
+- **Playlist transfers:** Export playlists on desktop for import into another
+  Wave installation, with song details, timed lyrics and audio edited in Wave.
+- **Playback:** Use the queue, shuffle and repeat, and resume where you left
+  off. Use system media controls and media keys, including notification and
+  lock-screen controls on Android.
 - **Android widgets:** Add a circular, wide or compact artwork-backed player
   to your home screen to see the current song and control playback.
 - **Lyrics and artwork:** View synced lyrics and look up missing lyrics, cover
@@ -31,12 +43,15 @@ and colours that follow the artwork.
   import replacements. Cuts preserve the original; replacements keep a backup
   in the library.
 - **Sound:** Adjust the equaliser, save or import AutoEq and Equalizer APO
-  profiles, and use volume normalisation to make tracks more consistent.
+  profiles, and automatically apply presets for an artist, album, playlist
+  or genre. Volume normalisation makes tracks more consistent.
 - **Link imports:** Download YouTube videos, playlists and mixes directly,
   import Spotify links using matching YouTube audio, or import Tidal links
-  using Tidal subscriber audio. Desktop also supports Deezer links.
+  using Tidal subscriber audio. Desktop also supports Deezer links. Spotify
+  and Tidal account imports can include private playlists.
 - **Wave Swell:** See listening time and top songs, artists, albums and genres.
-  Listening history is stored locally and can be disabled or cleared.
+  Listening time can be broken down by media type. History is stored locally
+  and can be disabled or cleared.
 - **Appearance:** Choose an accent colour or follow the current artwork,
   choose an interface font, adjust motion effects and use the desktop mini player.
 
@@ -83,16 +98,17 @@ the Flatpak sandbox's security boundary.
 ## Getting started
 
 1. Open Wave and select **Import**.
-2. Choose **Import files** or **Import folder** and select your music. On
-   Android, you can also choose **Scan my phone's music**.
-3. Open **Library** and choose **All songs**, an artist, album or genre. Select
-   a song, then select it again to play it. Use the heart to add it to
+2. Choose **Import files** or **Import folder** and select your music and
+   audiobooks. On Android, you can also choose **Scan my phone's music**.
+3. Open **Library**. Browse **All songs**, an artist, album or genre for
+   music, or open an identified audiobook to browse its chapters. Select a
+   song, then select it again to play it. Use the heart to add it to
    **Liked Songs**.
-4. Choose **New playlist** in the library, or use a song's **Add to playlist**
-   action to add it to an existing or new playlist.
+4. Choose **New playlist** for your music, or select **Play** on an audiobook
+   to start or resume it. Open **Profiles** to set up a separate library.
 
 Wave links local imports to the original audio without copying it. Keep the
-original files in place and accessible, or the songs will become unavailable.
+original files in place and accessible, or the audio will become unavailable.
 Artwork and lyrics are stored in Wave's library; duplicate audio is skipped.
 Tag edits and some explicit lookups can change linked originals. On Android,
 grant write access when prompted; some document providers are read-only. Wave
@@ -106,16 +122,39 @@ To hide automatically grouped artist, album and genre collections, switch off
 Local playback works offline. Link imports, missing metadata lookups, generated
 playlists and update checks need a connection.
 
+### Audiobooks
+
+Wave identifies M4B files as audiobooks by default. Each recognised file has
+its own collection in **Library**, separate from **All songs**, unless
+audiobook collections are switched off. Select **Play** on the book to start
+or resume it, or choose an embedded chapter to play from there. Wave reads
+embedded chapters from M4B, M4A and MP3 files when available; M4A and MP3
+files must first match your audiobook identification settings.
+
+While listening, select the bookmark button to save a named position. Find and
+manage saved positions under **Settings → Audiobooks → Audiobook bookmarks**.
+By default, the player offers 10-second seek controls instead of shuffle and
+repeat for audiobooks.
+
+Open **Settings → Audiobooks** to adjust identification rules for other file
+extensions, audiobook genre tags or minimum length. The match mode determines
+whether all, any or exactly one of the enabled rules must match. You can also
+configure chapter browsing, media-button seeking, percentage progress,
+optional pause rewind and whether audiobooks bypass the equaliser or volume
+normalisation. **Settings → Library** lets you include recognised audiobooks
+in automatic artist, album and genre collections.
+
 ### Library profiles
 
 Open **Profiles** to create, rename or switch between named libraries. Each
-profile has its own songs, playlists, likes, settings and listening history.
-Wave also remembers the queue, current song and position for each profile.
-Playback is paused when you switch.
+profile has its own music, audiobooks, playlists, likes, bookmarks, settings
+and listening history. Wave also remembers the queue, current audio and
+position for each profile. Playback is paused when you switch. Profiles are
+local to the device and can have their own pictures.
 
 Your existing library becomes the default profile. New profiles start empty;
-import music into each one separately. Local imports remain linked to their
-original files.
+import music and audiobooks into each one separately. Local imports remain
+linked to their original files.
 
 ### Generated playlists
 

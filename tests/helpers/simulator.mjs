@@ -27,3 +27,18 @@ export async function prepareSimulator(page, { persistFont = false } = {}) {
     });
   }, { persistFont });
 }
+
+export async function waitForModule(page, path, predicate, options) {
+  await page.waitForFunction(() => typeof window.__TAURI_INTERNALS__?.invoke === "function", null, options);
+  const module = await page.evaluateHandle((url) => import(url), path);
+  try {
+    await page.waitForFunction(predicate, module, options);
+  } finally {
+    await module.dispose();
+  }
+}
+
+export function waitForApp(page) {
+  return waitForModule(page, "/src/lib/state.ts", (app) =>
+    app.getState().ready && !document.documentElement.classList.contains("is-starting"), { timeout: 30000 });
+}

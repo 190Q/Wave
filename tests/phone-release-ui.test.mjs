@@ -3,6 +3,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { waitForApp } from "./helpers/simulator.mjs";
 import { createTestServer } from "./helpers/vite.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -77,10 +78,7 @@ for (const script of ["../scripts/musl-gui-test.sh", "./phone-lab-picker.test.sh
         body: html,
       }));
       await page.goto(`${baseUrl}/release-phone-test.html?device=linuxPhone`);
-      await page.waitForFunction(async () => {
-        const { getState } = await import("/src/lib/state.ts");
-        return getState().ready && !document.documentElement.classList.contains("is-starting");
-      });
+      await waitForApp(page);
       await page.keyboard.press("i");
       await page.locator("#import-dialog[open]").waitFor();
       for (const keys of actions) {
@@ -122,10 +120,7 @@ test("Android inputs remain visible when the available height shrinks", async ()
       body: html,
     }));
     await page.goto(`${baseUrl}/release-phone-test.html?device=android`);
-    await page.waitForFunction(async () => {
-      const { getState } = await import("/src/lib/state.ts");
-      return getState().ready && !document.documentElement.classList.contains("is-starting");
-    });
+    await waitForApp(page);
 
     await page.locator("#library-open").click();
     await page.locator("#new-playlist").click();

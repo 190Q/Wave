@@ -29,7 +29,7 @@ test("Linux release preflight tests tracked and new files in the CI browser envi
   assert.ok(calls[1].args.includes("-i"));
   assert.ok(calls[1].args.includes(`type=bind,source=${directory},target=/source,readonly`));
   assert.ok(calls[1].args.includes("mcr.microsoft.com/playwright:v1.65.1-jammy"));
-  assert.match(calls[1].args.at(-1), /node --test .*--test-skip-pattern=.*phone release interactions/);
+  assert.match(calls[1].args.at(-1), /node --test --test-skip-pattern=.*phone release interactions/);
   assert.match(calls[1].args.at(-1), /tests\/\*\.test\.mjs/);
   assert.match(calls[1].args.at(-1), /node scripts\/release\.mjs sync[\s\S]*npm ci/);
   assert.match(calls[1].args.at(-1), /npm run build/);

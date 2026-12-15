@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { prepareSimulator } from "./helpers/simulator.mjs";
+import { prepareSimulator, waitForApp } from "./helpers/simulator.mjs";
 import { createTestServer } from "./helpers/vite.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -45,10 +45,7 @@ for (const device of ["desktop", "android"]) {
       await prepareSimulator(page);
       await page.route("**/artist-suggestions.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
       await page.goto(`${baseUrl}/artist-suggestions.html?device=${device}`);
-      await page.waitForFunction(async () => {
-        const { getState } = await import("/src/lib/state.ts");
-        return getState().ready && !document.documentElement.classList.contains("is-starting");
-      }, null, { polling: 100 });
+      await waitForApp(page);
       await page.evaluate(async () => {
         const state = await import("/src/lib/state.ts");
         window.artistTestState = state.getState();

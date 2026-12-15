@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { waitForModule } from "./helpers/simulator.mjs";
 import { createTestServer } from "./helpers/vite.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -67,7 +68,7 @@ for (const device of ["desktop", "android"]) {
       });
       await page.route("**/chapter-check.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
       await page.goto(`${baseUrl}/chapter-check.html?device=${device}`);
-      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+      await waitForModule(page, "/src/lib/state.ts", (app) => app.getState().ready);
       await page.evaluate(async () => {
         const state = await import("/src/lib/state.ts");
         state.setQuery("Chapter Test Book");

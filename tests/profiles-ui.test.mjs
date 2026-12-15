@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { prepareSimulator } from "./helpers/simulator.mjs";
+import { prepareSimulator, waitForApp, waitForModule } from "./helpers/simulator.mjs";
 import { createTestServer } from "./helpers/vite.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -31,13 +31,6 @@ after(async () => {
   await server?.close();
 });
 
-async function waitForApp(page) {
-  await page.waitForFunction(async () => {
-    const { getState } = await import("/src/lib/state.ts");
-    return getState().ready && !document.documentElement.classList.contains("is-starting");
-  }, null, { timeout: 30000 });
-}
-
 test("Android profile controls wait for startup artwork", async () => {
   const context = await browser.newContext({ viewport: { width: 320, height: 844 }, reducedMotion: "reduce" });
   const page = await context.newPage();
@@ -52,7 +45,10 @@ test("Android profile controls wait for startup artwork", async () => {
       set(value) {
         const invoke = value.invoke;
         value.invoke = async (command, ...args) => {
-          if (command === "artwork_bytes") await artwork;
+          if (command === "artwork_bytes") {
+            window.__artworkBlocked = true;
+            await artwork;
+          }
           return invoke(command, ...args);
         };
         internals = value;
@@ -62,10 +58,13 @@ test("Android profile controls wait for startup artwork", async () => {
   await page.route("**/profile-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
   try {
     await page.goto(`${baseUrl}/profile-test.html?device=android`);
-    await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+    await page.waitForFunction(() => window.__artworkBlocked === true);
     assert.equal(await page.locator("#profile-open").isVisible(), false);
+    const waiting = waitForApp(page);
+    const completed = await Promise.race([waiting.then(() => true), page.waitForTimeout(500).then(() => false)]);
+    assert.equal(completed, false);
     await page.evaluate(() => window.__releaseArtwork());
-    await waitForApp(page);
+    await waiting;
     await page.locator("#profile-open").click();
     assert.equal(await page.getByRole("button", { name: "New profile" }).isVisible(), true);
   } finally {
@@ -264,7 +263,7 @@ for (const device of ["desktop", "android"]) {
         window.__profileTest.holdScan = false;
         window.__profileTest.releaseScan();
       });
-      await page.waitForFunction(async () => !(await import("/src/lib/state.ts")).profileWorkInProgress());
+      await waitForModule(page, "/src/lib/state.ts", (app) => !app.profileWorkInProgress());
       await page.evaluate(async () => {
         const app = await import("/src/lib/state.ts");
         app.setVolume(33);
@@ -299,7 +298,7 @@ for (const device of ["desktop", "android"]) {
         player.play();
         player.seek(20000);
       });
-      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).player.snapshot().positionMs >= 20000);
+      await waitForModule(page, "/src/lib/state.ts", (app) => app.player.snapshot().positionMs >= 20000);
       const beforeSwitch = await page.evaluate(async () => {
         const { player } = await import("/src/lib/state.ts");
         const { currentId, cursor, order, positionMs } = player.snapshot();
@@ -326,7 +325,7 @@ for (const device of ["desktop", "android"]) {
       assert.equal(await page.evaluate(() => sessionStorage.getItem("profile-test-window-finished")), null);
       await page.getByRole("button", { name: "Retry loading profile" }).click();
       await page.waitForFunction(() => document.querySelector("#profile-name")?.textContent === "Evening");
-      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+      await waitForModule(page, "/src/lib/state.ts", (app) => app.getState().ready);
       await page.waitForFunction(() => sessionStorage.getItem("profile-test-window-finished") === "1");
       assert.equal(await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().tracks.length), 0);
       assert.equal(await page.evaluate(async () => (await import("/src/lib/fonts.ts")).importedFontName()), null);
@@ -346,17 +345,15 @@ for (const device of ["desktop", "android"]) {
       if (device === "desktop") await page.evaluate(() => sessionStorage.setItem("profile-test-scan-error", "1"));
       await page.getByRole("button", { name: "Switch to Default" }).click();
       await page.waitForFunction(() => document.querySelector("#profile-name")?.textContent === "Default");
-      await page.waitForFunction(async () => {
-        const app = await import("/src/lib/state.ts");
-        return app.getState().ready && app.player.snapshot().order.length > 0;
-      });
+      await waitForModule(page, "/src/lib/state.ts", (app) =>
+        app.getState().ready && app.player.snapshot().order.length > 0);
       await page.waitForFunction(() => sessionStorage.getItem("profile-test-window-finished") === "1");
       if (device === "desktop") {
         await page.locator(".startup").waitFor({ state: "hidden" });
         assert.deepEqual(await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().scanErrors),
           ["A song could not be scanned"]);
       }
-      await page.waitForFunction(async () => (await import("/src/lib/fonts.ts")).importedFontName() === "Default.ttf");
+      await waitForModule(page, "/src/lib/fonts.ts", (fonts) => fonts.importedFontName() === "Default.ttf");
       const restored = await page.evaluate(async () => {
         const app = await import("/src/lib/state.ts");
         const { playing, currentId, cursor, order, positionMs } = app.player.snapshot();
@@ -376,7 +373,7 @@ for (const device of ["desktop", "android"]) {
         next.setDefaultTimeout(15000);
         await next.route("**/profile-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
         await next.goto(`${baseUrl}/profile-test.html?device=${device}`);
-        await next.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+        await waitForModule(next, "/src/lib/state.ts", (app) => app.getState().ready);
         await next.locator(".startup").waitFor({ state: "hidden" });
         await next.locator("#settings-open").click();
         return next;
@@ -573,10 +570,7 @@ for (const device of ["android", "linuxPhone"]) {
       await drag("touchMove", x, endY);
       assert.deepEqual((await labels()).slice(0, 2), ["One", "Default"]);
       await drag("touchEnd", x, endY);
-      await page.waitForFunction(async () => {
-        const { currentProfiles } = await import("/src/lib/profiles.ts");
-        return currentProfiles().profiles[0].name === "One";
-      });
+      await waitForModule(page, "/src/lib/profiles.ts", (profiles) => profiles.currentProfiles().profiles[0].name === "One");
       await page.reload();
       await waitForApp(page);
       await page.locator("#profile-open").tap();

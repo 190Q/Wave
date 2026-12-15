@@ -4,6 +4,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { parse } from "postcss";
+import { waitForApp } from "./helpers/simulator.mjs";
 import { createTestServer } from "./helpers/vite.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -58,10 +59,7 @@ for (const device of ["android", "linuxPhone", "desktop"]) {
       const page = await context.newPage();
       await page.route("**/hover-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
       await page.goto(`${baseUrl}/hover-test.html?device=${device}`);
-      await page.waitForFunction(async () => {
-        const { getState } = await import("/src/lib/state.ts");
-        return getState().ready && !document.documentElement.classList.contains("is-starting");
-      });
+      await waitForApp(page);
       assert.equal(await page.evaluate(() => document.documentElement.dataset.touch === "true"), touch);
 
       const search = page.locator("#search-open");

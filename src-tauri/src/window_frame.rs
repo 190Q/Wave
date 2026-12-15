@@ -1,4 +1,4 @@
-//! Fills the frame Windows leaves around a maximized borderless window.
+//! Configures the native frame of the borderless Windows window.
 //!
 //! A maximized window is handed its monitor's work area one pixel short on
 //! every edge that tao believes carries an auto-hidden taskbar, so the taskbar
@@ -9,12 +9,19 @@
 //! is taken whole instead, so the webview reaches all four edges.
 
 #[cfg(windows)]
-pub fn fill_maximized_window(window: &tauri::WebviewWindow) {
+fn is_keyboard_menu(message: u32, wparam: usize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SC_KEYMENU, WM_SYSCOMMAND};
+
+    message == WM_SYSCOMMAND && wparam & 0xfff0 == SC_KEYMENU as usize
+}
+
+#[cfg(windows)]
+pub fn configure_window_frame(window: &tauri::WebviewWindow) {
     use std::mem::size_of;
 
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONULL,
+        GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromRect,
     };
     use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -54,6 +61,10 @@ pub fn fill_maximized_window(window: &tauri::WebviewWindow) {
         _id: usize,
         _data: usize,
     ) -> LRESULT {
+        if is_keyboard_menu(message, wparam.0) {
+            return LRESULT(0);
+        }
+
         if message == WM_NCCALCSIZE && wparam.0 != 0 {
             let params = unsafe { &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS) };
             if let Some(area) = maximized_work_area(hwnd, params.rgrc[0]) {
@@ -73,5 +84,24 @@ pub fn fill_maximized_window(window: &tauri::WebviewWindow) {
 
     unsafe {
         let _ = SetWindowSubclass(hwnd, Some(fill), ID, 0);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::is_keyboard_menu;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SC_CLOSE, SC_KEYMENU, SC_MAXIMIZE, SC_MINIMIZE, SC_MOUSEMENU, SC_RESTORE, WM_KEYDOWN,
+        WM_SYSCOMMAND,
+    };
+
+    #[test]
+    fn only_keyboard_menu_commands_are_suppressed() {
+        assert!(is_keyboard_menu(WM_SYSCOMMAND, SC_KEYMENU as usize));
+        assert!(is_keyboard_menu(WM_SYSCOMMAND, SC_KEYMENU as usize | 0xf));
+        for command in [SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_MOUSEMENU, SC_RESTORE] {
+            assert!(!is_keyboard_menu(WM_SYSCOMMAND, command as usize));
+        }
+        assert!(!is_keyboard_menu(WM_KEYDOWN, SC_KEYMENU as usize));
     }
 }

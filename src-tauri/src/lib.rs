@@ -457,7 +457,7 @@ pub fn run() {
 
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
-                window_frame::fill_maximized_window(&window);
+                window_frame::configure_window_frame(&window);
             }
 
             let handle = app.handle().clone();

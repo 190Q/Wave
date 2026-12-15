@@ -30,6 +30,56 @@ after(async () => {
   await server?.close();
 });
 
+for (const device of ["desktop", "android", "linuxPhone"]) {
+  test(`${device} top-bar controls and profile image have matching sizes`, async () => {
+    const context = await browser.newContext({
+      viewport: { width: 1000, height: 800 }, hasTouch: device !== "desktop", reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+    await page.route("**/profile-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
+    try {
+      await page.goto(`${baseUrl}/profile-test.html?device=${device}`);
+      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+      const sizes = device === "desktop"
+        ? [{ width: 1000, height: 800 }, { width: 600, height: 800 }]
+        : [{ width: 320, height: 844 }, { width: 390, height: 844 }, { width: 900, height: 420 }];
+      for (const picture of [false, true]) {
+        if (picture) {
+          await page.evaluate(async () => {
+            const { setProfilePicture } = await import("/src/lib/profiles.ts");
+            await setProfilePicture("default", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHTsAAAAASUVORK5CYII=");
+          });
+        }
+        for (const size of sizes) {
+          await page.setViewportSize(size);
+          const layout = await page.evaluate(() => {
+            const rect = (selector) => {
+              const { width, height } = document.querySelector(selector).getBoundingClientRect();
+              return { width, height };
+            };
+            const topbar = document.querySelector(".topbar");
+            return {
+              avatar: rect("#profile-open .profile-avatar"),
+              image: document.querySelector("#profile-open img") ? rect("#profile-open img") : null,
+              buttons: ["#library-open", "#search-open", "#import-open", "#profile-open", "#settings-open"].map(rect),
+              fits: topbar.scrollWidth <= topbar.clientWidth,
+            };
+          });
+          assert.equal(layout.fits, true);
+          assert.equal(layout.avatar.width, layout.avatar.height);
+          if (layout.image) assert.deepEqual(layout.image, layout.avatar);
+          for (const button of layout.buttons) {
+            assert.equal(button.height, layout.avatar.height, JSON.stringify({ size, layout }));
+            if (size.width <= 832) assert.equal(button.width, layout.avatar.width, JSON.stringify({ size, layout }));
+          }
+        }
+      }
+    } finally {
+      await context.close();
+    }
+  });
+}
+
 for (const device of ["desktop", "android"]) {
   test(`${device} profiles can be created, renamed and switched without losing the queue`, async () => {
     const context = await browser.newContext({
@@ -106,6 +156,17 @@ for (const device of ["desktop", "android"]) {
         return topbar.scrollWidth <= topbar.clientWidth;
       });
       assert.equal(topbarFits, true);
+      if (device !== "desktop") {
+        for (const selector of ["#library-open", "#import-open", "#search-open", "#settings-open"]) {
+          const size = await page.locator(selector).evaluate((element) => {
+            const { width, height } = element.getBoundingClientRect();
+            return { width, height };
+          });
+          assert.ok(Math.abs(size.width - size.height) < 1, `${selector} should be round`);
+        }
+      }
+      assert.equal(await page.locator("#profile-open").evaluate((button) => getComputedStyle(button).backgroundColor),
+        "rgba(0, 0, 0, 0)");
       assert.equal(await page.locator("#profile-name").evaluate((element) => getComputedStyle(element).opacity),
         device === "desktop" ? "1" : "0");
       assert.match(await page.locator("#profile-open").getAttribute("aria-label"), /Default/);
@@ -357,6 +418,8 @@ for (const device of ["desktop", "android"]) {
       }
       const guestHeight = await guestRow.evaluate((row) => row.getBoundingClientRect().height);
       await settings.click();
+      assert.equal(await page.getByRole("menuitem", { name: "Switch profile" }).locator("svg").count(), 0);
+      assert.equal(await page.getByRole("menuitem", { name: "Add picture" }).locator("svg").count(), 0);
       await page.getByRole("menuitem", { name: "Rename" }).click();
       assert.equal(await guestRow.evaluate((row) => row.getBoundingClientRect().height), guestHeight);
       await page.locator("[data-profile-rename]").press("Escape");
@@ -379,6 +442,9 @@ for (const device of ["desktop", "android"]) {
         buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHTsAAAAASUVORK5CYII=", "base64"),
       });
       await page.locator("[data-profile-row] img").waitFor();
+      assert.equal(await page.locator("[data-profile-row] img").getAttribute("draggable"), "false");
+      assert.equal(await page.locator("[data-profile-row] img").evaluate((image) =>
+        getComputedStyle(image.parentElement).backgroundColor), "rgba(0, 0, 0, 0)");
       await settings.click();
       await page.getByRole("menuitem", { name: "Remove picture" }).click();
       await page.locator("[data-profile-row] img").waitFor({ state: "detached" });
@@ -394,9 +460,95 @@ for (const device of ["desktop", "android"]) {
         mimeType: "image/png",
         buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHTsAAAAASUVORK5CYII=", "base64"),
       });
-      await page.waitForFunction(() => document.querySelector("#profile-open .profile-avatar").style.backgroundImage.includes("data:image/png"));
+      await page.locator('#profile-open .profile-avatar img[src^="data:image/png"]').waitFor();
+      assert.equal(await page.locator("#profile-open .profile-avatar").evaluate((avatar) =>
+        getComputedStyle(avatar).backgroundColor), "rgba(0, 0, 0, 0)");
       await page.reload();
-      await page.waitForFunction(() => document.querySelector("#profile-open .profile-avatar").style.backgroundImage.includes("data:image/png"));
+      await page.locator('#profile-open .profile-avatar img[src^="data:image/png"]').waitFor();
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+for (const device of ["android", "linuxPhone"]) {
+  test(`${device} long press reorders profiles without opening a menu or blocking scrolling`, async () => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 650 }, hasTouch: true, isMobile: true, reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    await page.route("**/profile-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
+    try {
+      await page.goto(`${baseUrl}/profile-test.html?device=${device}`);
+      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+      await page.evaluate(async () => {
+        const { createProfile, setProfilePicture } = await import("/src/lib/profiles.ts");
+        for (const name of ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"]) {
+          await createProfile(name);
+        }
+        await setProfilePicture("default", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHTsAAAAASUVORK5CYII=");
+      });
+      await page.locator("#profile-open").tap();
+      const cdp = await context.newCDPSession(page);
+      const drag = async (type, x, y) => cdp.send("Input.dispatchTouchEvent", {
+        type, touchPoints: ["touchEnd", "touchCancel"].includes(type) ? [] : [{ x, y, id: 0 }],
+      });
+      const labels = () => page.locator("[data-profile-row] .settings-label").allTextContents();
+      const boxes = async () => (await page.waitForFunction(() => {
+        const rows = Array.from(document.querySelectorAll("[data-profile-row]")).slice(0, 2);
+        if (rows.length !== 2) return false;
+        const rect = (element) => {
+          const { x, y, width, height } = element.getBoundingClientRect();
+          return { x, y, width, height };
+        };
+        const [first, second] = rows.map(rect);
+        if (!first.width || !second.width) return false;
+        const image = rows[0].querySelector("img");
+        return { first, second, image: image ? rect(image) : null };
+      })).jsonValue();
+      const first = page.locator("[data-profile-row]").first();
+      await first.locator("img").waitFor({ state: "visible" });
+      const { first: from, second: to, image } = await boxes();
+      const x = image.x + image.width / 2;
+      const startY = from.y + from.height / 2;
+      const endY = to.y + to.height * 0.8;
+      await drag("touchStart", x, startY);
+      await page.waitForTimeout(600);
+      assert.equal(await first.evaluate((row) => getComputedStyle(row).opacity), "1");
+      assert.equal(await first.evaluate((row) => row.classList.contains("is-dragging")), true);
+      await first.dispatchEvent("contextmenu", { bubbles: true, cancelable: true });
+      assert.equal(await page.locator(".menu:not(.is-closed)").count(), 0);
+      await drag("touchMove", x, endY);
+      assert.deepEqual((await labels()).slice(0, 2), ["One", "Default"]);
+      await drag("touchEnd", x, endY);
+      await page.waitForFunction(async () => {
+        const { currentProfiles } = await import("/src/lib/profiles.ts");
+        return currentProfiles().profiles[0].name === "One";
+      });
+      await page.reload();
+      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+      await page.locator("#profile-open").tap();
+      assert.deepEqual((await labels()).slice(0, 2), ["One", "Default"]);
+
+      const { first: current, second: next } = await boxes();
+      const cancelX = current.x + current.width / 2;
+      await drag("touchStart", cancelX, current.y + current.height / 2);
+      await page.waitForTimeout(600);
+      await drag("touchMove", cancelX, next.y + next.height * 0.8);
+      assert.deepEqual((await labels()).slice(0, 2), ["Default", "One"]);
+      await drag("touchCancel", cancelX, next.y + next.height * 0.8);
+      assert.deepEqual((await labels()).slice(0, 2), ["One", "Default"]);
+
+      const body = page.locator("#settings-body");
+      const box = await page.locator("[data-profile-row]").nth(3).boundingBox();
+      const scrollX = box.x + box.width / 2;
+      const scrollY = box.y + box.height / 2;
+      await drag("touchStart", scrollX, scrollY);
+      await drag("touchMove", scrollX, scrollY - 100);
+      await drag("touchEnd", scrollX, scrollY - 100);
+      assert.ok(await body.evaluate((element) => element.scrollTop) > 0);
+      assert.deepEqual((await labels()).slice(0, 2), ["One", "Default"]);
     } finally {
       await context.close();
     }

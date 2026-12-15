@@ -10,21 +10,18 @@
   cursor: grab;
 }
 
+[data-touch="true"] .profile-row {
+  -webkit-touch-callout: none;
+}
+
 .profile-row.is-dragging {
   cursor: grabbing;
-  opacity: 0.45;
 }
 
 .profile-row-avatar {
   width: 2.25rem;
   height: 2.25rem;
   overflow: hidden;
-}
-
-.profile-row-avatar img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 
 .profile-rename {

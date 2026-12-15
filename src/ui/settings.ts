@@ -81,6 +81,8 @@ import { openUpdate } from "./update";
 const DIALOG_MS = 220;
 const SEGMENT_CHOICE_MS = 280;
 const SWITCH_REFRESH_MS = 250;
+const PROFILE_HOLD_MS = 500;
+const PROFILE_HOLD_SLOP = 10;
 const NAVIGATION_KEY = "wave:settings-navigation";
 
 /** The settings that are plain on/off switches. */
@@ -385,6 +387,15 @@ export function mountSettings(): void {
   let profileError = "";
   let profileRenaming: string | null = null;
   let profileDrag: string | null = null;
+  let profileTouch: {
+    row: HTMLElement;
+    id: number;
+    x: number;
+    y: number;
+    active: boolean;
+    timer: number;
+    frame: number | null;
+  } | null = null;
   let archiveFonts: FontCandidate[] = [];
   let archiveFontIndex = 0;
   let exportId = "all";
@@ -654,6 +665,10 @@ export function mountSettings(): void {
 
   const refresh = (): void => {
     if (document.documentElement.classList.contains("is-mini-player")) {
+      refreshPending = true;
+      return;
+    }
+    if (profileTouch) {
       refreshPending = true;
       return;
     }
@@ -1163,8 +1178,16 @@ export function mountSettings(): void {
       profileTrigger.setAttribute("aria-label", name ? `Profiles, current: ${name}` : "Profiles");
       const avatar = profileTrigger.querySelector<HTMLElement>(".profile-avatar");
       if (avatar) {
-        avatar.textContent = current?.picture ? "" : name?.trim().charAt(0).toLocaleUpperCase() || "P";
-        avatar.style.backgroundImage = current?.picture ? `url("${current.picture}")` : "";
+        avatar.classList.toggle("has-picture", !!current?.picture);
+        if (current?.picture) {
+          const image = document.createElement("img");
+          image.src = current.picture;
+          image.alt = "";
+          image.draggable = false;
+          avatar.replaceChildren(image);
+        } else {
+          avatar.textContent = name?.trim().charAt(0).toLocaleUpperCase() || "P";
+        }
       }
     }
     if (dialog.open && category === "profiles") refresh();
@@ -1258,7 +1281,7 @@ export function mountSettings(): void {
     const index = snapshot.profiles.indexOf(selected);
     releasePopup(closeDialog);
     openMenu(anchor, [
-      { label: "Switch profile", icon: "refresh", disabled: id === snapshot.activeId, action: () => void runProfileAction("switch", id) },
+      { label: "Switch profile", disabled: id === snapshot.activeId, action: () => void runProfileAction("switch", id) },
       { label: "Rename", action: () => {
         profileRenaming = id;
         render();
@@ -1266,7 +1289,7 @@ export function mountSettings(): void {
         input?.focus();
         input?.select();
       } },
-      { label: selected.picture ? "Change picture" : "Add picture", icon: "covers", action: () => {
+      { label: selected.picture ? "Change picture" : "Add picture", action: () => {
         pictureProfile = id;
         pictureFile.click();
       } },
@@ -1291,6 +1314,7 @@ export function mountSettings(): void {
     const row = (event.target as HTMLElement).closest<HTMLElement>("[data-profile-row]");
     if (!row?.dataset.profileRow) return;
     event.preventDefault();
+    if (profileTouch) return;
     showProfileMenu(row, row.dataset.profileRow, { x: event.clientX, y: event.clientY });
   });
   body.addEventListener("keydown", (event) => {
@@ -1323,9 +1347,121 @@ export function mountSettings(): void {
     profileRenaming = null;
     render();
   });
+
+  const saveProfileOrder = (ids: string[]): void => {
+    profileBusy = true;
+    render();
+    void reorderProfiles(ids).catch((error) => {
+      profileError = `Could not reorder profiles: ${error instanceof Error ? error.message : String(error)}`;
+    }).finally(() => {
+      profileBusy = false;
+      render();
+    });
+  };
+
+  const placeProfileTouch = (): void => {
+    const touch = profileTouch;
+    if (!touch?.active || !touch.row.parentElement) return;
+    const rows = Array.from(body.querySelectorAll<HTMLElement>("[data-profile-row]"))
+      .filter((row) => row !== touch.row);
+    const before = rows.find((row) => {
+      const rect = row.getBoundingClientRect();
+      return touch.y < rect.top + rect.height / 2;
+    });
+    const next = before ?? rows[rows.length - 1]?.nextElementSibling ?? null;
+    if (next !== touch.row && next !== touch.row.nextElementSibling) {
+      touch.row.parentElement.insertBefore(touch.row, next);
+    }
+  };
+
+  const scrollProfileTouch = (): void => {
+    const touch = profileTouch;
+    if (!touch?.active) return;
+    touch.frame = null;
+    const rect = body.getBoundingClientRect();
+    const speed = touch.y < rect.top + 40 ? -12 : touch.y > rect.bottom - 40 ? 12 : 0;
+    if (!speed) return;
+    const previous = body.scrollTop;
+    body.scrollTop += speed;
+    if (body.scrollTop !== previous) {
+      placeProfileTouch();
+      touch.frame = requestAnimationFrame(scrollProfileTouch);
+    }
+  };
+
+  const finishProfileTouch = (cancelled: boolean): void => {
+    const touch = profileTouch;
+    if (!touch) return;
+    window.clearTimeout(touch.timer);
+    if (touch.frame !== null) cancelAnimationFrame(touch.frame);
+    touch.row.draggable = true;
+    touch.row.classList.remove("is-dragging");
+    profileTouch = null;
+    if (touch.active && !cancelled) {
+      const ids = Array.from(body.querySelectorAll<HTMLElement>("[data-profile-row]"))
+        .map((row) => row.dataset.profileRow!);
+      const original = currentProfiles()?.profiles.map((profile) => profile.id) ?? [];
+      if (ids.length === original.length && ids.some((id, index) => id !== original[index])) {
+        saveProfileOrder(ids);
+        return;
+      }
+    }
+    if ((touch.active && cancelled) || refreshPending) render();
+  };
+
+  body.addEventListener("touchstart", (event) => {
+    if (profileTouch) {
+      finishProfileTouch(true);
+      return;
+    }
+    const target = event.target as HTMLElement;
+    const row = target.closest<HTMLElement>("[data-profile-row]");
+    if (!row || profileBusy || profileRenaming || event.touches.length !== 1 ||
+        target.closest("button, input, textarea, select")) return;
+    const point = event.touches[0];
+    row.draggable = false;
+    const touch = {
+      row, id: point.identifier, x: point.clientX, y: point.clientY,
+      active: false, timer: 0, frame: null as number | null,
+    };
+    profileTouch = touch;
+    touch.timer = window.setTimeout(() => {
+      if (profileTouch !== touch || !row.isConnected) return;
+      touch.active = true;
+      row.classList.add("is-dragging");
+    }, PROFILE_HOLD_MS);
+  }, { passive: true });
+
+  body.addEventListener("touchmove", (event) => {
+    const touch = profileTouch;
+    const point = touch && Array.from(event.touches).find((entry) => entry.identifier === touch.id);
+    if (!touch || !point) return;
+    if (!touch.active) {
+      if (Math.hypot(point.clientX - touch.x, point.clientY - touch.y) > PROFILE_HOLD_SLOP) {
+        finishProfileTouch(false);
+      }
+      return;
+    }
+    event.preventDefault();
+    touch.y = point.clientY;
+    placeProfileTouch();
+    if (touch.frame === null) touch.frame = requestAnimationFrame(scrollProfileTouch);
+  }, { passive: false });
+
+  body.addEventListener("touchend", (event) => {
+    const touch = profileTouch;
+    if (!touch || !Array.from(event.changedTouches).some((entry) => entry.identifier === touch.id)) return;
+    if (touch.active) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    finishProfileTouch(false);
+  }, { passive: false });
+  body.addEventListener("touchcancel", () => finishProfileTouch(true));
+
   body.addEventListener("dragstart", (event) => {
     const row = (event.target as HTMLElement).closest<HTMLElement>("[data-profile-row]");
-    if (!row?.dataset.profileRow || profileBusy) return;
+    if (!row?.dataset.profileRow || profileBusy || profileTouch) return;
     profileDrag = row.dataset.profileRow;
     event.dataTransfer?.setData("text/plain", profileDrag);
     row.classList.add("is-dragging");
@@ -1344,14 +1480,7 @@ export function mountSettings(): void {
     ids.splice(from, 1);
     ids.splice(Math.max(0, target + (after ? 1 : 0) - (from < target ? 1 : 0)), 0, profileDrag);
     profileDrag = null;
-    profileBusy = true;
-    render();
-    void reorderProfiles(ids).catch((error) => {
-      profileError = `Could not reorder profiles: ${error instanceof Error ? error.message : String(error)}`;
-    }).finally(() => {
-      profileBusy = false;
-      render();
-    });
+    saveProfileOrder(ids);
   });
   body.addEventListener("dragend", () => {
     profileDrag = null;
@@ -1445,10 +1574,10 @@ function profilesHtml(busy: boolean, error: string, renaming: string | null): st
   const rows = profiles.profiles.map((profile) => {
     const active = profile.id === profiles.activeId;
     const avatar = profile.picture
-      ? `<img src="${escapeHtml(profile.picture)}" alt="">`
+      ? `<img src="${escapeHtml(profile.picture)}" alt="" draggable="false">`
       : escapeHtml(profile.name.trim().charAt(0).toLocaleUpperCase() || "P");
     return `<div class="settings-row profile-row" data-profile-row="${escapeHtml(profile.id)}" draggable="${!busy}">
-      <span class="profile-avatar profile-row-avatar" aria-hidden="true">${avatar}</span>
+      <span class="profile-avatar profile-row-avatar${profile.picture ? " has-picture" : ""}" aria-hidden="true">${avatar}</span>
       <div class="settings-text">${renaming === profile.id
         ? `<input class="search profile-rename" data-profile-rename aria-label="Profile name" maxlength="100" value="${escapeHtml(profile.name)}">`
         : `<span class="settings-label">${escapeHtml(profile.name)}</span>`}

@@ -296,7 +296,9 @@ pub async fn import_folder(
     create_playlist: bool,
     playlist_name: Option<String>,
 ) -> Result<ImportOutcome, String> {
+    let work = crate::profiles::Work::try_start()?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         import_folder_inner(app, folder, create_playlist, playlist_name)
     })
     .await
@@ -309,6 +311,7 @@ fn import_folder_inner(
     create_playlist: bool,
     playlist_name: Option<String>,
 ) -> Result<ImportOutcome, String> {
+    let _work = crate::profiles::Work::start();
     let source = PathBuf::from(&folder);
     if !source.is_dir() {
         return Err(format!("{folder} is not a folder"));
@@ -335,6 +338,7 @@ fn import_folder_inner(
 ///
 #[tauri::command(async)]
 pub fn import_picked_files(app: AppHandle, paths: Vec<String>) -> Result<ImportOutcome, String> {
+    let _work = crate::profiles::Work::try_start()?;
     if paths.is_empty() {
         return Err("nothing was picked".to_string());
     }
@@ -412,6 +416,7 @@ fn validate_picked_audio(name: &str) -> Result<(), String> {
 #[cfg(target_os = "android")]
 #[tauri::command(async)]
 pub fn import_phone_folder(app: AppHandle) -> Result<Option<ImportOutcome>, String> {
+    let _work = crate::profiles::Work::try_start()?;
     let phone = app.state::<crate::music_library::MusicLibrary>();
     let Some(uri) = phone.pick_folder()? else {
         return Ok(None);
@@ -517,6 +522,7 @@ fn phone_generic_sidecar(name: &str, single_song: bool) -> bool {
 #[cfg(target_os = "android")]
 #[tauri::command(async)]
 pub fn scan_phone_music(app: AppHandle) -> Result<ImportOutcome, String> {
+    let _work = crate::profiles::Work::try_start()?;
     let library = app.state::<crate::music_library::MusicLibrary>();
     if !library.request_audio_permission()? {
         return Err(

@@ -565,6 +565,7 @@ pub fn spotify_cached_account(store: tauri::State<'_, Store>) -> Option<SpotifyA
 
 #[tauri::command]
 pub async fn spotify_account(app: AppHandle, connect: bool) -> Result<Option<SpotifyAccount>, String> {
+    let _work = crate::profiles::Work::try_start()?;
     if connect && crate::spotify_web_auth::connect(&app).await?.is_none() {
         return Ok(None);
     }
@@ -572,7 +573,9 @@ pub async fn spotify_account(app: AppHandle, connect: bool) -> Result<Option<Spo
         Some((revision, client)) => {
             let account = client.account().await?;
             let saved = account.clone();
+            let work = crate::profiles::Work::try_start()?;
             let valid = tauri::async_runtime::spawn_blocking(move || {
+                let _work = work;
                 crate::spotify_web_auth::save_account(&app, revision, saved)
             }).await.map_err(|_| "Could not save Spotify playlists.")??;
             if valid { Ok(Some(account)) } else { Ok(None) }
@@ -755,6 +758,7 @@ fn normalise_item(item: &Value) -> Option<TrackMeta> {
 /// Opens the config folder, writing the template first so there is a file to edit.
 #[tauri::command]
 pub fn open_spotify_config(app: AppHandle) -> Result<(), String> {
+    let _work = crate::profiles::Work::try_start()?;
     ensure_env_file(&app)?;
     let dir = config_dir(&app)?;
     app.opener()
@@ -765,8 +769,10 @@ pub fn open_spotify_config(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn spotify_status(app: AppHandle) -> Result<SpotifyStatus, String> {
     let handle = app.clone();
+    let work = crate::profiles::Work::try_start()?;
 
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         ensure_env_file(&handle)?;
         let status = status(&handle);
 

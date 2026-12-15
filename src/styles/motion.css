@@ -6,14 +6,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .drop,
-  #theme-toggle .btn-icon {
+  .drop {
     transition-duration: 0s;
   }
 }
 
-:root.is-reduced-motion .drop,
-:root.is-reduced-motion #theme-toggle .btn-icon {
+:root.is-reduced-motion .drop {
   transition-duration: 0s;
 }
 

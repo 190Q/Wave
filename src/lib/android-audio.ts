@@ -374,6 +374,10 @@ export class AndroidAudioEngine extends AudioEngine {
     this.send({ type: "pause" });
   }
 
+  pauseForProfileSwitch(): void {
+    if (this.cutPath === null) this.send({ type: "pause", rewind: false });
+  }
+
   override seek(positionMs: number): void {
     if (this.cutPath !== null) {
       this.cutEngine?.seek(positionMs);

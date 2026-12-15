@@ -49,6 +49,7 @@ pub fn create_playlist(
     catalog: State<'_, Catalog>,
     name: String,
 ) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err("a playlist needs a name".to_string());
@@ -88,6 +89,7 @@ pub fn delete_playlist(
     catalog: State<'_, Catalog>,
     id: String,
 ) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     catalog.delete_playlist(&id)?;
     refresh_saved(&app, &store)
 }
@@ -100,6 +102,7 @@ pub fn add_to_playlist(
     id: String,
     track_ids: Vec<String>,
 ) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     catalog.add_to_playlist(&id, &track_ids)?;
     refresh_saved(&app, &store)
 }
@@ -112,6 +115,7 @@ pub fn remove_from_playlist(
     id: String,
     track_ids: Vec<String>,
 ) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     catalog.remove_from_playlist(&id, &track_ids)?;
     refresh_saved(&app, &store)
 }
@@ -124,6 +128,7 @@ pub fn reorder_playlist(
     id: String,
     track_ids: Vec<String>,
 ) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     catalog.reorder_playlist(&id, &track_ids)?;
     refresh_saved(&app, &store)
 }

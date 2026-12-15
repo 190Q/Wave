@@ -14,6 +14,7 @@ import {
 } from "../lib/diagnostics";
 import { escapeHtml, formatTotalDuration, plural } from "../lib/format";
 import { remainingLabel } from "../lib/progress";
+import { createProfile, currentProfiles, deleteProfile, renameProfile, reorderProfiles, setProfilePicture, subscribeProfiles } from "../lib/profiles";
 import { FONT_OPTIONS, fontCandidates, importFont, importedFontName, subscribeFonts, type FontCandidate } from "../lib/fonts";
 import {
   analyticsStats,
@@ -37,11 +38,13 @@ import {
   fixTagsAndCovers,
   getState,
   jobRunning,
+  profileSwitchInProgress,
   refreshAnalytics,
   refreshLibraryUpdateStatus,
   rescanLibrary,
   setNotice,
   subscribe,
+  switchProfile,
   updateLibrary,
   updateSettings,
   type AppState,
@@ -59,23 +62,26 @@ import type {
 } from "../types";
 import { createPanel } from "./drop";
 import { openBookmarks } from "./bookmarks";
-import { confirmDialog } from "./confirm";
+import { confirmDialog, promptDialog } from "./confirm";
 import { mountCollectionPicker } from "./collection-picker";
 import { openEq } from "./eq";
 import { dialogFits } from "./fit";
 import { fillIcons } from "./icons";
 import { highlightHtml } from "./highlight";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
+import { openMenu, type MenuPoint } from "./menu";
 import { claimPopup, listenForBackdropPress, releasePopup, withPopupOpen } from "./popups";
 import { createSelector } from "./selector";
 import { actionSlotsHtml, SHORTCUT_FILTERS, shortcutResultsHtml, slotChoices, type ShortcutFilter } from "./shortcuts-settings";
 import { mountSuggestionPicker } from "./suggestion-picker";
 import { paintSwitch } from "./switch";
+import { openTheme } from "./theme";
 import { openUpdate } from "./update";
 
 const DIALOG_MS = 220;
 const SEGMENT_CHOICE_MS = 280;
 const SWITCH_REFRESH_MS = 250;
+const NAVIGATION_KEY = "wave:settings-navigation";
 
 /** The settings that are plain on/off switches. */
 type ToggleKey =
@@ -132,9 +138,10 @@ const SHUFFLE_OPTIONS: { value: ShuffleMode; label: string; description: string 
 ];
 
 const CATEGORIES = [
+  { id: "profiles", label: "Profiles", hint: "Switch and manage profiles", icon: "profile" },
   { id: "playback", label: "Playback", hint: "Sound and now playing", icon: "play" },
   { id: "audiobooks", label: "Audiobooks", hint: "Identification and playback", icon: "library" },
-  { id: "appearance", label: "Appearance", hint: "Fonts and motion", icon: "theme" },
+  { id: "appearance", label: "Appearance", hint: "Theme, fonts and motion", icon: "theme" },
   { id: "window", label: "Window", hint: "Size and position", icon: "maximise", desktopOnly: true },
   { id: "mini-player", label: "Mini player", hint: "Controls and background", icon: "play", desktopOnly: true },
   { id: "library", label: "Library", hint: "Folder and playlists", icon: "folder" },
@@ -154,6 +161,26 @@ let openSettingsPanel: (() => void) | null = null;
 /** Opens the settings dialog, the same as pressing its button. */
 export function openSettings(): void {
   openSettingsPanel?.();
+}
+
+async function profilePicture(file: File): Promise<string> {
+  if (file.size > 32 * 1024 * 1024) throw new Error("The picture is larger than 32 MB.");
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const scale = Math.min(1, 256 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("The picture could not be read.");
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/png");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 function miniPlayerHtml(settings: Settings): string {
@@ -312,6 +339,8 @@ export function mountSettings(): void {
 
   const android = device() === "android";
   const miniAvailable = device() === "desktop" && !isAndroidPlatform;
+  const availableCategories = CATEGORIES.filter((item) =>
+    item.id === "mini-player" ? miniAvailable : !("desktopOnly" in item) || !android);
 
   let draft: Settings = { ...getState().settings };
   const pending = new Map<keyof Settings, { version: number; value: Settings[keyof Settings] }>();
@@ -329,8 +358,18 @@ export function mountSettings(): void {
   let clearedSlots: string[] | null = null;
   let shortcutQuery = "";
   let shortcutFilter: ShortcutFilter = "all";
-  let category: Category = "playback";
-  let showingDetail = device() === "desktop";
+  let savedNavigation: { category?: string; showingDetail?: boolean } | null = null;
+  try {
+    savedNavigation = JSON.parse(window.localStorage.getItem(NAVIGATION_KEY) ?? "null");
+  } catch {}
+  const savedCategory = availableCategories.find((item) => item.id === savedNavigation?.category);
+  let category: Category = savedCategory?.id ?? "playback";
+  let showingDetail = device() === "desktop" || (!!savedCategory && savedNavigation?.showingDetail === true);
+  const saveNavigation = (): void => {
+    try {
+      window.localStorage.setItem(NAVIGATION_KEY, JSON.stringify({ category, showingDetail }));
+    } catch {}
+  };
   const scrollPositions = new Map<Category, number>();
   let categoryScrollTop = 0;
   let refreshPending = false;
@@ -342,6 +381,10 @@ export function mountSettings(): void {
   let analyticsTransferPending = false;
   let fontBusy = false;
   let fontError = "";
+  let profileBusy = false;
+  let profileError = "";
+  let profileRenaming: string | null = null;
+  let profileDrag: string | null = null;
   let archiveFonts: FontCandidate[] = [];
   let archiveFontIndex = 0;
   let exportId = "all";
@@ -417,9 +460,11 @@ export function mountSettings(): void {
     placeThumb(false);
     void loadAnalytics();
     void refreshDiagnosticStatus();
+    if (category === "library" && (device() === "desktop" || showingDetail)) void refreshLibraryUpdateStatus();
   };
 
   const closeDialog = (): void => {
+    if (profileSwitchInProgress()) return;
     exportPicker.close();
     extensionPicker.close();
     slotPicker.close();
@@ -479,8 +524,7 @@ export function mountSettings(): void {
 
   const renderCategories = (): void => {
     if (!categories) return;
-    categories.innerHTML = CATEGORIES
-      .filter((item) => item.id === "mini-player" ? miniAvailable : !("desktopOnly" in item) || !android)
+    categories.innerHTML = availableCategories
       .map((item) => `
         <button class="settings-category-button tabbed-nav-item" type="button" data-category="${item.id}" aria-label="${item.label}" title="${item.label}">
           <span class="settings-category-icon btn-icon tabbed-nav-icon" data-icon="${item.icon}"></span>
@@ -510,8 +554,8 @@ export function mountSettings(): void {
   };
 
   const openCategory = (next: Category): void => {
-    if (!CATEGORIES.some((item) => item.id === next && (item.id === "mini-player"
-      ? miniAvailable : !("desktopOnly" in item) || !android))) {
+    if (profileSwitchInProgress()) return;
+    if (!availableCategories.some((item) => item.id === next)) {
       return;
     }
     const changed = next !== category;
@@ -527,6 +571,7 @@ export function mountSettings(): void {
     }
     category = next;
     showingDetail = true;
+    saveNavigation();
     paintNavigation();
     render();
     body.scrollTop = scrollPositions.get(category) ?? 0;
@@ -541,12 +586,13 @@ export function mountSettings(): void {
   };
 
   const backToCategories = (): void => {
-    if (device() === "desktop" || !showingDetail) return;
+    if (profileSwitchInProgress() || device() === "desktop" || !showingDetail) return;
     exportPicker.close();
     extensionPicker.close();
     setOpenSlot(null);
     scrollPositions.set(category, body.scrollTop);
     showingDetail = false;
+    saveNavigation();
     paintNavigation();
     if (refreshPending) render();
     if (categories) {
@@ -565,7 +611,7 @@ export function mountSettings(): void {
     const active = document.activeElement as HTMLElement | null;
     const focused = [
       ["toggle", "toggle"], ["motion", "motion"], ["audiobook-match", "audiobookMatch"], ["algorithm", "algorithm"], ["shuffle-mode", "shuffleMode"], ["font", "font"], ["slot-open", "slotOpen"],
-      ["slot-clear", "slotClear"], ["slot-capture", "slotCapture"], ["slot-clear-all", "slotClearAll"], ["slot-undo", "slotUndo"], ["shortcut-filter", "shortcutFilter"],
+      ["slot-clear", "slotClear"], ["slot-capture", "slotCapture"], ["slot-clear-all", "slotClearAll"], ["slot-undo", "slotUndo"], ["shortcut-filter", "shortcutFilter"], ["command", "command"],
     ].map(([attribute, key]) => {
       const value = active?.closest<HTMLElement>(`[data-${attribute}]`)?.dataset[key];
       return value === undefined ? null : `[data-${attribute}="${value}"]`;
@@ -573,6 +619,7 @@ export function mountSettings(): void {
       .find((selector) => selector !== null);
     const state = getState();
     body.innerHTML = [
+      categoryHtml("profiles", category, profilesHtml(profileBusy, profileError, profileRenaming)),
       categoryHtml("playback", category, playbackHtml(draft, android || isAndroidPlatform)
         + nowPlayingHtml(draft, android || isAndroidPlatform)),
       categoryHtml("audiobooks", category, audiobooksHtml(draft)),
@@ -592,6 +639,7 @@ export function mountSettings(): void {
       categoryHtml("developer", category, developerHtml(draft, diagnosticView())),
       categoryHtml("updates", category, updatesHtml(state, draft)),
     ].join("");
+    fillIcons(body);
     if (hovered) {
       const button = body.querySelector<HTMLElement>(`[data-toggle="${hovered}"]`);
       button?.classList.add("is-hovered");
@@ -610,7 +658,7 @@ export function mountSettings(): void {
       return;
     }
     const active = document.activeElement as HTMLElement | null;
-    if (active?.dataset.settingNumber || active?.dataset.settingExtensions !== undefined || active?.dataset.fontArchive !== undefined || active?.dataset.shortcutSearch !== undefined) {
+    if (active?.dataset.settingNumber || active?.dataset.settingExtensions !== undefined || active?.dataset.fontArchive !== undefined || active?.dataset.shortcutSearch !== undefined || active?.dataset.profileRename !== undefined) {
       refreshPending = true;
       return;
     }
@@ -959,6 +1007,12 @@ export function mountSettings(): void {
         fontError = "";
         refresh();
         return;
+      case "open-theme":
+        openTheme(() => {
+          openDialog();
+          body.querySelector<HTMLElement>('[data-command="open-theme"]')?.focus({ preventScroll: true });
+        }, body.querySelector<HTMLElement>('[data-command="open-theme"]') ?? undefined);
+        return;
       case "export-playlist": {
         const collection = selectedExport();
         if (collection) await exportCollection(collection.id);
@@ -1098,6 +1152,211 @@ export function mountSettings(): void {
   });
 
   openSettingsPanel = panel.toggle;
+  const profileTrigger = element<HTMLButtonElement>("profile-open");
+  const profileName = element("profile-name");
+  const paintProfile = (): void => {
+    const profiles = currentProfiles();
+    const current = profiles?.profiles.find((entry) => entry.id === profiles.activeId);
+    const name = current?.name;
+    if (profileName) profileName.textContent = name ?? "Profiles";
+    if (profileTrigger) {
+      profileTrigger.setAttribute("aria-label", name ? `Profiles, current: ${name}` : "Profiles");
+      const avatar = profileTrigger.querySelector<HTMLElement>(".profile-avatar");
+      if (avatar) {
+        avatar.textContent = current?.picture ? "" : name?.trim().charAt(0).toLocaleUpperCase() || "P";
+        avatar.style.backgroundImage = current?.picture ? `url("${current.picture}")` : "";
+      }
+    }
+    if (dialog.open && category === "profiles") refresh();
+  };
+  subscribeProfiles(paintProfile);
+  paintProfile();
+  profileTrigger?.addEventListener("click", () => {
+    if (profileSwitchInProgress()) return;
+    panel.dismiss();
+    openDialog();
+    openCategory("profiles");
+  });
+  const runProfileAction = async (action: string, profileId?: string): Promise<void> => {
+    if (profileBusy) return;
+    profileError = "";
+    const selected = currentProfiles()?.profiles.find((entry) => entry.id === profileId);
+    try {
+      if (action === "create") {
+        const name = await withPopupOpen(dialog, closeDialog, () => promptDialog("New profile", "Profile name", "Create"));
+        if (name === null) return;
+        profileBusy = true;
+        render();
+        await createProfile(name);
+      } else if (action === "switch" && selected) {
+        if (fontBusy || analyticsTransferPending) {
+          throw new Error("Wait for the current work to finish before switching profiles.");
+        }
+        profileBusy = true;
+        render();
+        await switchProfile(selected.id);
+        return;
+      } else if (action === "delete" && selected) {
+        if (!(await withPopupOpen(dialog, closeDialog, () => confirmDialog({
+          title: "Delete profile",
+          message: `Remove "${selected.name}"? Its files and music will be kept on this device.`,
+          confirmLabel: "Delete",
+          danger: true,
+        })))) return;
+        profileBusy = true;
+        render();
+        await deleteProfile(selected.id);
+      } else if ((action === "up" || action === "down") && selected) {
+        const ids = currentProfiles()!.profiles.map((profile) => profile.id);
+        const from = ids.indexOf(selected.id);
+        const to = from + (action === "up" ? -1 : 1);
+        if (to < 0 || to >= ids.length) return;
+        [ids[from], ids[to]] = [ids[to], ids[from]];
+        profileBusy = true;
+        render();
+        await reorderProfiles(ids);
+      } else if (action === "remove-picture" && selected) {
+        profileBusy = true;
+        render();
+        await setProfilePicture(selected.id, null);
+      }
+    } catch (error) {
+      profileError = `Could not ${action} profile: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    profileBusy = false;
+    render();
+  };
+
+  const pictureFile = document.createElement("input");
+  pictureFile.id = "settings-profile-picture";
+  pictureFile.type = "file";
+  pictureFile.accept = "image/png,image/jpeg,image/webp,image/gif,image/bmp";
+  pictureFile.hidden = true;
+  dialog.appendChild(pictureFile);
+  let pictureProfile: string | null = null;
+  pictureFile.addEventListener("change", () => {
+    const file = pictureFile.files?.[0];
+    pictureFile.value = "";
+    const id = pictureProfile;
+    pictureProfile = null;
+    if (!file || !id) return;
+    profileBusy = true;
+    profileError = "";
+    render();
+    void profilePicture(file).then((picture) => setProfilePicture(id, picture)).catch((error) => {
+      profileError = `Could not change profile picture: ${error instanceof Error ? error.message : String(error)}`;
+    }).finally(() => {
+      profileBusy = false;
+      render();
+    });
+  });
+
+  const showProfileMenu = (anchor: HTMLElement, id: string, at?: MenuPoint): void => {
+    const snapshot = currentProfiles();
+    const selected = snapshot?.profiles.find((profile) => profile.id === id);
+    if (!snapshot || !selected || profileBusy) return;
+    const index = snapshot.profiles.indexOf(selected);
+    releasePopup(closeDialog);
+    openMenu(anchor, [
+      { label: "Switch profile", icon: "refresh", disabled: id === snapshot.activeId, action: () => void runProfileAction("switch", id) },
+      { label: "Rename", action: () => {
+        profileRenaming = id;
+        render();
+        const input = body.querySelector<HTMLInputElement>("[data-profile-rename]");
+        input?.focus();
+        input?.select();
+      } },
+      { label: selected.picture ? "Change picture" : "Add picture", icon: "covers", action: () => {
+        pictureProfile = id;
+        pictureFile.click();
+      } },
+      ...(selected.picture ? [{ label: "Remove picture", action: () => void runProfileAction("remove-picture", id) }] : []),
+      { label: "Move up", disabled: index === 0, action: () => void runProfileAction("up", id) },
+      { label: "Move down", disabled: index === snapshot.profiles.length - 1, action: () => void runProfileAction("down", id) },
+      { label: "Delete profile", danger: true, disabled: id === "default" || id === snapshot.activeId, action: () => void runProfileAction("delete", id) },
+    ], at, { fitViewport: true, phoneSheet: true, title: selected.name, onClose: () => {
+      if (dialog.open && !dialog.classList.contains("is-closed")) claimPopup(closeDialog);
+    } });
+  };
+
+  body.addEventListener("click", (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-profile-action]");
+    const action = button?.dataset.profileAction;
+    const profileId = button?.dataset.profileId;
+    if (!action || profileBusy) return;
+    if (action === "menu" && profileId && button) showProfileMenu(button, profileId);
+    else void runProfileAction(action, profileId);
+  });
+  body.addEventListener("contextmenu", (event) => {
+    const row = (event.target as HTMLElement).closest<HTMLElement>("[data-profile-row]");
+    if (!row?.dataset.profileRow) return;
+    event.preventDefault();
+    showProfileMenu(row, row.dataset.profileRow, { x: event.clientX, y: event.clientY });
+  });
+  body.addEventListener("keydown", (event) => {
+    const input = event.target as HTMLInputElement;
+    if (input.dataset.profileRename === undefined || !profileRenaming) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      profileRenaming = null;
+      render();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation();
+      const id = profileRenaming;
+      const name = input.value.trim();
+      if (!name) return;
+      profileRenaming = null;
+      profileBusy = true;
+      render();
+      void renameProfile(id, name).catch((error) => {
+        profileError = `Could not rename profile: ${error instanceof Error ? error.message : String(error)}`;
+      }).finally(() => {
+        profileBusy = false;
+        render();
+      });
+    }
+  });
+  body.addEventListener("focusout", (event) => {
+    if ((event.target as HTMLElement).dataset.profileRename === undefined || !profileRenaming) return;
+    profileRenaming = null;
+    render();
+  });
+  body.addEventListener("dragstart", (event) => {
+    const row = (event.target as HTMLElement).closest<HTMLElement>("[data-profile-row]");
+    if (!row?.dataset.profileRow || profileBusy) return;
+    profileDrag = row.dataset.profileRow;
+    event.dataTransfer?.setData("text/plain", profileDrag);
+    row.classList.add("is-dragging");
+  });
+  body.addEventListener("dragover", (event) => {
+    if (profileDrag && (event.target as HTMLElement).closest("[data-profile-row]")) event.preventDefault();
+  });
+  body.addEventListener("drop", (event) => {
+    const row = (event.target as HTMLElement).closest<HTMLElement>("[data-profile-row]");
+    const ids = currentProfiles()?.profiles.map((profile) => profile.id);
+    if (!row?.dataset.profileRow || !ids || !profileDrag) return;
+    event.preventDefault();
+    const from = ids.indexOf(profileDrag);
+    const target = ids.indexOf(row.dataset.profileRow);
+    const after = event.clientY > row.getBoundingClientRect().top + row.offsetHeight / 2;
+    ids.splice(from, 1);
+    ids.splice(Math.max(0, target + (after ? 1 : 0) - (from < target ? 1 : 0)), 0, profileDrag);
+    profileDrag = null;
+    profileBusy = true;
+    render();
+    void reorderProfiles(ids).catch((error) => {
+      profileError = `Could not reorder profiles: ${error instanceof Error ? error.message : String(error)}`;
+    }).finally(() => {
+      profileBusy = false;
+      render();
+    });
+  });
+  body.addEventListener("dragend", () => {
+    profileDrag = null;
+    body.querySelector(".profile-row.is-dragging")?.classList.remove("is-dragging");
+  });
   closeButton.addEventListener("click", closeDialog);
   backButton?.addEventListener("click", backToCategories);
   categories?.addEventListener("click", (event) => {
@@ -1178,6 +1437,35 @@ export function mountSettings(): void {
   });
   window.addEventListener("resize", dismissPicker);
   window.addEventListener("resize", () => placeThumb(false));
+}
+
+function profilesHtml(busy: boolean, error: string, renaming: string | null): string {
+  const profiles = currentProfiles();
+  if (!profiles) return section("Profiles", `<p class="settings-hint">Profiles could not be loaded.</p>`);
+  const rows = profiles.profiles.map((profile) => {
+    const active = profile.id === profiles.activeId;
+    const avatar = profile.picture
+      ? `<img src="${escapeHtml(profile.picture)}" alt="">`
+      : escapeHtml(profile.name.trim().charAt(0).toLocaleUpperCase() || "P");
+    return `<div class="settings-row profile-row" data-profile-row="${escapeHtml(profile.id)}" draggable="${!busy}">
+      <span class="profile-avatar profile-row-avatar" aria-hidden="true">${avatar}</span>
+      <div class="settings-text">${renaming === profile.id
+        ? `<input class="search profile-rename" data-profile-rename aria-label="Profile name" maxlength="100" value="${escapeHtml(profile.name)}">`
+        : `<span class="settings-label">${escapeHtml(profile.name)}</span>`}
+        ${active && renaming !== profile.id ? '<span class="settings-hint">Current profile</span>' : ""}</div>
+      <div class="profile-actions">
+        ${active ? "" : `<button class="settings-action-button is-icon-only" type="button" data-profile-action="switch" data-profile-id="${escapeHtml(profile.id)}"${busy ? " disabled" : ""} aria-label="Switch to ${escapeHtml(profile.name)}" title="Switch profile"><span class="btn-icon" data-icon="refresh" aria-hidden="true"></span></button>`}
+        <button class="settings-action-button is-icon-only" type="button" data-profile-action="menu" data-profile-id="${escapeHtml(profile.id)}"${busy ? " disabled" : ""} aria-label="Settings for ${escapeHtml(profile.name)}" title="Profile settings" aria-haspopup="menu"><span class="btn-icon" data-icon="settings" aria-hidden="true"></span></button>
+      </div>
+    </div>`;
+  }).join("");
+  return section(
+    "Profiles",
+    `${rows}
+    ${busy ? '<p class="settings-hint" role="status">Saving profile...</p>' : ""}
+    ${error ? `<p class="settings-hint profile-error" role="alert">${escapeHtml(error)}</p>` : ""}`,
+    `<button class="settings-action-button is-icon-only" type="button" data-profile-action="create" aria-label="New profile" title="New profile"${busy ? " disabled" : ""}><span class="btn-icon" data-icon="add" aria-hidden="true"></span></button>`,
+  );
 }
 
 function extensionToken(input: HTMLInputElement): { start: number; end: number } {
@@ -1327,6 +1615,15 @@ function appearanceHtml(
     </div>` : "";
 
   return section(
+    "Theme",
+    `<div class="settings-row">
+      <div class="settings-text">
+        <span class="settings-label">Colour theme</span>
+        <span class="settings-hint">Choose an adaptive or custom colour.</span>
+      </div>
+      <button class="settings-action-button" type="button" data-command="open-theme" aria-haspopup="dialog">Choose</button>
+    </div>`,
+  ) + section(
     "Font",
     `<p class="settings-hint">Choose a font for Wave. Custom fonts are stored on this device, one at a time.</p>
     <div class="choices" role="group" aria-label="Font">
@@ -1790,9 +2087,10 @@ function dropRowsHtml(root: string | null): string {
     ${folder}`;
 }
 
-function section(title: string, inner: string): string {
+function section(title: string, inner: string, action = ""): string {
+  const heading = `<h3 class="settings-title">${escapeHtml(title)}</h3>`;
   return `<section class="settings-section">
-    <h3 class="settings-title">${escapeHtml(title)}</h3>
+    ${action ? `<div class="settings-section-head">${heading}${action}</div>` : heading}
     ${inner}
   </section>`;
 }

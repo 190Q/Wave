@@ -144,6 +144,19 @@ test("play and pause update the pending clock without losing the requested posit
   assert.equal(player.positionMs, 20000);
 });
 
+test("a profile switch pauses native playback without audiobook rewind", async () => {
+  const { engine, messages, player } = await setup();
+  player.play();
+  messages.length = 0;
+  engine.pauseForProfileSwitch();
+  player.pause(false);
+  assert.deepEqual(messages.slice(0, 2), [
+    { type: "pause", rewind: false },
+    { type: "pause" },
+  ]);
+  assert.equal(player.snapshot().playing, false);
+});
+
 test("refuses an invalid restored native track", async () => {
   const { engine, messages } = await setup();
   const errors = [];

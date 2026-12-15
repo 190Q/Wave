@@ -32,18 +32,22 @@ class MusicDocumentsProvider : DocumentsProvider() {
     )
   }
 
-  private fun backupRoot(): File = File(context!!.applicationInfo.dataDir, "library/config/audio-backups")
+  private fun libraryRoot(profile: String): File =
+    File(ProfileStorage.directory(context!!, profile), "library")
+
+  private fun backupRoot(profile: String): File = File(libraryRoot(profile), "config/audio-backups")
 
   override fun onCreate(): Boolean {
-    backupRoot().mkdirs()
+    ProfileStorage.active(context!!)?.let { backupRoot(it).mkdirs() }
     return true
   }
 
   override fun queryRoots(projection: Array<out String>?): Cursor {
     val result = MatrixCursor(projection ?: ROOT_COLUMNS)
-    addRoot(result, ROOT_ID, "${context!!.getString(R.string.app_name)} music")
-    if (backupRoot().isDirectory) {
-      addRoot(result, BACKUP_ROOT_ID, "${context!!.getString(R.string.app_name)} audio backups")
+    val profile = ProfileStorage.active(context!!) ?: return result
+    addRoot(result, ProfileStorage.rootId(ROOT_ID, profile), "${context!!.getString(R.string.app_name)} music")
+    if (backupRoot(profile).isDirectory) {
+      addRoot(result, ProfileStorage.rootId(BACKUP_ROOT_ID, profile), "${context!!.getString(R.string.app_name)} audio backups")
     }
     return result
   }
@@ -106,9 +110,12 @@ class MusicDocumentsProvider : DocumentsProvider() {
   }
 
   private fun fileFor(documentId: String): File {
-    val backup = documentId == BACKUP_ROOT_ID || documentId.startsWith("$BACKUP_ROOT_ID/")
-    val root = if (backup) backupRoot() else File(context!!.applicationInfo.dataDir, "library/songs")
-    return MusicDocumentPaths.resolve(root, documentId, if (backup) BACKUP_ROOT_ID else ROOT_ID)
+    val profile = ProfileStorage.active(context!!) ?: throw FileNotFoundException("Profile unavailable")
+    val backupId = ProfileStorage.rootId(BACKUP_ROOT_ID, profile)
+    val songsId = ProfileStorage.rootId(ROOT_ID, profile)
+    val backup = documentId == backupId || documentId.startsWith("$backupId/")
+    val root = if (backup) backupRoot(profile) else File(libraryRoot(profile), "songs")
+    return MusicDocumentPaths.resolve(root, documentId, if (backup) backupId else songsId)
   }
 
   private fun addDocument(cursor: MatrixCursor, id: String, file: File) {
@@ -120,9 +127,10 @@ class MusicDocumentsProvider : DocumentsProvider() {
     }
     cursor.newRow().apply {
       add(DocumentsContract.Document.COLUMN_DOCUMENT_ID, id)
-      val name = when (id) {
-        ROOT_ID -> "${context!!.getString(R.string.app_name)} music"
-        BACKUP_ROOT_ID -> "${context!!.getString(R.string.app_name)} audio backups"
+      val profile = ProfileStorage.active(context!!)
+      val name = when {
+        profile != null && id == ProfileStorage.rootId(ROOT_ID, profile) -> "${context!!.getString(R.string.app_name)} music"
+        profile != null && id == ProfileStorage.rootId(BACKUP_ROOT_ID, profile) -> "${context!!.getString(R.string.app_name)} audio backups"
         else -> file.name
       }
       add(DocumentsContract.Document.COLUMN_DISPLAY_NAME, name)

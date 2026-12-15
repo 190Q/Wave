@@ -234,7 +234,7 @@ impl Presence {
     /// Starts the Discord worker over when the config names a different
     /// application, so an id pasted into it takes effect as it is saved.
     #[cfg(desktop)]
-    fn refresh_discord(&self) {
+    pub(crate) fn refresh_discord(&self) {
         let wanted = discord_client_id(&self.app);
         let mut workers = self.guard();
 
@@ -295,6 +295,7 @@ fn system_worker_needed(android: bool, controls: bool) -> bool {
 pub fn watch_config(app: &AppHandle) {
     let handle = app.clone();
     app.listen(crate::source::CONFIG_EVENT, move |_| {
+        let Ok(_work) = crate::profiles::Work::try_start() else { return };
         if let Some(presence) = handle.try_state::<Presence>() {
             presence.refresh_discord();
         }
@@ -304,13 +305,17 @@ pub fn watch_config(app: &AppHandle) {
 /// Shows a song on the system's controls and on Discord, or takes both down.
 #[tauri::command]
 pub fn set_now_playing(presence: State<'_, Presence>, song: Option<NowPlaying>) {
-    presence.show(song);
+    if let Ok(_work) = crate::profiles::Work::try_start() {
+        presence.show(song);
+    }
 }
 
 /// Hands the play order over, so the phone's own media card can offer the queue.
 #[tauri::command]
 pub fn set_queue(presence: State<'_, Presence>, tracks: Vec<QueueTrack>) {
-    presence.set_queue(tracks);
+    if let Ok(_work) = crate::profiles::Work::try_start() {
+        presence.set_queue(tracks);
+    }
 }
 
 /// Claims the system's media controls for the main window.
@@ -396,6 +401,7 @@ fn run_system(app: AppHandle, mut controls: MediaControls, receiver: Receiver<Sy
                     continue;
                 }
 
+                let Ok(_work) = crate::profiles::Work::try_start() else { continue };
                 // MPRIS expects the player to publish the volume it accepted,
                 // and only that backend has a setter for it.
                 #[cfg(target_os = "linux")]

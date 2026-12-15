@@ -29,13 +29,13 @@ pub(crate) fn restore(catalog: &Catalog, id: &str, text: Option<&str>) -> Result
     let _operation = catalog.library_operation();
     let row = catalog.track(id)?.filter(|row| !row.missing)
         .ok_or_else(|| "That song is no longer in the library.".to_string())?;
-    let dir = library::track_dir(root, id);
+    let dir = library::track_dir(&root, id);
     if row.lyrics_path.as_deref().is_some_and(|path| root.join(path).is_file())
         || library::lyrics_in(&dir).is_some()
     {
         return Ok(false);
     }
-    let path = library::lyrics_path(root, id);
+    let path = library::lyrics_path(&root, id);
     let mut file = match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
@@ -47,7 +47,7 @@ pub(crate) fn restore(catalog: &Catalog, id: &str, text: Option<&str>) -> Result
         return Err(format!("Could not save the lyrics: {error}"));
     }
     drop(file);
-    let relative = library::relative(root, &path).ok_or_else(|| "Could not locate the lyrics.".to_string())?;
+    let relative = library::relative(&root, &path).ok_or_else(|| "Could not locate the lyrics.".to_string())?;
     if let Err(error) = catalog.set_lyrics(id, Some(&relative)) {
         let _ = fs::remove_file(&path);
         return Err(error);
@@ -67,7 +67,7 @@ pub fn load_lyrics(catalog: State<'_, Catalog>, track_id: String) -> Option<Stri
         .filter(|path| path.is_file())
         // Lyrics dropped in beside the audio by hand.
         .or_else(|| {
-            let beside = library::lyrics_path(root, &track_id);
+            let beside = library::lyrics_path(&root, &track_id);
             beside.is_file().then_some(beside)
         })?;
 

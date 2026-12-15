@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
 
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Runtime};
+#[cfg(target_os = "android")]
+use tauri::Manager;
 #[cfg(not(target_os = "android"))]
 use tauri_plugin_opener::OpenerExt;
 
@@ -153,14 +155,12 @@ impl Log {
 fn log_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     #[cfg(desktop)]
     let data = if crate::dev_library::shared() {
-        crate::dev_library::installed_data_dir(app)?
+        crate::profiles::scoped(crate::dev_library::installed_data_dir(app)?, &crate::profiles::active_id(app))
     } else {
-        app.path().app_data_dir()
-            .map_err(|e| format!("could not resolve the app data directory: {e}"))?
+        crate::profiles::data_dir(app)?
     };
     #[cfg(not(desktop))]
-    let data = app.path().app_data_dir()
-        .map_err(|e| format!("could not resolve the app data directory: {e}"))?;
+    let data = crate::profiles::data_dir(app)?;
     let dir = data.join(LOG_DIR);
 
     fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
@@ -187,9 +187,7 @@ pub fn open_import_log(app: AppHandle) -> Result<(), String> {
 pub(crate) fn open_log(app: &AppHandle, path: &Path) -> Result<(), String> {
     #[cfg(target_os = "android")]
     let shared = {
-        let dir = app
-            .path()
-            .app_cache_dir()
+        let dir = crate::profiles::cache_dir(app)
             .map_err(|e| format!("could not resolve the app cache: {e}"))?
             .join("shared-logs");
         fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;

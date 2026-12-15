@@ -61,6 +61,8 @@ pub async fn deezer_import(
     url: String,
     download_duplicates: bool,
 ) -> Result<ImportOutcome, String> {
+    #[cfg(desktop)]
+    let work = crate::profiles::Work::try_start()?;
     #[cfg(not(desktop))]
     {
         let _ = (app, url, download_duplicates);
@@ -71,6 +73,7 @@ pub async fn deezer_import(
     {
         let handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
+            let _work = work;
             import_source::run_link(
                 &handle,
                 Service::Deezer,
@@ -86,6 +89,8 @@ pub async fn deezer_import(
 
 #[tauri::command]
 pub async fn deezer_plan(app: AppHandle, url: String) -> Result<ImportPlan, String> {
+    #[cfg(desktop)]
+    let work = crate::profiles::Work::start();
     #[cfg(not(desktop))]
     {
         let _ = (app, url);
@@ -96,6 +101,7 @@ pub async fn deezer_plan(app: AppHandle, url: String) -> Result<ImportPlan, Stri
     {
         let handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
+            let _work = work;
             import_source::plan_link(&handle, Service::Deezer, &url, Output::Events)
         })
         .await

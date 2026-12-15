@@ -1,0 +1,470 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { createTestServer } from "./helpers/vite.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const html = readFileSync(new URL("../index.html", import.meta.url), "utf8")
+  .replace('src="/src/main.ts"', 'src="/dev/phone/app.ts"');
+let server;
+let browser;
+let baseUrl;
+
+before(async () => {
+  server = await createTestServer({
+    configFile: false, root, logLevel: "silent",
+    server: { host: "127.0.0.1", port: 0, watch: null, hmr: false },
+  });
+  await server.listen();
+  baseUrl = `http://127.0.0.1:${server.httpServer.address().port}`;
+  const executablePath = process.env.WAVE_TEST_BROWSER || chromium.executablePath();
+  browser = await chromium.launch(existsSync(executablePath)
+    ? { executablePath, headless: true }
+    : { channel: "chrome", headless: true });
+});
+
+after(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+for (const device of ["desktop", "android"]) {
+  test(`${device} profiles can be created, renamed and switched without losing the queue`, async () => {
+    const context = await browser.newContext({
+      viewport: device === "desktop" ? { width: 1000, height: 800 } : { width: 320, height: 844 },
+      reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    await page.addInitScript(() => {
+      let internals;
+      window.__profileTest = {
+        failSession: false, failVolume: false, failEvents: false, switches: 0, holdScan: false, releaseScan: null,
+        failSwitch: false, holdSwitch: false, releaseSwitch: null,
+      };
+      Object.defineProperty(window, "__TAURI_INTERNALS__", {
+        configurable: true,
+        get: () => internals,
+        set(value) {
+          const invoke = value.invoke;
+          value.invoke = async (command, args, ...rest) => {
+            if (command === "scan_library" && window.__profileTest.holdScan) {
+              await new Promise((resolve) => { window.__profileTest.releaseScan = resolve; });
+            }
+            if (command === "set_session" && window.__profileTest.failSession) {
+              throw new Error("Session save unavailable");
+            }
+            if (command === "patch_settings" && args?.patch?.volume !== undefined && window.__profileTest.failVolume) {
+              throw new Error("Volume save unavailable");
+            }
+            if (command === "analytics_record_events" && window.__profileTest.failEvents) {
+              throw new Error("Listening record unavailable");
+            }
+            if (command === "get_state" && sessionStorage.getItem("wave:profile-transition") === "1" &&
+                sessionStorage.getItem("profile-test-fail-startup") === "1") {
+              sessionStorage.removeItem("profile-test-fail-startup");
+              throw new Error("Profile state unavailable");
+            }
+            if (command === "finish_profile_window_switch") {
+              const app = await import("/src/lib/state.ts");
+              if (!app.profileInitialised() || !document.documentElement.classList.contains("is-starting")) {
+                throw new Error("Profile window changed before loading finished");
+              }
+              sessionStorage.setItem("profile-test-window-finished", "1");
+            }
+            if (command === "switch_profile") {
+              window.__profileTest.switches += 1;
+              if (window.__profileTest.failSwitch) throw new Error("Profile switch unavailable");
+              if (window.__profileTest.holdSwitch) {
+                await new Promise((resolve) => { window.__profileTest.releaseSwitch = resolve; });
+              }
+            }
+            const result = await invoke(command, args, ...rest);
+            if (command === "scan_library" || command === "cached_library") {
+              for (const track of result.changed) track.artworkPath = null;
+            }
+            if (command === "scan_library" && sessionStorage.getItem("wave:profile-transition") === "1" &&
+                sessionStorage.getItem("profile-test-scan-error") === "1") {
+              sessionStorage.removeItem("profile-test-scan-error");
+              result.errors = ["A song could not be scanned"];
+            }
+            return result;
+          };
+          internals = value;
+        },
+      });
+    });
+    await page.route("**/profile-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
+    try {
+      await page.goto(`${baseUrl}/profile-test.html?device=${device}`);
+      await page.waitForFunction(() => document.querySelector("#profile-name")?.textContent === "Default");
+      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+      const topbarFits = await page.evaluate(() => {
+        const topbar = document.querySelector(".topbar");
+        return topbar.scrollWidth <= topbar.clientWidth;
+      });
+      assert.equal(topbarFits, true);
+      assert.equal(await page.locator("#profile-name").evaluate((element) => getComputedStyle(element).opacity),
+        device === "desktop" ? "1" : "0");
+      assert.match(await page.locator("#profile-open").getAttribute("aria-label"), /Default/);
+      if (device === "desktop") {
+        await page.setViewportSize({ width: 600, height: 800 });
+        assert.equal(await page.locator("#profile-name").evaluate((element) => getComputedStyle(element).opacity), "0");
+        await page.setViewportSize({ width: 1000, height: 800 });
+      }
+      await page.locator("#settings-open").click();
+      if (device === "desktop") {
+        assert.equal(await page.locator("#settings-current").textContent(), "Playback");
+      } else {
+        assert.equal(await page.locator("#settings-dialog").evaluate((dialog) => dialog.classList.contains("is-detail")), false);
+      }
+      await page.locator("#settings-close").click();
+      await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+      await page.locator("#profile-open").click();
+      const create = page.getByRole("button", { name: "New profile" });
+      assert.equal(await create.evaluate((button) =>
+        button.parentElement.classList.contains("settings-section-head") && !button.classList.contains("pill")), true);
+      assert.equal(await create.locator('[data-icon="add"] svg').count(), 1);
+      assert.equal(await page.locator('[data-category="profiles"] [data-icon="profile"] svg').count(), 1);
+      assert.doesNotMatch(await page.locator('[data-settings-page="profiles"]').innerText(), /Each profile has its own library/);
+      await create.click();
+      await page.locator("#confirm-input").fill("House <guest>");
+      await page.locator("#confirm-accept").click();
+      await page.getByRole("button", { name: "Settings for House <guest>" }).click();
+      await page.getByRole("menuitem", { name: "Rename" }).click();
+      await page.locator("[data-profile-rename]").fill("Evening");
+      await page.locator("[data-profile-rename]").press("Enter");
+      await page.getByRole("button", { name: "Switch to Evening" }).waitFor();
+
+      await page.evaluate(async () => {
+        const app = await import("/src/lib/state.ts");
+        const fonts = await import("/src/lib/fonts.ts");
+        await fonts.importFont({
+          name: "Default.ttf",
+          read: async () => (await fetch("/fonts/AlteHaasGroteskRegular.ttf")).arrayBuffer(),
+        });
+        await app.updateSettings({ font: "custom" });
+        await app.updateSettings({ resumeOnLaunch: false });
+        window.__profileTest.holdScan = true;
+        void app.rescan();
+      });
+      await page.waitForFunction(() => window.__profileTest.releaseScan !== null);
+      await page.getByRole("button", { name: "Switch to Evening" }).click();
+      await page.getByRole("alert").waitFor();
+      assert.match(await page.getByRole("alert").innerText(), /current work/);
+      assert.equal(await page.evaluate(() => window.__profileTest.switches), 0);
+      await page.evaluate(() => {
+        window.__profileTest.holdScan = false;
+        window.__profileTest.releaseScan();
+      });
+      await page.waitForFunction(async () => !(await import("/src/lib/state.ts")).profileWorkInProgress());
+      await page.evaluate(async () => {
+        const app = await import("/src/lib/state.ts");
+        app.setVolume(33);
+        window.__profileTest.failVolume = true;
+        document.querySelector('[aria-label="Switch to Evening"]').click();
+      });
+      await page.getByRole("alert").waitFor();
+      assert.match(await page.getByRole("alert").innerText(), /volume/i);
+      assert.equal(await page.evaluate(() => window.__profileTest.switches), 0);
+      await page.evaluate(async () => {
+        window.__profileTest.failVolume = false;
+        window.__profileTest.failEvents = true;
+        (await import("/src/lib/analytics.ts")).recordEvent("like");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        document.querySelector('[aria-label="Switch to Evening"]').click();
+      });
+      await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent.includes("Listening record unavailable"));
+      assert.equal(await page.evaluate(() => window.__profileTest.switches), 0);
+      await page.evaluate(async () => {
+        const app = await import("/src/lib/state.ts");
+        window.__profileTest.failEvents = false;
+        app.setSort("size");
+        window.__profileTest.failSession = true;
+        document.querySelector('[aria-label="Switch to Evening"]').click();
+      });
+      await page.getByRole("alert").waitFor();
+      assert.match(await page.getByRole("alert").innerText(), /Session save unavailable/);
+      assert.equal(await page.evaluate(() => window.__profileTest.switches), 0);
+      await page.evaluate(async () => {
+        window.__profileTest.failSession = false;
+        const { player } = await import("/src/lib/state.ts");
+        player.play();
+        player.seek(20000);
+      });
+      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).player.snapshot().positionMs >= 20000);
+      const beforeSwitch = await page.evaluate(async () => {
+        const { player } = await import("/src/lib/state.ts");
+        const { currentId, cursor, order, positionMs } = player.snapshot();
+        return { currentId, cursor, order, positionMs };
+      });
+      await page.evaluate(() => { window.__profileTest.failSwitch = true; });
+      await page.getByRole("button", { name: "Switch to Evening" }).click();
+      await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent.includes("Profile switch unavailable"));
+      assert.equal(await page.locator("#profile-name").textContent(), "Default");
+      assert.equal(await page.locator(".profile-startup-dialog").count(), 0);
+      await page.evaluate(() => {
+        window.__profileTest.failSwitch = false;
+        window.__profileTest.holdSwitch = true;
+      });
+      await page.getByRole("button", { name: "Switch to Evening" }).click();
+      await page.waitForFunction(() => window.__profileTest.releaseSwitch !== null);
+      assert.equal(await page.locator(".profile-startup-dialog[open] .startup").isVisible(), true);
+      await page.evaluate(() => {
+        sessionStorage.setItem("profile-test-fail-startup", "1");
+        window.__profileTest.releaseSwitch();
+      });
+      await page.getByRole("button", { name: "Retry loading profile" }).waitFor();
+      assert.equal(await page.locator(".startup").isVisible(), true);
+      assert.equal(await page.evaluate(() => sessionStorage.getItem("profile-test-window-finished")), null);
+      await page.getByRole("button", { name: "Retry loading profile" }).click();
+      await page.waitForFunction(() => document.querySelector("#profile-name")?.textContent === "Evening");
+      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+      await page.waitForFunction(() => sessionStorage.getItem("profile-test-window-finished") === "1");
+      assert.equal(await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().tracks.length), 0);
+      assert.equal(await page.evaluate(async () => (await import("/src/lib/fonts.ts")).importedFontName()), null);
+      await page.evaluate(async () => {
+        const fonts = await import("/src/lib/fonts.ts");
+        await fonts.importFont({
+          name: "Evening.ttf",
+          read: async () => (await fetch("/fonts/AlteHaasGroteskBold.ttf")).arrayBuffer(),
+        });
+        await (await import("/src/lib/state.ts")).updateSettings({ font: "custom" });
+      });
+
+      await page.locator(".startup").waitFor({ state: "hidden" });
+      await page.locator("#settings-open").click();
+      assert.equal(await page.getByRole("button", { name: "New profile" }).isVisible(), true);
+      await page.evaluate(() => sessionStorage.removeItem("profile-test-window-finished"));
+      if (device === "desktop") await page.evaluate(() => sessionStorage.setItem("profile-test-scan-error", "1"));
+      await page.getByRole("button", { name: "Switch to Default" }).click();
+      await page.waitForFunction(() => document.querySelector("#profile-name")?.textContent === "Default");
+      await page.waitForFunction(async () => {
+        const app = await import("/src/lib/state.ts");
+        return app.getState().ready && app.player.snapshot().order.length > 0;
+      });
+      await page.waitForFunction(() => sessionStorage.getItem("profile-test-window-finished") === "1");
+      if (device === "desktop") {
+        await page.locator(".startup").waitFor({ state: "hidden" });
+        assert.deepEqual(await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().scanErrors),
+          ["A song could not be scanned"]);
+      }
+      await page.waitForFunction(async () => (await import("/src/lib/fonts.ts")).importedFontName() === "Default.ttf");
+      const restored = await page.evaluate(async () => {
+        const app = await import("/src/lib/state.ts");
+        const { playing, currentId, cursor, order, positionMs } = app.player.snapshot();
+        return { playing, currentId, cursor, order, positionMs, resume: app.getState().settings.resumeOnLaunch };
+      });
+      assert.equal(restored.playing, false);
+      assert.equal(restored.resume, false);
+      assert.equal(restored.currentId, beforeSwitch.currentId);
+      assert.equal(restored.cursor, beforeSwitch.cursor);
+      assert.deepEqual(restored.order, beforeSwitch.order);
+      assert.ok(Math.abs(restored.positionMs - beforeSwitch.positionMs) < 3000);
+      await page.locator(".startup").waitFor({ state: "hidden" });
+      await page.locator("#settings-open").click();
+      assert.equal(await page.getByRole("button", { name: "New profile" }).isVisible(), true);
+      const reopenApp = async () => {
+        const next = await context.newPage();
+        next.setDefaultTimeout(15000);
+        await next.route("**/profile-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
+        await next.goto(`${baseUrl}/profile-test.html?device=${device}`);
+        await next.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+        await next.locator(".startup").waitFor({ state: "hidden" });
+        await next.locator("#settings-open").click();
+        return next;
+      };
+      await page.close();
+      let reopened = await reopenApp();
+      assert.equal(await reopened.getByRole("button", { name: "New profile" }).isVisible(), true);
+      if (device !== "desktop") await reopened.locator("#settings-back").click();
+      await reopened.locator('[data-category="appearance"]').click();
+      await reopened.close();
+      reopened = await reopenApp();
+      assert.equal(await reopened.locator('[data-settings-page="appearance"]').isVisible(), true);
+      if (device !== "desktop") {
+        await reopened.locator("#settings-back").click();
+        await reopened.close();
+        reopened = await reopenApp();
+        assert.equal(await reopened.locator("#settings-dialog").evaluate((dialog) => dialog.classList.contains("is-detail")), false);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+test("an unsafe Android rollback keeps the interface blocked until restart", async () => {
+  const context = await browser.newContext({ viewport: { width: 320, height: 844 }, reducedMotion: "reduce" });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  await page.addInitScript(() => {
+    let internals;
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      configurable: true,
+      get: () => internals,
+      set(value) {
+        const invoke = value.invoke;
+        value.invoke = (command, ...args) => command === "switch_profile"
+          ? Promise.reject("PROFILE_SWITCH_RESTART_REQUIRED: rollback failed")
+          : invoke(command, ...args);
+        internals = value;
+      },
+    });
+  });
+  await page.route("**/profile-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
+  try {
+    await page.goto(`${baseUrl}/profile-test.html?device=android`);
+    await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+    await page.locator("#profile-open").click();
+    await page.getByRole("button", { name: "New profile" }).click();
+    await page.locator("#confirm-input").fill("Guest");
+    await page.locator("#confirm-accept").click();
+    await page.getByRole("button", { name: "Switch to Guest" }).click();
+    await page.waitForFunction(() => document.querySelector(".profile-startup-error")?.textContent.includes("Close and reopen Wave"));
+    assert.equal(await page.locator(".profile-startup-dialog[open]").isVisible(), true);
+    assert.equal(await page.getByRole("button", { name: "Retry loading profile" }).count(), 0);
+    assert.equal(await page.evaluate(async () => (await import("/src/lib/state.ts")).profileSwitchInProgress()), true);
+  } finally {
+    await context.close();
+  }
+});
+
+for (const device of ["desktop", "android"]) {
+  test(`${device} profile menus manage pictures, order and deletion`, async () => {
+    const context = await browser.newContext({
+      viewport: device === "desktop" ? { width: 1000, height: 800 } : { width: 320, height: 844 },
+      reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    await page.route("**/profile-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
+    try {
+      await page.goto(`${baseUrl}/profile-test.html?device=${device}`);
+      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+      await page.locator("#profile-open").click();
+      await page.getByRole("button", { name: "New profile" }).click();
+      await page.locator("#confirm-input").fill("Guest");
+      await page.locator("#confirm-accept").click();
+      const settings = page.getByRole("button", { name: "Settings for Guest" });
+      await page.waitForFunction(() => document.querySelector('[aria-label="Settings for Guest"]')?.disabled === false);
+      const guestRow = page.locator("[data-profile-row]").filter({ has: settings });
+      if (device === "desktop") {
+        assert.equal(await guestRow.evaluate((element) => getComputedStyle(element).cursor), "grab");
+        assert.equal(await settings.evaluate((element) => getComputedStyle(element).cursor), "pointer");
+      }
+      const guestHeight = await guestRow.evaluate((row) => row.getBoundingClientRect().height);
+      await settings.click();
+      await page.getByRole("menuitem", { name: "Rename" }).click();
+      assert.equal(await guestRow.evaluate((row) => row.getBoundingClientRect().height), guestHeight);
+      await page.locator("[data-profile-rename]").press("Escape");
+      const currentRow = page.locator('[data-profile-row="default"]');
+      const currentHeight = await currentRow.evaluate((row) => row.getBoundingClientRect().height);
+      await page.getByRole("button", { name: "Settings for Default" }).click();
+      await page.getByRole("menuitem", { name: "Rename" }).click();
+      assert.equal(await currentRow.evaluate((row) => row.getBoundingClientRect().height), currentHeight);
+      assert.equal(await currentRow.getByText("Current profile").count(), 0);
+      await page.locator("[data-profile-rename]").press("Escape");
+      assert.equal(await currentRow.getByText("Current profile").isVisible(), true);
+      await settings.click();
+      await page.getByRole("menuitem", { name: "Move up" }).click();
+      await page.waitForFunction(() => document.querySelector("[data-profile-row] .settings-label")?.textContent === "Guest");
+      await settings.click();
+      await page.getByRole("menuitem", { name: "Add picture" }).click();
+      await page.locator("#settings-profile-picture").setInputFiles({
+        name: "avatar.png",
+        mimeType: "image/png",
+        buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHTsAAAAASUVORK5CYII=", "base64"),
+      });
+      await page.locator("[data-profile-row] img").waitFor();
+      await settings.click();
+      await page.getByRole("menuitem", { name: "Remove picture" }).click();
+      await page.locator("[data-profile-row] img").waitFor({ state: "detached" });
+      await settings.click();
+      await page.getByRole("menuitem", { name: "Delete profile" }).click();
+      await page.locator("#confirm-accept").click();
+      await settings.waitFor({ state: "detached" });
+      assert.equal(await page.locator("[data-profile-row]").count(), 1);
+      await page.getByRole("button", { name: "Settings for Default" }).click();
+      await page.getByRole("menuitem", { name: "Add picture" }).click();
+      await page.locator("#settings-profile-picture").setInputFiles({
+        name: "avatar.png",
+        mimeType: "image/png",
+        buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHTsAAAAASUVORK5CYII=", "base64"),
+      });
+      await page.waitForFunction(() => document.querySelector("#profile-open .profile-avatar").style.backgroundImage.includes("data:image/png"));
+      await page.reload();
+      await page.waitForFunction(() => document.querySelector("#profile-open .profile-avatar").style.backgroundImage.includes("data:image/png"));
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+for (const device of ["desktop", "android"]) {
+  test(`${device} theme picker returns to Appearance only when opened from settings`, async () => {
+    const context = await browser.newContext({
+      viewport: device === "desktop" ? { width: 1000, height: 800 } : { width: 320, height: 844 },
+      reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    await page.route("**/profile-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
+    try {
+      await page.goto(`${baseUrl}/profile-test.html?device=${device}`);
+      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+      assert.equal(await page.locator("#theme-toggle").count(), 0);
+      await page.locator("#settings-open").click();
+      await page.locator('[data-category="appearance"]').click();
+      const theme = page.locator('[data-command="open-theme"]');
+      await theme.click();
+      await page.locator("#theme-dialog[open]").waitFor();
+      await page.locator("#theme-close").click();
+      await page.waitForFunction(() => {
+        const dialog = document.querySelector("#settings-dialog");
+        return dialog.open && !dialog.classList.contains("is-closed");
+      });
+      assert.equal(await theme.isVisible(), true);
+      assert.equal(await theme.evaluate((element) => document.activeElement === element), true);
+
+      await page.evaluate(() => {
+        document.querySelector('[data-command="open-theme"]').click();
+        document.querySelector("#theme-close").click();
+      });
+      await page.waitForFunction(() => {
+        const dialog = document.querySelector("#settings-dialog");
+        return dialog.open && !dialog.classList.contains("is-closed");
+      });
+
+      await theme.click();
+      await page.locator("#theme-dialog[open]").waitFor();
+      if (device === "android") {
+        await page.locator("#picker-hex").fill("#654321");
+        await page.locator("#picker-apply").click();
+      } else {
+        await page.keyboard.press("Escape");
+      }
+      await page.waitForFunction(() => {
+        const dialog = document.querySelector("#settings-dialog");
+        return dialog.open && !dialog.classList.contains("is-closed");
+      });
+      assert.equal(await theme.isVisible(), true);
+
+      await page.locator("#settings-close").click();
+      await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+      if (device === "desktop") await page.setViewportSize({ width: 720, height: 360 });
+      await page.evaluate(async () => (await import("/src/ui/theme.ts")).openTheme());
+      if (device === "desktop") {
+        assert.equal(await page.locator("#theme-dialog").evaluate((dialog) =>
+          getComputedStyle(dialog).overflowY === "auto" && dialog.scrollHeight > dialog.clientHeight), true);
+      }
+      await page.locator("#theme-close").click();
+      await page.locator("#theme-dialog").waitFor({ state: "hidden" });
+      assert.equal(await page.locator("#settings-dialog").evaluate((dialog) => dialog.open), false);
+    } finally {
+      await context.close();
+    }
+  });
+}

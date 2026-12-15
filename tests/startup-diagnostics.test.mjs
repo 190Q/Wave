@@ -25,14 +25,14 @@ test("startup failures are never reported as ready", async () => {
   let artworkCalls = 0;
   const report = async (ready, detail) => reports.push({ ready, detail });
   const artwork = async () => { artworkCalls++; };
-  await reportInitialization(async () => "library unavailable", artwork, () => "linuxPhone", report);
+  assert.equal(await reportInitialization(async () => "library unavailable", artwork, () => "linuxPhone", report), "Error: library unavailable");
   assert.equal(artworkCalls, 0);
   assert.deepEqual(reports, [{ ready: false, detail: "Error: library unavailable" }]);
   reports.length = 0;
   await reportInitialization(async () => null, async () => { throw new Error("artwork failed"); }, () => "linuxPhone", report);
   assert.deepEqual(reports, [{ ready: false, detail: "Error: artwork failed" }]);
   reports.length = 0;
-  await reportInitialization(async () => null, artwork, () => "linuxPhone", report);
+  assert.equal(await reportInitialization(async () => null, artwork, () => "linuxPhone", report), null);
   assert.deepEqual(reports, [{ ready: true, detail: "linuxPhone" }]);
 });
 

@@ -63,6 +63,7 @@ pub async fn spotify_import(
     url: String,
     download_duplicates: bool,
 ) -> Result<ImportOutcome, String> {
+    let work = crate::profiles::Work::try_start()?;
     #[cfg(all(not(desktop), not(target_os = "android")))]
     {
         let _ = (app, url, download_duplicates);
@@ -72,6 +73,7 @@ pub async fn spotify_import(
     #[cfg(target_os = "android")]
     {
         return tauri::async_runtime::spawn_blocking(move || {
+            let _work = work;
             crate::youtube_phone::run_source(&app, Service::Spotify, &url, download_duplicates)
         })
         .await
@@ -82,6 +84,7 @@ pub async fn spotify_import(
     {
         let handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
+            let _work = work;
             import_source::run_link(
                 &handle,
                 Service::Spotify,
@@ -99,6 +102,7 @@ pub async fn spotify_import(
 /// the dialog can ask before downloading them again.
 #[tauri::command]
 pub async fn spotify_plan(app: AppHandle, url: String) -> Result<ImportPlan, String> {
+    let work = crate::profiles::Work::start();
     #[cfg(all(not(desktop), not(target_os = "android")))]
     {
         let _ = (app, url);
@@ -109,6 +113,7 @@ pub async fn spotify_plan(app: AppHandle, url: String) -> Result<ImportPlan, Str
     {
         let handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
+            let _work = work;
             import_source::plan_link(&handle, Service::Spotify, &url, Output::Events)
         })
         .await

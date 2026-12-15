@@ -372,10 +372,7 @@ fn staging_dir_at(root: &Path, playlist_id: &str) -> Result<import_source::Downl
 }
 
 fn staging_dir(app: &AppHandle, playlist_id: &str) -> Result<import_source::DownloadStaging, String> {
-    let root = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("could not resolve the app data directory: {e}"))?;
+    let root = crate::profiles::data_dir(app)?;
     staging_dir_at(&root, playlist_id)
 }
 
@@ -385,9 +382,11 @@ pub async fn download_playlist(
     playlist_id: String,
     entry_ids: Vec<String>,
 ) -> Result<ImportOutcome, String> {
+    let work = crate::profiles::Work::try_start()?;
     #[cfg(target_os = "android")]
     {
         return tauri::async_runtime::spawn_blocking(move || {
+            let _work = work;
             run_phone(&app, &playlist_id, &entry_ids)
         })
         .await
@@ -404,6 +403,7 @@ pub async fn download_playlist(
     {
         let handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
+            let _work = work;
             run(&handle, &playlist_id, &entry_ids, Output::Events)
         })
         .await

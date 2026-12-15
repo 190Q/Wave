@@ -12,6 +12,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.RemoteException
+import android.os.SystemClock
 import android.util.Log
 import java.io.File
 import java.util.UUID
@@ -23,6 +24,10 @@ internal class NativePlaybackClient(private val context: Context) {
   private val pending = ArrayList<JSONObject>()
   private var receive: ((String) -> Unit)? = null
   private var visible = false
+  private var switchId: String? = null
+  private var switchRequestId: String? = null
+  private var switchReply: ((JSONObject?) -> Unit)? = null
+  private var cancelReply: ((Boolean) -> Unit)? = null
   var connected = false
     private set
 
@@ -39,7 +44,20 @@ internal class NativePlaybackClient(private val context: Context) {
     } else message.data.getString("payload")
     payload?.let {
       try {
-        receive?.invoke(it)
+        val data = JSONObject(it)
+        if (data.optString("type") == "profileSwitchReady" && data.optString("requestId") == switchId) {
+          val callback = switchReply
+          switchId = null
+          switchReply = null
+          callback?.invoke(if (data.optBoolean("ok")) data.optJSONObject("snapshot") else null)
+        } else if (data.optString("type") == "profileSwitchCancelled" && data.optString("requestId") == switchRequestId) {
+          val callback = cancelReply
+          cancelReply = null
+          switchRequestId = null
+          callback?.invoke(data.optBoolean("ok"))
+        } else {
+          receive?.invoke(it)
+        }
       } catch (error: Exception) {
         Log.w("Wave", "native playback state could not be delivered", error)
       }
@@ -106,9 +124,45 @@ internal class NativePlaybackClient(private val context: Context) {
     }
   }
 
+  fun prepareProfileSwitch(profile: String, callback: (JSONObject?) -> Unit) {
+    val id = UUID.randomUUID().toString()
+    switchId = id
+    switchRequestId = id
+    switchReply = callback
+    send(JSONObject().put("type", "prepareProfileSwitch").put("requestId", id)
+      .put("deadline", SystemClock.elapsedRealtime() + 10_000).put("profileId", profile))
+    Handler(Looper.getMainLooper()).postDelayed({
+      if (switchId == id) {
+        switchId = null
+        switchReply = null
+        callback(null)
+      }
+    }, 10_000)
+  }
+
+  fun cancelProfileSwitch(callback: (Boolean) -> Unit) {
+    val id = switchRequestId
+    if (id == null) {
+      callback(true)
+      return
+    }
+    cancelReply = callback
+    send(JSONObject().put("type", "cancelProfileSwitch").put("requestId", id))
+    Handler(Looper.getMainLooper()).postDelayed({
+      if (switchRequestId == id && cancelReply != null) {
+        cancelReply = null
+        callback(false)
+      }
+    }, 10_000)
+  }
+
   fun close() {
     connected = false
     receive = null
+    switchRequestId = null
+    switchId = null
+    switchReply = null
+    cancelReply = null
     pending.clear()
     if (bound) context.unbindService(connection)
     bound = false
@@ -118,6 +172,10 @@ internal class NativePlaybackClient(private val context: Context) {
 
 class NativePlaybackConnectionService : Service() {
   private var owner: IBinder? = null
+  private var ownerProfile: String? = null
+  private var blockedOwner: IBinder? = null
+  private var blockedProfile: String? = null
+  private var switchRequestId: String? = null
   private var ownerDeath: IBinder.DeathRecipient? = null
   private val handler = Handler(Looper.getMainLooper())
   private val messenger = Messenger(Handler(Looper.getMainLooper()) { message ->
@@ -130,7 +188,48 @@ class NativePlaybackConnectionService : Service() {
         message.data.getString("payload") ?: return@Handler true
       }
       val json = JSONObject(text)
-      when (json.getString("type")) {
+      val type = json.optString("type")
+      if (type != "cancelProfileSwitch") {
+        if (blockedOwner != null && message.replyTo?.binder === blockedOwner) return@Handler true
+        val blocked = blockedProfile
+        if (blocked != null) {
+          val selected = ProfileStorage.active(this)
+          if (selected == null || selected == blocked) return@Handler true
+          blockedProfile = null
+          switchRequestId = null
+        }
+      }
+      when (type) {
+        "prepareProfileSwitch" -> {
+          val reply = message.replyTo ?: return@Handler true
+          val requestId = json.optString("requestId")
+          val snapshot = try {
+            if (SystemClock.elapsedRealtime() > json.optLong("deadline", 0)) null
+            else NativePlayback.prepareProfileSwitch(this, json.getString("profileId"))
+          } catch (error: Exception) {
+            Log.w("Wave", "native playback could not be stopped for the profile switch", error)
+            null
+          }
+          if (snapshot != null) {
+            blockedOwner = owner
+            blockedProfile = json.getString("profileId")
+            switchRequestId = requestId
+          }
+          reply.sendState(JSONObject().put("type", "profileSwitchReady")
+            .put("requestId", requestId).put("ok", snapshot != null).put("snapshot", snapshot))
+        }
+        "cancelProfileSwitch" -> {
+          val requestId = json.optString("requestId")
+          val cancelled = switchRequestId == null || requestId == switchRequestId
+          if (cancelled && switchRequestId != null) {
+            blockedOwner = null
+            blockedProfile = null
+            switchRequestId = null
+            NativePlayback.cancelProfileSwitch()
+          }
+          message.replyTo?.sendState(JSONObject().put("type", "profileSwitchCancelled")
+            .put("requestId", requestId).put("ok", cancelled))
+        }
         "connect" -> {
           val reply = message.replyTo ?: return@Handler true
           if (!watchOwner(reply.binder)) return@Handler true
@@ -153,7 +252,7 @@ class NativePlaybackConnectionService : Service() {
           acknowledge(message, json)
         }
         "play" -> NativePlayback.play(this)
-        "pause" -> NativePlayback.pause()
+        "pause" -> NativePlayback.pause(json.optBoolean("rewind", true))
         "seek" -> {
           NativePlayback.seek(json.optLong("positionMs"))
           acknowledge(message, json)
@@ -199,12 +298,14 @@ class NativePlaybackConnectionService : Service() {
     if (owner === binder) return true
     forgetOwner()
     owner = binder
+    ownerProfile = ProfileStorage.active(this)
     val death = IBinder.DeathRecipient {
       handler.post {
         if (owner === binder) {
-          NativePlayback.setUiVisible(this, false)
+          val currentOwner = ownerProfile != null && ownerProfile == ProfileStorage.active(this)
+          if (currentOwner) NativePlayback.setUiVisible(this, false)
           forgetOwner()
-          NativePlayback.onAppClosed(this)
+          if (currentOwner) NativePlayback.onAppClosed(this)
         }
       }
     }
@@ -214,9 +315,12 @@ class NativePlaybackConnectionService : Service() {
       true
     } catch (_: RemoteException) {
       ownerDeath = null
+      val currentOwner = ownerProfile != null && ownerProfile == ProfileStorage.active(this)
       forgetOwner()
-      NativePlayback.setUiVisible(this, false)
-      NativePlayback.onAppClosed(this)
+      if (currentOwner) {
+        NativePlayback.setUiVisible(this, false)
+        NativePlayback.onAppClosed(this)
+      }
       false
     }
   }
@@ -227,6 +331,7 @@ class NativePlaybackConnectionService : Service() {
       NativePlayback.unlisten(binder)
     }
     owner = null
+    ownerProfile = null
     ownerDeath = null
   }
 
@@ -234,9 +339,10 @@ class NativePlaybackConnectionService : Service() {
 
   override fun onDestroy() {
     val ownerDied = owner?.isBinderAlive == false
-    NativePlayback.setUiVisible(this, false)
+    val currentOwner = ownerProfile != null && ownerProfile == ProfileStorage.active(this)
+    if (currentOwner) NativePlayback.setUiVisible(this, false)
     forgetOwner()
-    if (ownerDied) NativePlayback.onAppClosed(this)
+    if (ownerDied && currentOwner) NativePlayback.onAppClosed(this)
     super.onDestroy()
   }
 }

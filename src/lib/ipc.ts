@@ -28,6 +28,7 @@ import type {
   PersistedState,
   PlayRecord,
   PlayerReport,
+  Profiles,
   PlaylistMode,
   QueueTrack,
   RecommendationSeeds,
@@ -50,7 +51,86 @@ import type {
   YoutubeStatus,
 } from "../types";
 
-let invoke = tauriInvoke;
+const profileWorkCommands = new Set([
+  "scan_library", "reread_tags", "update_library", "analyse_loudness", "import_folder",
+  "import_picked_files", "import_phone_folder", "scan_phone_music", "spotify_plan", "deezer_plan",
+  "tidal_plan", "youtube_plan", "spotify_import", "deezer_import", "tidal_import", "youtube_import",
+  "import_wavelist", "export_wavelist", "generate_playlist", "download_playlist", "fetch_lyrics",
+  "fetch_covers", "fetch_genres", "edit_track", "save_song_edit", "render_editor_cuts",
+  "replace_cover", "delete_tracks", "import_analytics", "export_analytics", "spotify_connect",
+]);
+let profileWork = 0;
+let profileTransition = false;
+let profileQuiesced = false;
+const pendingProfileCalls = new Set<Promise<unknown>>();
+function guardedInvoke<T>(command: string, args?: Parameters<typeof tauriInvoke>[1], options?: Parameters<typeof tauriInvoke>[2]): Promise<T> {
+  const work = profileWorkCommands.has(command);
+  if ((profileTransition && work) || (profileQuiesced && command !== "switch_profile")) {
+    return Promise.reject(new Error("A profile switch is in progress."));
+  }
+  if (work) profileWork += 1;
+  const call = tauriInvoke<T>(command, args, options);
+  pendingProfileCalls.add(call);
+  return call.finally(() => {
+    pendingProfileCalls.delete(call);
+    if (work) profileWork -= 1;
+  });
+}
+let invoke: typeof tauriInvoke = guardedInvoke;
+
+export function profileWorkInProgress(): boolean {
+  return profileWork > 0;
+}
+
+export function blockProfileWork(blocked: boolean): void {
+  profileTransition = blocked;
+  if (!blocked) profileQuiesced = false;
+}
+
+export async function quiesceProfileIpc(): Promise<void> {
+  profileQuiesced = true;
+  await Promise.allSettled([...pendingProfileCalls]);
+}
+
+export function getProfiles(): Promise<Profiles> {
+  return invoke("get_profiles");
+}
+
+export function createProfile(name: string): Promise<Profiles> {
+  return invoke("create_profile", { name });
+}
+
+export function renameProfile(profileId: string, name: string): Promise<Profiles> {
+  return invoke("rename_profile", { profileId, name });
+}
+
+export function reorderProfiles(profileIds: string[]): Promise<Profiles> {
+  return invoke("reorder_profiles", { profileIds });
+}
+
+export function setProfilePicture(profileId: string, picture: string | null): Promise<Profiles> {
+  return invoke("set_profile_picture", { profileId, picture });
+}
+
+export function deleteProfile(profileId: string): Promise<Profiles> {
+  return invoke("delete_profile", { profileId });
+}
+
+export function switchProfile(profileId: string): Promise<void> {
+  return invoke("switch_profile", { profileId });
+}
+
+export function finishProfileSwitch(): Promise<void> {
+  return invoke("finish_profile_switch");
+}
+
+export function finishProfileWindowSwitch(): Promise<void> {
+  return invoke("finish_profile_window_switch");
+}
+
+export function acknowledgeProfileSwitch(): Promise<void> {
+  return invoke("acknowledge_profile_switch");
+}
 
 export function countDiagnosticIpc(count: () => void): () => void {
   const original = invoke;

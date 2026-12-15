@@ -12,6 +12,7 @@ struct Task<'a> {
 struct LibraryWork(PluginHandle<Wry>);
 
 pub struct Guard {
+    _work: crate::profiles::Work,
     plugin: Option<LibraryWork>,
     id: String,
 }
@@ -19,6 +20,7 @@ pub struct Guard {
 impl Guard {
     pub fn start(app: &AppHandle, label: &str) -> Self {
         let guard = Self {
+            _work: crate::profiles::Work::start(),
             plugin: app
                 .try_state::<LibraryWork>()
                 .map(|plugin| plugin.inner().clone()),

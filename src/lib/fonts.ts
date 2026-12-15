@@ -1,6 +1,7 @@
 import { createStore, get, set } from "idb-keyval";
 import type { FontChoice } from "../types";
 import { getState, subscribe } from "./state";
+import { activeProfileId, loadProfiles, profileStorageKey } from "./profiles";
 
 export const FONT_OPTIONS: { value: Exclude<FontChoice, "custom">; label: string; description: string; family: string }[] = [
   { value: "alte-haas", label: "Alte Haas Grotesk", description: "Wave's original typeface.", family: '"Alte Haas Grotesk"' },
@@ -77,7 +78,7 @@ export function mountFonts(): void {
   subscribe(applyFont);
   applyFont();
   const current = generation;
-  void get<StoredFont>("custom", store).then(async (saved) => {
+  void loadProfiles().then(() => get<StoredFont>(profileStorageKey("custom", activeProfileId()), store)).then(async (saved) => {
     if (!saved || typeof saved.name !== "string" || !(saved.data instanceof ArrayBuffer)) return;
     const face = await loadFace(saved.data);
     if (generation === current) installFace(saved.name, face);
@@ -88,7 +89,7 @@ export async function importFont(candidate: FontCandidate): Promise<void> {
   const data = await candidate.read();
   const face = await loadFace(data);
   try {
-    await set("custom", { name: candidate.name, data } satisfies StoredFont, store);
+    await set(profileStorageKey("custom", activeProfileId()), { name: candidate.name, data } satisfies StoredFont, store);
   } catch {
     throw new Error("Could not save the font on this device.");
   }

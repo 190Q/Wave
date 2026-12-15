@@ -130,15 +130,16 @@ function setup(device, height) {
 
 const { mountTheme, openTheme } = await vite.ssrLoadModule("/src/ui/theme.ts");
 const { createPanel } = await vite.ssrLoadModule("/src/ui/drop.ts");
+const { claimPopup, releasePopup } = await vite.ssrLoadModule("/src/ui/popups.ts");
 
-test("the theme shortcut opens the appropriate panel without closing an open drop", () => {
+test("the theme shortcut opens the picker at any window height", () => {
   for (const height of [800, 350]) {
-    const { elements, dialog } = setup("desktop", height);
+    const { dialog } = setup("desktop", height);
     mountTheme();
     openTheme();
-    assert.equal(height === 800 ? dialog.open : elements["theme-toggle"].classList.contains("is-open"), true);
+    assert.equal(dialog.open, true);
     openTheme();
-    assert.equal(height === 800 ? dialog.open : elements["theme-toggle"].classList.contains("is-open"), true);
+    assert.equal(dialog.open, true);
   }
 });
 
@@ -146,7 +147,7 @@ for (const device of ["android", "linuxPhone"]) {
   test(`${device} applies the whole theme immediately without a full-screen sweep`, () => {
     const { context, elements } = setup(device, 800);
     mountTheme();
-    elements["theme-toggle-face"].dispatch("click");
+    openTheme();
     const swatch = new Element();
     swatch.dataset.theme = "#456789";
     elements["theme-list"].dispatch("click", { target: swatch });
@@ -157,18 +158,18 @@ for (const device of ["android", "linuxPhone"]) {
   });
 
   test(`${device} theme stays open when the full-screen background is pressed`, () => {
-    const { elements, dialog } = setup(device, 800);
+    const { dialog } = setup(device, 800);
     mountTheme();
-    elements["theme-toggle-face"].dispatch("click");
+    openTheme();
     dialog.dispatch("pointerdown", { target: dialog, button: 0 });
     assert.equal(dialog.open, true);
     assert.equal(dialog.classList.contains("is-closed"), false);
   });
 
-  test(`${device} theme picks close the dialog without opening the compact drop`, async () => {
+  test(`${device} theme picks close the dialog`, async () => {
     const { context, elements, dialog } = setup(device, 800);
     mountTheme();
-    elements["theme-toggle-face"].dispatch("click");
+    openTheme();
     assert.equal(dialog.open, true);
 
     dialog.scrollHeight = 800;
@@ -178,12 +179,10 @@ for (const device of ["android", "linuxPhone"]) {
 
     assert.equal(context.state.settings.theme, "#abcdef");
     assert.equal(dialog.classList.contains("is-closed"), true);
-    assert.equal(elements["theme-toggle"].classList.contains("is-open"), false);
     await new Promise((resolve) => setTimeout(resolve, 250));
     assert.equal(dialog.open, false);
-    assert.equal(elements["theme-toggle"].classList.contains("is-open"), false);
 
-    elements["theme-toggle-face"].dispatch("click");
+    openTheme();
     assert.equal(dialog.open, true);
     assert.equal(dialog.classList.contains("is-closed"), false);
     elements["picker-hex"].value = "#654321";
@@ -191,32 +190,28 @@ for (const device of ["android", "linuxPhone"]) {
     elements["picker-apply"].dispatch("click");
     assert.equal(context.state.settings.theme, "#654321");
     assert.equal(dialog.classList.contains("is-closed"), true);
-    assert.equal(elements["theme-toggle"].classList.contains("is-open"), false);
     await new Promise((resolve) => setTimeout(resolve, 250));
     assert.equal(dialog.open, false);
-    assert.equal(elements["theme-toggle"].classList.contains("is-open"), false);
 
-    elements["theme-toggle-face"].dispatch("click");
+    openTheme();
     window.innerHeight = 350;
     window.dispatch("resize");
     assert.equal(dialog.open, true);
     assert.equal(dialog.classList.contains("is-closed"), false);
-    assert.equal(elements["theme-toggle"].classList.contains("is-open"), false);
   });
 
   test(`${device} opens the modal even below the desktop height minimum`, () => {
-    const { elements, dialog } = setup(device, 350);
+    const { dialog } = setup(device, 350);
     mountTheme();
-    elements["theme-toggle-face"].dispatch("click");
+    openTheme();
     assert.equal(dialog.open, true);
-    assert.equal(elements["theme-toggle"].classList.contains("is-open"), false);
   });
 }
 
 test("desktop theme backdrop presses still close the dialog", () => {
-  const { elements, dialog } = setup("desktop", 800);
+  const { dialog } = setup("desktop", 800);
   mountTheme();
-  elements["theme-toggle-face"].dispatch("click");
+  openTheme();
   dialog.dispatch("pointerdown", { target: dialog, button: 0 });
   assert.equal(dialog.classList.contains("is-closed"), true);
 });
@@ -224,7 +219,7 @@ test("desktop theme backdrop presses still close the dialog", () => {
 test("desktop theme picks keep the dialog open while it fits", () => {
   const { context, elements, dialog } = setup("desktop", 800);
   mountTheme();
-  elements["theme-toggle-face"].dispatch("click");
+  openTheme();
   const swatch = new Element();
   swatch.dataset.theme = "#abcdef";
   elements["theme-list"].dispatch("click", { target: swatch });
@@ -239,21 +234,37 @@ test("desktop theme picks keep the dialog open while it fits", () => {
   assert.equal(context.state.settings.theme, "#654321");
   assert.equal(dialog.open, true);
   assert.equal(dialog.classList.contains("is-closed"), false);
-  assert.equal(elements["theme-toggle"].classList.contains("is-open"), false);
 });
 
-test("desktop panels still use the compact drop when they no longer fit", () => {
+test("desktop theme remains scrollable when its content grows", () => {
   const { elements, dialog } = setup("desktop", 800);
   mountTheme();
-  elements["theme-toggle-face"].dispatch("click");
+  openTheme();
   assert.equal(dialog.open, true);
 
   dialog.scrollHeight = 800;
   const swatch = new Element();
   swatch.dataset.theme = "#abcdef";
   elements["theme-list"].dispatch("click", { target: swatch });
-  assert.equal(dialog.classList.contains("is-closed"), true);
-  assert.equal(elements["theme-toggle"].classList.contains("is-open"), true);
+  assert.equal(dialog.classList.contains("is-closed"), false);
+});
+
+test("theme close restores its caller unless another popup takes over", async () => {
+  const { elements } = setup("desktop", 800);
+  let restored = 0;
+  mountTheme();
+  openTheme(() => { restored += 1; });
+  elements["theme-close"].dispatch("click");
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.equal(restored, 1);
+
+  openTheme(() => { restored += 1; });
+  elements["theme-close"].dispatch("click");
+  const other = () => {};
+  claimPopup(other);
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.equal(restored, 1);
+  releasePopup(other);
 });
 
 test("closed panels do not measure whether the dialog fits", () => {

@@ -401,7 +401,7 @@ fn scan(call: &Call) -> Outcome {
         call.app.state::<Store>(),
         call.app.state::<Catalog>(),
         true,
-    );
+    )?;
 
     // The window applies this exactly as if it had scanned itself, so the two
     // never disagree about what the library holds.

@@ -47,4 +47,22 @@ class MusicDocumentPathsTest {
       }
     }
   }
+
+  @Test
+  fun profileRootsCannotReuseAnotherProfilesDocuments() {
+    val songs = temp.newFolder("profile-songs")
+    val id = "1c9ea623-14c8-4471-8354-1b0ff6af8b18"
+    val other = "81d2cc4e-b0e6-4bbb-8c0c-7c7cd871d218"
+    val root = ProfileStorage.rootId("songs", id)
+    val audio = File(songs, "song.wav").apply { writeText("audio") }
+    assertEquals("songs", ProfileStorage.rootId("songs", "default"))
+    assertEquals("wave-media", ProfileStorage.preferences("wave-media", "default"))
+    assertEquals("wave-media-$id", ProfileStorage.preferences("wave-media", id))
+    assertEquals(audio.canonicalFile, MusicDocumentPaths.resolve(songs, "$root/song.wav", root))
+    for (stale in listOf("songs/song.wav", "${ProfileStorage.rootId("songs", other)}/song.wav")) {
+      assertThrows(FileNotFoundException::class.java) {
+        MusicDocumentPaths.resolve(songs, stale, root)
+      }
+    }
+  }
 }

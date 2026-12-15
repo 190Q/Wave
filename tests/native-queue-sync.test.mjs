@@ -63,6 +63,7 @@ globalThis.window = {
 globalThis.requestAnimationFrame = () => ++timer;
 globalThis.__nativeQueueListeners = listeners;
 globalThis.__nativeQueueIpc = new Proxy({
+  getProfiles: async () => ({ activeId: "default", profiles: [{ id: "default", name: "Default" }], restoreOnSwitch: false }),
   loadState: async () => clone(backend),
   patchSettings: async (patch) => {
     backend.settings = { ...backend.settings, ...patch };

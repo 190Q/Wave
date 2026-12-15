@@ -94,6 +94,9 @@ static NORMAL_FRAME: Mutex<Option<WindowGeometry>> = Mutex::new(None);
 #[cfg(desktop)]
 static LAST_FRAME: Mutex<Option<WindowGeometry>> = Mutex::new(None);
 
+#[cfg(desktop)]
+static PROFILE_WINDOW_PENDING: Mutex<Option<bool>> = Mutex::new(None);
+
 /// One band of the equaliser.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -562,7 +565,11 @@ pub struct Store {
 impl Store {
     pub fn load<R: Runtime>(app: &AppHandle<R>) -> Result<Self, String> {
         note_min_frame(app);
-        let path = initial_state_path(app)?;
+        Self::load_profile(app, &crate::profiles::active_id(app))
+    }
+
+    pub fn load_profile<R: Runtime>(app: &AppHandle<R>, profile: &str) -> Result<Self, String> {
+        let path = initial_state_path_for(app, profile)?;
         let store = Self::load_at_path(&path, is_hyprland_session())?;
         #[cfg(desktop)]
         let shared = crate::dev_library::shared();
@@ -574,6 +581,11 @@ impl Store {
             }
         }
         Ok(store)
+    }
+
+    pub fn replace(&self, next: Self) {
+        let _operation = self.settings_operation();
+        *self.guard() = next.inner.into_inner().unwrap_or_else(|error| error.into_inner());
     }
 
     fn load_at_path(path: &Path, hyprland: bool) -> Result<Self, String> {
@@ -682,10 +694,7 @@ fn migrate_android_playback_close(state: &mut PersistedState) {
 }
 
 fn state_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| format!("could not resolve the app config directory: {e}"))?;
+    let dir = crate::profiles::config_dir(app)?;
     fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
     Ok(dir.join(STATE_FILE))
 }
@@ -694,12 +703,22 @@ pub fn state_file<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     state_path(app)
 }
 
-fn initial_state_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+fn initial_state_path_for<R: Runtime>(app: &AppHandle<R>, profile: &str) -> Result<PathBuf, String> {
+    let local = crate::profiles::scoped(
+        app.path().app_config_dir().map_err(|error| error.to_string())?,
+        profile,
+    ).join(STATE_FILE);
     #[cfg(desktop)]
     if crate::dev_library::shared() {
-        return Ok(crate::dev_library::installed_config_dir(app)?.join(STATE_FILE));
+        if local.is_file() {
+            return Ok(local);
+        }
+        return Ok(crate::profiles::scoped(
+            crate::dev_library::installed_config_dir(app)?,
+            profile,
+        ).join(STATE_FILE));
     }
-    state_path(app)
+    Ok(local)
 }
 
 fn state_backup_path(path: &Path) -> PathBuf {
@@ -853,11 +872,20 @@ pub fn remap_ids<R: Runtime>(
     tracks: &HashMap<String, String>,
     playlists: &HashMap<String, String>,
 ) -> Result<(), String> {
+    remap_ids_at(store, &state_path(app)?, tracks, playlists)
+}
+
+pub fn remap_ids_at(
+    store: &Store,
+    path: &Path,
+    tracks: &HashMap<String, String>,
+    playlists: &HashMap<String, String>,
+) -> Result<(), String> {
     if tracks.is_empty() && playlists.is_empty() {
         return Ok(());
     }
 
-    store.update_saved(app, |state| {
+    store.update_at_path(path, |state| {
         state.likes = remap(&std::mem::take(&mut state.likes), tracks);
 
         for (id, bookmarks) in std::mem::take(&mut state.bookmarks) {
@@ -923,6 +951,7 @@ pub fn remember_import<R: Runtime>(app: &AppHandle<R>, record: ImportRecord) {
 
 #[tauri::command(async)]
 pub fn get_state(app: AppHandle, store: State<'_, Store>) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     // Playlists live in the catalog, so the cached copy is refreshed on read.
     playlists::refresh(&app, &store)
 }
@@ -1031,6 +1060,7 @@ pub fn patch_settings(
     store: State<'_, Store>,
     patch: Map<String, Value>,
 ) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     patch_settings_with(&app, &store, patch, |_| {}).map_err(|error| error.to_string())
 }
 
@@ -1040,6 +1070,7 @@ pub fn set_settings(
     store: State<'_, Store>,
     mut settings: Settings,
 ) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     sanitise_settings(&mut settings);
     let _operation = store.settings_operation();
     let path = state_path(&app)?;
@@ -1055,15 +1086,56 @@ pub fn set_settings(
     Ok(committed)
 }
 
-fn apply_settings_changes(app: &AppHandle, store: &Store, before: &Settings, after: &Settings) {
-    #[cfg(not(desktop))]
-    let _ = store;
+pub(crate) fn apply_settings_changes(app: &AppHandle, store: &Store, before: &Settings, after: &Settings) {
+    apply_settings_changes_with(app, store, before, after, false);
+}
+
+pub(crate) fn apply_profile_settings(app: &AppHandle, store: &Store, before: &Settings, after: &Settings) {
     #[cfg(desktop)]
-    if before.mini_player != after.mini_player
-        || before.mini_corner != after.mini_corner
     {
-        apply_window_settings(app, store, before.mini_player);
-    } else if before.always_on_top != after.always_on_top {
+        *PROFILE_WINDOW_PENDING.lock().unwrap_or_else(|error| error.into_inner()) = Some(before.mini_player);
+        let frame = store.snapshot().window;
+        *NORMAL_FRAME.lock().unwrap_or_else(|error| error.into_inner()) = frame.clone();
+        *LAST_FRAME.lock().unwrap_or_else(|error| error.into_inner()) = frame.clone();
+        remember_mini_return_frame(frame.clone());
+    }
+    apply_settings_changes_with(app, store, before, after, true);
+}
+
+#[tauri::command]
+pub fn finish_profile_window_switch(app: AppHandle, store: State<'_, Store>) -> Result<(), String> {
+    let _work = crate::profiles::Work::try_start()?;
+    #[cfg(desktop)]
+    {
+        let was_mini = *PROFILE_WINDOW_PENDING.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(was_mini) = was_mini {
+            let window = app.get_webview_window("main").ok_or("The main window is unavailable.")?;
+            let current = store.snapshot();
+            if !was_mini && !current.settings.mini_player && current.settings.remember_window {
+                if let Some(frame) = current.window {
+                    if !frame.maximized || !window_is_maximized(&window) {
+                        apply_geometry(&app, &window, &frame, SnapPart::Frame);
+                    }
+                }
+            }
+            apply_window_settings_with(&app, &store, was_mini, false);
+            *PROFILE_WINDOW_PENDING.lock().unwrap_or_else(|error| error.into_inner()) = None;
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = (app, store);
+    Ok(())
+}
+
+fn apply_settings_changes_with(app: &AppHandle, store: &Store, before: &Settings, after: &Settings, profile_switch: bool) {
+    #[cfg(not(desktop))]
+    let _ = (store, profile_switch);
+    #[cfg(desktop)]
+    if !profile_switch && (before.mini_player != after.mini_player
+        || before.mini_corner != after.mini_corner)
+    {
+        apply_window_settings_with(app, store, before.mini_player, true);
+    } else if !profile_switch && before.always_on_top != after.always_on_top {
         // Only the stacking changed, so the window is left where it stands.
         if let Some(window) = app.get_webview_window("main") {
             let _ = window
@@ -1105,6 +1177,7 @@ pub fn place_mini_player(
     store: State<'_, Store>,
     corner: u8,
 ) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     let _operation = store.settings_operation();
     let corner = corner.clamp(1, MINI_CORNER_COUNT);
     let committed = store.update_saved(&app, |state| state.settings.mini_corner = corner)?;
@@ -1121,6 +1194,7 @@ pub fn place_mini_player(
     store: State<'_, Store>,
     corner: u8,
 ) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     let _operation = store.settings_operation();
     let _ = corner;
     store.update_saved(&app, |state| state.settings.mini_corner = DEFAULT_MINI_CORNER)
@@ -1303,8 +1377,10 @@ fn resize_outer<R: Runtime>(
         (wanted.height * scale).round() as u32,
     );
 
-    let border = match (window.outer_size(), window.inner_size()) {
-        (Ok(outer), Ok(inner)) => tauri::PhysicalSize::new(
+    let outer = window.outer_size().ok();
+    let inner = window.inner_size().ok();
+    let border = match (outer, inner) {
+        (Some(outer), Some(inner)) => tauri::PhysicalSize::new(
             outer.width.saturating_sub(inner.width),
             outer.height.saturating_sub(inner.height),
         ),
@@ -1315,7 +1391,9 @@ fn resize_outer<R: Runtime>(
         rect.width.saturating_sub(border.width),
         rect.height.saturating_sub(border.height),
     );
-    let _ = window.set_size(client);
+    if outer != Some(rect) {
+        let _ = window.set_size(client);
+    }
     client
 }
 
@@ -1357,6 +1435,11 @@ fn frame_overlap_is_visible(across: i32, down: i32, width: i32, height: i32) -> 
 
 #[cfg(desktop)]
 pub fn apply_window_settings<R: Runtime>(app: &AppHandle<R>, store: &Store, was_mini: bool) {
+    apply_window_settings_with(app, store, was_mini, true);
+}
+
+#[cfg(desktop)]
+fn apply_window_settings_with<R: Runtime>(app: &AppHandle<R>, store: &Store, was_mini: bool, save_frame: bool) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
@@ -1366,10 +1449,12 @@ pub fn apply_window_settings<R: Runtime>(app: &AppHandle<R>, store: &Store, was_
     let _ = window.set_always_on_top(mini || current.settings.always_on_top);
 
     if mini {
-        if !was_mini || mini_return_frame().is_none() {
+        if !was_mini || (save_frame && mini_return_frame().is_none()) {
             if let Some(geometry) = read_frame(&window) {
-                remember_mini_return_frame(Some(geometry.clone()));
-                if !was_mini && current.settings.remember_window {
+                if save_frame || mini_return_frame().is_none() {
+                    remember_mini_return_frame(Some(geometry.clone()));
+                }
+                if save_frame && !was_mini && current.settings.remember_window {
                     store.edit(|state| state.window = Some(geometry));
                     let _ = store.save(app);
                 }
@@ -1381,7 +1466,10 @@ pub fn apply_window_settings<R: Runtime>(app: &AppHandle<R>, store: &Store, was_
         let _ = window.set_min_size(Some(size));
         let _ = window.set_resizable(false);
         let _ = window.set_maximizable(false);
-        let _ = window.set_size(size);
+        let target = size.to_physical::<u32>(window.scale_factor().unwrap_or(1.0));
+        if window.inner_size().ok() != Some(target) {
+            let _ = window.set_size(size);
+        }
         if let Some(monitor) = monitor {
             place_in_corner(&window, &monitor, current.settings.mini_corner);
         }
@@ -1395,6 +1483,9 @@ pub fn apply_window_settings<R: Runtime>(app: &AppHandle<R>, store: &Store, was_
         let _ = window.set_min_size(Some(tauri::LogicalSize::new(width, height)));
         if let Some(geometry) = mini_return_frame().or(current.window) {
             apply_geometry(app, &window, &geometry, SnapPart::Frame);
+        } else if let Some(config) = app.config().app.windows.iter().find(|config| config.label == "main") {
+            let _ = window.set_size(tauri::LogicalSize::new(config.width, config.height));
+            let _ = window.center();
         }
         remember_mini_return_frame(None);
     }
@@ -1437,6 +1528,10 @@ pub fn watch_window<R: Runtime>(app: &AppHandle<R>) {
 
 #[cfg(desktop)]
 fn note_window_frame<R: Runtime>(app: &AppHandle<R>) {
+    let Ok(_work) = crate::profiles::Work::try_start() else { return };
+    if PROFILE_WINDOW_PENDING.lock().unwrap_or_else(|error| error.into_inner()).is_some() {
+        return;
+    }
     let Some(store) = app.try_state::<Store>() else {
         return;
     };
@@ -1518,6 +1613,10 @@ pub fn restore_window_geometry<R: Runtime>(app: &AppHandle<R>, store: &Store) {
 #[cfg(desktop)]
 #[tauri::command]
 pub fn save_window_geometry(app: AppHandle, store: State<'_, Store>) -> Result<(), String> {
+    let _work = crate::profiles::Work::try_start()?;
+    if PROFILE_WINDOW_PENDING.lock().unwrap_or_else(|error| error.into_inner()).is_some() {
+        return Ok(());
+    }
     let current = store.snapshot();
     if !current.settings.remember_window {
         return Ok(());
@@ -1544,6 +1643,7 @@ pub fn save_window_geometry(app: AppHandle, store: State<'_, Store>) -> Result<(
 #[cfg(desktop)]
 #[tauri::command]
 pub fn reset_window_geometry(app: AppHandle, store: State<'_, Store>) -> Result<(), String> {
+    let _work = crate::profiles::Work::try_start()?;
     store.update_saved(&app, |state| state.window = None).map(|_| ())
 }
 
@@ -1555,6 +1655,7 @@ pub fn save_window_slot(
     store: State<'_, Store>,
     slot: usize,
 ) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     if slot >= SLOT_COUNT {
         return Err(format!("slot {slot} is out of range"));
     }
@@ -1592,6 +1693,7 @@ pub fn apply_window_slot(
     slot: usize,
     part: SnapPart,
 ) -> Result<(), String> {
+    let _work = crate::profiles::Work::try_start()?;
     let state = store.snapshot();
     let Some(Some(saved)) = state.window_slots.get(slot) else {
         return Err("no window frame is saved for that slot".to_string());
@@ -1638,6 +1740,7 @@ pub fn save_window_slot(
     store: State<'_, Store>,
     slot: usize,
 ) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     let _ = (app, slot);
     Ok(store.snapshot())
 }
@@ -1661,6 +1764,7 @@ pub fn set_session(
     store: State<'_, Store>,
     session: Session,
 ) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     #[cfg(target_os = "linux")]
     if let Some(player) = app.try_state::<crate::linux_playback::NativePlayback>() {
         return player.save_frontend_session(&app, session);
@@ -1674,6 +1778,7 @@ pub fn toggle_like(
     store: State<'_, Store>,
     track_id: String,
 ) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     store.update_saved(&app, |state| {
         if let Some(index) = state.likes.iter().position(|t| *t == track_id) {
             state.likes.remove(index);
@@ -1691,6 +1796,7 @@ pub fn set_likes(
     track_ids: Vec<String>,
     liked: bool,
 ) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     store.update_saved(&app, |state| {
         let mut held: HashSet<String> = state.likes.iter().cloned().collect();
         if liked {
@@ -1715,6 +1821,7 @@ pub fn save_bookmark(
     track_id: String,
     bookmark: Bookmark,
 ) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     store.update_saved(&app, |state| {
         let bookmarks = state.bookmarks.entry(track_id).or_default();
         if let Some(existing) = bookmarks.iter_mut().find(|entry| entry.id == bookmark.id) {
@@ -1732,6 +1839,7 @@ pub fn delete_bookmark(
     track_id: String,
     bookmark_id: String,
 ) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     store.update_saved(&app, |state| {
         if let Some(bookmarks) = state.bookmarks.get_mut(&track_id) {
             bookmarks.retain(|entry| entry.id != bookmark_id);
@@ -1758,6 +1866,23 @@ mod tests {
 
     fn patch(value: Value) -> Map<String, Value> {
         value.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn replacing_profile_state_does_not_change_the_previous_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.json");
+        let second = dir.path().join("second.json");
+        let store = test_store(PersistedState::default());
+        store.update_at_path(&first, |state| state.likes.push("first".into())).unwrap();
+        let next = test_store(PersistedState::default());
+        next.update_at_path(&second, |state| state.likes.push("second".into())).unwrap();
+        store.replace(next);
+        store.update_at_path(&second, |state| state.likes.push("new".into())).unwrap();
+        assert_eq!(read_state_at_path(&first).unwrap().likes, ["first"]);
+        assert_eq!(read_state_at_path(&second).unwrap().likes, ["second", "new"]);
+        store.replace(Store::load_at_path(&first, false).unwrap());
+        assert_eq!(store.snapshot().likes, ["first"]);
     }
 
     #[test]

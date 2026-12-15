@@ -71,6 +71,32 @@ struct LogFile<'a> {
 pub struct Session(PluginHandle<Wry>);
 
 impl Session {
+    pub fn prepare_profile_switch(&self, profile: &str) -> Result<serde_json::Value, String> {
+        let result = self.0.run_mobile_plugin::<serde_json::Value>(
+            "prepareProfileSwitch", serde_json::json!({ "profileId": profile }),
+        )
+            .map_err(|error| format!("Could not stop Android playback: {error}"))?;
+        result.get("snapshot").cloned().ok_or_else(|| "Android playback returned no checkpoint.".to_string())
+    }
+
+    pub fn cancel_profile_switch(&self) -> Result<(), String> {
+        self.0.run_mobile_plugin::<serde_json::Value>("cancelProfileSwitch", ())
+            .map(|_| ())
+            .map_err(|error| format!("Could not cancel the Android profile switch: {error}"))
+    }
+
+    pub fn finish_profile_switch(&self) -> Result<(), String> {
+        self.0.run_mobile_plugin::<serde_json::Value>("finishProfileSwitch", ())
+            .map(|_| ())
+            .map_err(|error| format!("Could not prepare Android playback: {error}"))
+    }
+
+    pub fn resume_profile_switch(&self) -> Result<(), String> {
+        self.0.run_mobile_plugin::<serde_json::Value>("resumeProfileSwitch", ())
+            .map(|_| ())
+            .map_err(|error| format!("Could not resume Android playback: {error}"))
+    }
+
     pub fn open_music_folder(&self) -> Result<(), String> {
         self.0
             .run_mobile_plugin::<serde_json::Value>("openMusicFolder", ())

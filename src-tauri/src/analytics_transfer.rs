@@ -612,7 +612,9 @@ fn restore(analytics: &Analytics, catalog: &Catalog, bytes: &[u8]) -> Result<(),
 
 #[tauri::command]
 pub async fn export_analytics(app: AppHandle, path: String) -> Result<(), String> {
+    let work = crate::profiles::Work::try_start()?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         let analytics = app.state::<Analytics>();
         if !analytics.path().as_os_str().is_empty()
             && fs::canonicalize(&path)
@@ -1006,7 +1008,9 @@ mod tests {
 
 #[tauri::command]
 pub async fn import_analytics(app: AppHandle, path: String) -> Result<(), String> {
+    let work = crate::profiles::Work::start();
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         let bytes = transfer::read_bytes(&app, &path)?;
         restore(&app.state::<Analytics>(), &app.state::<Catalog>(), &bytes)
     })

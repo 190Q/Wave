@@ -56,9 +56,11 @@ import {
   mountAnalytics,
   notePlaybackError,
   noteTrackEnded,
+  prepareAnalyticsTransfer,
   reclaimPlaybackOwnership,
   recordEvent,
   rememberTracks,
+  suspendAnalytics,
 } from "./analytics";
 import { uiActive } from "./activity";
 import { nearbyArtwork } from "./artwork-priority";
@@ -78,8 +80,10 @@ import { gainFor } from "./loudness";
 import { LinuxNativeAudioEngine } from "./linux-native-audio";
 import { parseLrc } from "./lrc";
 import { MAX_VOLUME, MIN_VOLUME, Player, easeOutCubic } from "./player";
+import { acknowledgeProfileSwitch, activeProfileId, currentProfiles, loadProfiles, profileStorageKey } from "./profiles";
 import { newestSession, readSessionRecovery, SESSION_RECOVERY_KEY } from "./session-recovery";
 import { editedTime, sourceTime } from "./song-edit";
+import { PROFILE_TRANSITION_KEY, showProfileTransition, showProfileTransitionError, showProfileTransitionRetry } from "../ui/startup";
 
 /** Follows whatever the current artwork produced. */
 export const ADAPTIVE_THEME = "adaptive";
@@ -224,6 +228,96 @@ export interface AppState {
   updateProgress: UpdateProgress | null;
   /** What a check or an install said when it went wrong. */
   updateError: string | null;
+}
+
+let profileSwitching = false;
+let profileReady = false;
+
+export function profileSwitchInProgress(): boolean {
+  return profileSwitching;
+}
+
+export function profileInitialised(): boolean {
+  return profileReady;
+}
+
+export function profileWorkInProgress(): boolean {
+  return !profileReady || currentProfiles()?.restoreOnSwitch === true || !state.ready ||
+    state.scanning || state.folderImport !== null || state.analysing !== null ||
+    state.libraryUpdateProgress !== null || state.updateProgress !== null || loudnessRunning ||
+    genresRunning || transferPending || downloading || exporting ||
+    [state.importing, state.transferProgress, state.generateProgress, state.downloadProgress,
+      state.lyricsProgress, state.coversProgress, state.genresProgress].some(jobRunning) ||
+    ipc.profileWorkInProgress();
+}
+
+export async function switchProfile(profileId: string): Promise<void> {
+  if (profileSwitching || profileWorkInProgress()) {
+    throw new Error("Wait for the current work to finish before switching profiles.");
+  }
+  profileSwitching = true;
+  persistenceFlushing = true;
+  ipc.blockProfileWork(true);
+  let hideTransition = (): void => {};
+  let committed = false;
+  const failures = settingsWriteFailures;
+  const wasPlaying = player.snapshot().playing;
+  try {
+    hideTransition = showProfileTransition();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    if (wasPlaying) {
+      nativeAudio?.pauseForProfileSwitch();
+      player.pause(false);
+      player.finishTransitions();
+      if (linuxNativeAudio?.active || linuxNativeAudio?.pending) {
+        const paused = await linuxNativeAudio.command(linuxCommand("pause", { flag: false }));
+        if (paused.report.playing) throw new Error("Could not pause playback.");
+      }
+    }
+    if (persistTimer !== null) window.clearTimeout(persistTimer);
+    if (volumeTimer !== null) window.clearTimeout(volumeTimer);
+    if (autosaveTimer !== null) window.clearInterval(autosaveTimer);
+    if (checkpointTimer !== null) window.clearInterval(checkpointTimer);
+    persistTimer = null;
+    volumeTimer = null;
+    autosaveTimer = null;
+    checkpointTimer = null;
+    await Promise.all([settingsWrites, likesWrites, playlistsWrites, bookmarksWrites, audiobookSnapshots]);
+    while (volumeUnsaved) {
+      if (!(await saveVolume())) throw new Error("Could not save the volume.");
+    }
+    await flushEq();
+    if (eqUnsaved || settingsWriteFailures !== failures) throw new Error("Could not save the settings.");
+    suspendAnalytics(true);
+    await prepareAnalyticsTransfer();
+    await persistSession(true, true);
+    if (profileWorkInProgress()) throw new Error("Wait for the current work to finish before switching profiles.");
+    if (device() === "desktop") await ipc.saveWindowGeometry();
+    await ipc.quiesceProfileIpc();
+    window.sessionStorage.setItem(PROFILE_TRANSITION_KEY, "1");
+    await ipc.switchProfile(profileId);
+    committed = true;
+    window.location.reload();
+  } catch (error) {
+    if (String(error).includes("PROFILE_SWITCH_RESTART_REQUIRED:")) {
+      showProfileTransitionError("The profile could not be switched safely. Close and reopen Wave.");
+      return;
+    }
+    if (committed) {
+      showProfileTransitionRetry(error);
+      return;
+    }
+    window.sessionStorage.removeItem(PROFILE_TRANSITION_KEY);
+    hideTransition();
+    suspendAnalytics(false);
+    profileSwitching = false;
+    persistenceFlushing = false;
+    ipc.blockProfileWork(false);
+    if (wasPlaying) player.play();
+    syncLinuxNativePlayback();
+    syncPersistenceTimers();
+    throw error;
+  }
 }
 
 const chapterCache = new Map<string, { track: Track; promise: Promise<PlaybackChapter[]>; chapters: PlaybackChapter[]; loaded: boolean }>();
@@ -534,6 +628,7 @@ let miniPlayerWritesPending = 0;
 let miniPlayerExitVersion: number | null = null;
 let settingsEpoch = 0;
 let settingsVersion = 0;
+let settingsWriteFailures = 0;
 const settingVersions: Partial<Record<keyof Settings, number>> = {};
 let likesWrites: Promise<void> = Promise.resolve();
 let likesPending = 0;
@@ -620,6 +715,7 @@ function queueSettingsWrite(
       applySettingsFields(next.settings, versions);
       emit();
     } catch (error) {
+      settingsWriteFailures += 1;
       if (restoreOnFailure && confirmedSettings) {
         applySettingsFields(confirmedSettings, versions);
         emit();
@@ -1329,7 +1425,7 @@ function commandForLinux(previous: PlayerReport, next: PlayerReport): ApiCommand
 }
 
 function syncLinuxNativePlayback(): void {
-  if (!linuxNativeAudio || !state.ready || applyingLinuxNativeStatus) {
+  if (!linuxNativeAudio || !state.ready || applyingLinuxNativeStatus || profileSwitching) {
     return;
   }
   const snapshot = player.snapshot();
@@ -2096,7 +2192,7 @@ async function drainColours(): Promise<void> {
           invalidateNativeQueueTracks();
         }
       }
-    } catch {
+    } catch (error) {
       // Session-only fallback; the failure is not persisted, so a later launch retries.
       if (state.tracksById.get(id)?.artworkPath === track.artworkPath) {
         if (state.colours.get(id) !== FALLBACK_COLOUR) {
@@ -2156,11 +2252,16 @@ export async function init(): Promise<string | null> {
     settings: () => state.settings,
     ownsPlayback: () => linuxNativeAudio?.active !== true,
   });
-  await readAppVersion();
-  if (nativeAudio) nativeSnapshot = await nativeAudio.connect();
-  if (linuxNativeAudio) linuxNativeStatus = await linuxNativeAudio.connect();
   let startupError: string | null = null;
   try {
+    const profiles = await loadProfiles();
+    await readAppVersion();
+    if (nativeAudio) nativeSnapshot = await nativeAudio.connect();
+    if (linuxNativeAudio) linuxNativeStatus = await linuxNativeAudio.connect();
+    if (profiles.restoreOnSwitch) {
+      nativeSnapshot = null;
+      linuxNativeStatus = null;
+    }
     if (isAndroidPlatform || isWebKitGtk) {
       try {
         audioStreamBase = await ipc.audioStreamBase();
@@ -2170,7 +2271,7 @@ export async function init(): Promise<string | null> {
     }
     const persisted = await ipc.loadState();
     const recovery = phoneRecoveryStorage();
-    const session = newestSession(persisted.session, recovery ? readSessionRecovery(recovery) : null);
+    const session = newestSession(persisted.session, recovery ? readSessionRecovery(recovery, profiles.activeId) : null);
     lastSessionSavedAt = Math.max(persisted.session?.savedAt ?? 0, session?.savedAt ?? 0);
     applyPersisted(persisted, true, true, true, true);
     applySession(session);
@@ -2182,7 +2283,7 @@ export async function init(): Promise<string | null> {
       ? nativeSnapshot.playback
       : session?.playback);
     const nativeLive = nativeSnapshot?.live === true || linuxNativeStatus?.active === true;
-    const deferQueueRepair = (state.settings.resumeOnLaunch || nativeLive) &&
+    const deferQueueRepair = (state.settings.resumeOnLaunch || nativeLive || profiles.restoreOnSwitch) &&
       (resumable?.order.length ?? 0) > 0;
     let cached = false;
     if (isAndroidPlatform) {
@@ -2194,7 +2295,7 @@ export async function init(): Promise<string | null> {
       }
     }
     if (!cached) await rescan(isAndroidPlatform, deferQueueRepair);
-    if (state.settings.resumeOnLaunch || nativeLive) {
+    if (state.settings.resumeOnLaunch || nativeLive || profiles.restoreOnSwitch) {
       const native = nativeSnapshot?.available ? nativeSnapshot : null;
       const nativeCurrentId = linuxNativeStatus?.active
         ? linuxNativeStatus.report.currentId
@@ -2244,6 +2345,10 @@ export async function init(): Promise<string | null> {
     }
     applyEqualiser();
     startupScanPending = cached;
+    profileReady = true;
+    if (profiles.restoreOnSwitch && state.scanErrors.length === 0 && !pendingPlayback) {
+      await acknowledgeProfileSwitch();
+    }
   } catch (error) {
     startupError = describe(error);
     state.notice = startupError;
@@ -2392,6 +2497,14 @@ export async function rescan(forceFull = false, deferQueueRepair = false): Promi
   landedDuringScan = null;
   state.scanning = false;
   emit();
+
+  if (profileReady && currentProfiles()?.restoreOnSwitch && state.scanErrors.length === 0 && !pendingPlayback) {
+    try {
+      await acknowledgeProfileSwitch();
+    } catch (error) {
+      setNotice(`Could not finish restoring the profile: ${describe(error)}`);
+    }
+  }
 
   if (!isAndroidPlatform) {
     void analyseLoudness();
@@ -4695,7 +4808,7 @@ function syncPersistenceTimers(): void {
 
 /** Writes the session soon, coalescing a burst of changes into one write. */
 function schedulePersist(): void {
-  if (!state.ready) {
+  if (!profileReady || !state.ready || profileSwitching) {
     return;
   }
   sessionRevision += 1;
@@ -4842,7 +4955,7 @@ function checkpointSession(): { session: Session; encoded: string; stored: boole
   try {
     const storage = phoneRecoveryStorage();
     if (storage) {
-      storage.setItem(SESSION_RECOVERY_KEY, encoded);
+      storage.setItem(profileStorageKey(SESSION_RECOVERY_KEY, activeProfileId()), encoded);
       stored = true;
     }
   } catch {
@@ -4851,8 +4964,8 @@ function checkpointSession(): { session: Session; encoded: string; stored: boole
   return { session, encoded, stored };
 }
 
-async function persistSession(current = false): Promise<void> {
-  if (!state.ready) {
+async function persistSession(current = false, strict = false): Promise<void> {
+  if (!profileReady || !state.ready || (profileSwitching && !strict)) {
     return;
   }
   const retry = current ? null : failedSession;
@@ -4871,14 +4984,15 @@ async function persistSession(current = false): Promise<void> {
       if (revision === sessionRevision) {
         failedSession = null;
       }
-    } catch {
+    } catch (error) {
       // Persistence is best-effort; a failed write must not disturb playback.
       if (revision === sessionRevision) {
         failedSession = { session, encoded, revision };
       }
+      if (strict) throw error;
     }
   });
-  sessionWrites = operation;
+  sessionWrites = operation.catch(() => {});
   await operation;
   syncPersistenceTimers();
 }

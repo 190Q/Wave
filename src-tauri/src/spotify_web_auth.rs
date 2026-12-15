@@ -6,6 +6,11 @@ use tauri_plugin_secure_storage::{OptionsRequest, SecureStorageExt};
 static SESSION_REVISION: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
 static SESSION_CLIENT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+pub(crate) fn change_profile() {
+    let mut revision = SESSION_REVISION.lock().unwrap_or_else(|error| error.into_inner());
+    *revision = revision.wrapping_add(1);
+}
+
 #[cfg(not(windows))]
 const KEY: &str = "spotify-web-session";
 #[cfg(desktop)]
@@ -20,9 +25,9 @@ fn allowed_navigation(url: &reqwest12::Url) -> bool {
 }
 
 #[cfg(not(windows))]
-fn options(data: Option<String>) -> OptionsRequest {
+fn options(app: &AppHandle, data: Option<String>) -> OptionsRequest {
     OptionsRequest {
-        prefixed_key: Some(KEY.to_string()),
+        prefixed_key: Some(crate::profiles::secure_key(app, KEY)),
         data,
         sync: None,
         keychain_access: None,
@@ -31,8 +36,7 @@ fn options(data: Option<String>) -> OptionsRequest {
 
 #[cfg(windows)]
 fn path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
-    use tauri::Manager;
-    app.path().app_data_dir().map(|path| path.join("spotify-session.bin"))
+    crate::profiles::data_dir(app).map(|path| path.join("spotify-session.bin"))
         .map_err(|_| "Could not locate the protected Spotify session.".to_string())
 }
 
@@ -41,7 +45,7 @@ pub fn read(app: &AppHandle) -> Result<Option<String>, String> {
     let data = crate::tidal_windows_storage::read(&path(app)?)
         .map_err(|error| error.replace("Tidal", "Spotify"))?;
     #[cfg(not(windows))]
-    let data = app.secure_storage().get_item(app.clone(), options(None))
+    let data = app.secure_storage().get_item(app.clone(), options(app, None))
         .map_err(|_| "Could not read the protected Spotify session.".to_string())?.data;
     Ok(data.filter(|value| !value.is_empty()))
 }
@@ -55,10 +59,10 @@ fn save(app: &AppHandle, value: Option<&str>) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         if let Some(value) = value {
-            app.secure_storage().set_item(app.clone(), options(Some(value.to_string())))
+            app.secure_storage().set_item(app.clone(), options(app, Some(value.to_string())))
                 .map_err(|_| "Could not save the protected Spotify session.".to_string())?;
         } else {
-            app.secure_storage().remove_item(app.clone(), options(None))
+            app.secure_storage().remove_item(app.clone(), options(app, None))
                 .map_err(|_| "Could not remove the protected Spotify session.".to_string())?;
         }
         if read(app)?.as_deref() != value {
@@ -86,6 +90,7 @@ pub fn save_renewed_cookie(app: &AppHandle, expected: u64, previous: &str, renew
 }
 
 pub async fn saved_client(app: &AppHandle) -> Result<Option<(u64, crate::spotify_web::WebClient)>, String> {
+    let _work = crate::profiles::Work::start();
     let _guard = SESSION_CLIENT_LOCK.lock().await;
     let read_app = app.clone();
     let (revision, cookie) = tauri::async_runtime::spawn_blocking(move || account_session(&read_app))
@@ -110,15 +115,17 @@ pub fn save_account(app: &AppHandle, expected: u64, account: crate::spotify::Spo
 pub async fn connect(app: &AppHandle) -> Result<Option<String>, String> {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
 
+    let work = crate::profiles::Work::try_start()?;
     let revision = *SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         if app.get_webview_window(WINDOW).is_some() {
             return Err("A Spotify sign-in is already open.".to_string());
         }
         let url = LOGIN_URL.parse()
             .map_err(|_| "Could not open Spotify sign-in.")?;
-        let cache = app.path().app_cache_dir()
+        let cache = crate::profiles::cache_dir(&app)
             .map_err(|_| "Could not prepare the Spotify sign-in window.")?
             .join("spotify-sign-in");
         let window = WebviewWindowBuilder::new(&app, WINDOW, WebviewUrl::External(url))
@@ -193,6 +200,7 @@ struct AndroidSignInResult {
 
 #[cfg(target_os = "android")]
 pub async fn connect(app: &AppHandle) -> Result<Option<String>, String> {
+    let _work = crate::profiles::Work::try_start()?;
     let revision = *SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let handle = app.state::<AndroidSignIn>().inner().clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -209,7 +217,9 @@ pub async fn connect(app: &AppHandle) -> Result<Option<String>, String> {
         .map_err(|_| "Spotify sign-in could not be verified. Try connecting again.".to_string())?;
     let cookie = client.renewed_cookie().unwrap_or(&cookie).to_string();
     let app = app.clone();
+    let work = crate::profiles::Work::start();
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         let mut current = SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if *current != revision {
             return Ok(None);
@@ -260,8 +270,10 @@ pub async fn spotify_cancel_sign_in(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn spotify_sign_out(app: AppHandle) -> Result<(), String> {
+    let work = crate::profiles::Work::try_start()?;
     spotify_cancel_sign_in(app.clone()).await?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         let mut revision = SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         *revision += 1;
         app.state::<crate::state::Store>().update_saved(&app, |state| state.spotify_account = None)?;

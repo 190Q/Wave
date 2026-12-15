@@ -460,7 +460,11 @@ pub async fn generate_playlist(
     }
 
     let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || generate(&handle, mode, selection))
+    let work = crate::profiles::Work::try_start()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
+        generate(&handle, mode, selection)
+    })
         .await
         .map_err(|e| format!("the generation stopped unexpectedly: {e}"))?
 }

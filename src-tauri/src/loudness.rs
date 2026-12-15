@@ -607,6 +607,7 @@ pub(crate) fn analyse(app: &AppHandle, track_ids: &[String]) -> LoudnessOutcome 
 }
 
 fn analyse_with(app: &AppHandle, track_ids: &[String], background: bool) -> LoudnessOutcome {
+    let _work = crate::profiles::Work::start();
     #[cfg(not(any(target_os = "android", target_os = "linux")))]
     let _ = background;
     #[cfg(target_os = "linux")]
@@ -761,11 +762,13 @@ fn analyse_with(app: &AppHandle, track_ids: &[String], background: bool) -> Loud
 }
 
 #[tauri::command]
-pub async fn analyse_loudness(app: AppHandle, track_ids: Vec<String>) -> LoudnessOutcome {
+pub async fn analyse_loudness(app: AppHandle, track_ids: Vec<String>) -> Result<LoudnessOutcome, String> {
     // The catalog is reached through the handle inside the blocking closure: a
     // state guard cannot cross an await.
     let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let work = crate::profiles::Work::try_start()?;
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         #[cfg(target_os = "android")]
         let _guard = crate::library_work::Guard::start(&handle, "Analysing song loudness");
         analyse_with(&handle, &track_ids, true)
@@ -775,7 +778,7 @@ pub async fn analyse_loudness(app: AppHandle, track_ids: Vec<String>) -> Loudnes
         measured: 0,
         skipped: 0,
         failures: vec![format!("the analysis stopped unexpectedly: {error}")],
-    })
+    }))
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 import type { Playback, Session } from "../types";
+import { profileStorageKey } from "./profiles";
 
 export const SESSION_RECOVERY_KEY = "wave:session-recovery";
 
@@ -18,9 +19,9 @@ function validPlayback(value: unknown): value is Playback {
     typeof playback.muted === "boolean";
 }
 
-export function readSessionRecovery(storage: Storage): Session | null {
+export function readSessionRecovery(storage: Storage, profileId = "default"): Session | null {
   try {
-    const value: unknown = JSON.parse(storage.getItem(SESSION_RECOVERY_KEY) ?? "null");
+    const value: unknown = JSON.parse(storage.getItem(profileStorageKey(SESSION_RECOVERY_KEY, profileId)) ?? "null");
     if (!value || typeof value !== "object") return null;
     const session = value as Partial<Session>;
     const collections = session.collectionPlayback;

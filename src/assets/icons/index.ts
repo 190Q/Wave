@@ -33,6 +33,7 @@ import next from "./next.svg?raw";
 import pause from "./pause.svg?raw";
 import play from "./play.svg?raw";
 import previous from "./previous.svg?raw";
+import profile from "./profile.svg?raw";
 import queue from "./queue.svg?raw";
 import refresh from "./refresh.svg?raw";
 import repeat from "./repeat.svg?raw";
@@ -80,6 +81,7 @@ export const icons = {
   pause,
   play,
   previous,
+  profile,
   queue,
   refresh,
   repeat,

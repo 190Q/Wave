@@ -417,7 +417,7 @@ fn export_list(catalog: &Catalog, name: String, ids: &[String]) -> Result<WaveLi
             let text = match cached.get(id) {
                 Some(text) => text.clone(),
                 None => {
-                    let text = lyrics::read_track(catalog.root(), track, MAX_FILE_BYTES - total)?;
+                    let text = lyrics::read_track(&catalog.root(), track, MAX_FILE_BYTES - total)?;
                     cached.insert(id.clone(), text.clone());
                     text
                 }
@@ -440,7 +440,7 @@ fn export_list(catalog: &Catalog, name: String, ids: &[String]) -> Result<WaveLi
                 || fs::read_dir(backup).ok().is_some_and(|mut entries| entries.next().is_some())
                 || editor.is_some();
             let index = if edited {
-                let path = library::audio_file(catalog.root(), track)?;
+                let path = library::audio_file(&catalog.root(), track)?;
                 let extension = path.extension().and_then(|value| value.to_str())
                     .map(str::to_lowercase)
                     .filter(|extension| library::AUDIO_EXTENSIONS.contains(&extension.as_str()))
@@ -596,11 +596,7 @@ fn write_export(mut output: impl Write, list: &WaveList) -> Result<(), String> {
 }
 
 fn staging_dir(app: &AppHandle) -> Result<import_source::DownloadStaging, String> {
-    let dir = app
-        .path()
-        .app_cache_dir()
-        .map_err(|e| e.to_string())?
-        .join("transfer");
+    let dir = crate::profiles::cache_dir(app)?.join("transfer");
     import_source::reserve_staging(&dir)
 }
 
@@ -615,7 +611,7 @@ fn restore_lyrics(catalog: &Catalog, id: &str, text: Option<&str>, label: &str, 
 }
 
 fn verify_audio(catalog: &Catalog, row: &TrackRow, hash: &str) -> Result<(), String> {
-    let path = library::audio_file(catalog.root(), row)?;
+    let path = library::audio_file(&catalog.root(), row)?;
     let stamp = crate::identity::stamp_of(&path)
         .map_err(|_| format!("The existing audio for {} is unavailable or changed.", row.title))?;
     if row.missing || stamp.bytes != row.bytes || stamp.modified_ms != row.modified_ms
@@ -1050,16 +1046,22 @@ pub async fn export_wavelist(
     track_ids: Vec<String>,
     playlist_id: Option<String>,
 ) -> Result<usize, String> {
-    tauri::async_runtime::spawn_blocking(move || match playlist_id {
-        Some(id) => export_playlist(&app, Path::new(&path), &id),
-        None => export(&app, Path::new(&path), name, &track_ids),
+    let work = crate::profiles::Work::try_start()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
+        match playlist_id {
+            Some(id) => export_playlist(&app, Path::new(&path), &id),
+            None => export(&app, Path::new(&path), name, &track_ids),
+        }
     })
         .await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn import_wavelist(app: AppHandle, path: String, create_playlist: bool) -> Result<ImportOutcome, String> {
+    let work = crate::profiles::Work::start();
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         let mut report = Reporter::new(&app, PROGRESS_EVENT, Output::Events);
         #[cfg(target_os = "android")]
         let result = run_phone(&app, &path, &mut report, create_playlist);

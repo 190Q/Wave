@@ -1375,9 +1375,12 @@ pub(crate) mod runtime {
         }
 
         pub fn restore_session(&self, app: &AppHandle) {
+            let Ok(_work) = crate::profiles::Work::try_start() else { return };
             let _operation = self.operation();
             let saved = app.state::<Store>().snapshot();
-            if !saved.settings.resume_on_launch || self.active() {
+            if (!saved.settings.resume_on_launch
+                && !app.state::<crate::profiles::Registry>().startup_restore()) || self.active()
+            {
                 return;
             }
             let playback = saved.session.playback;
@@ -1506,6 +1509,7 @@ pub(crate) mod runtime {
         }
 
         pub fn media_control(&self, app: &AppHandle, command: Command) -> Result<Report, String> {
+            let _work = crate::profiles::Work::try_start()?;
             let _operation = self.operation();
             self.command_locked(app, command, true)
         }
@@ -1530,7 +1534,11 @@ pub(crate) mod runtime {
                 }
                 let effect = resolve_command(app, queue, &command)?;
                 ensure_current_chapters(app, queue);
-                let effect = rewind_pause(queue, &before, effect, &settings);
+                let effect = if command.action == "pause" && command.flag == Some(false) {
+                    effect
+                } else {
+                    rewind_pause(queue, &before, effect, &settings)
+                };
                 let reason = if command.action == "stop" {
                     Some("stopped")
                 } else if before.current_id != queue.report.current_id
@@ -1584,6 +1592,41 @@ pub(crate) mod runtime {
             };
             persist_history(&self.app, history);
             self.update_suspend_inhibitor(false);
+        }
+
+        pub fn checkpoint_for_profile_switch(&self) -> Result<(), String> {
+            let _operation = self.operation();
+            if self.active() {
+                self.command_locked(&self.app, Command::new("pause").flag(false), false)?;
+            }
+            let (active, report) = {
+                let mut inner = self.guard();
+                let Inner { queue, engine, .. } = &mut *inner;
+                if let Some(engine) = engine.as_ref() {
+                    engine.sample(queue);
+                }
+                (queue.active, queue.report.clone())
+            };
+            if active {
+                self.app.state::<Store>().update_saved(&self.app, |state| {
+                    update_session_playback(&mut state.session, &report);
+                })?;
+            }
+            Ok(())
+        }
+
+        pub fn reset_for_profile_switch(&self) {
+            let _operation = self.operation();
+            let mut inner = self.guard();
+            if let Some(engine) = inner.engine.take() {
+                engine.shutdown();
+            }
+            inner.queue = Queue::default();
+            inner.listening = Listening::default();
+            inner.checkpoint = Instant::now();
+            drop(inner);
+            self.update_suspend_inhibitor(false);
+            let _ = self.wake.send(WorkerMessage::Changed);
         }
 
         fn apply_locked(&self, app: &AppHandle, effect: Effect) -> Result<(), String> {
@@ -1782,8 +1825,12 @@ pub(crate) mod runtime {
         player: State<'_, NativePlayback>,
         sync: Sync,
     ) -> Result<Status, String> {
+        let work = crate::profiles::Work::try_start()?;
         let player = player.inner().clone();
-        tauri::async_runtime::spawn_blocking(move || player.sync(&app, sync))
+        tauri::async_runtime::spawn_blocking(move || {
+            let _work = work;
+            player.sync(&app, sync)
+        })
             .await
             .map_err(|error| {
                 format!("the native playback synchronisation stopped unexpectedly: {error}")
@@ -1796,8 +1843,10 @@ pub(crate) mod runtime {
         player: State<'_, NativePlayback>,
         command: Command,
     ) -> Result<Status, String> {
+        let work = crate::profiles::Work::try_start()?;
         let player = player.inner().clone();
         tauri::async_runtime::spawn_blocking(move || {
+            let _work = work;
             player.command(&app, command)?;
             Ok(player.status())
         })
@@ -1824,7 +1873,15 @@ pub(crate) mod runtime {
         events: Receiver<WorkerMessage>,
     ) {
         let mut last_presence = Instant::now();
+        let mut pending = None;
         while !stopping.load(Ordering::Acquire) {
+            let work = match crate::profiles::Work::try_start() {
+                Ok(work) => work,
+                Err(_) => {
+                    thread::sleep(PRESENCE_INTERVAL);
+                    continue;
+                }
+            };
             let (playing, checkpoint, checkpoint_history) = {
                 let mut inner = inner.lock().unwrap_or_else(|error| error.into_inner());
                 let Inner {
@@ -1853,8 +1910,11 @@ pub(crate) mod runtime {
                 )
             };
             persist_history(&app, checkpoint_history);
+            drop(work);
 
-            let event = if playing {
+            let event = if pending.is_some() {
+                pending.take()
+            } else if playing {
                 match events.recv_timeout(PRESENCE_INTERVAL) {
                     Ok(event) => Some(event),
                     Err(RecvTimeoutError::Timeout) => None,
@@ -1869,6 +1929,10 @@ pub(crate) mod runtime {
             if stopping.load(Ordering::Acquire) {
                 break;
             }
+            let Ok(_work) = crate::profiles::Work::try_start() else {
+                pending = event;
+                continue;
+            };
 
             let player = app.state::<NativePlayback>();
             if let Some(WorkerMessage::Bus(bus, action)) = event {
@@ -2263,7 +2327,7 @@ pub(crate) mod runtime {
             if row.content_hash.as_deref() != Some(record.source_hash.as_str()) {
                 return Err("the audio changed since its cuts were saved".to_string());
             }
-            let stamp = crate::identity::stamp_of(&crate::library::audio_file(catalog.root(), row)?)?;
+            let stamp = crate::identity::stamp_of(&crate::library::audio_file(&catalog.root(), row)?)?;
             if stamp.bytes != row.bytes || stamp.modified_ms != row.modified_ms {
                 return Err("the audio changed since its cuts were saved".to_string());
             }
@@ -2278,7 +2342,7 @@ pub(crate) mod runtime {
             return Err("edited audio needs the WebKit playback path".to_string());
         }
         let removed: u64 = audio_cuts.iter().map(|cut| cut.end_ms - cut.start_ms).sum();
-        let path = crate::library::audio_file(catalog.root(), row)?.to_string_lossy().into_owned();
+        let path = crate::library::audio_file(&catalog.root(), row)?.to_string_lossy().into_owned();
         let media_type = media_type_for_path(row, &state.settings, &path);
         let gain = if state.settings.normalize_volume
             && !(state.settings.audiobook_ignore_normalisation && media_type == "audiobook")

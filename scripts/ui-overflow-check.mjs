@@ -438,7 +438,7 @@ test("phone theme choices update while saving without interrupting the dialog an
           }
         });
 
-        await page.locator("#theme-toggle-face").click();
+        await invoke(page, "theme", "openTheme");
         await page.locator("#picker-hex").fill("#543210");
         await page.locator("#picker-apply").click();
         await page.waitForFunction(() => typeof window.releaseThemeWrite === "function");
@@ -2009,7 +2009,7 @@ test("popup backdrops ignore releases from inside", async (t) => {
   const { context, page } = await openApp(viewports[0]);
   const popups = [
     { name: "search", popup: "#search-modal", inside: "#search", open: () => page.locator("#search-open").click() },
-    { name: "theme", popup: "#theme-dialog", inside: "#picker-hex", open: () => page.locator("#theme-toggle-face").click() },
+    { name: "theme", popup: "#theme-dialog", inside: "#picker-hex", open: () => invoke(page, "theme", "openTheme") },
     { name: "settings", popup: "#settings-dialog", inside: ".settings-head h2", open: () => page.locator("#settings-open").click() },
     { name: "import", popup: "#import-dialog", inside: "#import-title", open: () => page.locator("#import-open").click() },
     { name: "update", popup: "#update-dialog", inside: "#update-title", open: () => invoke(page, "update", "openUpdate") },
@@ -3076,12 +3076,12 @@ test("other scrollable dialogs restore their positions", async (t) => {
         await page.locator("#track-editor-dialog").waitFor({ state: "hidden" });
 
         if (phone) {
-          await page.locator("#theme-toggle-face").click();
+          await invoke(page, "theme", "openTheme");
           const themeScroll = await scroll("#theme-dialog");
           assert.ok(themeScroll > 0);
           await page.locator("#theme-close").evaluate((button) => button.click());
           await page.locator("#theme-dialog").waitFor({ state: "hidden" });
-          await page.locator("#theme-toggle-face").click();
+          await invoke(page, "theme", "openTheme");
           assert.equal(await page.locator("#theme-dialog").evaluate((element) => element.scrollTop), themeScroll);
         }
       } finally {
@@ -5520,9 +5520,10 @@ const cases = [
     },
   },
   {
-    name: "theme panel or compact menu",
+    name: "theme panel",
     async run(page) {
-      await check(page, await openPanel(page, "#theme-toggle-face", "#theme-dialog", "#theme-toggle"));
+      await invoke(page, "theme", "openTheme");
+      await check(page, "#theme-dialog");
     },
   },
   {

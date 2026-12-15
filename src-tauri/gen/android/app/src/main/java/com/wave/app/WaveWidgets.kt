@@ -104,7 +104,7 @@ internal object WaveWidgets {
     if (widgets.isEmpty()) return
 
     val controls = song != null && !foregroundOnly && NativePlayback.backgroundEnabled(context) &&
-      context.getSharedPreferences("wave-media", Context.MODE_PRIVATE).getBoolean("controls-enabled", true)
+      MediaPlayback.mediaPreferences(context).getBoolean("controls-enabled", true)
     val key = listOf(
       song?.title, song?.artist, song?.artworkPath, song?.colour, song?.playing,
       song?.durationMs, song?.positionMs?.div(10_000), controls

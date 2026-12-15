@@ -34,6 +34,7 @@ pub enum Output {
 
 /// Collects progress so every update carries the whole picture.
 pub struct Reporter {
+    _work: Option<crate::profiles::Work>,
     app: Option<AppHandle>,
     event: &'static str,
     output: Output,
@@ -50,6 +51,7 @@ pub struct Reporter {
 impl Reporter {
     pub fn new(app: &AppHandle, event: &'static str, output: Output) -> Self {
         Self {
+            _work: Some(crate::profiles::Work::start()),
             app: Some(app.clone()),
             event,
             output,
@@ -59,6 +61,7 @@ impl Reporter {
 
     pub fn quiet() -> Self {
         Self {
+            _work: None,
             app: None,
             event: "",
             output: Output::Events,

@@ -660,6 +660,7 @@ pub async fn tidal_status(app: AppHandle) -> Result<TidalStatus, String> {
 
 #[tauri::command]
 pub async fn tidal_plan(app: AppHandle, url: String) -> Result<ImportPlan, String> {
+    let work = crate::profiles::Work::try_start()?;
     #[cfg(all(not(desktop), not(target_os = "android")))]
     {
         let _ = (app, url);
@@ -668,6 +669,7 @@ pub async fn tidal_plan(app: AppHandle, url: String) -> Result<ImportPlan, Strin
     #[cfg(any(desktop, target_os = "android"))]
     {
         tauri::async_runtime::spawn_blocking(move || {
+            let _work = work;
             import_source::plan_link(&app, Service::Tidal, &url, Output::Events)
         })
         .await
@@ -681,6 +683,7 @@ pub async fn tidal_import(
     url: String,
     download_duplicates: bool,
 ) -> Result<ImportOutcome, String> {
+    let work = crate::profiles::Work::start();
     #[cfg(all(not(desktop), not(target_os = "android")))]
     {
         let _ = (app, url, download_duplicates);
@@ -689,6 +692,7 @@ pub async fn tidal_import(
     #[cfg(target_os = "android")]
     {
         return tauri::async_runtime::spawn_blocking(move || {
+            let _work = work;
             crate::youtube_phone::run_source(&app, Service::Tidal, &url, download_duplicates)
         })
         .await
@@ -697,6 +701,7 @@ pub async fn tidal_import(
     #[cfg(desktop)]
     {
         tauri::async_runtime::spawn_blocking(move || {
+            let _work = work;
             import_source::run_link(
                 &app,
                 Service::Tidal,

@@ -564,10 +564,7 @@ fn staging_dir_at(root: &Path, source: &str, id: &str) -> Result<DownloadStaging
 }
 
 fn staging_dir(app: &AppHandle, source: &str, id: &str) -> Result<DownloadStaging, String> {
-    let root = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("could not resolve the app data directory: {e}"))?;
+    let root = crate::profiles::data_dir(app)?;
     staging_dir_at(&root, source, id)
 }
 

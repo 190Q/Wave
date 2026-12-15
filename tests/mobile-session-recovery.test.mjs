@@ -92,7 +92,15 @@ let scanFull = false;
 let failCachedApply = false;
 let rejectNextState = false;
 const writes = [];
+const profileMetadata = {
+  activeId: "default",
+  profiles: [{ id: "default", name: "Default" }, { id: "other", name: "Other" }],
+  restoreOnSwitch: false,
+};
+let profileAcknowledgements = 0;
 globalThis.__recoveryIpc = new Proxy({
+  getProfiles: async () => profileMetadata,
+  acknowledgeProfileSwitch: async () => { profileAcknowledgements += 1; },
   loadState: async () => {
     if (rejectNextState) {
       rejectNextState = false;
@@ -877,4 +885,26 @@ test("restoring a playback-context curve preserves edits only when the preset ma
     assert.equal(app.getState().settings.eqActivePresetId, curve.id);
     assert.equal(app.getState().settings.eqBands[0].gain, active ? 4 : 0);
   }
+});
+
+test("a switch restores only the active profile's recovery, even with launch resume off", async () => {
+  values.clear();
+  const original = session(300, 0, 7000);
+  storage.setItem(SESSION_RECOVERY_KEY, JSON.stringify(original));
+  storage.setItem(`${SESSION_RECOVERY_KEY}:other`, JSON.stringify(session(200, 1, 42000)));
+  profileMetadata.activeId = "other";
+  profileMetadata.restoreOnSwitch = true;
+  const before = profileAcknowledgements;
+  scanErrors = ["Library unavailable"];
+  const app = await boot(session(100, 2, 1000), false);
+  assert.equal(app.player.currentId, "b");
+  assertPosition(app.player.positionMs, 42000);
+  assert.equal(app.player.snapshot().playing, false);
+  assert.equal(profileAcknowledgements, before);
+  scanErrors = [];
+  await app.rescan(true);
+  assert.equal(profileAcknowledgements, before + 1);
+  app.player.seek(53000);
+  assertPosition(readSessionRecovery(storage, "other").playback.positionMs, 53000);
+  assert.deepEqual(readSessionRecovery(storage), original);
 });

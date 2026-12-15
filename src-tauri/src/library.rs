@@ -2,7 +2,6 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use lofty::config::WriteOptions;
 use lofty::file::FileType;
@@ -40,47 +39,17 @@ pub const COVER_STEM: &str = "cover";
 pub const LYRICS_NAME: &str = "lyrics.lrc";
 pub const AUDIO_LINK_EXTENSION: &str = "wave-link";
 
-static ROOT: OnceLock<PathBuf> = OnceLock::new();
-
 pub fn library_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
-    let root = match ROOT.get() {
-        Some(root) => root.clone(),
-        None => {
-            #[cfg(desktop)]
-            let shared = crate::dev_library::shared();
-            #[cfg(not(desktop))]
-            let shared = false;
-
-            #[cfg(desktop)]
-            let shared_root = if shared {
-                Some(crate::dev_library::installed_data_dir(app)?.join("library"))
-            } else {
-                None
-            };
-            #[cfg(not(desktop))]
-            let shared_root: Option<PathBuf> = None;
-
-            let resolved = match shared_root {
-                Some(root) => root,
-                None => app
-                    .path()
-                    .app_data_dir()
-                    .map_err(|e| format!("could not resolve the app data directory: {e}"))?
-                    .join("library"),
-            };
-            if shared && !resolved.join(SONGS_DIR).is_dir() {
-                return Err(format!(
-                    "the installed Wave library was not found at {}; use npm run tauri dev isolated for a test library",
-                    resolved.display()
-                ));
-            }
-            let _ = ROOT.set(resolved.clone());
-            resolved
-        }
-    };
+    let root = root_for_profile(app, &crate::profiles::active_id(app))?;
 
     #[cfg(desktop)]
     if crate::dev_library::shared() {
+        if !root.join(SONGS_DIR).is_dir() {
+            return Err(format!(
+                "the installed Wave library was not found at {}; use npm run tauri dev isolated for a test library",
+                root.display()
+            ));
+        }
         return Ok(root);
     }
 
@@ -90,6 +59,15 @@ pub fn library_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     }
 
     Ok(root)
+}
+
+pub fn root_for_profile<R: Runtime>(app: &AppHandle<R>, profile: &str) -> Result<PathBuf, String> {
+    #[cfg(desktop)]
+    if crate::dev_library::shared() {
+        return Ok(crate::profiles::scoped(crate::dev_library::installed_data_dir(app)?, profile).join("library"));
+    }
+    let base = app.path().app_data_dir().map_err(|error| error.to_string())?;
+    Ok(crate::profiles::scoped(base, profile).join("library"))
 }
 
 pub(crate) fn verify_cut_source(root: &Path, row: &TrackRow) -> Result<(), String> {
@@ -356,7 +334,7 @@ fn sweep<R: Runtime>(
             let tracks = if full {
                 catalog.tracks().unwrap_or_default()
                     .iter()
-                    .map(|row| to_track(row, root))
+                    .map(|row| to_track(row, &root))
                     .collect()
             } else {
                 Vec::new()
@@ -1236,7 +1214,8 @@ pub fn scan_library(
     store: State<'_, Store>,
     catalog: State<'_, Catalog>,
     full: bool,
-) -> ScanSummary {
+) -> Result<ScanSummary, String> {
+    let _work = crate::profiles::Work::try_start()?;
     #[cfg(target_os = "android")]
     let guard = crate::library_work::Guard::start(&app, "Scanning your library");
     let mut summary = scan(&app, &catalog, full);
@@ -1248,7 +1227,7 @@ pub fn scan_library(
     }
     #[cfg(target_os = "android")]
     crate::loudness::schedule(&app, guard);
-    summary
+    Ok(summary)
 }
 
 #[cfg(target_os = "android")]
@@ -1258,6 +1237,7 @@ pub fn cached_library(
     store: State<'_, Store>,
     catalog: State<'_, Catalog>,
 ) -> Result<ScanSummary, String> {
+    let _work = crate::profiles::Work::try_start()?;
     let root = library_root(&app)?;
     let tracks = all_tracks(&app, &catalog)?;
     crate::playlists::refresh(&app, &store)?;
@@ -1276,7 +1256,8 @@ pub fn reread_tags(
     app: AppHandle,
     store: State<'_, Store>,
     catalog: State<'_, Catalog>,
-) -> ScanSummary {
+) -> Result<ScanSummary, String> {
+    let _work = crate::profiles::Work::try_start()?;
     #[cfg(target_os = "android")]
     let guard = crate::library_work::Guard::start(&app, "Reading song tags");
     let mut summary = reread(&app, &catalog);
@@ -1285,7 +1266,7 @@ pub fn reread_tags(
     }
     #[cfg(target_os = "android")]
     crate::loudness::schedule(&app, guard);
-    summary
+    Ok(summary)
 }
 
 #[tauri::command(async)]
@@ -1295,6 +1276,7 @@ pub fn edit_track(
     track_id: String,
     metadata: TrackMetadata,
 ) -> Result<EditedTrack, String> {
+    let _work = crate::profiles::Work::try_start()?;
     let root = library_root(&app)?;
     let (row, cleanup) = edit_metadata(&root, &catalog, &track_id, metadata)?;
     Ok(EditedTrack {
@@ -1586,7 +1568,8 @@ fn cleanup_metadata_edit(root: &Path, catalog: &Catalog, edit_id: &str) -> Resul
 
 #[tauri::command(async)]
 pub fn cleanup_track_edit(catalog: State<'_, Catalog>, edit_id: String) -> Result<(), String> {
-    cleanup_metadata_edit(catalog.root(), &catalog, &edit_id)
+    let _work = crate::profiles::Work::try_start()?;
+    cleanup_metadata_edit(&catalog.root(), &catalog, &edit_id)
 }
 
 pub fn recover_metadata_edits(root: &Path, catalog: &Catalog) {
@@ -1635,6 +1618,7 @@ pub fn delete_tracks(
     catalog: State<'_, Catalog>,
     track_ids: Vec<String>,
 ) -> Result<PersistedState, String> {
+    let _work = crate::profiles::Work::try_start()?;
     delete(&app, &catalog, &store, &track_ids)
 }
 

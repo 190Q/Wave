@@ -12,6 +12,7 @@ import type {
   PendingTrack,
   PersistedState,
   PlaylistMode,
+  Profiles,
   RecommendationSeeds,
   ScanSummary,
   Session,
@@ -36,8 +37,32 @@ const RANKED_LIMIT = 100;
 /** Where the frame's lyrics switch is kept, so a reload keeps it. */
 const LYRICS_KEY = "wave:sim:lyrics";
 
-let tracks = buildTracks();
-let persisted = buildFixture(tracks);
+interface SimProfiles {
+  metadata: Profiles;
+  states: Record<string, { tracks: Track[]; persisted: PersistedState }>;
+}
+
+const SIM_PROFILES_KEY = "wave:sim:profiles";
+function readProfiles(): SimProfiles | null {
+  try {
+    return JSON.parse(window.sessionStorage.getItem(SIM_PROFILES_KEY) ?? "null") as SimProfiles | null;
+  } catch {
+    return null;
+  }
+}
+
+const initialTracks = buildTracks();
+const simulatedProfiles: SimProfiles = readProfiles() ?? {
+  metadata: { activeId: "default", profiles: [{ id: "default", name: "Default" }], restoreOnSwitch: false },
+  states: { default: { tracks: initialTracks, persisted: buildFixture(initialTracks) } },
+};
+let tracks = simulatedProfiles.states[simulatedProfiles.metadata.activeId].tracks;
+let persisted = simulatedProfiles.states[simulatedProfiles.metadata.activeId].persisted;
+
+function saveProfiles(): void {
+  simulatedProfiles.states[simulatedProfiles.metadata.activeId] = { tracks, persisted };
+  window.sessionStorage.setItem(SIM_PROFILES_KEY, JSON.stringify(simulatedProfiles));
+}
 let updateAvailable = false;
 const simulatedCredentials = new Map<string, { clientId: string; clientSecret: string; countryCode: string }>();
 let simulatedSpotifyConnected = false;
@@ -168,6 +193,72 @@ export async function invokeCommand(
 type Handler = (args: Record<string, unknown>) => unknown;
 
 const handlers: Record<string, Handler> = {
+  get_profiles: () => structuredClone(simulatedProfiles.metadata),
+  create_profile: ({ name }) => {
+    const label = text(name).trim();
+    if (!label) throw new Error("Enter a profile name.");
+    const id = crypto.randomUUID();
+    const empty = buildFixture([]);
+    empty.playlists = [];
+    empty.recentImports = [];
+    empty.session.recents = [];
+    simulatedProfiles.states[id] = { tracks: [], persisted: empty };
+    simulatedProfiles.metadata.profiles.push({ id, name: label });
+    saveProfiles();
+    return structuredClone(simulatedProfiles.metadata);
+  },
+  finish_profile_switch: () => undefined,
+  finish_profile_window_switch: () => undefined,
+  reorder_profiles: ({ profileIds }) => {
+    const ids = list(profileIds);
+    const current = simulatedProfiles.metadata.profiles;
+    if (ids.length !== current.length || new Set(ids).size !== current.length ||
+        ids.some((id) => !current.some((profile) => profile.id === id))) {
+      throw new Error("The profiles changed; refresh and try again.");
+    }
+    simulatedProfiles.metadata.profiles = ids.map((id) => current.find((profile) => profile.id === id)!);
+    saveProfiles();
+    return structuredClone(simulatedProfiles.metadata);
+  },
+  set_profile_picture: ({ profileId, picture }) => {
+    const profile = simulatedProfiles.metadata.profiles.find((entry) => entry.id === text(profileId));
+    if (!profile) throw new Error("The profile no longer exists.");
+    profile.picture = typeof picture === "string" ? picture : null;
+    saveProfiles();
+    return structuredClone(simulatedProfiles.metadata);
+  },
+  delete_profile: ({ profileId }) => {
+    const id = text(profileId);
+    if (id === "default" || id === simulatedProfiles.metadata.activeId) {
+      throw new Error("This profile cannot be deleted.");
+    }
+    if (!simulatedProfiles.metadata.profiles.some((profile) => profile.id === id)) {
+      throw new Error("The profile no longer exists.");
+    }
+    simulatedProfiles.metadata.profiles = simulatedProfiles.metadata.profiles.filter((profile) => profile.id !== id);
+    saveProfiles();
+    return structuredClone(simulatedProfiles.metadata);
+  },
+  rename_profile: ({ profileId, name }) => {
+    const profile = simulatedProfiles.metadata.profiles.find((entry) => entry.id === text(profileId));
+    const label = text(name).trim();
+    if (!profile || !label) throw new Error("Enter a profile name.");
+    profile.name = label;
+    saveProfiles();
+    return structuredClone(simulatedProfiles.metadata);
+  },
+  switch_profile: ({ profileId }) => {
+    const id = text(profileId);
+    if (!simulatedProfiles.states[id]) throw new Error("That profile no longer exists.");
+    saveProfiles();
+    simulatedProfiles.metadata.activeId = id;
+    simulatedProfiles.metadata.restoreOnSwitch = true;
+    window.sessionStorage.setItem(SIM_PROFILES_KEY, JSON.stringify(simulatedProfiles));
+  },
+  acknowledge_profile_switch: () => {
+    simulatedProfiles.metadata.restoreOnSwitch = false;
+    saveProfiles();
+  },
   get_state: () => snapshot(),
 
   audiobook_chapters: () => [],

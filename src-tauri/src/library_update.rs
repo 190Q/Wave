@@ -117,16 +117,19 @@ pub(crate) fn initialise(catalog: &Catalog) -> Result<(), String> {
 
 #[tauri::command(async)]
 pub fn library_update_status(catalog: State<'_, Catalog>) -> Result<UpdateStatus, String> {
+    let _work = crate::profiles::Work::try_start()?;
     status(&catalog)
 }
 
 #[tauri::command]
 pub async fn update_library(app: AppHandle, retry_checked: bool) -> Result<UpdateOutcome, String> {
+    let work = crate::profiles::Work::try_start()?;
     if UPDATE_STATE.compare_exchange(IDLE, RUNNING, Ordering::AcqRel, Ordering::Acquire).is_err() {
         return Err("A library update is already running.".to_string());
     }
     let running = Running;
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         let _running = running;
         run(&app, retry_checked)
     }).await.map_err(|error| format!("The library update stopped unexpectedly: {error}"))?
@@ -235,7 +238,7 @@ fn run(app: &AppHandle, retry_checked: bool) -> Result<UpdateOutcome, String> {
         };
         #[cfg(target_os = "android")]
         let tools = crate::youtube_phone::extractor()?;
-        let cache = app.path().app_cache_dir()
+        let cache = crate::profiles::cache_dir(app)
             .map_err(|error| format!("Could not find the temporary audio folder: {error}"))?;
         std::fs::create_dir_all(&cache)
             .map_err(|error| format!("Could not prepare the temporary audio folder: {error}"))?;
@@ -270,7 +273,7 @@ fn run(app: &AppHandle, retry_checked: bool) -> Result<UpdateOutcome, String> {
             match result {
                 Ok(Some(updated)) => {
                     progress.found += 1;
-                    let _ = app.emit(crate::import::LANDED_EVENT, vec![library::to_track(&updated, catalog.root())]);
+                    let _ = app.emit(crate::import::LANDED_EVENT, vec![library::to_track(&updated, &catalog.root())]);
                 }
                 Ok(None) => unresolved += 1,
                 Err(_) if cancelled() => return,
@@ -303,7 +306,7 @@ fn recover(
     mut download: impl FnMut(&str, &TrackMeta, &Path) -> Result<std::path::PathBuf, String>,
 ) -> Result<Option<TrackRow>, String> {
     checkpoint()?;
-    let audio = library::audio_file(catalog.root(), row)?;
+    let audio = library::audio_file(&catalog.root(), row)?;
     let stamp = crate::identity::stamp_of(&audio)?;
     if stamp.bytes != row.bytes || stamp.modified_ms != row.modified_ms {
         return Err("The saved audio changed since the last scan. Rescan the library, then try again.".to_string());

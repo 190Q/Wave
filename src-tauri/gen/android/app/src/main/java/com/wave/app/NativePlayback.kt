@@ -70,6 +70,9 @@ internal object NativePlayback {
 
   private val handler = Handler(Looper.getMainLooper())
   private var context: Context? = null
+  private var profile: String? = null
+  private var changingProfile = false
+  private var profileSwitching = false
   private var player: ExoPlayer? = null
   private val equaliser = WaveEqAudioProcessor()
   private val headphoneBoost = WaveEqAudioProcessor()
@@ -146,7 +149,7 @@ internal object NativePlayback {
   fun setBackgroundEnabled(context: Context, enabled: Boolean) {
     initialise(context)
     backgroundEnabled = enabled
-    context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+    preferences(context).edit()
       .putBoolean(BACKGROUND, enabled).apply()
     if (!enabled && !uiVisible) pauseInBackground()
     WaveWidgets.refresh(context)
@@ -155,7 +158,7 @@ internal object NativePlayback {
   fun setStopOnClose(context: Context, enabled: Boolean) {
     initialise(context)
     stopOnClose = enabled
-    context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+    preferences(context).edit()
       .putBoolean(STOP_ON_CLOSE, enabled).apply()
   }
 
@@ -169,7 +172,7 @@ internal object NativePlayback {
   fun setHeadphoneBoostEnabled(context: Context, enabled: Boolean) {
     initialise(context)
     headphoneBoostEnabled = enabled
-    context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+    preferences(context).edit()
       .putBoolean(HEADPHONE_BOOST, enabled).apply()
     updateHeadphoneBoost()
   }
@@ -177,14 +180,14 @@ internal object NativePlayback {
   fun setAudiobookMediaButtonsSeek(context: Context, enabled: Boolean) {
     initialise(context)
     audiobookMediaButtonsSeek = enabled
-    context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+    preferences(context).edit()
       .putBoolean(AUDIOBOOK_MEDIA_BUTTONS_SEEK, enabled).apply()
   }
 
   fun updateAudiobookRewind(context: Context, message: JSONObject) {
     initialise(context)
     audiobookRewind = message.optJSONObject("settings") ?: JSONObject()
-    context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+    preferences(context).edit()
       .putString(AUDIOBOOK_REWIND, audiobookRewind.toString()).apply()
   }
 
@@ -206,7 +209,7 @@ internal object NativePlayback {
     equaliserSettings = parseEqualiser(settings)
     ignoreAudiobookEq = settings.optBoolean("ignoreAudiobooks")
     applyEqualiser(currentTrack())
-    context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+    preferences(context).edit()
       .putString(EQUALISER, settings.toString()).apply()
   }
 
@@ -271,9 +274,33 @@ internal object NativePlayback {
   }
 
   fun initialise(context: Context) {
-    if (this.context != null) return
+    if (changingProfile) return
+    val selected = checkNotNull(ProfileStorage.active(context)) { "The active profile is unavailable" }
+    if (this.context != null && profile == selected) return
+    val changed = this.context != null
+    if (this.context != null) {
+      changingProfile = true
+      try {
+        release()
+        listener = null
+        listenerOwner = null
+        saved = JSONObject()
+        path = null
+        position = 0
+        queueChanged = false
+        uiVisible = false
+        equaliserSettings = WaveEqSettings()
+        ignoreAudiobookEq = false
+        appliedEqualiserSettings = null
+        MediaPlayback.resetForProfile(context)
+      } finally {
+        changingProfile = false
+      }
+    }
     this.context = context.applicationContext
-    val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+    profile = selected
+    profileSwitching = false
+    val preferences = preferences(context)
     backgroundEnabled = preferences.getBoolean(BACKGROUND, true)
     stopOnClose = preferences.getBoolean(STOP_ON_CLOSE, false)
     headphoneBoostEnabled = preferences.getBoolean(HEADPHONE_BOOST, true)
@@ -301,7 +328,12 @@ internal object NativePlayback {
       }
     }
     applyEqualiser(currentTrack())
+    if (changed) WaveWidgets.refresh(context)
   }
+
+  private fun preferences(context: Context) = context.getSharedPreferences(
+    ProfileStorage.preferences(PREFERENCES, checkNotNull(profile)), Context.MODE_PRIVATE
+  )
 
   fun listen(context: Context, owner: Any, callback: (JSONObject) -> Unit) {
     initialise(context)
@@ -520,6 +552,7 @@ internal object NativePlayback {
 
   fun handleControl(context: Context, action: String, value: Double?): Boolean {
     initialise(context)
+    if (profileSwitching) return true
     if (!backgroundEnabled && !uiVisible) return false
     if (currentTrack() == null) return false
     when (action) {
@@ -574,6 +607,33 @@ internal object NativePlayback {
     player = null
     path = null
     timeline = null
+  }
+
+  fun prepareProfileSwitch(context: Context, expected: String): JSONObject {
+    check(ProfileStorage.active(context) == expected) { "The selected profile has changed" }
+    initialise(context)
+    check(profile == expected) { "The selected profile has changed" }
+    profileSwitching = true
+    try {
+      pause(false)
+      val snapshot = snapshot(context)
+      check(profile == expected && ProfileStorage.active(context) == expected) {
+        "The selected profile has changed"
+      }
+      release()
+      if (!preferences(context).edit().putString(STATE, saved.toString()).putLong(POSITION, position).commit()) {
+        throw IllegalStateException("The playback checkpoint could not be saved")
+      }
+      MediaPlayback.resetForProfile(context)
+      return snapshot
+    } catch (error: Exception) {
+      profileSwitching = false
+      throw error
+    }
+  }
+
+  fun cancelProfileSwitch() {
+    profileSwitching = false
   }
 
   private fun clearAudioTrack() {
@@ -832,7 +892,7 @@ internal object NativePlayback {
         })
       }
     }
-    app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit().putLong(POSITION, position).apply()
+    preferences(app).edit().putLong(POSITION, position).apply()
     if (queueChanged) state.put("playback", saved.optJSONObject("playback"))
     listener?.invoke(state.put("type", "state"))
     queueChanged = false
@@ -843,7 +903,7 @@ internal object NativePlayback {
   private fun persist() {
     val app = context ?: return
     try {
-      app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+      preferences(app).edit()
         .putString(STATE, saved.toString()).putLong(POSITION, position).apply()
     } catch (error: Exception) {
       Log.w("Wave", "the native playback state could not be saved", error)

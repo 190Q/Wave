@@ -20,24 +20,22 @@ import {
   subscribe,
   themeColour,
 } from "../lib/state";
-import { createPanel } from "./drop";
-import { dialogFits } from "./fit";
 import { fillIcons } from "./icons";
-import { claimPopup, listenForBackdropPress, releasePopup } from "./popups";
+import { claimPopup, isOtherPopupShowing, listenForBackdropPress, releasePopup } from "./popups";
 import { themeWipe } from "./wipe";
 
 /** Matches the dialog's open/close transition in the stylesheet. */
 const DIALOG_MS = 220;
 
-let openThemePanel: (() => void) | null = null;
+let openThemePanel: ((onClose?: () => void, anchor?: HTMLElement) => void) | null = null;
 let appliedAccent = "";
 let appliedStage = "";
 let stageTimer: number | null = null;
 /** Distinguishes manual picks from adaptive colour changes. */
 let wipePending = false;
 
-export function openTheme(): void {
-  openThemePanel?.();
+export function openTheme(onClose?: () => void, anchor?: HTMLElement): void {
+  openThemePanel?.(onClose, anchor);
 }
 
 export function applyAccent(colour: string): void {
@@ -95,9 +93,6 @@ export function applyAccent(colour: string): void {
 
 export function mountTheme(): void {
   const dialog = element<HTMLDialogElement>("theme-dialog");
-  const toggle = element("theme-toggle");
-  const face = element("theme-toggle-face");
-  const dropList = element("theme-drop-list");
   const area = element("picker-area");
   const knob = element("picker-knob");
   const hue = element<HTMLInputElement>("picker-hue");
@@ -108,9 +103,6 @@ export function mountTheme(): void {
 
   if (
     !dialog ||
-    !toggle ||
-    !face ||
-    !dropList ||
     !area ||
     !knob ||
     !hue ||
@@ -124,13 +116,17 @@ export function mountTheme(): void {
 
   let draft: Hsv = hexToHsv("#4f6484");
   let dragging = false;
+  let anchorRect: DOMRect | null = null;
+  let onClose: (() => void) | undefined;
 
-  /** Anchors the scale animation on the theme button, so it pops from there. */
   const setOrigin = (): void => {
+    if (!anchorRect) {
+      dialog.style.transformOrigin = "center";
+      return;
+    }
     const dialogRect = dialog.getBoundingClientRect();
-    const buttonRect = toggle.getBoundingClientRect();
-    const x = buttonRect.left + buttonRect.width / 2 - dialogRect.left;
-    const y = buttonRect.top + buttonRect.height / 2 - dialogRect.top;
+    const x = anchorRect.left + anchorRect.width / 2 - dialogRect.left;
+    const y = anchorRect.top + anchorRect.height / 2 - dialogRect.top;
     dialog.style.transformOrigin = `${x}px ${y}px`;
   };
 
@@ -142,7 +138,7 @@ export function mountTheme(): void {
       window.clearTimeout(closeTimer);
       closeTimer = null;
     }
-    claimPopup(closeDialog);
+    claimPopup(dismissDialog);
     // Start collapsed, then let the stylesheet play it in.
     dialog.classList.add("is-closed");
     if (!dialog.open) {
@@ -164,8 +160,18 @@ export function mountTheme(): void {
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
       dialog.close();
-      releasePopup(closeDialog);
+      releasePopup(dismissDialog);
+      const restore = onClose;
+      onClose = undefined;
+      if (!isOtherPopupShowing(dismissDialog) && !document.documentElement.classList.contains("is-mini-player")) {
+        restore?.();
+      }
     }, DIALOG_MS);
+  };
+
+  const dismissDialog = (): void => {
+    onClose = undefined;
+    closeDialog();
   };
 
   const paint = (): void => {
@@ -272,7 +278,10 @@ export function mountTheme(): void {
   });
 
   /** Fills the picker with the current theme and opens the modal. */
-  const openPicker = (): void => {
+  const openPicker = (restore?: () => void, anchor?: HTMLElement): void => {
+    if (dialog.open && !dialog.classList.contains("is-closed")) return;
+    onClose = restore;
+    anchorRect = anchor?.getBoundingClientRect() ?? null;
     const { theme } = getState().settings;
     draft = hexToHsv(theme === ADAPTIVE_THEME ? adaptiveColour() : theme);
     hue.value = String(Math.round(draft.h));
@@ -281,43 +290,11 @@ export function mountTheme(): void {
     openDialog();
   };
 
-  // On desktop, the theme list folds into the toggle when the dialog won't fit.
-  const panel = createPanel({
-    dialog,
-    toggle,
-    face,
-    show: openPicker,
-    hide: closeDialog,
-    fits: () => device() !== "desktop" || dialogFits(dialog),
-    render: () => {
-      dropList.innerHTML = themeRowsHtml();
-    },
-  });
-  openThemePanel = () => {
-    if (!panel.isOpen) panel.toggle();
-  };
-
-  dropList.addEventListener("click", (event) => {
-    const value = (event.target as HTMLElement).closest<HTMLElement>("[data-theme]")?.dataset
-      .theme;
-    if (value) {
-      chooseTheme(value);
-    }
-  });
+  openThemePanel = openPicker;
 
   const render = (): void => {
     applyAccent(themeColour());
     renderList(list);
-    panel.fit();
-    // A new pick adds a colour, so the open list has to be rebuilt and resized.
-    if (panel.isOpen) {
-      const rebuild = (): void => panel.refresh();
-      if (document.documentElement.classList.contains("is-theming")) {
-        window.setTimeout(rebuild, 650);
-      } else {
-        rebuild();
-      }
-    }
   };
 
   fillIcons(dialog);

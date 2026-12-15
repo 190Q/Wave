@@ -73,6 +73,10 @@
   const followSystem = () => syncMotion(query.matches);
   query.addEventListener("change", followSystem);
   window.__WAVE_STARTUP__ = {
+    start(reduced) {
+      stopped = false;
+      syncMotion(reduced);
+    },
     setReducedMotion(reduced) {
       query.removeEventListener("change", followSystem);
       syncMotion(reduced);

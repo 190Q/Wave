@@ -91,7 +91,12 @@ fn accept(server: Arc<Server>, app: AppHandle, port: u16, started_at: Instant) {
     for mut request in server.incoming_requests() {
         let app = app.clone();
         thread::spawn(move || {
+            let Ok(work) = crate::profiles::Work::try_start() else {
+                let _ = request.respond(error_reply(503, "a profile switch is in progress"));
+                return;
+            };
             let reply = answer(&app, port, started_at, &mut request);
+            drop(work);
             let _ = request.respond(reply);
         });
     }

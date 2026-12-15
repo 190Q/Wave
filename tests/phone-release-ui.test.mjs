@@ -145,7 +145,9 @@ test("Android inputs remain visible when the available height shrinks", async ()
     await page.locator("#confirm-cancel").click();
     await page.locator("#confirm-dialog[open]").waitFor({ state: "hidden" });
     await page.locator("#sheet-close").click();
-    await page.locator("#theme-toggle-face").click();
+    await page.locator("#settings-open").click();
+    await page.locator('[data-category="appearance"]').click();
+    await page.locator('[data-command="open-theme"]').click();
     const colour = page.locator("#picker-hex");
     await colour.focus();
     await page.setViewportSize({ width: 360, height: 360 });

@@ -23,6 +23,7 @@ const STAGE_PREFIX: &str = ".song-editor-";
 
 #[tauri::command(async)]
 pub fn stage_editor_audio(app: AppHandle, path: String) -> Result<String, String> {
+    let _work = crate::profiles::Work::try_start()?;
     let root = library::library_root(&app)?;
     #[cfg(target_os = "android")]
     if path.starts_with("content://") {
@@ -80,8 +81,9 @@ fn stage_path(root: &Path, path: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn discard_editor_audio(app: AppHandle, path: String) -> Result<(), String> {
+    let _work = crate::profiles::Work::start();
     let path = stage_path(&library::library_root(&app)?, &path)?;
     if path.exists() {
         fs::remove_file(path).map_err(|e| format!("Could not remove the temporary audio: {e}"))?;
@@ -97,6 +99,7 @@ pub fn editor_waveform(
     track_id: String,
     staged_audio: Option<String>,
 ) -> Result<Vec<f32>, String> {
+    let _work = crate::profiles::Work::start();
     let root = library::library_root(&app)?;
     let row = catalog.track(&track_id)?.filter(|row| !row.missing)
         .ok_or_else(|| "That song is no longer in the library.".to_string())?;
@@ -474,6 +477,7 @@ pub fn save_song_edit(
     cuts: Vec<Cut>,
     editor_cuts: Option<EditorCutRecord>,
 ) -> Result<library::Track, String> {
+    let _work = crate::profiles::Work::start();
     let root = library::library_root(&app)?;
     let row = save_edit(
         &root, &catalog, &track_id, &expected_path, expected_lyrics.as_deref(),
@@ -670,16 +674,17 @@ fn save_edit(
     result
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn cleanup_edited_audio(catalog: State<'_, Catalog>, track_id: String, old_path: String) -> Result<(), String> {
+    let _work = crate::profiles::Work::start();
     let root = catalog.root();
     let _operation = catalog.library_operation();
     let row = catalog.track(&track_id)?.ok_or_else(|| "That song is no longer in the library.".to_string())?;
     let old = PathBuf::from(old_path);
-    if old.parent() != Some(library::track_dir(root, &track_id).as_path()) {
+    if old.parent() != Some(library::track_dir(&root, &track_id).as_path()) {
         return Ok(());
     }
-    let current = library::audio_file(root, &row)?;
+    let current = library::audio_file(&root, &row)?;
     if old.as_path() == &*current
         || !library::has_extension(&old, library::AUDIO_EXTENSIONS) {
         return Err("That audio cannot be removed.".to_string());

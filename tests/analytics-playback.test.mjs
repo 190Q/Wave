@@ -66,7 +66,7 @@ test("listens follow real media progress through background gaps and boundaries"
     cancelAnimationFrame() {},
     setInterval(callback) { this.checkpoint = callback; return 1; },
     clearInterval() { this.checkpoint = null; },
-    setTimeout() { return 1; },
+    setTimeout() { this.flushes = (this.flushes ?? 0) + 1; return 1; },
     clearTimeout() {},
   };
   globalThis.requestAnimationFrame = () => 1;
@@ -160,6 +160,22 @@ test("listens follow real media progress through background gaps and boundaries"
     assert.deepEqual(records.map((record) => [record.reason, record.msPlayed]), [
       ["skipped", 3000], ["stopped", 2000],
     ]);
+
+    records.length = 0;
+    player.setQueue("retry", "Retry", ["retry-one", "retry-two"], "retry-one", true);
+    clock += 3000;
+    engine.element.currentTime = 3;
+    player.next();
+    analytics.suspendAnalytics(true);
+    const timers = window.flushes;
+    globalThis.__analyticsFailWrite = true;
+    await assert.rejects(analytics.prepareAnalyticsTransfer(), /listen write failed/);
+    assert.equal(window.flushes, timers);
+    analytics.suspendAnalytics(false);
+    assert.equal(window.flushes, timers + 1);
+    globalThis.__analyticsFailWrite = false;
+    await analytics.prepareAnalyticsTransfer();
+    assert.ok(records.some((record) => record.trackId === "retry-one"));
   } finally {
     globalThis.performance = realPerformance;
   }

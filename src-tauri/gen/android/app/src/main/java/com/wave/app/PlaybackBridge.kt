@@ -11,9 +11,30 @@ internal sealed class PlaybackUpdate {
   data class Queue(val tracks: List<QueueTrack>) : PlaybackUpdate()
 }
 
-internal fun registerNativePlaybackBridge(view: WebView): NativePlaybackClient? {
+internal class NativePlaybackBridge(private val view: WebView) {
+  private var client = NativePlaybackClient(view.context.applicationContext)
+  private var visible = false
+
+  fun connect(callback: (String) -> Unit) {
+    client.setVisible(visible)
+    client.connect(callback)
+  }
+  fun send(message: JSONObject) = client.send(message)
+  fun setVisible(visible: Boolean) {
+    this.visible = visible
+    client.setVisible(visible)
+  }
+  fun replaceClient() {
+    val previous = client
+    client = NativePlaybackClient(view.context.applicationContext)
+    runCatching { previous.close() }
+  }
+  fun close() = client.close()
+}
+
+internal fun registerNativePlaybackBridge(view: WebView, allowed: () -> Boolean = { true }): NativePlaybackBridge? {
   if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return null
-  val client = NativePlaybackClient(view.context.applicationContext)
+  val bridge = NativePlaybackBridge(view)
   val origins = mutableSetOf("http://tauri.localhost", "https://tauri.localhost")
   if (BuildConfig.DEBUG) {
     origins.add("http://localhost:1420")
@@ -21,21 +42,21 @@ internal fun registerNativePlaybackBridge(view: WebView): NativePlaybackClient? 
   }
   try {
     WebViewCompat.addWebMessageListener(view, "waveNativePlayback", origins) { _, message, _, mainFrame, reply ->
-      if (!mainFrame) return@addWebMessageListener
+      if (!mainFrame || !allowed()) return@addWebMessageListener
       try {
         val json = JSONObject(message.data ?: return@addWebMessageListener)
-        if (json.getString("type") == "connect") client.connect { reply.postMessage(it) }
-        else client.send(json)
+        if (json.getString("type") == "connect") bridge.connect { reply.postMessage(it) }
+        else bridge.send(json)
       } catch (error: Exception) {
         Log.w("Wave", "invalid native playback update", error)
       }
     }
   } catch (error: Exception) {
     Log.w("Wave", "the native playback bridge could not be registered", error)
-    client.close()
+    bridge.close()
     return null
   }
-  return client
+  return bridge
 }
 
 internal fun registerPlaybackBridge(view: WebView, receive: (PlaybackUpdate) -> Unit) {

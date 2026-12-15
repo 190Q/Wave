@@ -43,6 +43,7 @@ mod playlist_download;
 mod playlists;
 mod presence;
 mod progress;
+mod profiles;
 mod recommend;
 #[cfg(any(target_os = "linux", test))]
 mod screen;
@@ -182,6 +183,9 @@ fn reveal_main_window(app: &tauri::AppHandle) {
 /// The store, the listening record and the catalog, which the window and the
 /// command line both work from.
 fn prepare(app: &tauri::AppHandle) -> Result<(), String> {
+    app.manage(profiles::Registry::load(app)?);
+    #[cfg(desktop)]
+    let _profile_lock = profiles::lock_profile_initialisation(app, &profiles::active_id(app))?;
     app.manage(state::Store::load(app)?);
 
     app.manage(open_analytics(app)?);
@@ -194,7 +198,7 @@ fn prepare(app: &tauri::AppHandle) -> Result<(), String> {
 fn open_analytics(app: &tauri::AppHandle) -> Result<analytics::Analytics, String> {
     #[cfg(desktop)]
     if dev_library::shared() {
-        let dir = dev_library::installed_data_dir(app)?;
+        let dir = profiles::scoped(dev_library::installed_data_dir(app)?, &profiles::active_id(app));
         return analytics::Analytics::open_shared(&dir)
             .map_err(|error| format!("the shared listening record cannot be opened: {error}; use npm run tauri dev isolated for a separate library"));
     }
@@ -466,6 +470,16 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             show_main_window,
             report_frontend_startup,
+            profiles::get_profiles,
+            profiles::create_profile,
+            profiles::rename_profile,
+            profiles::reorder_profiles,
+            profiles::set_profile_picture,
+            profiles::delete_profile,
+            profiles::switch_profile,
+            profiles::finish_profile_switch,
+            state::finish_profile_window_switch,
+            profiles::acknowledge_profile_switch,
             tidal_auth::tidal_auth_start,
             tidal_auth::tidal_auth_finish,
             tidal_auth::tidal_auth_status,

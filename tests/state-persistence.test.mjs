@@ -130,6 +130,7 @@ const outcome = () => ({
   playlist: null, skipped: 0, trackIds: [], errors: [...importErrors], state: clone(backend),
 });
 globalThis.__testIpc = new Proxy({
+  getProfiles: async () => ({ activeId: "default", profiles: [{ id: "default", name: "Default" }], restoreOnSwitch: false }),
   loadState() {
     if (holdReads) {
       const held = holdReads;

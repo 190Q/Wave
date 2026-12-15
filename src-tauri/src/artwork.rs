@@ -6,7 +6,7 @@ use std::str::FromStr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
 
 use crate::catalog::Catalog;
@@ -39,7 +39,7 @@ fn read_cover(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn decode_cover(bytes: &[u8]) -> image::ImageResult<image::DynamicImage> {
+pub(crate) fn decode_cover(bytes: &[u8]) -> image::ImageResult<image::DynamicImage> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()?;
     let mut limits = image::Limits::default();
@@ -207,6 +207,7 @@ pub fn artwork_colour(
     track_id: String,
     path: String,
 ) -> Result<String, String> {
+    let _work = crate::profiles::Work::try_start()?;
     let _guard = COLOUR_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let root = library::library_root(&app)?;
     let current = catalog.track(&track_id)?
@@ -244,6 +245,7 @@ pub fn replace_cover(
     track_id: String,
     path: String,
 ) -> Result<library::Track, String> {
+    let _work = crate::profiles::Work::start();
     let picked = FilePath::from_str(&path).map_err(|e| format!("Invalid image path: {e}"))?;
     let mut options = OpenOptions::new();
     options.read(true);
@@ -272,6 +274,7 @@ const ARTWORK_MAX_EDGE: u32 = 640;
 
 #[tauri::command(async)]
 pub fn artwork_bytes(app: AppHandle, path: String) -> Result<tauri::ipc::Response, String> {
+    let _work = crate::profiles::Work::try_start()?;
     let _guard = IMAGE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let bytes = read_cover(Path::new(&path))?;
     let thumbnail = cached_thumbnail(&app, &path, &bytes)
@@ -280,7 +283,7 @@ pub fn artwork_bytes(app: AppHandle, path: String) -> Result<tauri::ipc::Respons
 }
 
 fn cached_thumbnail(app: &AppHandle, path: &str, bytes: &[u8]) -> Option<Vec<u8>> {
-    let target = app.path().app_cache_dir().ok().map(|dir| {
+    let target = crate::profiles::cache_dir(app).ok().map(|dir| {
         dir.join("thumbs").join(format!("{}-{}.jpg", cache_key(path), bytes.len()))
     });
     if let Some(cached) = target.as_ref().and_then(|target| read_cover(target).ok()) {
@@ -300,11 +303,12 @@ const COVER_CELL: u32 = 256;
 
 #[tauri::command(async)]
 pub fn cover_bytes(app: AppHandle, paths: Vec<String>) -> Result<tauri::ipc::Response, String> {
+    let _work = crate::profiles::Work::try_start()?;
     if paths.is_empty() {
         return Err("no artwork to compose".to_string());
     }
 
-    let cache = app.path().app_cache_dir().ok().map(|dir| dir.join("covers"));
+    let cache = crate::profiles::cache_dir(&app).ok().map(|dir| dir.join("covers"));
     let target = cache
         .as_ref()
         .map(|dir| dir.join(format!("{}.jpg", cache_key(&cover_signature(&paths)))));

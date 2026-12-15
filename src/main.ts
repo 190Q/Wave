@@ -7,7 +7,7 @@ import { mountApi } from "./lib/api";
 import { device, initDevice, isTouch } from "./lib/device";
 import { mountDiagnostics } from "./lib/diagnostics";
 import { mountFonts } from "./lib/fonts";
-import { reportFrontendStartup, showMainWindow } from "./lib/ipc";
+import { finishProfileSwitch, finishProfileWindowSwitch, reportFrontendStartup, showMainWindow } from "./lib/ipc";
 import { mountMotion } from "./lib/motion";
 import { mountPresence } from "./lib/presence";
 import { reportInitialization } from "./lib/startup-health";
@@ -15,6 +15,8 @@ import {
   getState,
   init,
   player,
+  profileInitialised,
+  profileSwitchInProgress,
   reconcileAfterStartup,
   setNotice,
   stepTrack,
@@ -43,7 +45,7 @@ import { mountScrollbars } from "./ui/scrollbars";
 import { mountSeekTime, openSeekTime } from "./ui/seek-time";
 import { createSheetVisibility } from "./ui/sheet-visibility";
 import { mountSettings, openSettings } from "./ui/settings";
-import { mountStartup } from "./ui/startup";
+import { mountStartup, PROFILE_TRANSITION_KEY, showProfileTransitionRetry } from "./ui/startup";
 import { listenForSwipeUp } from "./ui/swipe-dismiss";
 import { mountTheme } from "./ui/theme";
 import { mountTitlebar } from "./ui/titlebar";
@@ -53,12 +55,12 @@ import { mountUpdate } from "./ui/update";
 
 const NOTICE_TIMEOUT_MS = 6000;
 
-function mount(): void {
+function mount(switchingProfile: boolean): void {
   initDevice();
   mountAndroidKeyboard();
   void mountDiagnostics();
   mountActivity();
-  if (device() === "desktop") {
+  if (device() === "desktop" && !switchingProfile) {
     document.documentElement.classList.remove("is-starting");
   } else {
     void showMainWindow().catch(() => {});
@@ -69,7 +71,7 @@ function mount(): void {
   mountScrollbars();
   const miniPlayer = mountMiniPlayer();
   const stopStartup = mountStartup();
-  if (device() === "desktop") stopStartup();
+  if (device() === "desktop" && !switchingProfile) stopStartup();
   mountTitlebar();
   mountTopbar();
   const sheetVisibility = device() === "desktop" ? undefined : createSheetVisibility();
@@ -92,15 +94,28 @@ function mount(): void {
   mountPresence();
   mountStatus();
   mountShortcuts();
-  revealWhenReady(stopStartup);
+  revealWhenReady(stopStartup, switchingProfile);
 }
 
 /** The window stays hidden until the theme and current song are applied. */
-function revealWhenReady(stopStartup: () => void): void {
+function revealWhenReady(stopStartup: () => void, switchingProfile: boolean): void {
   void reportInitialization(init, whenArtworkReady, device, reportFrontendStartup)
-    .finally(() => {
+    .then(async (error) => {
+      if (error && switchingProfile && !profileInitialised()) {
+        showProfileTransitionRetry(error);
+        return;
+      }
+      if (switchingProfile) {
+        try {
+          await finishProfileWindowSwitch();
+        } catch (windowError) {
+          showProfileTransitionRetry(windowError);
+          return;
+        }
+      }
       stopStartup();
       document.documentElement.classList.remove("is-starting");
+      window.sessionStorage.removeItem(PROFILE_TRANSITION_KEY);
       void showMainWindow();
       window.setTimeout(reconcileAfterStartup, 0);
     });
@@ -206,6 +221,7 @@ function mountShortcuts(): void {
   ];
 
   window.addEventListener("keydown", (event) => {
+    if (profileSwitchInProgress()) return;
     const target = event.target;
     if (miniHeld && /^Digit[12]$/.test(event.code)) {
       const editor = document.getElementById("song-editor-modal");
@@ -252,6 +268,7 @@ function mountShortcuts(): void {
   });
 
   window.addEventListener("keydown", (event) => {
+    if (profileSwitchInProgress()) return;
     const target = event.target;
     // Never steal keys from a field the user is typing in.
     if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) {
@@ -367,8 +384,24 @@ function mountShortcuts(): void {
   });
 }
 
+async function start(): Promise<void> {
+  const switching = window.sessionStorage.getItem(PROFILE_TRANSITION_KEY) === "1";
+  if (switching) {
+    try {
+      await finishProfileSwitch();
+    } catch (error) {
+      showProfileTransitionRetry(error, () => {
+        document.querySelector(".profile-startup-error")?.remove();
+        void start();
+      });
+      return;
+    }
+  }
+  mount(switching);
+}
+
 if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", mount);
+  document.addEventListener("DOMContentLoaded", () => void start());
 } else {
-  mount();
+  void start();
 }

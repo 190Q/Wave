@@ -13,6 +13,8 @@ and colours that follow the artwork.
 
 - **Music library:** Import files or folders and search your music. Wave
   automatically groups songs into artist, album and genre collections.
+- **Library profiles:** Keep separate named libraries, settings, listening
+  history and playback positions, and switch between them.
 - **Playlists and likes:** Create and reorder playlists, save liked songs and
   transfer playlists between Wave installations.
 - **Generated playlists:** Make a mix based on an artist, a genre or your
@@ -103,6 +105,17 @@ To hide automatically grouped artist, album and genre collections, switch off
 
 Local playback works offline. Link imports, missing metadata lookups, generated
 playlists and update checks need a connection.
+
+### Library profiles
+
+Open **Profiles** to create, rename or switch between named libraries. Each
+profile has its own songs, playlists, likes, settings and listening history.
+Wave also remembers the queue, current song and position for each profile.
+Playback is paused when you switch.
+
+Your existing library becomes the default profile. New profiles start empty;
+import music into each one separately. Local imports remain linked to their
+original files.
 
 ### Generated playlists
 
@@ -234,7 +247,9 @@ npm run tauri dev isolated
 
 The `isolated` option keeps development data separate from an installed Wave
 library. Without it, `npm run tauri dev` uses the installed library, where
-edits and deletions affect your actual music.
+edits and deletions affect your actual music. Shared development also uses the
+installed profile selection; initialise a new profile in the installed app
+before switching to it in shared mode.
 
 ```sh
 npm run build       # Type-check and build the frontend

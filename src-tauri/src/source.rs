@@ -254,11 +254,12 @@ fn import_credentials(env: Env, service: CredentialService) -> ImportCredentials
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn load_import_credentials(
     app: AppHandle,
     service: CredentialService,
 ) -> Result<ImportCredentials, String> {
+    let _work = crate::profiles::Work::try_start()?;
     let path = ensure_env_file(&app)?;
     let raw = fs::read_to_string(path)
         .map_err(|error| format!("Could not read the config file: {error}"))?;
@@ -333,7 +334,7 @@ fn update_credentials(
 
 static CONFIG_WRITE: Mutex<()> = Mutex::new(());
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_import_credentials(
     app: AppHandle,
     service: CredentialService,
@@ -341,6 +342,7 @@ pub fn save_import_credentials(
     client_secret: String,
     country_code: Option<String>,
 ) -> Result<(), String> {
+    let _work = crate::profiles::Work::try_start()?;
     let _guard = CONFIG_WRITE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let path = ensure_env_file(&app)?;
     let raw = fs::read_to_string(&path)

@@ -233,8 +233,8 @@ pub struct TrackRow {
 }
 
 pub struct Catalog {
-    root: PathBuf,
-    path: PathBuf,
+    root: std::sync::RwLock<PathBuf>,
+    path: std::sync::RwLock<PathBuf>,
     connection: Mutex<Connection>,
     library_operation: Mutex<()>,
 }
@@ -252,8 +252,8 @@ impl Catalog {
             .map_err(|e| format!("could not prepare {}: {e}", path.display()))?;
 
         let catalog = Self {
-            root: root.to_path_buf(),
-            path,
+            root: std::sync::RwLock::new(root.to_path_buf()),
+            path: std::sync::RwLock::new(path),
             connection: Mutex::new(connection),
             library_operation: Mutex::new(()),
         };
@@ -290,8 +290,8 @@ impl Catalog {
             .map_err(|e| format!("could not prepare {}: {e}", path.display()))?;
 
         Ok(Self {
-            root: root.to_path_buf(),
-            path,
+            root: std::sync::RwLock::new(root.to_path_buf()),
+            path: std::sync::RwLock::new(path),
             connection: Mutex::new(connection),
             library_operation: Mutex::new(()),
         })
@@ -404,8 +404,8 @@ impl Catalog {
             .map_err(|e| format!("could not prepare a catalog: {e}"))?;
 
         let catalog = Self {
-            root: PathBuf::new(),
-            path: PathBuf::new(),
+            root: std::sync::RwLock::new(PathBuf::new()),
+            path: std::sync::RwLock::new(PathBuf::new()),
             connection: Mutex::new(connection),
             library_operation: Mutex::new(()),
         };
@@ -466,12 +466,22 @@ impl Catalog {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    pub fn root(&self) -> &Path {
-        &self.root
+    pub fn root(&self) -> PathBuf {
+        self.root.read().unwrap_or_else(|error| error.into_inner()).clone()
+    }
+
+    pub fn replace(&self, next: Self) {
+        let mut connection = self.guard();
+        let mut root = self.root.write().unwrap_or_else(|error| error.into_inner());
+        let mut path = self.path.write().unwrap_or_else(|error| error.into_inner());
+        *connection = next.connection.into_inner().unwrap_or_else(|error| error.into_inner());
+        *root = next.root.into_inner().unwrap_or_else(|error| error.into_inner());
+        *path = next.path.into_inner().unwrap_or_else(|error| error.into_inner());
     }
 
     pub fn file_size(&self) -> u64 {
-        std::fs::metadata(&self.path).map(|meta| meta.len()).unwrap_or(0)
+        let path = self.path.read().unwrap_or_else(|error| error.into_inner());
+        std::fs::metadata(&*path).map(|meta| meta.len()).unwrap_or(0)
     }
 
     pub fn meta(&self, key: &str) -> Option<String> {
@@ -1007,7 +1017,7 @@ impl Catalog {
                     if let Some(track) = waiting.get(&entry) {
                         entries.push(entry);
                         let mut track = track.clone();
-                        track.cover_path = absolute(&self.root, track.cover_path.as_deref());
+                        track.cover_path = absolute(&self.root(), track.cover_path.as_deref());
                         pending.push(track);
                     } else if present.contains(&entry) {
                         entries.push(entry.clone());
@@ -1178,7 +1188,7 @@ impl Catalog {
         let mut found = Vec::new();
         for row in rows {
             let mut track = row.map_err(|e| format!("could not read a waiting song: {e}"))?;
-            track.cover_path = absolute(&self.root, track.cover_path.as_deref());
+            track.cover_path = absolute(&self.root(), track.cover_path.as_deref());
             found.push(track);
         }
         Ok(found)
@@ -1717,6 +1727,25 @@ fn has_column(connection: &Connection, table: &str, column: &str) -> bool {
 mod tests {
     use super::*;
     use crate::state::CUSTOM_KIND;
+
+    #[test]
+    fn replacing_catalog_switches_its_database_and_root_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        let catalog = Catalog::open(&first).unwrap();
+        catalog.create_playlist("First").unwrap();
+        let next = Catalog::open(&second).unwrap();
+        next.create_playlist("Second").unwrap();
+        catalog.replace(next);
+        assert_eq!(catalog.root(), second);
+        assert_eq!(catalog.playlists().unwrap()[0].name, "Second");
+        catalog.create_playlist("Another").unwrap();
+        catalog.replace(Catalog::open(&first).unwrap());
+        assert_eq!(catalog.root(), first);
+        assert_eq!(catalog.playlists().unwrap()[0].name, "First");
+        assert_eq!(catalog.playlists().unwrap().len(), 1);
+    }
 
     #[test]
     fn trusted_tag_edits_rebind_only_matching_cut_records() {

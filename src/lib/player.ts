@@ -416,7 +416,7 @@ export class Player {
     this.listenedAt = performance.now();
   }
 
-  pause(): void {
+  pause(rewindOnPause = true): void {
     const interrupted = this.resumeAfterInterruption || (this.playing && !this.engine.isPlaying);
     this.resumeAfterInterruption = false;
     if (!this.playing) {
@@ -424,7 +424,7 @@ export class Player {
       return;
     }
     this.sampleListening();
-    const rewind = this.currentId ? this.rewindOnPause?.(this.currentId, this.currentDurationMs) ?? 0 : 0;
+    const rewind = rewindOnPause && this.currentId ? this.rewindOnPause?.(this.currentId, this.currentDurationMs) ?? 0 : 0;
     this.pauseRewindPosition = rewind > 0 ? Math.max(0, this.engine.positionMs - rewind) : null;
     this.playing = false;
     this.pendingNativeState = false;

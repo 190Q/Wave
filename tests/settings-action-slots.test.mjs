@@ -11,6 +11,12 @@ const mocks = {
     export const setAndroidPlatform = (value) => { isAndroidPlatform = value; };
     export const titlebarVisible = (value) => value ?? true;
   `,
+  "../lib/profiles": `
+    export const currentProfiles = () => null;
+    export const subscribeProfiles = () => {};
+    export const createProfile = async () => {};
+    export const renameProfile = async () => {};
+  `,
   "../lib/fonts": `
     export const FONT_OPTIONS = [];
     export const importedFontName = () => null;
@@ -36,6 +42,7 @@ const mocks = {
     import { confirmDialog as realConfirm } from "/src/ui/confirm.ts";
     export const confirmDialog = (options) => globalThis.__settingsTest.realDialogs
       ? realConfirm(options) : Promise.resolve(globalThis.__settingsTest.confirm);
+    export const promptDialog = async () => null;
   `,
   "../lib/format": `
     export const escapeHtml = (value) => String(value);
@@ -74,6 +81,8 @@ const mocks = {
     export const exportCollection = async () => {};
     export const fixTagsAndCovers = async () => {};
     export const jobRunning = () => false;
+    export const profileSwitchInProgress = () => false;
+    export const switchProfile = async () => {};
     export const refreshAnalytics = async () => context().transfer.push('refresh');
     export const refreshLibraryUpdateStatus = async () => {};
     export const rescanLibrary = async () => {};
@@ -98,6 +107,7 @@ const mocks = {
     export const mountSuggestionPicker = () => ({ close() {}, isOpen: false });
   `,
   "./eq": "export const openEq = () => {};",
+  "./theme": "export const openTheme = () => {};",
   "./icons": "export const fillIcons = () => {};",
   "./modal-navigation": "export const onHorizontalSwipe = () => () => {}; export const animateNavigation = () => {};",
   "./picker": `

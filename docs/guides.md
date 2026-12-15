@@ -2,6 +2,23 @@
 
 [Back to the README](../README.md)
 
+## Library profiles
+
+Open **Profiles** to create a named library, rename a profile or switch to
+another one. The existing library becomes the default profile, and new
+profiles start empty.
+
+Each profile has its own songs, playlists, likes, settings, listening history,
+account sign-ins and custom font. Wave saves the current queue, song and
+position before switching, and restores the selected profile paused. The
+regular resume-on-launch setting still applies when starting Wave normally.
+Finish active imports and other library work before switching. Separately
+running Wave instances and CLI jobs are not stopped by a profile switch.
+If Android does not reopen Wave automatically after a switch, open it again.
+
+Import local music into each profile that needs it. Local imports link to the
+original files, so keep those files available even when switching profiles.
+
 ## Editing audio and lyrics
 
 In a collection, right-click a song, or long-press it on a phone, and choose

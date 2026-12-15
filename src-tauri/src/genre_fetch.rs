@@ -414,7 +414,9 @@ pub async fn fetch_genres(
     track_ids: Vec<String>,
 ) -> Result<GenresOutcome, String> {
     let handle = app.clone();
+    let work = crate::profiles::Work::try_start()?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         #[cfg(target_os = "android")]
         let _guard = crate::library_work::Guard::start(&handle, "Finding genres");
         run(&handle, &track_ids, Output::Events)

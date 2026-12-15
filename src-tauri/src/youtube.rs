@@ -209,9 +209,11 @@ pub async fn youtube_import(
     url: String,
     download_duplicates: bool,
 ) -> Result<ImportOutcome, String> {
+    let work = crate::profiles::Work::try_start()?;
     #[cfg(target_os = "android")]
     {
         return tauri::async_runtime::spawn_blocking(move || {
+            let _work = work;
             crate::youtube_phone::run(&app, &url, download_duplicates)
         })
         .await
@@ -228,6 +230,7 @@ pub async fn youtube_import(
     {
         let handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
+            let _work = work;
             import_source::run_link(
                 &handle,
                 Service::Youtube,
@@ -243,9 +246,11 @@ pub async fn youtube_import(
 
 #[tauri::command]
 pub async fn youtube_plan(app: AppHandle, url: String) -> Result<ImportPlan, String> {
+    let work = crate::profiles::Work::start();
     #[cfg(target_os = "android")]
     {
         return tauri::async_runtime::spawn_blocking(move || {
+            let _work = work;
             crate::youtube_phone::plan(&app, &url)
         })
         .await
@@ -262,6 +267,7 @@ pub async fn youtube_plan(app: AppHandle, url: String) -> Result<ImportPlan, Str
     {
         let handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
+            let _work = work;
             import_source::plan_link(&handle, Service::Youtube, &url, Output::Events)
         })
         .await

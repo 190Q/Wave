@@ -3,8 +3,6 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
-#[cfg(windows)]
-use tauri::Manager;
 use tauri_plugin_secure_storage::{OptionsRequest, SecureStorageExt};
 
 use crate::source::now_ms;
@@ -16,6 +14,10 @@ const MARGIN_MS: u64 = 60_000;
 static SESSION_LOCK: Mutex<()> = Mutex::new(());
 static PENDING: Mutex<Option<(tidalrs::PkcePending, String)>> = Mutex::new(None);
 
+pub(crate) fn cancel_profile_sign_in() {
+    *PENDING.lock().unwrap_or_else(|error| error.into_inner()) = None;
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Session {
     pub access_token: String,
@@ -24,9 +26,9 @@ pub(crate) struct Session {
     expires_at_ms: u64,
 }
 
-fn options(data: Option<String>) -> OptionsRequest {
+fn options(app: &AppHandle, data: Option<String>) -> OptionsRequest {
     OptionsRequest {
-        prefixed_key: Some(KEY.to_string()),
+        prefixed_key: Some(crate::profiles::secure_key(app, KEY)),
         data,
         sync: None,
         keychain_access: None,
@@ -35,7 +37,7 @@ fn options(data: Option<String>) -> OptionsRequest {
 
 #[cfg(windows)]
 fn windows_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
-    app.path().app_data_dir().map(|path| path.join("tidal-session.bin"))
+    crate::profiles::data_dir(app).map(|path| path.join("tidal-session.bin"))
         .map_err(|_| "Could not locate the protected Tidal session.".to_string())
 }
 
@@ -43,11 +45,12 @@ fn read(app: &AppHandle) -> Result<Option<Session>, String> {
     #[cfg(windows)]
     let data = match crate::tidal_windows_storage::read(&windows_path(app)?)? {
         Some(data) => Some(data),
-        None => app.secure_storage().get_item(app.clone(), options(None))
+        None if crate::profiles::active_id(app) == "default" => app.secure_storage().get_item(app.clone(), options(app, None))
             .map_err(|_| "Could not read the older Tidal session from Windows Credential Manager.".to_string())?.data,
+        None => None,
     };
     #[cfg(not(windows))]
-    let data = app.secure_storage().get_item(app.clone(), options(None))
+    let data = app.secure_storage().get_item(app.clone(), options(app, None))
         .map_err(|_| "Could not read the protected Tidal session.".to_string())?.data;
     match data.filter(|value| !value.is_empty()) {
         Some(data) => serde_json::from_str(&data)
@@ -64,24 +67,28 @@ fn save(app: &AppHandle, session: Option<&Session>) -> Result<(), String> {
         let path = windows_path(app)?;
         if let Some(data) = &data {
             crate::tidal_windows_storage::write(&path, Some(data))?;
-            app.secure_storage().remove_item(app.clone(), options(None))
-                .map_err(|_| "The Tidal session was saved, but the older session could not be removed from Windows Credential Manager.".to_string())?;
+            if crate::profiles::active_id(app) == "default" {
+                app.secure_storage().remove_item(app.clone(), options(app, None))
+                    .map_err(|_| "The Tidal session was saved, but the older session could not be removed from Windows Credential Manager.".to_string())?;
+            }
         } else {
-            app.secure_storage().remove_item(app.clone(), options(None))
-                .map_err(|_| "Could not remove the older Tidal session from Windows Credential Manager.".to_string())?;
+            if crate::profiles::active_id(app) == "default" {
+                app.secure_storage().remove_item(app.clone(), options(app, None))
+                    .map_err(|_| "Could not remove the older Tidal session from Windows Credential Manager.".to_string())?;
+            }
             crate::tidal_windows_storage::write(&path, None)?;
         }
     }
     #[cfg(not(windows))]
     {
         if let Some(data) = &data {
-            app.secure_storage().set_item(app.clone(), options(Some(data.clone())))
+            app.secure_storage().set_item(app.clone(), options(app, Some(data.clone())))
                 .map_err(|_| "Could not save the protected Tidal session.".to_string())?;
         } else {
-            app.secure_storage().remove_item(app.clone(), options(None))
+            app.secure_storage().remove_item(app.clone(), options(app, None))
                 .map_err(|_| "Could not remove the protected Tidal session.".to_string())?;
         }
-        let saved = app.secure_storage().get_item(app.clone(), options(None))
+        let saved = app.secure_storage().get_item(app.clone(), options(app, None))
             .map_err(|_| "Could not verify the protected Tidal session.".to_string())?.data;
         if saved.filter(|value| !value.is_empty()) != data {
             return Err("Could not verify the protected Tidal session.".to_string());
@@ -117,6 +124,7 @@ fn response_session(value: &serde_json::Value, previous: Option<&Session>) -> Re
 }
 
 pub(crate) fn session(app: &AppHandle) -> Result<Session, String> {
+    let _work = crate::profiles::Work::start();
     let _guard = SESSION_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let session = read(app)?.ok_or("Sign in to a Tidal subscriber account first.")?;
     ensure_session(session, refresh, |refreshed| save(app, Some(refreshed)))
@@ -152,6 +160,7 @@ fn refresh(session: &Session) -> Result<Session, String> {
 
 #[tauri::command]
 pub fn tidal_auth_start() -> Result<String, String> {
+    let _work = crate::profiles::Work::try_start()?;
     let config = credentials()?;
     let pending = tidalrs::auth::generate_pkce_pending(config.redirect_uri);
     let state = uuid::Uuid::new_v4().to_string();
@@ -165,11 +174,16 @@ pub fn tidal_auth_start() -> Result<String, String> {
 
 #[tauri::command]
 pub async fn tidal_auth_finish(app: AppHandle, redirect_url: String) -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || finish(&app, &redirect_url)).await
+    let work = crate::profiles::Work::try_start()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
+        finish(&app, &redirect_url)
+    }).await
         .map_err(|_| "Tidal sign-in stopped unexpectedly.".to_string())?
 }
 
 fn finish(app: &AppHandle, redirect: &str) -> Result<bool, String> {
+    let _work = crate::profiles::Work::start();
     let _guard = SESSION_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (pending, state) = PENDING.lock().unwrap_or_else(|error| error.into_inner()).take()
         .ok_or("Start Tidal sign-in again.")?;
@@ -209,14 +223,18 @@ fn finish(app: &AppHandle, redirect: &str) -> Result<bool, String> {
 
 #[tauri::command]
 pub async fn tidal_auth_status(app: AppHandle) -> Result<bool, String> {
+    let work = crate::profiles::Work::try_start()?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         Ok(read(&app)?.is_some())
     }).await.map_err(|_| "Could not check the Tidal session.".to_string())?
 }
 
 #[tauri::command]
 pub async fn tidal_auth_sign_out(app: AppHandle) -> Result<(), String> {
+    let work = crate::profiles::Work::try_start()?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         let _guard = SESSION_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         *PENDING.lock().unwrap_or_else(|error| error.into_inner()) = None;
         save(&app, None)

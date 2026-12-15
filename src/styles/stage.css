@@ -18,6 +18,19 @@
   display: none;
 }
 
+.profile-startup-dialog {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: #07070a;
+}
+
 .is-starting .startup {
   position: fixed;
   inset: 0;
@@ -37,6 +50,22 @@
   stroke-width: 6;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+.profile-startup-error {
+  position: absolute;
+  top: calc(50% + 6rem);
+  width: min(28rem, 85vw);
+  text-align: center;
+}
+
+.profile-startup-error button {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
 }
 
 .is-starting .stage,

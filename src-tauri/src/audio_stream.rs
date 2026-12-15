@@ -68,7 +68,7 @@ fn resolve_staged_audio(base: &Path, id: &str) -> Option<PathBuf> {
 #[cfg(any(target_os = "android", target_os = "linux"))]
 impl AudioStream {
     pub fn start(app: &AppHandle) -> Result<Self, String> {
-        let root = library::library_root(app)?
+        library::library_root(app)?
             .join(library::SONGS_DIR)
             .canonicalize()
             .map_err(|e| format!("could not resolve the songs directory: {e}"))?;
@@ -87,9 +87,8 @@ impl AudioStream {
             .spawn(move || {
                 for request in listener.incoming_requests() {
                     let app = handle.clone();
-                    let root = root.clone();
                     let token = token.clone();
-                    thread::spawn(move || serve(request, &app, &root, &token, port));
+                    thread::spawn(move || serve(request, &app, &token, port));
                 }
             })
             .map_err(|error| format!("could not start the audio stream worker: {error}"))?;
@@ -118,7 +117,7 @@ pub fn audio_stream_base(app: AppHandle) -> Result<String, String> {
 }
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
-fn serve(request: Request, app: &AppHandle, root: &Path, token: &str, port: u16) {
+fn serve(request: Request, app: &AppHandle, token: &str, port: u16) {
     let host = request
         .headers()
         .iter()
@@ -134,7 +133,13 @@ fn serve(request: Request, app: &AppHandle, root: &Path, token: &str, port: u16)
         return;
     }
 
+    let Ok(work) = crate::profiles::Work::try_start() else {
+        let _ = request.respond(empty(503));
+        return;
+    };
     let catalog = app.state::<Catalog>();
+    let base = catalog.root();
+    let root = base.join(library::SONGS_DIR).canonicalize();
     let range = request
         .headers()
         .iter()
@@ -143,7 +148,7 @@ fn serve(request: Request, app: &AppHandle, root: &Path, token: &str, port: u16)
     if let Some(row) = catalog.track(id).ok().flatten()
         .filter(|row| !row.missing && library::is_audio_link(Path::new(&row.rel_path)))
     {
-        let response = library::library_root(app).ok().and_then(|base| {
+        let response = (|| {
             let audio = library::audio_file(&base, &row).ok()?;
             if let Some(file) = file {
                 let requested = percent_encoding::percent_decode_str(file).decode_utf8().ok()?;
@@ -152,27 +157,28 @@ fn serve(request: Request, app: &AppHandle, root: &Path, token: &str, port: u16)
                 }
             }
             file_response(&audio, range, request.method() == &Method::Head).ok()
-        }).unwrap_or_else(|| empty(404));
+        })().unwrap_or_else(|| empty(404));
+        drop(work);
         let _ = request.respond(response);
         return;
     }
     let staged = id.strip_prefix("editor-").filter(|_| file.is_none()).and_then(|id| {
-        library::library_root(app).ok().and_then(|base| resolve_staged_audio(&base, id))
+        resolve_staged_audio(&base, id)
     });
     let path = staged.or_else(|| {
         catalog.track(id).ok().flatten().filter(|row| !row.missing).and_then(|row| {
-            library::library_root(app)
-                .ok()
-                .and_then(|base| resolve_track_audio(&base, root, &row.rel_path, file))
+            root.as_ref().ok().and_then(|root| resolve_track_audio(&base, root, &row.rel_path, file))
         })
     });
     let Some(path) = path else {
+        drop(work);
         let _ = request.respond(empty(404));
         return;
     };
 
     let response = file_response(&path, range, request.method() == &Method::Head)
         .unwrap_or_else(|_| empty(500));
+    drop(work);
     let _ = request.respond(response);
 }
 

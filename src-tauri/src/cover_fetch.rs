@@ -778,7 +778,9 @@ fn summary(outcome: &CoversOutcome) -> String {
 #[tauri::command]
 pub async fn fetch_covers(app: AppHandle, track_ids: Vec<String>) -> Result<CoversOutcome, String> {
     let handle = app.clone();
+    let work = crate::profiles::Work::try_start()?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
         #[cfg(target_os = "android")]
         let _guard = crate::library_work::Guard::start(&handle, "Finding covers");
         run(&handle, &track_ids, Output::Events)

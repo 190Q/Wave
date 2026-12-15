@@ -72,12 +72,18 @@ let flushTimer: number | null = null;
 let checkpointTimer: number | null = null;
 let counter = 0;
 let playbackOwned = true;
+let suspended = false;
 const pendingWrites = new Set<Promise<void>>();
+let failedWrites: (() => Promise<void>)[] = [];
 
 function trackWrite(write: Promise<void>): Promise<void> {
   pendingWrites.add(write);
   void write.then(() => pendingWrites.delete(write), () => pendingWrites.delete(write));
   return write;
+}
+
+function retryableWrite(write: () => Promise<void>): Promise<void> {
+  return trackWrite(write().catch(() => { failedWrites.push(write); }));
 }
 
 /** Starts following the player. Does nothing if it is already following one. */
@@ -96,18 +102,16 @@ export function mountAnalytics(next: AnalyticsContext): void {
 
 /** Snapshots the library, so a song that is deleted later still has a name. */
 export function rememberTracks(tracks: Track[]): Promise<void> {
-  if (!context?.enabled() || tracks.length === 0) {
+  if (suspended || !context?.enabled() || tracks.length === 0) {
     return Promise.resolve();
   }
   const snapshots = tracks.map(snapshotOf);
-  return trackWrite(ipc.rememberTracks(snapshots).catch(() => {
-    // The record is a nicety; a failed write must not disturb the library.
-  }));
+  return retryableWrite(() => ipc.rememberTracks(snapshots));
 }
 
 /** Records a signal that is not a play: a like, a playlist edit, and so on. */
 export function recordEvent(kind: AnalyticsEventKind, options: EventOptions = {}): void {
-  if (!context?.enabled()) {
+  if (suspended || !context?.enabled()) {
     return;
   }
 
@@ -119,9 +123,7 @@ export function recordEvent(kind: AnalyticsEventKind, options: EventOptions = {}
       ? [{ at, kind, trackId: null, playlistId, value }]
       : trackIds.map((trackId) => ({ at, kind, trackId, playlistId, value }));
 
-  void trackWrite(ipc.recordAnalyticsEvents(events).catch(() => {
-    // Same as above.
-  }));
+  void retryableWrite(() => ipc.recordAnalyticsEvents(events));
 }
 
 /** The current song ran to its end, so its listen is finished. */
@@ -149,6 +151,7 @@ export function notePlaybackError(): void {
 export function forgetCaptured(): void {
   draft = null;
   queued = [];
+  failedWrites = [];
   stopCheckpoint();
   if (flushTimer !== null) {
     window.clearTimeout(flushTimer);
@@ -182,9 +185,20 @@ export async function prepareAnalyticsTransfer(): Promise<void> {
     window.clearTimeout(flushTimer);
     flushTimer = null;
   }
+  await Promise.all([...pendingWrites]);
   const batch = queued;
   queued = [];
-  await Promise.all([...pendingWrites]);
+  const retry = failedWrites;
+  failedWrites = [];
+  for (let index = 0; index < retry.length; index += 1) {
+    try {
+      await retry[index]();
+    } catch (error) {
+      failedWrites = [...retry.slice(index), ...failedWrites];
+      queued = [...batch, ...queued];
+      throw error;
+    }
+  }
   for (let index = 0; index < batch.length; index += 1) {
     try {
       await ipc.recordPlay(batch[index]);
@@ -197,8 +211,21 @@ export async function prepareAnalyticsTransfer(): Promise<void> {
   await checkpoint(true);
 }
 
+export function suspendAnalytics(value: boolean): void {
+  suspended = value;
+  if (value) {
+    stopCheckpoint();
+    if (flushTimer !== null) window.clearTimeout(flushTimer);
+    flushTimer = null;
+  } else if (context) {
+    handleChange(context.player.snapshot());
+    if (queued.length > 0) scheduleFlush();
+  }
+}
+
 /** Writes everything outstanding. Awaited before the window is allowed to go. */
 export async function flushAnalytics(): Promise<void> {
+  if (suspended) return;
   if (context?.enabled() && ownsPlayback()) {
     context.player.sampleListening();
     // Whatever was still running is written as it stands.
@@ -219,6 +246,7 @@ export async function flushAnalytics(): Promise<void> {
 }
 
 function handleChange(snapshot: PlayerSnapshot): void {
+  if (suspended) return;
   const changedOccurrence = lastQueueRevision !== null && snapshot.queueRevision === lastQueueRevision &&
     snapshot.cursor !== lastCursor;
   lastCursor = snapshot.cursor;
@@ -247,6 +275,7 @@ function handleChange(snapshot: PlayerSnapshot): void {
 }
 
 function handleProgress(elapsedMs: number): void {
+  if (suspended) return;
   if (!draft) {
     return;
   }
@@ -357,7 +386,7 @@ async function checkpoint(strict = false): Promise<void> {
 }
 
 function scheduleFlush(): void {
-  if (flushTimer !== null) {
+  if (suspended || flushTimer !== null) {
     return;
   }
   flushTimer = window.setTimeout(() => {
@@ -369,11 +398,13 @@ function scheduleFlush(): void {
 }
 
 async function writeBatch(batch: PlayRecord[]): Promise<void> {
-  for (const play of batch) {
+  for (let index = 0; index < batch.length; index += 1) {
     try {
-      await ipc.recordPlay(play);
+      await ipc.recordPlay(batch[index]);
     } catch {
-      // Persistence is best-effort; a failed write must not disturb playback.
+      queued = [...batch.slice(index), ...queued];
+      scheduleFlush();
+      break;
     }
   }
 }

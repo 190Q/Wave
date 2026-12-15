@@ -83,6 +83,11 @@ class LogArgs {
   lateinit var name: String
 }
 
+@InvokeArg
+class ProfileSwitchArgs {
+  lateinit var profileId: String
+}
+
 /** How long after a pause the webview is put back into its running state. */
 private const val KEEP_ALIVE_RETRY_MS = 500L
 private const val CONTROL_TIMEOUT_MS = 10_000L
@@ -161,7 +166,11 @@ internal fun dispatchPlaybackControl(view: WebView, action: String, value: Doubl
 )
 class MediaSessionPlugin(private val activity: Activity) : Plugin(activity) {
   private var webView: WebView? = null
-  private var nativePlayback: NativePlaybackClient? = null
+  private var nativePlayback: NativePlaybackBridge? = null
+  private var profileSwitchClient: NativePlaybackClient? = null
+  private var ownerProfile: String? = null
+  private var transitioningProfile = false
+  private var visible = true
   private var nativeAvailable = false
   private var insets: Insets? = null
   private var startScript: ScriptHandler? = null
@@ -170,17 +179,92 @@ class MediaSessionPlugin(private val activity: Activity) : Plugin(activity) {
   /** True once the keep-alive has been said out loud for the current song. */
   private var keepAliveLogged = false
 
+  @Command
+  fun prepareProfileSwitch(invoke: Invoke) {
+    val profile = invoke.parseArgs(ProfileSwitchArgs::class.java).profileId
+    activity.runOnUiThread {
+      transitioningProfile = true
+      val client = NativePlaybackClient(activity.applicationContext)
+      profileSwitchClient = client
+      client.prepareProfileSwitch(profile) { snapshot ->
+        if (snapshot == null) {
+          invoke.reject("Native playback could not be stopped")
+        } else {
+          val result = JSObject()
+          result.put("snapshot", snapshot)
+          invoke.resolve(result)
+        }
+      }
+    }
+  }
+
+  @Command
+  fun resumeProfileSwitch(invoke: Invoke) {
+    activity.runOnUiThread {
+      if (ownerProfile != ProfileStorage.active(activity)) {
+        invoke.reject("The selected profile has changed")
+      } else {
+        transitioningProfile = false
+        nativePlayback?.setVisible(visible)
+        invoke.resolve()
+      }
+    }
+  }
+
+  @Command
+  fun cancelProfileSwitch(invoke: Invoke) {
+    activity.runOnUiThread {
+      val client = profileSwitchClient
+      if (client == null) {
+        transitioningProfile = false
+        invoke.resolve()
+      } else {
+        client.cancelProfileSwitch { cancelled ->
+          if (!cancelled) {
+            invoke.reject("Native playback could not cancel the profile switch")
+          } else {
+            client.close()
+            profileSwitchClient = null
+            ownerProfile = ProfileStorage.active(activity)
+            transitioningProfile = false
+            nativePlayback?.setVisible(visible)
+            invoke.resolve()
+          }
+        }
+      }
+    }
+  }
+
+  @Command
+  fun finishProfileSwitch(invoke: Invoke) {
+    activity.runOnUiThread {
+      try {
+        checkNotNull(webView)
+        val selected = checkNotNull(ProfileStorage.active(activity))
+        nativePlayback?.replaceClient()
+        ownerProfile = selected
+        runCatching { profileSwitchClient?.close() }
+        profileSwitchClient = null
+        invoke.resolve()
+      } catch (error: Exception) {
+        invoke.reject(error.message ?: "Could not prepare the new profile")
+      }
+    }
+  }
+
   override fun load(webView: WebView) {
     this.webView = webView
+    ownerProfile = ProfileStorage.active(activity)
     MediaPlayback.onControl = controlCallback
-    nativePlayback = registerNativePlaybackBridge(webView)
+    nativePlayback = registerNativePlaybackBridge(webView) { currentProfile() }
     nativeAvailable = nativePlayback != null
     nativePlayback?.setVisible(true)
     registerPlaybackBridge(webView) { update ->
       when (update) {
         is PlaybackUpdate.NowPlaying -> showSong(update.song)
-        is PlaybackUpdate.Queue -> MediaPlayback.setQueue(activity, update.tracks)
+        is PlaybackUpdate.Queue -> if (currentProfile()) MediaPlayback.setQueue(activity, update.tracks)
       }
+      Unit
     }
     watchInsets()
   }
@@ -188,13 +272,16 @@ class MediaSessionPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun setControls(invoke: Invoke) {
     val enabled = invoke.parseArgs(ControlsArgs::class.java).enabled
-    nativePlayback?.send(org.json.JSONObject().put("type", "controls").put("enabled", enabled))
-    if (!nativeAvailable) MediaPlayback.setControls(activity, enabled)
+    if (currentProfile()) {
+      nativePlayback?.send(org.json.JSONObject().put("type", "controls").put("enabled", enabled))
+      if (!nativeAvailable) MediaPlayback.setControls(activity, enabled)
+    }
     invoke.resolve()
   }
 
   override fun onResume(activity: AppCompatActivity) {
-    nativePlayback?.setVisible(true)
+    visible = true
+    if (currentProfile()) nativePlayback?.setVisible(visible)
     // The page is up by now, so this is the push that lands: the listener's
     // first pass usually runs before the page exists at all.
     readInsets()
@@ -206,12 +293,17 @@ class MediaSessionPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   override fun onStop(activity: AppCompatActivity) {
-    if (!activity.isChangingConfigurations) nativePlayback?.setVisible(false)
+    if (!activity.isChangingConfigurations) {
+      visible = false
+      if (currentProfile()) nativePlayback?.setVisible(visible)
+    }
     keepPlaying()
   }
 
   override fun onDestroy(activity: AppCompatActivity) {
     playing = false
+    profileSwitchClient?.close()
+    profileSwitchClient = null
     if (activity.isFinishing) {
       nativePlayback?.send(org.json.JSONObject().put("type", "appClosed"))
     }
@@ -230,6 +322,7 @@ class MediaSessionPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   private fun showSong(song: Song?) {
+    if (!currentProfile()) return
     if (song == null) {
       playing = false
       keepAliveLogged = false
@@ -256,7 +349,7 @@ class MediaSessionPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun setQueue(invoke: Invoke) {
     val tracks = invoke.parseArgs(QueueArgs::class.java).tracks ?: emptyList()
-    MediaPlayback.setQueue(activity, tracks)
+    if (currentProfile()) MediaPlayback.setQueue(activity, tracks)
     invoke.resolve()
   }
 
@@ -265,16 +358,22 @@ class MediaSessionPlugin(private val activity: Activity) : Plugin(activity) {
   fun stopSession(invoke: Invoke) {
     playing = false
     keepAliveLogged = false
-    if (!nativeAvailable) MediaPlayback.clear(activity)
+    if (!nativeAvailable && currentProfile()) MediaPlayback.clear(activity)
     invoke.resolve()
   }
 
   @Command
   fun openMusicFolder(invoke: Invoke) {
     val authority = "${activity.packageName}.documents"
-    val tree = DocumentsContract.buildTreeDocumentUri(authority, MusicDocumentsProvider.ROOT_ID)
-    val directory = DocumentsContract.buildDocumentUriUsingTree(tree, MusicDocumentsProvider.ROOT_ID)
-    val root = DocumentsContract.buildRootUri(authority, MusicDocumentsProvider.ROOT_ID)
+    val profile = ownerProfile.takeIf { currentProfile() }
+    if (profile == null) {
+      invoke.reject("The active profile is unavailable")
+      return
+    }
+    val rootId = ProfileStorage.rootId(MusicDocumentsProvider.ROOT_ID, profile)
+    val tree = DocumentsContract.buildTreeDocumentUri(authority, rootId)
+    val directory = DocumentsContract.buildDocumentUriUsingTree(tree, rootId)
+    val root = DocumentsContract.buildRootUri(authority, rootId)
     val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
     val rootView = Intent(Intent.ACTION_VIEW).setDataAndType(root, "vnd.android.document/root")
     val directoryView = Intent(Intent.ACTION_VIEW).setDataAndType(directory, DocumentsContract.Document.MIME_TYPE_DIR)
@@ -325,7 +424,12 @@ class MediaSessionPlugin(private val activity: Activity) : Plugin(activity) {
       return
     }
 
-    val file = File(activity.cacheDir, "shared-logs/$name")
+    val profile = ProfileStorage.active(activity)
+    if (profile == null) {
+      invoke.reject("The active profile is unavailable")
+      return
+    }
+    val file = File(ProfileStorage.cacheDirectory(activity, profile), "shared-logs/$name")
     val contents = try {
       RandomAccessFile(file, "r").use { input ->
         val size = input.length()
@@ -377,7 +481,7 @@ class MediaSessionPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   private fun keepPlaying() {
-    if (!playing) {
+    if (!playing || !currentProfile()) {
       return
     }
 
@@ -399,9 +503,13 @@ class MediaSessionPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   private fun report(action: String, value: Double?) {
+    if (!currentProfile()) return
     val view = webView ?: return
     dispatchPlaybackControl(view, action, value)
   }
+
+  private fun currentProfile(): Boolean =
+    !transitioningProfile && ownerProfile != null && ownerProfile == ProfileStorage.active(activity)
 
   /**
    * The notification is where the session shows itself, and Android 13 and

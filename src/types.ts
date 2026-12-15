@@ -33,6 +33,12 @@ export interface Track {
   youtubeId?: string | null;
 }
 
+export interface Profiles {
+  activeId: string;
+  profiles: { id: string; name: string; picture?: string | null }[];
+  restoreOnSwitch: boolean;
+}
+
 export interface TrackMetadata {
   title: string;
   artist: string | null;

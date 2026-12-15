@@ -34,6 +34,7 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
   private val idleTimeout = PlaybackIdleTimeout()
   private val alarms by lazy { getSystemService(ALARM_SERVICE) as AlarmManager }
   private val idleAlarm = AlarmManager.OnAlarmListener { stopIfIdle() }
+  private var serviceProfile: String? = null
   @Volatile
   private var foregroundActive = false
 
@@ -41,6 +42,7 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
     super.onCreate()
     instance = this
     NativePlayback.initialise(this)
+    serviceProfile = ProfileStorage.active(this)
     sessionToken = MediaPlayback.session(this).sessionToken
     NativePlayback.updateSessionQueue(this)
     if (NativePlayback.backgroundEnabled(this) && !NativePlayback.snapshot(this).optBoolean("live")) {
@@ -51,7 +53,7 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
 
   override fun onGetRoot(clientPackageName: String, clientUid: Int, rootHints: Bundle?): BrowserRoot? {
     if (!NativePlayback.backgroundEnabled(this)) return null
-    if (!getSharedPreferences("wave-media", MODE_PRIVATE).getBoolean("controls-enabled", true)) return null
+    if (!MediaPlayback.mediaPreferences(this).getBoolean("controls-enabled", true)) return null
     if (NativePlayback.recentTrack(this) == null) return null
     val extras = Bundle().apply { putBoolean(BrowserRoot.EXTRA_RECENT, true) }
     return BrowserRoot("recent", extras)
@@ -93,8 +95,10 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
   }
 
   override fun onTaskRemoved(rootIntent: Intent?) {
-    NativePlayback.setUiVisible(this, false)
-    NativePlayback.onAppClosed(this)
+    if (serviceProfile != null && serviceProfile == ProfileStorage.active(this)) {
+      NativePlayback.setUiVisible(this, false)
+      NativePlayback.onAppClosed(this)
+    }
     super.onTaskRemoved(rootIntent)
   }
 
@@ -132,7 +136,9 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
     foregroundActive = false
     wakeLockController.sync(false, false)
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-    NativePlayback.release()
+    if (serviceProfile != null && serviceProfile == ProfileStorage.active(this)) {
+      NativePlayback.release()
+    }
     stopSelf()
   }
 
@@ -142,8 +148,10 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
     alarms.cancel(idleAlarm)
     foregroundActive = false
     wakeLockController.sync(false, false)
-    NativePlayback.release()
-    MediaPlayback.releaseSession(this)
+    if (serviceProfile != null && serviceProfile == ProfileStorage.active(this)) {
+      NativePlayback.release()
+      MediaPlayback.releaseSession(this)
+    }
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     super.onDestroy()
   }

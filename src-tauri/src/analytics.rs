@@ -286,16 +286,17 @@ pub struct AnalyticsStats {
 /// The database, guarded for the command handlers.
 pub struct Analytics {
     conn: Mutex<Connection>,
-    path: PathBuf,
+    path: std::sync::RwLock<PathBuf>,
 }
 
 impl Analytics {
     /// Opens the database, creating it and its folder on first run.
     pub fn open<R: Runtime>(app: &AppHandle<R>) -> Result<Self, String> {
-        let dir = app
-            .path()
-            .app_data_dir()
-            .map_err(|e| format!("could not resolve the app data directory: {e}"))?;
+        let dir = crate::profiles::data_dir(app)?;
+        Self::open_dir(&dir)
+    }
+
+    pub fn open_dir(dir: &Path) -> Result<Self, String> {
         fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
 
         let path = dir.join(DB_FILE);
@@ -305,7 +306,7 @@ impl Analytics {
 
         Ok(Self {
             conn: Mutex::new(conn),
-            path,
+            path: std::sync::RwLock::new(path),
         })
     }
 
@@ -332,12 +333,19 @@ impl Analytics {
 
         Ok(Self {
             conn: Mutex::new(conn),
-            path,
+            path: std::sync::RwLock::new(path),
         })
     }
 
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
+    pub(crate) fn path(&self) -> PathBuf {
+        self.path.read().unwrap_or_else(|error| error.into_inner()).clone()
+    }
+
+    pub fn replace(&self, next: Self) {
+        let mut conn = self.guard();
+        let mut path = self.path.write().unwrap_or_else(|error| error.into_inner());
+        *conn = next.conn.into_inner().unwrap_or_else(|error| error.into_inner());
+        *path = next.path.into_inner().unwrap_or_else(|error| error.into_inner());
     }
 
     /// A throwaway database, used when the real one cannot be opened so the app
@@ -347,7 +355,7 @@ impl Analytics {
         let _ = Self::prepare(&conn);
         Self {
             conn: Mutex::new(conn),
-            path: PathBuf::new(),
+            path: std::sync::RwLock::new(PathBuf::new()),
         }
     }
 
@@ -675,9 +683,10 @@ impl Analytics {
         let sessions = count(&conn, "SELECT COUNT(*) FROM sessions")?;
         let events = count(&conn, "SELECT COUNT(*) FROM events")?;
 
+        let path = self.path();
         Ok(AnalyticsStats {
-            path: self.path.to_string_lossy().into_owned(),
-            size_bytes: database_size(&self.path),
+            path: path.to_string_lossy().into_owned(),
+            size_bytes: database_size(&path),
             plays,
             tracks,
             sessions,
@@ -1178,11 +1187,13 @@ pub fn analytics_remember_tracks(
     analytics: State<'_, Analytics>,
     tracks: Vec<TrackSnapshot>,
 ) -> Result<(), String> {
+    let _work = crate::profiles::Work::try_start()?;
     analytics.remember_tracks(&tracks)
 }
 
 #[tauri::command(async)]
 pub fn analytics_record_play(analytics: State<'_, Analytics>, play: PlayRecord) -> Result<(), String> {
+    let _work = crate::profiles::Work::try_start()?;
     analytics.record_play(&play)
 }
 
@@ -1191,6 +1202,7 @@ pub fn analytics_record_events(
     analytics: State<'_, Analytics>,
     events: Vec<EventRecord>,
 ) -> Result<(), String> {
+    let _work = crate::profiles::Work::try_start()?;
     analytics.record_events(&events)
 }
 
@@ -1201,6 +1213,7 @@ pub fn analytics_swell(
     to: i64,
     bucket: String,
 ) -> Result<SwellSummary, String> {
+    let _work = crate::profiles::Work::try_start()?;
     analytics.swell(from, to, &bucket)
 }
 
@@ -1211,6 +1224,7 @@ pub fn analytics_top_songs(
     to: i64,
     limit: Option<usize>,
 ) -> Result<Vec<TopSong>, String> {
+    let _work = crate::profiles::Work::try_start()?;
     analytics.top_songs(from, to, limit.unwrap_or(TOP_SONGS_LIMIT))
 }
 
@@ -1218,6 +1232,7 @@ pub fn analytics_top_songs(
 pub fn analytics_play_counts(
     analytics: State<'_, Analytics>,
 ) -> Result<HashMap<String, i64>, String> {
+    let _work = crate::profiles::Work::try_start()?;
     analytics.play_counts()
 }
 
@@ -1226,16 +1241,19 @@ pub fn analytics_recommendation_seeds(
     analytics: State<'_, Analytics>,
     limit: Option<usize>,
 ) -> Result<RecommendationSeeds, String> {
+    let _work = crate::profiles::Work::try_start()?;
     analytics.recommendation_seeds(limit.unwrap_or(50))
 }
 
 #[tauri::command(async)]
 pub fn analytics_stats(analytics: State<'_, Analytics>) -> Result<AnalyticsStats, String> {
+    let _work = crate::profiles::Work::try_start()?;
     analytics.stats()
 }
 
 #[tauri::command]
 pub fn analytics_clear(analytics: State<'_, Analytics>) -> Result<(), String> {
+    let _work = crate::profiles::Work::try_start()?;
     analytics.clear()
 }
 
@@ -1295,6 +1313,22 @@ mod tests {
     fn session_count(store: &Analytics) -> i64 {
         let conn = store.guard();
         count(&conn, "SELECT COUNT(*) FROM sessions").unwrap()
+    }
+
+    #[test]
+    fn replacing_analytics_keeps_listening_records_separate() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        let store = Analytics::open_dir(&first).unwrap();
+        store.record_play(&play("first", "song", 1_000, 60_000, true, "ended")).unwrap();
+        store.replace(Analytics::open_dir(&second).unwrap());
+        assert_eq!(store.stats().unwrap().plays, 0);
+        store.record_play(&play("second", "song", 2_000, 60_000, true, "ended")).unwrap();
+        assert_eq!(store.path(), second.join(DB_FILE));
+        store.replace(Analytics::open_dir(&first).unwrap());
+        assert_eq!(store.stats().unwrap().plays, 1);
+        assert_eq!(store.path(), first.join(DB_FILE));
     }
 
     #[test]
@@ -1368,7 +1402,7 @@ mod tests {
         let path = dir.join(DB_FILE);
         let conn = Connection::open(&path).unwrap();
         Analytics::prepare(&conn).unwrap();
-        let installed = Analytics { conn: Mutex::new(conn), path };
+        let installed = Analytics { conn: Mutex::new(conn), path: std::sync::RwLock::new(path) };
         let at = now_ms();
         installed.record_play(&play("installed", "song", at, 60_000, true, "ended")).unwrap();
 

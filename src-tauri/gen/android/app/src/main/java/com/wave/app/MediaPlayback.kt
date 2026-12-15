@@ -85,6 +85,7 @@ object MediaPlayback {
   @Volatile
   private var controlsEnabled = true
   private var controlsInitialised = false
+  private var controlsProfile: String? = null
 
   private var queue: List<QueueTrack> = emptyList()
 
@@ -138,12 +139,32 @@ object MediaPlayback {
     keptAt = SystemClock.elapsedRealtime()
   }
 
+  fun mediaPreferences(context: Context) = context.getSharedPreferences(
+    ProfileStorage.preferences("wave-media", checkNotNull(ProfileStorage.active(context))), Context.MODE_PRIVATE
+  )
+
+  @Synchronized
+  fun resetForProfile(context: Context) {
+    shown = null
+    notification = null
+    lastSong = null
+    playing = false
+    queue = emptyList()
+    session?.isActive = false
+    session?.release()
+    session = null
+    controlsInitialised = false
+    controlsProfile = null
+    NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+    context.stopService(Intent(context, MediaPlaybackService::class.java))
+  }
+
   @Synchronized
   fun setControls(context: Context, enabled: Boolean) {
     loadControls(context)
     if (controlsEnabled == enabled) return
     controlsEnabled = enabled
-    context.getSharedPreferences("wave-media", Context.MODE_PRIVATE).edit()
+    mediaPreferences(context).edit()
       .putBoolean("controls-enabled", enabled).apply()
     session?.isActive = enabled && lastSong != null
     shown = null
@@ -243,10 +264,12 @@ object MediaPlayback {
   }
 
   private fun loadControls(context: Context) {
-    if (controlsInitialised) return
-    controlsEnabled = context.getSharedPreferences("wave-media", Context.MODE_PRIVATE)
+    val profile = checkNotNull(ProfileStorage.active(context))
+    if (controlsInitialised && controlsProfile == profile) return
+    controlsEnabled = mediaPreferences(context)
       .getBoolean("controls-enabled", true)
     controlsInitialised = true
+    controlsProfile = profile
   }
 
   fun releaseSession(context: Context) {

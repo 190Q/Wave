@@ -74,6 +74,7 @@ const tracks = ["one", "two", "three"].map((id) => ({
 let scannedTracks = [];
 
 globalThis.__linuxNativeIpc = new Proxy({
+  getProfiles: async () => ({ activeId: "default", profiles: [{ id: "default", name: "Default" }], restoreOnSwitch: false }),
   loadState: async () => clone(backend),
   audioStreamBase: async () => "http://127.0.0.1:1234",
   scanLibrary: async () => ({ changed: clone(scannedTracks), removed: [], root: "", skipped: 0, errors: [] }),

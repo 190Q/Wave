@@ -70,7 +70,8 @@ export function openMenu(
     item?.action();
   });
 
-  document.body.appendChild(menu);
+  const host = anchor.closest<HTMLDialogElement>("dialog[open]") ?? document.body;
+  host.appendChild(menu);
   if (!phoneSheet) {
     position(menu, anchor, at, options?.fitViewport === true);
   } else {
@@ -82,7 +83,7 @@ export function openMenu(
     scrim.addEventListener("click", (event) => {
       if (!event.defaultPrevented) closeMenu();
     });
-    document.body.appendChild(scrim);
+    host.appendChild(scrim);
     void menu.offsetWidth;
     menu.classList.remove("is-closed");
     scrim.classList.remove("is-closed");
@@ -207,19 +208,20 @@ function position(menu: HTMLElement, anchor: HTMLElement, at: MenuPoint | undefi
   const touchFit = fitViewport && isTouch();
   const margin = touchFit ? 4 : 8;
   const safe = touchFit ? insets() : ZERO_INSETS;
+  const frame = anchor.closest<HTMLDialogElement>("dialog[open]")?.getBoundingClientRect();
 
-  if (touchFit) {
-    menu.style.maxWidth = `${Math.max(0, window.innerWidth - margin * 2 - safe.left - safe.right)}px`;
-    menu.style.maxHeight = `${Math.max(0, window.innerHeight - margin * 2 - safe.top - safe.bottom)}px`;
+  if (touchFit || frame) {
+    menu.style.maxWidth = `${Math.max(0, Math.min(window.innerWidth - safe.left - safe.right, frame?.width ?? window.innerWidth) - margin * 2)}px`;
+    menu.style.maxHeight = `${Math.max(0, Math.min(window.innerHeight - safe.top - safe.bottom, frame?.height ?? window.innerHeight) - margin * 2)}px`;
   }
 
   // Measure before placing, so the flip decision uses the real size.
   const width = menu.offsetWidth;
   const height = menu.offsetHeight;
-  const minLeft = margin + safe.left;
-  const maxLeft = Math.max(minLeft, window.innerWidth - width - margin - safe.right);
-  const minTop = margin + safe.top;
-  const maxTop = Math.max(minTop, window.innerHeight - height - margin - safe.bottom);
+  const minLeft = Math.max(margin + safe.left, (frame?.left ?? 0) + margin);
+  const maxLeft = Math.max(minLeft, Math.min(window.innerWidth - margin - safe.right, frame?.right ?? window.innerWidth) - width);
+  const minTop = Math.max(margin + safe.top, (frame?.top ?? 0) + margin);
+  const maxTop = Math.max(minTop, Math.min(window.innerHeight - margin - safe.bottom, frame?.bottom ?? window.innerHeight) - height);
 
   // A pointer position hangs the menu off the cursor; an anchor off its corner.
   const rect = anchor.getBoundingClientRect();

@@ -531,6 +531,7 @@ test("mini-player shortcuts cannot change pinning or resize the window", async (
     HTMLTextAreaElement: class {},
     HTMLElement: Editable,
     isTouch: () => false,
+    profileSwitchInProgress: () => false,
     getState: () => state,
     toggleAlwaysOnTop: () => calls.push("pin"),
     runSlotAction: (action) => calls.push(action),

@@ -108,7 +108,7 @@ test("phone windows are revealed while the startup animation is running", () => 
   const config = JSON.parse(readFileSync(new URL("../src-tauri/tauri.android.conf.json", import.meta.url), "utf8"));
   assert.equal(config.app.windows[0].visible, true);
   const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
-  assert.match(main, /if \(device\(\) === "desktop"\) \{[\s\S]*?\} else \{\s*void showMainWindow\(\)/);
+  assert.match(main, /if \(device\(\) === "desktop" && !switchingProfile\) \{[\s\S]*?\} else \{\s*void showMainWindow\(\)/);
 });
 
 test("the Flow paths animate before the main app starts", () => {

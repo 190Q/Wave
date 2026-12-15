@@ -375,7 +375,8 @@ test("Android keeps an audiobook position when native playback changes tracks", 
   try {
     for (const hidden of [false, true]) {
       document.hidden = hidden;
-      app.playFromCollection("all", book.id);
+      app.player.setQueue("mixed", "Mixed", [book.id, song.id], book.id, true);
+      assert.deepEqual(app.player.snapshot().order, [book.id, song.id]);
       const load = messages.filter((message) => message.type === "load").at(-1);
       emit({ commandId: load.commandId });
       emit({ positionMs: 45000 });

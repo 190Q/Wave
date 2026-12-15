@@ -20,7 +20,8 @@ const state = { settings: { reduceMotion: "off" } };
 globalThis.__resumeMotionState = state;
 const query = new Events();
 query.matches = false;
-const win = Object.assign(new Events(), { matchMedia: () => query });
+let queryCount = 0;
+const win = Object.assign(new Events(), { matchMedia: () => { queryCount += 1; return query; } });
 const classes = new Set();
 const root = {
   offsetWidth: 100,
@@ -90,7 +91,9 @@ const { mountMotion, reduceMotionActive, subscribeMotion } = await vite.ssrLoadM
 test("Android settles motion while unfocused and keeps it settled through the first frames", () => {
   const changes = [];
   subscribeMotion(() => changes.push(reduceMotionActive()));
+  assert.equal(queryCount, 0);
   mountMotion();
+  assert.equal(queryCount, 1);
   assert.equal(reduceMotionActive(), false);
 
   focused = false;
@@ -159,6 +162,14 @@ test("keyboard input cancels a pending resume without overriding reduced motion"
   state.settings.reduceMotion = "off";
   query.dispatch("change");
   assert.equal(reduceMotionActive(), false);
+  state.settings.reduceMotion = "system";
+  query.matches = true;
+  query.dispatch("change");
+  assert.equal(reduceMotionActive(), true);
+  query.matches = false;
+  query.dispatch("change");
+  assert.equal(reduceMotionActive(), false);
+  assert.equal(queryCount, 1);
   focused = true;
 });
 

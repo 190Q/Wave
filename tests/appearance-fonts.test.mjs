@@ -51,7 +51,12 @@ async function openApp(page, device) {
 async function openAppearance(page) {
   await page.locator("#settings-open").click();
   await page.locator("#settings-dialog[open]").waitFor();
-  await page.locator('[data-category="appearance"]').click();
+  const category = page.locator('[data-category="appearance"]');
+  if (await category.isVisible()) {
+    await category.click();
+  } else {
+    assert.equal(await page.locator("#settings-heading").innerText(), "Appearance");
+  }
 }
 
 async function fontFamily(page) {

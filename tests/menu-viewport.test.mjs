@@ -63,7 +63,7 @@ globalThis.window = {
 };
 
 const { openMenu, closeMenu } = await vite.ssrLoadModule("/src/ui/menu.ts");
-const anchor = { getBoundingClientRect: () => ({ top: 100, right: 120, bottom: 140 }) };
+const anchor = { closest: () => null, getBoundingClientRect: () => ({ top: 100, right: 120, bottom: 140 }) };
 const items = Array.from({ length: 9 }, (_, index) => ({ label: `Action ${index}`, action() {} }));
 
 test("touch song menus show their full content within the safe viewport", () => {

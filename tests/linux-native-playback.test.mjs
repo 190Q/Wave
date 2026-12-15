@@ -628,7 +628,8 @@ test("an audiobook keeps its position when native playback changes tracks in the
   await app.rescan(true);
   await tick();
   await tick();
-  app.playFromCollection("all", book.id);
+  app.player.setQueue("mixed", "Mixed", [book.id, "two"], book.id, true);
+  assert.deepEqual(app.player.snapshot().order, [book.id, "two"]);
   await tick();
   await tick();
   await tick();

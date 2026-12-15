@@ -2,7 +2,11 @@ import { getState, subscribe } from "./state";
 import { subscribeActivity, uiActive } from "./activity";
 import { isAndroidPlatform } from "./device";
 
-const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+let query: MediaQueryList | undefined;
+
+function motionQuery(): MediaQueryList {
+  return query ??= window.matchMedia("(prefers-reduced-motion: reduce)");
+}
 
 const listeners = new Set<() => void>();
 let suspended = false;
@@ -23,7 +27,7 @@ function configuredReducedMotion(): boolean {
   if (reduceMotion === "off") {
     return false;
   }
-  return query.matches;
+  return motionQuery().matches;
 }
 
 const BOUNCE_MS = 420;
@@ -125,7 +129,7 @@ export function mountMotion(): void {
     if (uiActive()) resume();
     else suspend();
   });
-  query.addEventListener("change", () => paint());
+  motionQuery().addEventListener("change", () => paint());
   document.addEventListener("visibilitychange", () => {
     if (uiActive()) resume();
     else suspend();

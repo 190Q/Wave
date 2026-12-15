@@ -829,6 +829,7 @@ function commandPublish(options) {
   const plan = [];
 
   plan.push("run the tests and frontend build locally");
+  if (ci) plan.push("run the Linux release tests in Docker");
   plan.push(`sync VERSION (${version}) into ${TARGETS.length} files`);
   plan.push(`commit any outstanding changes as "Release ${tag}"`);
   plan.push(`tag ${tag} and push it with the branch`);
@@ -864,6 +865,7 @@ function commandPublish(options) {
   try {
     shell("npm test", { env: { ...process.env, WAVE_RELEASE_PREFLIGHT: "1" } });
     shell("npm run build");
+    if (ci) shell("node scripts/linux-release-preflight.mjs");
   } catch {
     fail("local release checks failed; nothing was synced, committed, tagged or pushed");
   }

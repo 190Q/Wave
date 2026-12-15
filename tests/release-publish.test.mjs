@@ -61,15 +61,16 @@ test("publish checks scripts and builds locally before changing Git", (t) => {
   const calls = commands();
   const testIndex = calls.findIndex((entry) => entry.command === "npm test");
   const buildIndex = calls.findIndex((entry) => entry.command === "npm run build");
+  const linuxIndex = calls.findIndex((entry) => entry.command === "node scripts/linux-release-preflight.mjs");
   const addIndex = calls.findIndex((entry) => entry.file === "git" && entry.args[0] === "add");
-  assert.ok(testIndex >= 0 && testIndex < buildIndex && buildIndex < addIndex);
+  assert.ok(testIndex >= 0 && testIndex < buildIndex && buildIndex < linuxIndex && linuxIndex < addIndex);
   assert.equal(calls[testIndex].strict, "1");
   assert.equal(version(), "1.2.3");
   assert.ok(calls.some((entry) => entry.file === "gh" && entry.args[0] === "workflow"));
 });
 
 test("failed local checks stop publish before syncing or changing Git", (t) => {
-  for (const failure of ["npm test", "npm run build"]) {
+  for (const failure of ["npm test", "npm run build", "node scripts/linux-release-preflight.mjs"]) {
     const { run, commands, version } = fixture(t);
     const result = run(["publish", "--no-publish"], failure);
     assert.notEqual(result.status, 0);
@@ -87,6 +88,7 @@ test("publish dry runs only print the local checks", (t) => {
   const result = run(["publish", "--dry-run"]);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /run the tests and frontend build locally/);
+  assert.match(result.stdout, /run the Linux release tests in Docker/);
   assert.deepEqual(commands(), []);
   assert.equal(version(), "1.0.0");
 });

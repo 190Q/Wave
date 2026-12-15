@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { prepareSimulator } from "./helpers/simulator.mjs";
 import { createTestServer } from "./helpers/vite.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -30,16 +31,59 @@ after(async () => {
   await server?.close();
 });
 
+async function waitForApp(page) {
+  await page.waitForFunction(async () => {
+    const { getState } = await import("/src/lib/state.ts");
+    return getState().ready && !document.documentElement.classList.contains("is-starting");
+  }, null, { timeout: 30000 });
+}
+
+test("Android profile controls wait for startup artwork", async () => {
+  const context = await browser.newContext({ viewport: { width: 320, height: 844 }, reducedMotion: "reduce" });
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    let internals;
+    let release;
+    const artwork = new Promise((resolve) => { release = resolve; });
+    window.__releaseArtwork = () => release();
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      configurable: true,
+      get: () => internals,
+      set(value) {
+        const invoke = value.invoke;
+        value.invoke = async (command, ...args) => {
+          if (command === "artwork_bytes") await artwork;
+          return invoke(command, ...args);
+        };
+        internals = value;
+      },
+    });
+  });
+  await page.route("**/profile-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
+  try {
+    await page.goto(`${baseUrl}/profile-test.html?device=android`);
+    await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+    assert.equal(await page.locator("#profile-open").isVisible(), false);
+    await page.evaluate(() => window.__releaseArtwork());
+    await waitForApp(page);
+    await page.locator("#profile-open").click();
+    assert.equal(await page.getByRole("button", { name: "New profile" }).isVisible(), true);
+  } finally {
+    await context.close();
+  }
+});
+
 for (const device of ["desktop", "android", "linuxPhone"]) {
   test(`${device} top-bar controls and profile image have matching sizes`, async () => {
     const context = await browser.newContext({
       viewport: { width: 1000, height: 800 }, hasTouch: device !== "desktop", reducedMotion: "reduce",
     });
     const page = await context.newPage();
+    await prepareSimulator(page);
     await page.route("**/profile-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
     try {
       await page.goto(`${baseUrl}/profile-test.html?device=${device}`);
-      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+      await waitForApp(page);
       const sizes = device === "desktop"
         ? [{ width: 1000, height: 800 }, { width: 600, height: 800 }]
         : [{ width: 320, height: 844 }, { width: 390, height: 844 }, { width: 900, height: 420 }];
@@ -150,7 +194,7 @@ for (const device of ["desktop", "android"]) {
     try {
       await page.goto(`${baseUrl}/profile-test.html?device=${device}`);
       await page.waitForFunction(() => document.querySelector("#profile-name")?.textContent === "Default");
-      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+      await waitForApp(page);
       const topbarFits = await page.evaluate(() => {
         const topbar = document.querySelector(".topbar");
         return topbar.scrollWidth <= topbar.clientWidth;
@@ -368,9 +412,14 @@ test("an unsafe Android rollback keeps the interface blocked until restart", asy
       get: () => internals,
       set(value) {
         const invoke = value.invoke;
-        value.invoke = (command, ...args) => command === "switch_profile"
-          ? Promise.reject("PROFILE_SWITCH_RESTART_REQUIRED: rollback failed")
-          : invoke(command, ...args);
+        value.invoke = async (command, ...args) => {
+          if (command === "switch_profile") throw "PROFILE_SWITCH_RESTART_REQUIRED: rollback failed";
+          const result = await invoke(command, ...args);
+          if (command === "scan_library" || command === "cached_library") {
+            for (const track of result.changed) track.artworkPath = null;
+          }
+          return result;
+        };
         internals = value;
       },
     });
@@ -378,7 +427,7 @@ test("an unsafe Android rollback keeps the interface blocked until restart", asy
   await page.route("**/profile-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
   try {
     await page.goto(`${baseUrl}/profile-test.html?device=android`);
-    await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+    await waitForApp(page);
     await page.locator("#profile-open").click();
     await page.getByRole("button", { name: "New profile" }).click();
     await page.locator("#confirm-input").fill("Guest");
@@ -401,10 +450,11 @@ for (const device of ["desktop", "android"]) {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
+    await prepareSimulator(page);
     await page.route("**/profile-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
     try {
       await page.goto(`${baseUrl}/profile-test.html?device=${device}`);
-      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+      await waitForApp(page);
       await page.locator("#profile-open").click();
       await page.getByRole("button", { name: "New profile" }).click();
       await page.locator("#confirm-input").fill("Guest");
@@ -478,10 +528,11 @@ for (const device of ["android", "linuxPhone"]) {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
+    await prepareSimulator(page);
     await page.route("**/profile-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
     try {
       await page.goto(`${baseUrl}/profile-test.html?device=${device}`);
-      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+      await waitForApp(page);
       await page.evaluate(async () => {
         const { createProfile, setProfilePicture } = await import("/src/lib/profiles.ts");
         for (const name of ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"]) {
@@ -527,7 +578,7 @@ for (const device of ["android", "linuxPhone"]) {
         return currentProfiles().profiles[0].name === "One";
       });
       await page.reload();
-      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+      await waitForApp(page);
       await page.locator("#profile-open").tap();
       assert.deepEqual((await labels()).slice(0, 2), ["One", "Default"]);
 
@@ -563,10 +614,11 @@ for (const device of ["desktop", "android"]) {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
+    await prepareSimulator(page);
     await page.route("**/profile-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
     try {
       await page.goto(`${baseUrl}/profile-test.html?device=${device}`);
-      await page.waitForFunction(async () => (await import("/src/lib/state.ts")).getState().ready);
+      await waitForApp(page);
       assert.equal(await page.locator("#theme-toggle").count(), 0);
       await page.locator("#settings-open").click();
       await page.locator('[data-category="appearance"]').click();

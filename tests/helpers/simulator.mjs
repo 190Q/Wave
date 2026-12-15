@@ -38,7 +38,7 @@ export async function waitForModule(page, path, predicate, options) {
   }
 }
 
-export function waitForApp(page) {
+export function waitForApp(page, { timeout = 30000 } = {}) {
   return waitForModule(page, "/src/lib/state.ts", (app) =>
-    app.getState().ready && !document.documentElement.classList.contains("is-starting"), { timeout: 30000 });
+    app.getState().ready && !document.documentElement.classList.contains("is-starting"), { timeout });
 }

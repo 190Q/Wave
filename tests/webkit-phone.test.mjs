@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { ensureDockerImage, ensureDockerRunning } from "../scripts/docker.mjs";
 
 test("WebKit checks reuse a running Docker engine", async () => {
@@ -68,17 +66,4 @@ test("WebKit image pulls retry failures and stop after three attempts", async ()
     wait: async () => {},
   }), /Docker could not pull alpine:3\.22 after 3 attempts/);
   assert.equal(attempts, 3);
-});
-
-test("phone release interactions work in Alpine WebKitGTK", { timeout: 510_000 }, () => {
-  const result = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/webkit-popup-check.mjs", import.meta.url))], {
-    encoding: "utf8",
-    timeout: 480_000,
-    env: {
-      ...process.env,
-      WAVE_WEBKIT_TEST_PLATFORM: process.env.WAVE_WEBKIT_TEST_PLATFORM
-        ?? (process.arch === "arm64" ? "linux/arm64" : "linux/amd64"),
-    },
-  });
-  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}\n${result.error ?? ""}`);
 });

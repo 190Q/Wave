@@ -38,6 +38,36 @@ after(async () => {
   await server?.close();
 });
 
+async function openApp(page, device, options) {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("requestfailed", (request) => errors.push(`${request.url()}: ${request.failure()?.errorText}`));
+  page.on("response", (response) => {
+    if (response.status() >= 400) errors.push(`${response.url()}: HTTP ${response.status()}`);
+  });
+  await page.route("**/release-phone-test.html?*", (route) => route.fulfill({
+    contentType: "text/html",
+    body: html,
+  }));
+  try {
+    await page.goto(`${baseUrl}/release-phone-test.html?device=${device}`);
+    await waitForApp(page, options);
+  } catch (error) {
+    throw new Error(`${error.message}${errors.length ? `\nBrowser errors:\n${errors.join("\n")}` : ""}`, { cause: error });
+  }
+}
+
+test("phone startup reports failed simulator scripts", async () => {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.route("**/src/ui/theme.ts*", (route) => route.abort());
+    await assert.rejects(openApp(page, "android", { timeout: 1000 }), /src\/ui\/theme\.ts.*ERR_FAILED/);
+  } finally {
+    await context.close();
+  }
+});
+
 for (const script of ["../scripts/musl-gui-test.sh", "./phone-lab-picker.test.sh"]) {
   test(`${script} follows the phone import interface`, async () => {
     const source = readFileSync(new URL(script, import.meta.url), "utf8");
@@ -73,12 +103,7 @@ for (const script of ["../scripts/musl-gui-test.sh", "./phone-lab-picker.test.sh
           },
         });
       });
-      await page.route("**/release-phone-test.html?*", (route) => route.fulfill({
-        contentType: "text/html",
-        body: html,
-      }));
-      await page.goto(`${baseUrl}/release-phone-test.html?device=linuxPhone`);
-      await waitForApp(page);
+      await openApp(page, "linuxPhone");
       await page.keyboard.press("i");
       await page.locator("#import-dialog[open]").waitFor();
       for (const keys of actions) {
@@ -115,12 +140,7 @@ test("Android inputs remain visible when the available height shrinks", async ()
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(20000);
-    await page.route("**/release-phone-test.html?*", (route) => route.fulfill({
-      contentType: "text/html",
-      body: html,
-    }));
-    await page.goto(`${baseUrl}/release-phone-test.html?device=android`);
-    await waitForApp(page);
+    await openApp(page, "android");
 
     await page.locator("#library-open").click();
     await page.locator("#new-playlist").click();

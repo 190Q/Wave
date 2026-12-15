@@ -16,7 +16,7 @@ const script = `
   node --version
   node scripts/release.mjs sync
   npm ci
-  node --test --test-skip-pattern='PowerShell scripts parse successfully|phone release interactions work in Alpine WebKitGTK' tests/*.test.mjs
+  node scripts/run-test-suite.mjs --test-skip-pattern='PowerShell scripts parse successfully'
   npm run build
 `;
 

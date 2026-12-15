@@ -582,7 +582,14 @@ for (const device of ["android", "linuxPhone"]) {
       await page.waitForTimeout(600);
       await drag("touchMove", cancelX, next.y + next.height * 0.8);
       assert.deepEqual((await labels()).slice(0, 2), ["Default", "One"]);
+      await page.evaluate(() => {
+        window.__profileTouchCancelled = false;
+        document.querySelector("#settings-body").addEventListener("touchcancel", () => {
+          window.__profileTouchCancelled = true;
+        }, { once: true });
+      });
       await drag("touchCancel", cancelX, next.y + next.height * 0.8);
+      await page.waitForFunction(() => window.__profileTouchCancelled);
       assert.deepEqual((await labels()).slice(0, 2), ["One", "Default"]);
 
       const body = page.locator("#settings-body");

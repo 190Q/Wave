@@ -323,6 +323,7 @@ function setup(device = "desktop", androidPlatform = false) {
   return { body, dialog, context, elements };
 }
 
+globalThis.navigator ??= { userAgent: "" };
 const { mountSettings, openSettings } = await vite.ssrLoadModule("/src/ui/settings.ts");
 const { slotChoices, shortcutResultsHtml } = await vite.ssrLoadModule("/src/ui/shortcuts-settings.ts");
 const { KEYBIND_GROUPS, SLOT_ACTIONS } = await vite.ssrLoadModule("/src/lib/keybinds.ts");

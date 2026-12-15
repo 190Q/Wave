@@ -196,6 +196,7 @@ class Element extends Events {
   }
   setAttribute(name, value) { this.attributes[name] = value; }
   getAttribute(name) { return this.attributes[name] ?? null; }
+  appendChild(child) { return child; }
   getBoundingClientRect() { return { left: 50, top: 50, right: 350, bottom: 400, width: 300, height: 350 }; }
   closest(selector) {
     if (selector === "[data-toggle]" && this.dataset.toggle !== undefined) return this;
@@ -275,6 +276,7 @@ function setup(device = "desktop", androidPlatform = false) {
   globalThis.document = {
     activeElement: null,
     documentElement: new Element(),
+    createElement: () => new Element(),
     getElementById: (id) => elements[id] ?? null,
   };
   globalThis.window = Object.assign(new Events(), { setTimeout, clearTimeout });
@@ -347,10 +349,9 @@ test("library updates explain the version, progress and unresolved sources", asy
   mountSettings();
   openSettings();
   assert.match(body.innerHTML, /Library update version 1 of 2/);
-  assert.match(body.innerHTML, /original length/);
-  assert.match(body.innerHTML, /temporary downloads/);
-  assert.match(body.innerHTML, /confidently matched re-encodings/);
-  assert.match(body.innerHTML, /original upload cannot always be confirmed/);
+  assert.match(body.innerHTML, /same title, artist and length matching rules as Spotify imports/);
+  assert.match(body.innerHTML, /No audio is downloaded or compared/);
+  assert.match(body.innerHTML, /not necessarily the original upload or recording/);
   assert.match(body.innerHTML, /4 song have a YouTube source; 3 song need checking/);
   assert.match(body.innerHTML, /data-command="update-library">Update library/);
   const button = new Element();
@@ -370,7 +371,7 @@ test("library updates explain the version, progress and unresolved sources", asy
   body.dispatch("click", { target: cancel });
   await Promise.resolve();
   assert.equal(context.libraryCancels, 1);
-  assert.match(body.innerHTML, /Stopping after the current requests and downloads/);
+  assert.match(body.innerHTML, /Stopping after the current requests/);
   assert.match(body.innerHTML, /data-command="cancel-library-update" disabled>Cancelling/);
   context.state.libraryUpdateProgress = null;
   context.state.libraryUpdateCancelling = false;
@@ -424,7 +425,7 @@ test("library update errors group affected songs and distinguish failed checks",
   mountSettings();
   openSettings();
   assert.match(body.innerHTML, /7 source found; 1 song could not be matched\. 2 song could not be fully checked and can be retried/);
-  assert.match(body.innerHTML, /no reliable audio match is found or more than one possible source matches/);
+  assert.match(body.innerHTML, /no suitable YouTube match is found/);
   assert.match(body.innerHTML, /usable audio format\. Try again later\.<br>Hutt, Kismat/);
   assert.equal(body.innerHTML.match(/usable audio format/g)?.length, 1);
   assert.match(body.innerHTML, /data-command="update-library">Resume update/);

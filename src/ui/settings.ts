@@ -1799,7 +1799,7 @@ function libraryUpdateHtml(state: AppState): string {
     : "";
   const left = progress && !state.libraryUpdateCancelling ? remainingLabel(progress) : "";
   const report = progress
-    ? `${state.libraryUpdateCancelling ? "Stopping after the current requests and downloads." : `Checked ${progress.done} of ${progress.total}.`} ${plural(progress.found, "source")} found.${progress.title ? ` ${progress.title}` : ""}`
+    ? `${state.libraryUpdateCancelling ? "Stopping after the current requests." : `Checked ${progress.done} of ${progress.total}.`} ${plural(progress.found, "source")} found.${progress.title ? ` ${progress.title}` : ""}`
     : result
       ? `${result.cancelled ? "Update cancelled. " : ""}${plural(result.found, "source")} found; ${plural(result.unresolved, "song")} could not be matched.${result.failed ? ` ${plural(result.failed, "song")} could not be fully checked and can be retried.` : ""}`
       : "";
@@ -1822,11 +1822,11 @@ function libraryUpdateHtml(state: AppState): string {
     `<div class="settings-row is-stacked">
       <span class="settings-label">Version 2: YouTube sources</span>
       <p class="settings-hint">${escapeHtml(version)} ${escapeHtml(coverage)}</p>
-      <p class="settings-hint">New imports remember their YouTube video. This update skips songs already checked and searches the rest using their title, artist and original length, then compares temporary downloads with the saved audio. It may use considerable time, data and temporary storage.</p>
-      <p class="settings-hint">Only matching audio is linked, including confidently matched re-encodings. Different uploads can contain the same recording, so the original upload cannot always be confirmed, including for locally imported songs. Very short, ambiguous, unavailable and Tidal songs may remain unmatched. Audio, playlists, likes and listening history are not changed.</p>
+      <p class="settings-hint">New imports remember their YouTube video. This update skips songs already checked and uses the same title, artist and length matching rules as Spotify imports, using YouTube search details. No audio is downloaded or compared.</p>
+      <p class="settings-hint">The selected video is a metadata match, not necessarily the original upload or recording. Unavailable and Tidal songs may remain unmatched. Audio, playlists, likes and listening history are not changed.</p>
       ${report ? `<p class="settings-hint" role="status">${escapeHtml(report)}</p>` : ""}
       ${left ? `<p class="settings-hint">${escapeHtml(left)}</p>` : ""}
-      ${result?.unresolved ? `<p class="settings-hint">A song is left unlinked when no reliable audio match is found or more than one possible source matches.</p>` : ""}
+      ${result?.unresolved ? `<p class="settings-hint">A song is left unlinked when no suitable YouTube match is found.</p>` : ""}
       ${errors.length ? `<ul class="settings-errors">${errors.map((error) => `<li>${error}</li>`).join("")}</ul>` : ""}
       ${result && result.failed > result.errors.length ? `<p class="settings-hint">Showing the first ${result.errors.length} songs with errors.</p>` : ""}
       <div class="settings-actions"><button class="pill" type="button" data-command="update-library"${disabled ? " disabled" : ""}>${escapeHtml(label)}</button>

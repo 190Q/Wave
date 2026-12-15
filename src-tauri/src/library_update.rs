@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use serde::Serialize;
@@ -6,12 +5,11 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::catalog::{Catalog, TrackRow};
 use crate::library;
-use crate::loudness::AudioMatch;
 use crate::source::TrackMeta;
 
 const VERSION_KEY: &str = "library-update-version";
 const LATEST_VERSION: u32 = 2;
-const MATCH_REVISION: u32 = 2;
+const MATCH_REVISION: u32 = 3;
 const PROGRESS_EVENT: &str = "library-update-progress";
 const IDLE: u8 = 0;
 const RUNNING: u8 = 1;
@@ -148,14 +146,7 @@ pub(crate) fn checkpoint() -> Result<(), String> {
     if cancelled() { Err("The library update was cancelled.".to_string()) } else { Ok(()) }
 }
 
-fn workers() -> usize {
-    #[cfg(target_os = "android")]
-    { 4 }
-    #[cfg(not(target_os = "android"))]
-    {
-        std::thread::available_parallelism().map_or(4, |count| count.get().saturating_mul(2).clamp(4, 24))
-    }
-}
+const WORKERS: usize = 2;
 
 fn check_in_parallel<T: Send>(
     total: usize,
@@ -171,48 +162,6 @@ fn check_in_parallel<T: Send>(
             keep(result);
         }
     });
-}
-
-fn matching_id(
-    candidates: &[String],
-    mut compare: impl FnMut(&str) -> Result<AudioMatch, String>,
-) -> Result<Option<String>, String> {
-    let mut matches = Vec::new();
-    let mut failed = Vec::new();
-    for id in candidates {
-        match compare(id) {
-            Ok(quality) => {
-                matches.push((id.clone(), quality));
-                if quality == AudioMatch::Exact
-                    && matches.iter().filter(|(_, quality)| *quality == AudioMatch::Exact).count() > 1
-                {
-                    return Ok(None);
-                }
-            }
-            Err(_) => failed.push(id),
-        }
-    }
-    let mut failure = None;
-    for id in failed {
-        match compare(id) {
-            Ok(quality) => matches.push((id.clone(), quality)),
-            Err(error) if failure.is_none() => failure = Some(error),
-            Err(_) => {}
-        }
-    }
-    if matches.iter().filter(|(_, quality)| *quality == AudioMatch::Exact).count() > 1 {
-        return Ok(None);
-    }
-    if let Some(error) = failure {
-        return Err(format!("Could not check every possible source, so no link was saved. {error}"));
-    }
-    let best = matches.iter().map(|(_, quality)| *quality).max().unwrap_or(AudioMatch::Different);
-    if best == AudioMatch::Different {
-        return Ok(None);
-    }
-    let mut matching = matches.into_iter().filter(|(_, quality)| *quality == best);
-    let first = matching.next().map(|(id, _)| id);
-    Ok(if matching.next().is_none() { first } else { None })
 }
 
 fn run(app: &AppHandle, retry_checked: bool) -> Result<UpdateOutcome, String> {
@@ -238,34 +187,16 @@ fn run(app: &AppHandle, retry_checked: bool) -> Result<UpdateOutcome, String> {
         };
         #[cfg(target_os = "android")]
         let tools = crate::youtube_phone::extractor()?;
-        let cache = crate::profiles::cache_dir(app)
-            .map_err(|error| format!("Could not find the temporary audio folder: {error}"))?;
-        std::fs::create_dir_all(&cache)
-            .map_err(|error| format!("Could not prepare the temporary audio folder: {error}"))?;
-        let temporary = tempfile::Builder::new().prefix("wave-source-recovery-").tempdir_in(cache)
-            .map_err(|error| format!("Could not prepare temporary audio: {error}"))?;
-
         if retry && !cancelled() {
             catalog.clear_library_source_checks()?;
         }
-        check_in_parallel(rows.len(), workers(), cancelled, |position| {
+        check_in_parallel(rows.len(), WORKERS, cancelled, |position| {
             let row = &rows[position];
-            #[cfg(not(target_os = "android"))]
-            let details = std::cell::RefCell::new(std::collections::HashMap::new());
-            let result = recover(&catalog, row, temporary.path(), checkpoint, |meta| {
+            let result = recover(&catalog, row, checkpoint, |meta| {
                 #[cfg(not(target_os = "android"))]
-                { crate::download::recovery_candidates(&tools, meta, &mut details.borrow_mut()) }
+                { crate::download::library_match(&tools, meta) }
                 #[cfg(target_os = "android")]
-                { crate::youtube_phone::recovery_candidates(&tools, meta) }
-            }, |id, meta, dir| {
-                #[cfg(not(target_os = "android"))]
-                {
-                    let _ = meta;
-                    crate::download::recovery_download(&tools, id, &dir.join("audio.mp3"),
-                        details.borrow().get(id))
-                }
-                #[cfg(target_os = "android")]
-                { crate::youtube_phone::recovery_download(&tools, id, meta, dir) }
+                { crate::youtube_phone::library_match(&tools, meta) }
             });
             (position, result)
         }, |(position, result)| {
@@ -300,10 +231,8 @@ fn run(app: &AppHandle, retry_checked: bool) -> Result<UpdateOutcome, String> {
 fn recover(
     catalog: &Catalog,
     row: &TrackRow,
-    temporary: &Path,
     mut checkpoint: impl FnMut() -> Result<(), String>,
-    mut search: impl FnMut(&TrackMeta) -> Result<Vec<String>, String>,
-    mut download: impl FnMut(&str, &TrackMeta, &Path) -> Result<std::path::PathBuf, String>,
+    mut search: impl FnMut(&TrackMeta) -> Result<Option<String>, String>,
 ) -> Result<Option<TrackRow>, String> {
     checkpoint()?;
     let audio = library::audio_file(&catalog.root(), row)?;
@@ -311,8 +240,6 @@ fn recover(
     if stamp.bytes != row.bytes || stamp.modified_ms != row.modified_ms {
         return Err("The saved audio changed since the last scan. Rescan the library, then try again.".to_string());
     }
-    let saved = crate::loudness::audio_signature_with(&audio, &mut checkpoint)
-        .map_err(|error| format!("Could not read the saved audio: {error}"))?;
     let meta = TrackMeta {
         title: row.title.clone(),
         artists: row.artist.as_deref().unwrap_or_default().split([',', ';'])
@@ -322,24 +249,13 @@ fn recover(
         ..TrackMeta::default()
     };
     checkpoint()?;
-    let candidates = match search(&meta) {
-        Ok(candidates) => candidates,
+    let id = match search(&meta) {
+        Ok(id) => id,
         Err(_) => {
             checkpoint()?;
             search(&meta).map_err(|error| format!("Could not search YouTube: {error}"))?
         }
     };
-    checkpoint()?;
-    let id = matching_id(&candidates, |id| {
-        checkpoint()?;
-        let dir = tempfile::Builder::new().prefix("candidate-").tempdir_in(temporary)
-            .map_err(|error| format!("Could not prepare temporary audio: {error}"))?;
-        let path = download(id, &meta, dir.path())
-            .map_err(|error| format!("Could not download a possible source: {error}"))?;
-        crate::loudness::audio_signature_with(&path, &mut checkpoint)
-            .map(|candidate| saved.compare(&candidate))
-            .map_err(|error| format!("Could not read the downloaded audio: {error}"))
-    })?;
     checkpoint()?;
     let _operation = catalog.library_operation();
     let current = catalog.track(&row.id)?.filter(eligible)
@@ -367,9 +283,7 @@ fn recover(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lofty::config::WriteOptions;
-    use lofty::prelude::{Accessor, TagExt};
-    use lofty::tag::{Tag, TagType};
+    use std::path::Path;
 
     fn wav(path: &Path, offset: i16) {
         let mut bytes = Vec::new();
@@ -397,11 +311,11 @@ mod tests {
         use std::sync::Barrier;
         use std::sync::atomic::{AtomicBool, AtomicUsize};
 
-        let barrier = Barrier::new(4);
+        let barrier = Barrier::new(WORKERS);
         let stopped = AtomicBool::new(false);
         let started = AtomicUsize::new(0);
         let mut completed = Vec::new();
-        check_in_parallel(40, 4, || stopped.load(Ordering::Acquire), |position| {
+        check_in_parallel(40, WORKERS, || stopped.load(Ordering::Acquire), |position| {
             started.fetch_add(1, Ordering::Relaxed);
             barrier.wait();
             if position == 0 {
@@ -411,8 +325,8 @@ mod tests {
             position
         }, |position| completed.push(position));
         completed.sort_unstable();
-        assert_eq!(started.load(Ordering::Relaxed), 4);
-        assert_eq!(completed, [0, 1, 2, 3]);
+        assert_eq!(started.load(Ordering::Relaxed), WORKERS);
+        assert_eq!(completed, [0, 1]);
     }
 
     #[test]
@@ -435,41 +349,14 @@ mod tests {
             row
         }).collect();
         let mut results = Vec::new();
-        check_in_parallel(rows.len(), 4, || false, |position| {
+        check_in_parallel(rows.len(), WORKERS, || false, |position| {
             let row = &rows[position];
-            recover(&catalog, row, root.path(), || Ok(()), |_| Ok(vec!["abcdefghijk".into()]),
-                |_, _, _| Ok(root.path().join(&row.rel_path)))
+            recover(&catalog, row, || Ok(()), |_| Ok(Some("abcdefghijk".into())))
         }, |result| results.push(result.unwrap()));
         assert_eq!(results.len(), rows.len());
         assert!(results.iter().all(Option::is_some));
         assert_eq!(status(&catalog).unwrap().linked, rows.len());
         assert_eq!(status(&catalog).unwrap().pending, 0);
-    }
-
-    #[test]
-    fn only_one_matching_candidate_can_be_saved() {
-        let candidates = vec!["first".into(), "second".into()];
-        assert_eq!(matching_id(&candidates, |id| Ok(if id == "first" { AudioMatch::Recording } else { AudioMatch::Different })).unwrap(), Some("first".into()));
-        assert_eq!(matching_id(&candidates, |_| Ok(AudioMatch::Recording)).unwrap(), None);
-        assert_eq!(matching_id(&candidates, |id| Ok(if id == "first" { AudioMatch::Recording } else { AudioMatch::Exact })).unwrap(), Some("second".into()));
-        assert_eq!(matching_id(&candidates, |_| Ok(AudioMatch::Exact)).unwrap(), None);
-        assert!(matching_id(&candidates, |id| if id == "first" { Ok(AudioMatch::Exact) } else { Err("unavailable".into()) }).is_err());
-        let mut checked = Vec::new();
-        let candidates = vec!["first".into(), "second".into(), "third".into()];
-        assert_eq!(matching_id(&candidates, |id| {
-            checked.push(id.to_string());
-            Ok(AudioMatch::Exact)
-        }).unwrap(), None);
-        assert_eq!(checked, ["first", "second"]);
-        let candidates = vec!["first".into(), "second".into()];
-        let mut checked = Vec::new();
-        let result = matching_id(&candidates, |id| {
-            checked.push(id.to_string());
-            if id == "first" && checked.len() == 1 { Err("unavailable".into()) }
-            else if id == "first" { Ok(AudioMatch::Recording) } else { Ok(AudioMatch::Different) }
-        }).unwrap();
-        assert_eq!(checked, ["first", "second", "first"]);
-        assert_eq!(result.as_deref(), Some("first"));
     }
 
     #[test]
@@ -489,31 +376,8 @@ mod tests {
         assert_eq!(status(&catalog).unwrap().version, 2);
     }
 
-    #[cfg(desktop)]
     #[test]
-    fn mp3_tags_do_not_change_the_audio_digest() {
-        let Some(ffmpeg) = crate::tools::find_tool("ffmpeg") else { return };
-        let root = tempfile::tempdir().unwrap();
-        let input = root.path().join("audio.wav");
-        let original = root.path().join("original.mp3");
-        let tagged = root.path().join("tagged.mp3");
-        wav(&input, 0);
-        let status = std::process::Command::new(ffmpeg)
-            .args(["-nostdin", "-loglevel", "error", "-i"])
-            .arg(&input)
-            .args(["-c:a", "libmp3lame", "-b:a", "192k"])
-            .arg(&original)
-            .status().unwrap();
-        assert!(status.success());
-        std::fs::copy(&original, &tagged).unwrap();
-        let mut tag = Tag::new(TagType::Id3v2);
-        tag.set_title("Different tags".into());
-        tag.save_to_path(&tagged, WriteOptions::default()).unwrap();
-        assert_eq!(crate::loudness::audio_digest(&original).unwrap(), crate::loudness::audio_digest(&tagged).unwrap());
-    }
-
-    #[test]
-    fn recovery_compares_audio_without_changing_files_or_existing_sources() {
+    fn recovery_matches_metadata_without_changing_audio_or_existing_sources() {
         let root = tempfile::tempdir().unwrap();
         let catalog = Catalog::open(root.path()).unwrap();
         let id = crate::identity::new_id();
@@ -526,27 +390,17 @@ mod tests {
         row.artist = Some("Artist; Another Artist".into());
         catalog.upsert_track(&row).unwrap();
         let original = std::fs::read(&audio).unwrap();
-        let tagged = root.path().join("tagged.wav");
-        std::fs::copy(&audio, &tagged).unwrap();
-        let mut tag = Tag::new(TagType::Id3v2);
-        tag.set_title("Different tags".into());
-        tag.save_to_path(&tagged, WriteOptions::default()).unwrap();
-        assert_eq!(crate::loudness::audio_digest(&audio).unwrap(), crate::loudness::audio_digest(&tagged).unwrap());
-
-        let found = recover(&catalog, &row, root.path(), || Ok(()), |meta| {
+        let found = recover(&catalog, &row, || Ok(()), |meta| {
+            assert_eq!(meta.title, "Song");
             assert_eq!(meta.duration_ms, Some(row.duration_ms));
             assert_eq!(meta.artists, ["Artist", "Another Artist"]);
-            Ok(vec!["abcdefghijk".into()])
-        }, |_, _, _| Ok(tagged.clone())).unwrap().unwrap();
+            Ok(Some("abcdefghijk".into()))
+        }).unwrap().unwrap();
         assert_eq!(found.youtube_id.as_deref(), Some("abcdefghijk"));
         assert_eq!(std::fs::read(&audio).unwrap(), original);
         assert_eq!(status(&catalog).unwrap().eligible, 0);
 
-        let different = root.path().join("different.wav");
-        wav(&different, 1);
-        assert_ne!(crate::loudness::audio_digest(&audio).unwrap(), crate::loudness::audio_digest(&different).unwrap());
-        assert!(recover(&catalog, &found, root.path(), || Ok(()), |_| Ok(vec!["lmnopqrstuv".into()]),
-            |_, _, _| Ok(tagged.clone())).is_err());
+        assert!(recover(&catalog, &found, || Ok(()), |_| Ok(Some("lmnopqrstuv".into()))).is_err());
         assert_eq!(catalog.track(&id).unwrap().unwrap().youtube_id.as_deref(), Some("abcdefghijk"));
     }
 
@@ -578,44 +432,34 @@ mod tests {
         let stopped = std::cell::Cell::new(false);
         let check = || if stopped.get() { Err("cancelled".into()) } else { Ok(()) };
         let attempts = std::cell::Cell::new(0);
-        assert!(recover(&catalog, &row, root.path(), check, |_| {
+        assert!(recover(&catalog, &row, check, |_| {
             attempts.set(attempts.get() + 1);
             stopped.set(true);
             Err("temporary search failure".into())
-        }, |_, _, _| panic!("cancelled before downloading")).is_err());
+        }).is_err());
         assert_eq!(attempts.get(), 1);
         assert_eq!(status(&catalog).unwrap().pending, 1);
 
         stopped.set(false);
-        assert!(recover(&catalog, &row, root.path(), check, |_| {
+        assert!(recover(&catalog, &row, check, |_| {
             stopped.set(true);
-            Ok(vec!["abcdefghijk".into()])
-        }, |_, _, _| panic!("cancelled before downloading")).is_err());
+            Ok(Some("abcdefghijk".into()))
+        }).is_err());
         assert_eq!(status(&catalog).unwrap().pending, 1);
 
         stopped.set(false);
-        assert!(recover(&catalog, &row, root.path(), check, |_| Ok(vec!["abcdefghijk".into()]),
-            |_, _, _| {
-                stopped.set(true);
-                Ok(audio.clone())
-            }).is_err());
-        assert_eq!(status(&catalog).unwrap().pending, 1);
-        assert!(catalog.track(&id).unwrap().unwrap().youtube_id.is_none());
-
-        let error = recover(&catalog, &row, root.path(), || Ok(()), |_| Ok(vec!["abcdefghijk".into(), "lmnopqrstuv".into()]),
-            |candidate, _, _| if candidate == "abcdefghijk" { Err("unavailable".into()) } else { Ok(audio.clone()) }).unwrap_err();
+        let error = recover(&catalog, &row, || Ok(()), |_| Err("unavailable".into())).unwrap_err();
         assert!(error.contains("unavailable"));
         assert_eq!(status(&catalog).unwrap().pending, 1);
         assert!(catalog.track(&id).unwrap().unwrap().youtube_id.is_none());
 
-        assert!(recover(&catalog, &row, root.path(), || Ok(()), |_| Ok(Vec::new()),
-            |_, _, _| panic!("no candidates")).unwrap().is_none());
+        assert!(recover(&catalog, &row, || Ok(()), |_| Ok(None)).unwrap().is_none());
         assert_eq!(status(&catalog).unwrap().eligible, 1);
         assert_eq!(status(&catalog).unwrap().pending, 0);
         assert!(pending_rows(&catalog).unwrap().2.is_empty());
         assert_eq!(status(&Catalog::open(root.path()).unwrap()).unwrap().pending, 0);
 
-        let old_stamp = serde_json::to_string(&(LATEST_VERSION, &row.rel_path, row.bytes, row.modified_ms,
+        let old_stamp = serde_json::to_string(&(LATEST_VERSION, 2, &row.rel_path, row.bytes, row.modified_ms,
             &row.content_hash, &row.title, &row.artist, &row.album, row.duration_ms)).unwrap();
         catalog.set_meta(&format!("library-source-check:{}", row.id), &old_stamp).unwrap();
         assert_eq!(status(&catalog).unwrap().pending, 1);
@@ -628,7 +472,7 @@ mod tests {
     }
 
     #[test]
-    fn recovery_retries_search_and_failed_candidates_in_the_same_run() {
+    fn recovery_retries_search_in_the_same_run() {
         let root = tempfile::tempdir().unwrap();
         let catalog = Catalog::open(root.path()).unwrap();
         let id = crate::identity::new_id();
@@ -641,25 +485,12 @@ mod tests {
         row.artist = Some("Artist".into());
         catalog.upsert_track(&row).unwrap();
         let mut searches = 0;
-        let mut downloads = Vec::new();
-        let found = recover(&catalog, &row, root.path(), || Ok(()), |_| {
+        let found = recover(&catalog, &row, || Ok(()), |_| {
             searches += 1;
             if searches == 1 { Err("temporary search failure".into()) }
-            else { Ok(vec!["abcdefghijk".into(), "lmnopqrstuv".into()]) }
-        }, |candidate, _, dir| {
-            downloads.push(candidate.to_string());
-            if candidate == "abcdefghijk" && downloads.len() == 1 {
-                Err("temporary download failure".into())
-            } else if candidate == "abcdefghijk" {
-                Ok(audio.clone())
-            } else {
-                let other = dir.join("different.wav");
-                wav(&other, 1);
-                Ok(other)
-            }
+            else { Ok(Some("abcdefghijk".into())) }
         }).unwrap().unwrap();
         assert_eq!(searches, 2);
-        assert_eq!(downloads, ["abcdefghijk", "lmnopqrstuv", "abcdefghijk"]);
         assert_eq!(found.youtube_id.as_deref(), Some("abcdefghijk"));
     }
 }

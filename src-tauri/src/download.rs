@@ -1,8 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -298,11 +297,6 @@ struct Found {
     verified: bool,
 }
 
-pub(crate) struct RecoveryInfo {
-    json: Vec<u8>,
-    player: Player,
-}
-
 /// The file it wrote, which is the one to file into the library. A file that was
 /// already there is left as it stands, so a re-run picks up where the last one
 /// left off.
@@ -501,7 +495,63 @@ fn candidates(tools: &Tools, meta: &TrackMeta) -> Result<Vec<Candidate>, String>
 }
 
 fn choose(tools: &Tools, meta: &TrackMeta) -> Result<Vec<Candidate>, String> {
-    choose_with(meta, search(tools, meta)?, |candidate| look_up(tools, candidate))
+    choose_checked(tools, meta, || Ok(()))
+}
+
+fn choose_checked(
+    tools: &Tools,
+    meta: &TrackMeta,
+    checkpoint: impl Fn() -> Result<(), String>,
+) -> Result<Vec<Candidate>, String> {
+    let candidates = search_with(tools, meta, &checkpoint)?;
+    let result = choose_with(meta, candidates, |candidate| {
+        checkpoint()?;
+        retry_with_clients(tools, &checkpoint, |player| lookup_with_clients(tools, candidate, player))
+            .map_err(|error| friendly(&error, tools))
+    });
+    checkpoint()?;
+    result
+}
+
+const INCOMPLETE_SEARCH_HIT: &str = "YouTube search did not provide enough song details.";
+
+pub(crate) fn library_match(tools: &Tools, meta: &TrackMeta) -> Result<Option<String>, String> {
+    crate::library_update::checkpoint()?;
+    let hits = youtube_hits(tools, meta)?;
+    crate::library_update::checkpoint()?;
+    match library_match_from_hits(meta, hits) {
+        Err(error) if error == INCOMPLETE_SEARCH_HIT => {
+            library_choice(choose_checked(tools, meta, crate::library_update::checkpoint))
+        }
+        result => result,
+    }
+}
+
+fn library_match_from_hits(meta: &TrackMeta, hits: Vec<Candidate>) -> Result<Option<String>, String> {
+    let result = search_results(meta, Ok(Vec::new()), Ok(hits))
+        .and_then(|candidates| choose_with(meta, candidates, |candidate| {
+            let seen = Found {
+                duration_ms: candidate.duration_ms.unwrap_or_default(),
+                title: candidate.title.clone(),
+                channel: candidate.channel.clone(),
+                ..Found::default()
+            };
+            if seen.duration_ms == 0 || !artist_named(meta, candidate, &seen) {
+                return Err(INCOMPLETE_SEARCH_HIT.to_string());
+            }
+            Ok(seen)
+        }));
+    library_choice(result)
+}
+
+fn library_choice(result: Result<Vec<Candidate>, String>) -> Result<Option<String>, String> {
+    match result {
+        Ok(candidates) => Ok(candidates.into_iter().next().map(|candidate| candidate.id)),
+        Err(error) if error == "no YouTube match"
+            || error == "no uncensored YouTube match found"
+            || error.starts_with("no YouTube match; the closest was ") => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn choose_with(
@@ -577,33 +627,20 @@ fn choose_with(
 /// answers with is the song as the catalogue lists it rather than a video
 /// somebody made of it, and the plain search for what the catalogue does not
 /// carry.
-fn search(tools: &Tools, meta: &TrackMeta) -> Result<Vec<Candidate>, String> {
-    search_with(tools, meta, false, || Ok(()))
-}
-
-fn search_with(tools: &Tools, meta: &TrackMeta, complete: bool, checkpoint: impl Fn() -> Result<(), String>) -> Result<Vec<Candidate>, String> {
+fn search_with(tools: &Tools, meta: &TrackMeta, checkpoint: impl Fn() -> Result<(), String>) -> Result<Vec<Candidate>, String> {
     checkpoint()?;
-    let catalogue = song_hits(tools, meta, complete);
+    let catalogue = song_hits(tools, meta);
     checkpoint()?;
-    let videos = youtube_hits(tools, meta, complete);
+    let videos = youtube_hits(tools, meta);
     checkpoint()?;
-    search_results(meta, catalogue, videos, complete)
+    search_results(meta, catalogue, videos)
 }
 
 fn search_results(
     meta: &TrackMeta,
     catalogue: Result<Vec<Candidate>, String>,
     videos: Result<Vec<Candidate>, String>,
-    complete: bool,
 ) -> Result<Vec<Candidate>, String> {
-    if complete {
-        if let Err(error) = &catalogue {
-            return Err(error.clone());
-        }
-        if let Err(error) = &videos {
-            return Err(error.clone());
-        }
-    }
     let mut hits = Vec::new();
     if let Ok(found) = &catalogue {
         hits.extend(usable(found.clone(), meta));
@@ -646,75 +683,6 @@ fn search_results(
 
     unique.sort_by_key(|hit| std::cmp::Reverse(rank(meta, hit)));
     Ok(unique)
-}
-
-pub(crate) fn recovery_candidates(
-    tools: &Tools,
-    meta: &TrackMeta,
-    details: &mut HashMap<String, RecoveryInfo>,
-) -> Result<Vec<String>, String> {
-    details.clear();
-    let mut found = Vec::new();
-    let candidates = match search_with(tools, meta, true, crate::library_update::checkpoint) {
-        Err(error) if error == "no YouTube match" => return Ok(found),
-        result => result?,
-    };
-    let mut incomplete = false;
-    for candidate in candidates {
-        crate::library_update::checkpoint()?;
-        let (seen, info, no_audio) = match recovery_lookup(tools, &candidate) {
-            Ok(seen) => seen,
-            Err(_) => {
-                incomplete = true;
-                continue;
-            }
-        };
-        crate::library_update::checkpoint()?;
-        if seen.live || !answers(meta, &candidate, &seen) || seen.duration_ms == 0
-            || meta.duration_ms.is_none_or(|duration| duration.abs_diff(seen.duration_ms) > LENGTH_WINDOW_MS)
-        {
-            continue;
-        }
-        let info = reusable_recovery_info(tools, &candidate, info, no_audio)?;
-        if let Some(info) = info {
-            details.insert(candidate.id.clone(), info);
-        }
-        found.push(candidate.id);
-        if found.len() == 6 {
-            break;
-        }
-    }
-    if incomplete {
-        return Err("YouTube did not return details for every possible source. Try again later.".to_string());
-    }
-    Ok(found)
-}
-
-pub(crate) fn recovery_download(
-    tools: &Tools,
-    id: &str,
-    target: &Path,
-    details: Option<&RecoveryInfo>,
-) -> Result<PathBuf, String> {
-    let candidate = Candidate {
-        id: crate::youtube::video_id(id).ok_or("Invalid YouTube video ID.")?,
-        title: String::new(),
-        channel: String::new(),
-        duration_ms: None,
-        verified_duration_ms: None,
-        url: None,
-        song: false,
-    };
-    if let Some(details) = details {
-        crate::library_update::checkpoint()?;
-        if let Ok(path) = pull_with_info(tools, &candidate, target, details) {
-            return Ok(path);
-        }
-        crate::library_update::checkpoint()?;
-    }
-    retry_with_clients(tools, crate::library_update::checkpoint, |player| {
-        pull_with_clients(tools, &candidate, target, player)
-    }).map_err(|error| friendly(&error, tools))
 }
 
 fn retry_with_clients<T>(
@@ -761,18 +729,18 @@ fn video_id(id: &str) -> bool {
 
 /// YouTube Music, restricted to its songs section: what comes back is the song
 /// as the catalogue lists it, not a video somebody made.
-fn song_hits(tools: &Tools, meta: &TrackMeta, complete: bool) -> Result<Vec<Candidate>, String> {
+fn song_hits(tools: &Tools, meta: &TrackMeta) -> Result<Vec<Candidate>, String> {
     let query = encode(&music_query(meta));
     let target = format!("https://music.youtube.com/search?q={query}#songs");
 
-    Ok(parse_hits(&run_search(tools, &target, complete)?, true))
+    Ok(parse_hits(&run_search(tools, &target)?, true))
 }
 
 /// A plain YouTube search, for the songs the catalogue does not carry.
-fn youtube_hits(tools: &Tools, meta: &TrackMeta, complete: bool) -> Result<Vec<Candidate>, String> {
+fn youtube_hits(tools: &Tools, meta: &TrackMeta) -> Result<Vec<Candidate>, String> {
     let target = format!("ytsearch{HITS}:{} (audio)", video_query(meta));
 
-    Ok(parse_hits(&run_search(tools, &target, complete)?, false))
+    Ok(parse_hits(&run_search(tools, &target)?, false))
 }
 
 /// The name comes first, which is the order a music catalogue answers best in.
@@ -788,13 +756,13 @@ fn video_query(meta: &TrackMeta) -> String {
 }
 
 /// A search, which reads the results rather than downloading anything.
-fn run_search(tools: &Tools, target: &str, complete: bool) -> Result<Vec<u8>, String> {
+fn run_search(tools: &Tools, target: &str) -> Result<Vec<u8>, String> {
     retry_with_cookies(tools, |authenticated| {
-        run_search_with_cookies(tools, target, complete, authenticated)
+        run_search_with_cookies(tools, target, authenticated)
     }).map_err(|error| friendly(&error, tools))
 }
 
-fn run_search_with_cookies(tools: &Tools, target: &str, complete: bool, authenticated: bool) -> Result<Vec<u8>, String> {
+fn run_search_with_cookies(tools: &Tools, target: &str, authenticated: bool) -> Result<Vec<u8>, String> {
     let mut command = yt_dlp_command(&tools.yt_dlp);
     command.args(cookie_args(tools, authenticated));
     command.args(js_args(tools));
@@ -814,13 +782,6 @@ fn run_search_with_cookies(tools: &Tools, target: &str, complete: bool, authenti
         .map_err(|e| format!("could not run yt-dlp: {e}"))?;
     note(tools, "search", "", &command, &output);
 
-    if complete && (!output.status.success() || String::from_utf8_lossy(&output.stderr)
-        .lines().any(|line| line.trim_start().starts_with("ERROR:")))
-    {
-        let reason = failure_reason(&output.stderr, &output.stdout)
-            .unwrap_or_else(|| "YouTube did not return all search results. Try again later.".to_string());
-        return Err(reason);
-    }
     if output.stdout.iter().all(u8::is_ascii_whitespace) {
         if output.status.success() && failure_reason(&output.stderr, &output.stdout).is_none() {
             return Ok(Vec::new());
@@ -853,6 +814,11 @@ fn json_lines(stdout: &[u8]) -> Vec<Value> {
 }
 
 fn candidate_of(entry: &Value, song: bool) -> Option<Candidate> {
+    if entry["is_live"].as_bool() == Some(true)
+        || matches!(entry["live_status"].as_str(), Some("is_live" | "is_upcoming"))
+    {
+        return None;
+    }
     let id = entry["id"].as_str().filter(|id| !id.is_empty())?;
     let title = entry["title"].as_str().unwrap_or_default().trim().to_string();
     if title.is_empty() {
@@ -1020,59 +986,6 @@ fn lookup_command(tools: &Tools, candidate: &Candidate, player: Player) -> Comma
     command
 }
 
-fn look_up(tools: &Tools, candidate: &Candidate) -> Result<Found, String> {
-    retry_with_clients(tools, || Ok(()), |player| {
-        lookup_with_clients(tools, candidate, player)
-    }).map_err(|error| friendly(&error, tools))
-}
-
-fn recovery_lookup(tools: &Tools, candidate: &Candidate) -> Result<(Found, Option<RecoveryInfo>, bool), String> {
-    if let Some((seen, info, no_audio)) = recovery_lookup_with(tools, candidate, Player::Anonymous) {
-        return Ok((seen, info.map(|json| RecoveryInfo { json, player: Player::Anonymous }), no_audio));
-    }
-    crate::library_update::checkpoint()?;
-    retry_with_clients(tools, crate::library_update::checkpoint, |player| {
-        lookup_with_clients(tools, candidate, player)
-    }).map(|seen| (seen, None, false)).map_err(|error| friendly(&error, tools))
-}
-
-fn reusable_recovery_info(
-    tools: &Tools,
-    candidate: &Candidate,
-    info: Option<RecoveryInfo>,
-    no_audio: bool,
-) -> Result<Option<RecoveryInfo>, String> {
-    if info.is_none() && no_audio {
-        crate::library_update::checkpoint()?;
-        if let Some((_, Some(json), _)) = recovery_lookup_with(tools, candidate, Player::Default) {
-            return Ok(Some(RecoveryInfo { json, player: Player::Default }));
-        }
-    }
-    Ok(info)
-}
-
-fn recovery_lookup_with(tools: &Tools, candidate: &Candidate, player: Player) -> Option<(Found, Option<Vec<u8>>, bool)> {
-    let mut command = lookup_command(tools, candidate, player);
-    command.arg("--dump-single-json");
-    let output = command.output().ok()?;
-    output.status.success().then(|| recovery_details(&output.stdout)).flatten()
-}
-
-fn recovery_details(stdout: &[u8]) -> Option<(Found, Option<Vec<u8>>, bool)> {
-    let output = std::str::from_utf8(stdout).ok()?;
-    let start = output.rfind("\n{")? + 1;
-    let json = output[start..].trim();
-    let seen = found_in(&output[..start])?;
-    let info: Value = serde_json::from_str(json).ok()?;
-    let formats = info["formats"].as_array();
-    let has_audio = formats.is_some_and(|formats| formats.iter().any(|format| {
-        format["acodec"].as_str().is_some_and(|codec| !codec.is_empty() && codec != "none")
-    }));
-    let no_audio = formats.is_some_and(|formats| !formats.is_empty()
-        && formats.iter().all(|format| format["acodec"].as_str() == Some("none")));
-    Some((seen, has_audio.then(|| json.as_bytes().to_vec()), no_audio))
-}
-
 fn lookup_with_clients(tools: &Tools, candidate: &Candidate, player: Player) -> Result<Found, String> {
     let mut command = lookup_command(tools, candidate, player);
     let output = command.output().map_err(|e| format!("could not run yt-dlp: {e}"))?;
@@ -1180,7 +1093,6 @@ pub(crate) fn phone_match_score(
     channel: &str,
     duration_ms: Option<u64>,
     live: bool,
-    recovery: bool,
 ) -> Option<i32> {
     let mut normalized = meta.clone();
     normalized.artists = meta.artists.iter()
@@ -1206,7 +1118,7 @@ pub(crate) fn phone_match_score(
         ..Found::default()
     };
     if live || !answers(&normalized, &candidate, &seen)
-        || (!recovery && edited_upload(&normalized, &candidate, &seen))
+        || edited_upload(&normalized, &candidate, &seen)
         || duration_ms.filter(|length| *length > 0)
             .zip(meta.duration_ms.filter(|length| *length > 0))
             .is_some_and(|(found, wanted)| found.abs_diff(wanted) > LENGTH_WINDOW_MS)
@@ -1576,20 +1488,6 @@ fn pull(tools: &Tools, candidate: &Candidate, target: &Path) -> Result<PathBuf, 
 }
 
 fn pull_with_clients(tools: &Tools, candidate: &Candidate, target: &Path, player: Player) -> Result<PathBuf, String> {
-    pull_with_source(tools, candidate, target, player, None)
-}
-
-fn pull_with_info(tools: &Tools, candidate: &Candidate, target: &Path, info: &RecoveryInfo) -> Result<PathBuf, String> {
-    pull_with_source(tools, candidate, target, info.player, Some(&info.json))
-}
-
-fn pull_with_source(
-    tools: &Tools,
-    candidate: &Candidate,
-    target: &Path,
-    player: Player,
-    info: Option<&[u8]>,
-) -> Result<PathBuf, String> {
     let template = output_template(target);
 
     let mut command = yt_dlp_command(&tools.yt_dlp);
@@ -1625,24 +1523,10 @@ fn pull_with_source(
         command.arg("--ffmpeg-location").arg(dir);
     }
 
-    if info.is_some() {
-        command.arg("--load-info-json").arg("-").stdin(Stdio::piped());
-    } else {
-        command.arg(candidate.target());
-    }
+    command.arg(candidate.target());
     hide_console(&mut command);
 
-    let output = if let Some(info) = info {
-        command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = command.spawn().map_err(|e| format!("could not run yt-dlp: {e}"))?;
-        let written = child.stdin.take().ok_or_else(|| "could not pass video details to yt-dlp".to_string())
-            .and_then(|mut stdin| stdin.write_all(info).map_err(|e| format!("could not pass video details to yt-dlp: {e}")));
-        let output = child.wait_with_output().map_err(|e| format!("could not run yt-dlp: {e}"))?;
-        written?;
-        output
-    } else {
-        command.output().map_err(|e| format!("could not run yt-dlp: {e}"))?
-    };
+    let output = command.output().map_err(|e| format!("could not run yt-dlp: {e}"))?;
     note(tools, "download", &candidate.title, &command, &output);
 
     let produced = produced_path(&output.stdout).filter(|path| path.is_file());
@@ -1989,15 +1873,15 @@ mod tests {
 
         // What the catalogue answered with is a song rather than a video.
         assert!(parse_hits(stdout, true).iter().all(|hit| hit.song));
+        assert!(parse_hits(br#"{"id":"abcdefghijk","title":"Song","is_live":true}"#, false).is_empty());
     }
 
     #[test]
-    fn recovery_requires_both_searches_but_accepts_empty_results() {
+    fn search_uses_available_results_and_reports_empty_results() {
         let song = meta("Hey Jude", &["The Beatles"], 431);
         let candidate = hit("abcdefghijk", "The Beatles - Hey Jude");
-        assert!(search_results(&song, Err("temporary failure".into()), Ok(vec![candidate.clone()]), true).is_err());
-        assert_eq!(search_results(&song, Err("temporary failure".into()), Ok(vec![candidate.clone()]), false).unwrap(), vec![candidate]);
-        assert_eq!(search_results(&song, Ok(Vec::new()), Ok(Vec::new()), true).unwrap_err(), "no YouTube match");
+        assert_eq!(search_results(&song, Err("temporary failure".into()), Ok(vec![candidate.clone()])).unwrap(), vec![candidate]);
+        assert_eq!(search_results(&song, Ok(Vec::new()), Ok(Vec::new())).unwrap_err(), "no YouTube match");
     }
 
     #[test]
@@ -2005,14 +1889,14 @@ mod tests {
         let song = meta("Duality", &["Slipknot"], 252);
         let catalogue = Candidate { song: true, ..hit("abcdefghijk", "Duality") };
         let video = Candidate { channel: "Slipknot".into(), ..hit("abcdefghijk", "Slipknot - Duality (Clean)") };
-        let results = search_results(&song, Ok(vec![catalogue.clone()]), Ok(vec![video]), false).unwrap();
+        let results = search_results(&song, Ok(vec![catalogue.clone()]), Ok(vec![video])).unwrap();
         assert_eq!(results.len(), 1);
         assert!(results[0].song);
         assert!(edited_upload(&song, &results[0], &Found::default()));
         assert_eq!(choose_with(&song, results, |_| panic!("labelled edits need no lookup")).unwrap_err(),
             "no uncensored YouTube match found");
         let explicit = hit("abcdefghijk", "Slipknot - Duality (Explicit)");
-        let results = search_results(&song, Ok(vec![catalogue]), Ok(vec![explicit]), false).unwrap();
+        let results = search_results(&song, Ok(vec![catalogue]), Ok(vec![explicit])).unwrap();
         assert!(explicit_title(&song, &results[0].title));
     }
 
@@ -2071,6 +1955,37 @@ mod tests {
             }
         }).unwrap();
         assert_eq!(chosen[0].id, "q3HD_2i5ddQ");
+    }
+
+    #[test]
+    fn library_source_uses_the_import_ranking_and_keeps_errors_retryable() {
+        let song = meta("Baby Be Mine", &["Michael Jackson"], 262);
+        let candidates = vec![
+            hit("O3tnOVideSo", "Michael Jackson - Baby Be Mine"),
+            Candidate { song: true, ..hit("q3HD_2i5ddQ", "Baby Be Mine") },
+        ];
+        let chosen = choose_with(&song, candidates, |_| Ok(seen(262, "Michael Jackson"))).unwrap();
+        assert_eq!(chosen[0].id, "q3HD_2i5ddQ");
+        assert_eq!(library_choice(Ok(chosen.clone())).unwrap(), Some(chosen[0].id.clone()));
+        assert_eq!(library_choice(Err("no YouTube match".into())).unwrap(), None);
+        assert_eq!(library_choice(Err("no uncensored YouTube match found".into())).unwrap(), None);
+        assert_eq!(library_choice(Err("no YouTube match; the closest was 38s off".into())).unwrap(), None);
+        assert_eq!(library_choice(Err("YouTube is limiting requests".into())).unwrap_err(), "YouTube is limiting requests");
+    }
+
+    #[test]
+    fn library_source_uses_search_metadata_without_video_lookups() {
+        let song = meta("Baby Be Mine", &["Michael Jackson"], 262);
+        let hits = vec![
+            Candidate { channel: "Michael Jackson".into(), duration_ms: Some(263_000), ..hit("O3tnOVideSo", "Michael Jackson - Baby Be Mine (Audio)") },
+            Candidate { channel: "Michael Jackson".into(), duration_ms: Some(261_000), ..hit("q3HD_2i5ddQ", "Michael Jackson - Baby Be Mine (Official Audio)") },
+            Candidate { channel: "Someone".into(), duration_ms: Some(262_000), ..hit("abcdefghijk", "Michael Jackson - Baby Be Mine (Cover)") },
+        ];
+        let result = library_match_from_hits(&song, hits).unwrap();
+        assert_eq!(result.as_deref(), Some("O3tnOVideSo"));
+        let incomplete = vec![hit("O3tnOVideSo", "Baby Be Mine")];
+        assert_eq!(library_match_from_hits(&song, incomplete).unwrap_err(), INCOMPLETE_SEARCH_HIT);
+        assert_eq!(library_match_from_hits(&song, Vec::new()).unwrap(), None);
     }
 
     #[test]
@@ -2169,7 +2084,7 @@ mod tests {
                 .filter_map(|entry| candidate_of(entry, false))
                 .collect();
             let found = found_in(fixture["lookup"].as_str().unwrap()).unwrap();
-            let result = search_results(&song, Ok(Vec::new()), Ok(hits), false)
+            let result = search_results(&song, Ok(Vec::new()), Ok(hits))
                 .and_then(|hits| choose_with(&song, hits, |hit| {
                     if hit.id == expected {
                         Ok(found.clone())
@@ -2188,6 +2103,25 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    #[test]
+    fn library_matches_recorded_search_results_without_downloading() {
+        let mut fast = 0;
+        let mut failures = Vec::new();
+        for fixture in song_fixtures() {
+            let song = fixture_meta(&fixture);
+            let hits = fixture["hits"].as_array().unwrap().iter()
+                .filter_map(|entry| candidate_of(entry, false))
+                .collect();
+            match library_match_from_hits(&song, hits) {
+                Ok(Some(_)) => fast += 1,
+                Err(error) if error == INCOMPLETE_SEARCH_HIT => {},
+                result => failures.push(format!("{}: {result:?}", track_label(&song))),
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+        assert!(fast >= 40, "only {fast} songs could be matched from search details");
+    }
+
     fn live_tools() -> Tools {
         let env = Env {
             yt_dlp: std::env::var("YTDLP_PATH").ok(),
@@ -2201,35 +2135,12 @@ mod tests {
     }
 
     #[test]
-    fn recovery_details_keep_matching_fields_and_reuse_audio_formats() {
-        let fields = "200\tSong\tArtist\tArtist\tAlbum\tFalse\tTrue\tSong";
-        let audio = r#"{"formats":[{"acodec":"none"},{"acodec":"aac"}]}"#;
-        let output = format!("{fields}\n{audio}\n");
-        let (seen, details, no_audio) = recovery_details(output.as_bytes()).unwrap();
-        assert_eq!(seen, found_in(fields).unwrap());
-        assert_eq!(details.as_deref(), Some(audio.as_bytes()));
-        assert!(!no_audio);
-
-        let output = format!("{fields}\n{{\"formats\":[{{\"acodec\":\"none\"}}]}}\n");
-        let (_, details, no_audio) = recovery_details(output.as_bytes()).unwrap();
-        assert!(details.is_none());
-        assert!(no_audio);
-        assert!(recovery_details(fields.as_bytes()).is_none());
-    }
-
-    #[test]
-    #[ignore = "requires YouTube access and downloads audio"]
-    fn downloads_recovery_audio_using_live_video_details() {
-        let tools = resolve_tools(&Env::default(), None).unwrap();
-        let candidate = hit("zk62uUqcNyo", "Aerials");
-        let (_, info, no_audio) = recovery_lookup(&tools, &candidate).unwrap();
-        let details = reusable_recovery_info(&tools, &candidate, info, no_audio).unwrap();
-        let details = details.expect("YouTube did not provide reusable audio formats");
-        let dir = tempfile::tempdir().unwrap();
-        let file = pull_with_info(&tools, &candidate, &dir.path().join("audio.mp3"), &details).unwrap();
-        assert!(file.is_file());
-        let original = pull(&tools, &candidate, &dir.path().join("original.mp3")).unwrap();
-        assert_eq!(crate::loudness::audio_digest(&file).unwrap(), crate::loudness::audio_digest(&original).unwrap());
+    #[ignore = "requires YouTube access"]
+    fn matches_a_library_song_against_live_youtube_without_downloading() {
+        let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools");
+        let tools = resolve_tools(&Env::default(), Some(&bundled)).unwrap();
+        let song = meta("Baby Be Mine", &["Michael Jackson"], 260);
+        assert!(library_match(&tools, &song).unwrap().is_some());
     }
 
     #[test]
@@ -2315,16 +2226,15 @@ mod tests {
         let song = meta("Bang!", &["AJR, Guest"], 180);
         assert!(phone_search_title(&song, "Bang! (Official Audio)"));
         assert!(!phone_search_title(&song, "Another Song"));
-        assert!(phone_match_score(&song, "Bang! (Official Audio)", "AJR - Topic", Some(180_000), false, false).is_some());
-        assert!(phone_match_score(&song, "Bang! (Cover)", "AJR - Topic", Some(180_000), false, false).is_none());
-        assert!(phone_match_score(&song, "Bang!", "Another Artist", Some(180_000), false, false).is_none());
-        assert!(phone_match_score(&song, "Bang!", "AJR - Topic", Some(200_000), false, false).is_none());
-        assert!(phone_match_score(&song, "Bang!", "AJR - Topic", Some(180_000), true, false).is_none());
-        assert!(phone_match_score(&song, "Bang!", "AJR - Topic", None, false, false).is_some());
-        assert!(phone_match_score(&song, "Bang! (Clean)", "AJR - Topic", Some(180_000), false, false).is_none());
-        assert!(phone_match_score(&song, "Bang! (Clean)", "AJR - Topic", Some(180_000), false, true).is_some());
-        assert!(phone_match_score(&song, "Bang! (Explicit)", "AJR - Topic", Some(180_000), false, false)
-            > phone_match_score(&song, "Bang!", "AJR - Topic", Some(180_000), false, false));
+        assert!(phone_match_score(&song, "Bang! (Official Audio)", "AJR - Topic", Some(180_000), false).is_some());
+        assert!(phone_match_score(&song, "Bang! (Cover)", "AJR - Topic", Some(180_000), false).is_none());
+        assert!(phone_match_score(&song, "Bang!", "Another Artist", Some(180_000), false).is_none());
+        assert!(phone_match_score(&song, "Bang!", "AJR - Topic", Some(200_000), false).is_none());
+        assert!(phone_match_score(&song, "Bang!", "AJR - Topic", Some(180_000), true).is_none());
+        assert!(phone_match_score(&song, "Bang!", "AJR - Topic", None, false).is_some());
+        assert!(phone_match_score(&song, "Bang! (Clean)", "AJR - Topic", Some(180_000), false).is_none());
+        assert!(phone_match_score(&song, "Bang! (Explicit)", "AJR - Topic", Some(180_000), false)
+            > phone_match_score(&song, "Bang!", "AJR - Topic", Some(180_000), false));
     }
 
     #[test]

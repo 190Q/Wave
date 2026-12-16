@@ -159,8 +159,17 @@ test("Android and desktop show the same release details, actions and progress", 
     assert.equal(context.installs, 1);
     const details = elements["update-body"].innerHTML;
 
+    context.state.updateProgress = { received: 0, total: 0 };
+    context.state.updateChecking = true;
+    context.notify();
+    assert.match(elements["update-body"].innerHTML, /Looking for a newer version/);
+    assert.doesNotMatch(elements["update-body"].innerHTML, /Downloading/);
+
+    context.state.update.version = "0.4.0";
+    context.state.updateChecking = false;
     context.state.updateProgress = { received: 50, total: 100 };
     context.notify();
+    assert.match(elements["update-body"].innerHTML, /Wave 0.4.0 is available/);
     assert.match(elements["update-body"].innerHTML, /Downloading, 50 B of 100 B/);
     assert.equal(elements["update-install"].hidden, true);
     const downloading = elements["update-body"].innerHTML;

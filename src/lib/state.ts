@@ -121,6 +121,7 @@ const GENERATE_PROGRESS_EVENT = "playlist-generate";
 
 /** Follows one update download, so the popup can show how far it has got. */
 const UPDATE_PROGRESS_EVENT = "update-progress";
+const UPDATE_OFFER_EVENT = "update-offer";
 
 /** Sent when the local API scans or deletes, so the window follows the change. */
 const LIBRARY_CHANGED_EVENT = "library-changed";
@@ -4335,7 +4336,7 @@ export async function updateSettings(patch: Partial<Settings>): Promise<boolean>
  * the store did not already hold, which is what earns it a notification.
  */
 export async function checkForUpdates(announce = false): Promise<void> {
-  if (state.updateChecking) {
+  if (state.updateChecking || state.updateProgress !== null) {
     return;
   }
 
@@ -4365,6 +4366,7 @@ export async function installUpdate(): Promise<void> {
   }
 
   state.updateProgress = { received: 0, total: 0 };
+  state.updateChecking = true;
   state.updateError = null;
   emit();
 
@@ -4372,11 +4374,12 @@ export async function installUpdate(): Promise<void> {
     const handedOff = await ipc.installUpdate();
     if (handedOff) {
       state.updateProgress = null;
-      emit();
     }
   } catch (error) {
     state.updateProgress = null;
     state.updateError = describe(error);
+  } finally {
+    state.updateChecking = false;
     emit();
   }
 }
@@ -4401,6 +4404,14 @@ async function startUpdater(): Promise<void> {
 
 /** Follows an update download, so the popup can show how far it has got. */
 function watchUpdate(): void {
+  void listen<UpdateInfo | null>(UPDATE_OFFER_EVENT, (event) => {
+    if (state.updateProgress !== null) {
+      state.update = event.payload;
+      state.updateChecking = false;
+      scheduleEmit();
+    }
+  }).catch(() => {});
+
   void listen<UpdateProgress>(UPDATE_PROGRESS_EVENT, (event) => {
     if (state.updateProgress !== null) {
       state.updateProgress = event.payload;

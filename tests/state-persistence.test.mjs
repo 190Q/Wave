@@ -321,9 +321,16 @@ test("paused autosave retries a failed session write without a geometry save", a
 
 test("Android update installation clears progress after handoff and remains retryable", async () => {
   const first = deferred();
+  const oldOffer = { version: "0.3.0" };
+  const latestOffer = { version: "0.4.0" };
+  app.getState().update = oldOffer;
   globalThis.__testIpc.installUpdate = () => first.promise;
   const install = app.installUpdate();
   assert.deepEqual(app.getState().updateProgress, { received: 0, total: 0 });
+  assert.equal(app.getState().updateChecking, true);
+  listeners.get("update-offer")({ payload: latestOffer });
+  assert.deepEqual(app.getState().update, latestOffer);
+  assert.equal(app.getState().updateChecking, false);
   listeners.get("update-progress")({ payload: { received: 50, total: 100, installing: false } });
   assert.equal(app.getState().updateProgress.received, 50);
   first.resolve(true);
@@ -344,6 +351,27 @@ test("Android update installation clears progress after handoff and remains retr
   await app.installUpdate();
   assert.equal(app.getState().updateProgress, null);
   assert.equal(app.getState().updateError, null);
+  app.getState().update = null;
+});
+
+test("an update check failure keeps the previous offer and allows a retry", async () => {
+  const oldOffer = { version: "0.3.0" };
+  app.getState().update = oldOffer;
+  globalThis.__testIpc.installUpdate = async () => { throw new Error("Release check failed"); };
+  await app.installUpdate();
+  assert.equal(app.getState().updateChecking, false);
+  assert.equal(app.getState().updateProgress, null);
+  assert.deepEqual(app.getState().update, oldOffer);
+  assert.match(app.getState().updateError, /Release check failed/);
+
+  globalThis.__testIpc.installUpdate = async () => {
+    listeners.get("update-offer")({ payload: null });
+    throw new Error("Wave is already up to date");
+  };
+  await app.installUpdate();
+  assert.equal(app.getState().update, null);
+  assert.equal(app.getState().updateProgress, null);
+  assert.match(app.getState().updateError, /already up to date/);
 });
 
 test("an installer that restarts Wave keeps its progress visible", async () => {

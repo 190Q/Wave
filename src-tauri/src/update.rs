@@ -30,6 +30,7 @@ const CHUNK: usize = 64 * 1024;
 
 /// Sent with the bytes received so far while the installer downloads.
 const UPDATE_PROGRESS_EVENT: &str = "update-progress";
+const UPDATE_OFFER_EVENT: &str = "update-offer";
 
 /// A newer release the app can offer to install.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -112,17 +113,12 @@ fn check(app: &AppHandle) -> Result<Option<UpdateInfo>, String> {
     let store = app.state::<Store>();
     let current = app.package_info().version.to_string();
     let release = latest_release(&client()?, &current)?;
-
-    let tag = release.tag_name.trim();
-    let version = tag.strip_prefix('v').unwrap_or(tag).to_string();
-
-    if !is_newer(&version, &current) {
+    let Some(info) = newer_release_info(release, &current) else {
         // The app has caught up, so the offer no longer stands.
         store.update_saved(app, |state| state.update = None)?;
         return Ok(None);
-    }
+    };
 
-    let info = release_info(release, version);
     let saved = store.update_saved(app, |state| {
         #[cfg(target_os = "linux")]
         if state.update.as_ref().is_some_and(|stored| {
@@ -133,6 +129,12 @@ fn check(app: &AppHandle) -> Result<Option<UpdateInfo>, String> {
         state.update = Some(merge_offer(state.update.take(), info));
     })?;
     Ok(saved.update)
+}
+
+fn newer_release_info(release: Release, current: &str) -> Option<UpdateInfo> {
+    let tag = release.tag_name.trim();
+    let version = tag.strip_prefix('v').unwrap_or(tag).to_string();
+    is_newer(&version, current).then(|| release_info(release, version))
 }
 
 fn release_info(release: Release, version: String) -> UpdateInfo {
@@ -210,34 +212,26 @@ pub fn update_status(app: AppHandle, store: State<'_, Store>) -> Option<UpdateIn
     None
 }
 
-/// Downloads and installs the stored release.
+/// Checks the latest release, then downloads and installs it.
 fn install_stored(app: &AppHandle) -> Result<(), String> {
     if !release_install_allowed() {
         return Err("development builds cannot install release updates".to_string());
     }
 
     let store = app.state::<Store>();
-    let Some(_stored) = store.snapshot().update else {
+    if store.snapshot().update.is_none() {
         return Err("there is no update to install".to_string());
-    };
+    }
 
-    #[cfg(not(target_os = "linux"))]
-    let info = _stored;
+    let current = app.package_info().version.to_string();
+    let release = latest_release(&client()?, &current)?;
+    let info = newer_release_info(release, &current);
+    store.update_saved(app, |state| state.update = info.clone())?;
+    let _ = app.emit(UPDATE_OFFER_EVENT, &info);
+    let info = info.ok_or("Wave is already up to date")?;
 
     #[cfg(target_os = "linux")]
-    let info = {
-        let current = app.package_info().version.to_string();
-        let release = latest_release(&client()?, &current)?;
-        let tag = release.tag_name.trim();
-        let version = tag.strip_prefix('v').unwrap_or(tag).to_string();
-        if !is_newer(&version, &current) {
-            return Err("Wave is already up to date".to_string());
-        }
-        let info = release_info(release, version);
-        linux::validate_release_asset(&info)?;
-        store.update_saved(app, |state| state.update = Some(info.clone()))?;
-        info
-    };
+    linux::validate_release_asset(&info)?;
 
     if !info.automatic {
         #[cfg(target_os = "linux")]
@@ -624,6 +618,44 @@ mod tests {
     #[test]
     fn a_double_digit_part_beats_a_single_digit_one() {
         assert!(is_newer("0.1.10", "0.1.9"));
+    }
+
+    #[test]
+    fn release_information_comes_from_the_latest_newer_release() {
+        let release = Release {
+            tag_name: "v0.4.0".into(),
+            html_url: "https://example.com/0.4.0".into(),
+            body: "## Release notes\n- Latest feature".into(),
+            ..Default::default()
+        };
+
+        let info = newer_release_info(release, "0.2.0").unwrap();
+        assert_eq!(info.version, "0.4.0");
+        assert_eq!(info.url, "https://example.com/0.4.0");
+        assert_eq!(info.features, vec!["Latest feature"]);
+
+        let current = Release {
+            tag_name: "v0.2.0".into(),
+            ..Default::default()
+        };
+        assert!(newer_release_info(current, "0.2.0").is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_latest_release_supplies_the_windows_installer() {
+        let release = Release {
+            tag_name: "v0.4.0".into(),
+            assets: vec![asset("Wave_0.4.0_x64-setup.exe")],
+            ..Default::default()
+        };
+
+        let info = newer_release_info(release, "0.2.0").unwrap();
+        assert_eq!(info.asset_name, "Wave_0.4.0_x64-setup.exe");
+        assert_eq!(
+            info.asset_url,
+            "https://example.com/Wave_0.4.0_x64-setup.exe"
+        );
     }
 
     #[test]

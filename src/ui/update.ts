@@ -79,7 +79,9 @@ export function mountUpdate(): void {
       versionsHtml(update, getState().appVersion),
       featuresHtml(update),
       update.automatic ? "" : manualHintHtml(update),
-      updateProgress ? progressHtml(updateProgress) : "",
+      updateProgress && updateChecking
+        ? `<p class="update-hint">Looking for a newer version...</p>`
+        : updateProgress ? progressHtml(updateProgress) : "",
       updateError ? `<p class="update-hint is-error">${escapeHtml(updateError)}</p>` : "",
     ].join("");
     body.scrollTop = previousScrollTop;

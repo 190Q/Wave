@@ -2076,7 +2076,7 @@ function updatesHtml(state: AppState, settings: Settings): string {
     notes.push(`Wave ${appVersion}`);
   }
   if (installing) {
-    notes.push("downloading the newer release");
+    notes.push(updateChecking ? "looking for a newer release" : "downloading the newer release");
   } else if (update) {
     notes.push(`Wave ${update.version} is available`);
   } else if (updateChecking) {

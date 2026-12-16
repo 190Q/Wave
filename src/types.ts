@@ -204,6 +204,7 @@ export interface Settings {
   /** Remembers the queue, cursor and position for each collection. */
   resumeCollections: boolean;
   shuffleMode: ShuffleMode;
+  generatedPlaylistSongs: number;
   showAutomaticCollections: boolean;
   audiobooksInAutomaticCollections: boolean;
   audiobookMatchMode: AudiobookMatchMode;

@@ -83,6 +83,8 @@ const SEGMENT_CHOICE_MS = 280;
 const SWITCH_REFRESH_MS = 250;
 const PROFILE_HOLD_MS = 500;
 const PROFILE_HOLD_SLOP = 10;
+const GENERATED_PLAYLIST_SONGS_MIN = 1;
+const GENERATED_PLAYLIST_SONGS_MAX = 100;
 const NAVIGATION_KEY = "wave:settings-navigation";
 
 /** The settings that are plain on/off switches. */
@@ -992,10 +994,12 @@ export function mountSettings(): void {
       return;
     }
     const key = input.dataset.settingNumber;
-    if (key !== "audiobookRewindSeconds" && key !== "audiobookMinMinutes") return;
+    if (key !== "audiobookRewindSeconds" && key !== "audiobookMinMinutes" && key !== "generatedPlaylistSongs") return;
     const value = input.value.trim() === "" ? draft[key] : Number(input.value);
-    const min = key === "audiobookRewindSeconds" ? REWIND_SECONDS_MIN : AUDIOBOOK_MINUTES_MIN;
-    const max = key === "audiobookRewindSeconds" ? REWIND_SECONDS_MAX : AUDIOBOOK_MINUTES_MAX;
+    const min = key === "audiobookRewindSeconds" ? REWIND_SECONDS_MIN
+      : key === "audiobookMinMinutes" ? AUDIOBOOK_MINUTES_MIN : GENERATED_PLAYLIST_SONGS_MIN;
+    const max = key === "audiobookRewindSeconds" ? REWIND_SECONDS_MAX
+      : key === "audiobookMinMinutes" ? AUDIOBOOK_MINUTES_MAX : GENERATED_PLAYLIST_SONGS_MAX;
     const bounded = Number.isFinite(value) ? Math.min(Math.max(Math.round(value), min), max) : draft[key];
     input.value = String(bounded);
     saveChange({ [key]: bounded });
@@ -1886,6 +1890,16 @@ function libraryHtml(state: AppState, settings: Settings, exportId: string): str
       "Include identified audiobooks in artist, album and genre collections.",
       settings.audiobooksInAutomaticCollections,
     )}
+    <div class="settings-row">
+      <div class="settings-text">
+        <label class="settings-label" for="generated-playlist-songs">Generated playlist length</label>
+        <span class="settings-hint">Choose ${GENERATED_PLAYLIST_SONGS_MIN} to ${GENERATED_PLAYLIST_SONGS_MAX} songs. Playlists may be shorter if not enough songs match.</span>
+      </div>
+      <div class="settings-number">
+        <input id="generated-playlist-songs" type="number" inputmode="numeric" min="${GENERATED_PLAYLIST_SONGS_MIN}" max="${GENERATED_PLAYLIST_SONGS_MAX}" step="1" value="${settings.generatedPlaylistSongs}" data-setting-number="generatedPlaylistSongs">
+        <span>songs</span>
+      </div>
+    </div>
     <div class="settings-row is-stacked">
       <span class="settings-label">Library folder</span>
       ${

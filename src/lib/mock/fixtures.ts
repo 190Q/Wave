@@ -105,6 +105,7 @@ function defaultSettings(): Settings {
     resumeOnLaunch: true,
     resumeCollections: true,
     shuffleMode: "no-repeats",
+    generatedPlaylistSongs: 50,
     showAutomaticCollections: true,
     audiobooksInAutomaticCollections: false,
     audiobookMatchMode: "all",

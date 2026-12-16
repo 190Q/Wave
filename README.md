@@ -168,6 +168,9 @@ history. Wave uses Deezer to find suggestions, and genre and taste mixes can
 reuse songs already in your library. Missing songs can be downloaded from the
 generated playlist by searching YouTube.
 
+Set the target length under **Settings → Library → Generated playlist length**.
+The default is 50 songs; a mix can be shorter if not enough songs match.
+
 ### Importing from a link
 
 Open **Import** and paste a link. YouTube videos, playlists and mixes, Spotify

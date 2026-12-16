@@ -24,9 +24,6 @@ pub const PROGRESS_EVENT: &str = "playlist-generate";
 /// Where the waiting songs say they came from.
 const SOURCE: &str = "deezer";
 
-/// How many songs a generated playlist holds.
-const KEEP: usize = 50;
-
 /// The Wave Swell marks, which decide whether there is enough to go on.
 const MIN_STREAMS: i64 = 20;
 const MIN_MS: i64 = 30 * 60_000;
@@ -304,7 +301,7 @@ impl Candidate {
     }
 }
 
-fn rank(taste: &Taste, candidates: Vec<Candidate>, rng: &mut Rng) -> Vec<Candidate> {
+fn rank(taste: &Taste, candidates: Vec<Candidate>, rng: &mut Rng, limit: usize) -> Vec<Candidate> {
     let mut scored: Vec<(f64, Candidate)> = dedupe(candidates)
         .into_iter()
         .filter(|candidate| !taste.skipped.contains(&candidate.key()))
@@ -328,7 +325,7 @@ fn rank(taste: &Taste, candidates: Vec<Candidate>, rng: &mut Rng) -> Vec<Candida
     let mut kept = Vec::new();
 
     for (_, candidate) in scored {
-        if kept.len() >= KEEP {
+        if kept.len() >= limit {
             break;
         }
         if candidate.held && held >= MAX_HELD {
@@ -487,6 +484,7 @@ fn generate_inner(
     selection: Option<&str>,
     report: &mut Reporter,
 ) -> Result<GenerateOutcome, String> {
+    let limit = app.state::<Store>().snapshot().settings.generated_playlist_songs as usize;
     report.phase("taste", "Reading your listening record.");
     if mode == Mode::Taste {
         let (plays, ms, _) = marks(app);
@@ -504,7 +502,7 @@ fn generate_inner(
 
     let chosen = if mode == Mode::Artist {
         let name = selection.ok_or_else(|| "an artist playlist needs an artist".to_string())?;
-        artist_playlist_songs(name, &taste, &held, report)?
+        artist_playlist_songs(name, &taste, &held, report, limit)?
     } else {
         let genres = ask(report, "catalogue", "Reading Deezer's genres.", deezer::genres)
             .unwrap_or_default();
@@ -529,7 +527,7 @@ fn generate_inner(
         }
 
         report.phase("ranking", "Choosing the songs.");
-        rank(&taste, pool, &mut rng)
+        rank(&taste, pool, &mut rng, limit)
     };
     if chosen.is_empty() {
         return Err(match mode {
@@ -585,6 +583,7 @@ fn artist_playlist_songs(
     taste: &Taste,
     held: &import_source::TrackIndex,
     report: &mut Reporter,
+    limit: usize,
 ) -> Result<Vec<Candidate>, String> {
     report.phase("catalogue", &format!("Looking for {name}."));
     let artist = deezer::artist_exact(name)?
@@ -604,7 +603,7 @@ fn artist_playlist_songs(
         deezer::fill_from_albums_limited(&mut entries, ARTIST_ALBUMS, Duration::from_millis(PACE_MS));
     }
     report.phase("ranking", "Choosing the songs.");
-    Ok(artist_selection(taste, entries_pool(entries, WANTED, None, held)))
+    Ok(artist_selection(taste, entries_pool(entries, WANTED, None, held), limit))
 }
 
 fn remove_owned_songs(entries: &mut Vec<deezer::Entry>, held: &import_source::TrackIndex) {
@@ -612,7 +611,7 @@ fn remove_owned_songs(entries: &mut Vec<deezer::Entry>, held: &import_source::Tr
     entries.retain(|entry| !import_source::contains_song(held, &songs, &entry.meta));
 }
 
-fn artist_selection(taste: &Taste, candidates: Vec<Candidate>) -> Vec<Candidate> {
+fn artist_selection(taste: &Taste, candidates: Vec<Candidate>, limit: usize) -> Vec<Candidate> {
     let total = candidates.len().max(1) as f64;
     let mut scored: Vec<_> = candidates.into_iter().enumerate()
         .filter(|(_, candidate)| !candidate.held
@@ -638,7 +637,7 @@ fn artist_selection(taste: &Taste, candidates: Vec<Candidate>) -> Vec<Candidate>
         .map(|(_, _, candidate)| candidate)
         .filter(|candidate| seen_ids.insert(candidate.id.clone())
             && seen_songs.insert(import_source::song_key(&candidate.title, &candidate.artist())))
-        .take(KEEP)
+        .take(limit)
         .collect()
 }
 
@@ -1131,8 +1130,8 @@ mod tests {
             artists: vec![], genres: vec![], tracks: vec![], co_played: vec![],
             liked: vec![], skipped: vec![], recent: vec![],
         });
-        let chosen = artist_selection(&empty, pool);
-        assert_eq!(chosen.len(), KEEP);
+        let chosen = artist_selection(&empty, pool, 50);
+        assert_eq!(chosen.len(), 50);
         assert_eq!(ids(&chosen)[..3], ["a0", "a2", "a3"]);
         assert!(chosen.iter().all(|candidate| !candidate.held));
         assert_eq!(playlist_name(Mode::Artist, Some("The Beatles")), "The Beatles Mix");
@@ -1167,7 +1166,7 @@ mod tests {
         let skipped = song("skip", "Unwanted - Remastered 2020", "The Beatles", "Other", WANTED);
 
         assert_eq!(
-            ids(&artist_selection(&taste, vec![plain, album, genre, skipped])),
+            ids(&artist_selection(&taste, vec![plain, album, genre, skipped], 50)),
             ["album", "genre", "plain"]
         );
         assert_eq!(taste.album("Another artist", "Favourite"), 0.0);
@@ -1221,7 +1220,7 @@ mod tests {
             })
             .collect();
 
-        assert_eq!(rank(&taste(), pool, &mut rng()).len(), MAX_PER_ARTIST);
+        assert_eq!(rank(&taste(), pool, &mut rng(), 50).len(), MAX_PER_ARTIST);
     }
 
     #[test]
@@ -1238,7 +1237,7 @@ mod tests {
             })
             .collect();
 
-        assert_eq!(rank(&taste(), pool, &mut rng()).len(), MAX_PER_ALBUM);
+        assert_eq!(rank(&taste(), pool, &mut rng(), 50).len(), MAX_PER_ALBUM);
     }
 
     #[test]
@@ -1248,7 +1247,7 @@ mod tests {
             song("high", "Hey Jude", "The Beatles", "Past Masters", WANTED),
         ];
 
-        assert_eq!(ids(&rank(&taste(), pool, &mut rng())), vec!["high", "low"]);
+        assert_eq!(ids(&rank(&taste(), pool, &mut rng(), 50)), vec!["high", "low"]);
     }
 
     #[test]
@@ -1261,7 +1260,7 @@ mod tests {
             song("two", "Let It Be", "The Beatles", "Let It Be", WANTED),
         ];
 
-        assert_eq!(ids(&rank(&taste, pool, &mut rng())), vec!["two"]);
+        assert_eq!(ids(&rank(&taste, pool, &mut rng(), 50)), vec!["two"]);
     }
 
     #[test]
@@ -1280,12 +1279,17 @@ mod tests {
             })
             .collect();
 
-        assert_eq!(rank(&taste(), pool, &mut rng()).len(), MAX_HELD);
+        assert_eq!(rank(&taste(), pool, &mut rng(), 50).len(), MAX_HELD);
     }
 
     #[test]
-    fn fills_the_list_up_to_fifty() {
-        assert_eq!(rank(&taste(), many(80), &mut rng()).len(), KEEP);
+    fn playlist_length_limits_both_selections() {
+        for limit in [1, 25, 50, 100] {
+            assert_eq!(rank(&taste(), many(120), &mut rng(), limit).len(), limit);
+            assert_eq!(artist_selection(&taste(), many(120), limit).len(), limit);
+        }
+        assert_eq!(rank(&taste(), many(5), &mut rng(), 25).len(), 5);
+        assert_eq!(artist_selection(&taste(), many(5), 25).len(), 5);
     }
 
     #[test]
@@ -1298,20 +1302,20 @@ mod tests {
             song("liked", "Liked", "Artist", "Other Album", WANTED),
         ];
 
-        assert_eq!(ids(&rank(&taste, pool, &mut rng()))[0], "liked");
+        assert_eq!(ids(&rank(&taste, pool, &mut rng(), 50))[0], "liked");
     }
 
     #[test]
     fn the_same_seed_picks_the_same_songs() {
-        let once = rank(&taste(), many(40), &mut rng());
-        let twice = rank(&taste(), many(40), &mut rng());
+        let once = rank(&taste(), many(40), &mut rng(), 50);
+        let twice = rank(&taste(), many(40), &mut rng(), 50);
         assert_eq!(ids(&once), ids(&twice));
     }
 
     #[test]
     fn the_next_run_picks_a_different_list() {
-        let one = rank(&taste(), many(40), &mut Rng::seeded(1));
-        let two = rank(&taste(), many(40), &mut Rng::seeded(2));
+        let one = rank(&taste(), many(40), &mut Rng::seeded(1), 50);
+        let two = rank(&taste(), many(40), &mut Rng::seeded(2), 50);
         assert_ne!(ids(&one), ids(&two));
     }
 

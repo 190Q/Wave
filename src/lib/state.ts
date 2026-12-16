@@ -532,6 +532,7 @@ const state: AppState = {
     resumeOnLaunch: true,
     resumeCollections: true,
     shuffleMode: "no-repeats",
+    generatedPlaylistSongs: 50,
     showAutomaticCollections: true,
     audiobooksInAutomaticCollections: false,
     audiobookMatchMode: "all",
@@ -3967,6 +3968,7 @@ export async function generatePlaylist(mode: PlaylistMode, value: string | null)
   emit();
 
   try {
+    await settingsWrites;
     const outcome = await ipc.generatePlaylist(mode, value);
     applyPersisted(outcome.state);
     await refreshPersistedState();

@@ -58,6 +58,7 @@ const simulatedProfiles: SimProfiles = readProfiles() ?? {
 };
 let tracks = simulatedProfiles.states[simulatedProfiles.metadata.activeId].tracks;
 let persisted = simulatedProfiles.states[simulatedProfiles.metadata.activeId].persisted;
+persisted.settings.generatedPlaylistSongs ??= 50;
 
 function saveProfiles(): void {
   simulatedProfiles.states[simulatedProfiles.metadata.activeId] = { tracks, persisted };
@@ -645,14 +646,15 @@ function scanSummary(): ScanSummary {
 function generate(mode: PlaylistMode, value: string): GenerateOutcome {
   playlistCount += 1;
   const id = `pl-${playlistCount}`;
+  const limit = Math.min(100, Math.max(1, persisted.settings.generatedPlaylistSongs ?? 50));
   const ownedTitles = new Set(tracks
     .filter((track) => track.artist?.toLowerCase() === value.toLowerCase())
     .map((track) => track.title.toLowerCase()));
-  const pending = makePending(mode === "artist" ? 50 : 10, 200 + playlistCount, 4_242 + playlistCount)
+  const held = mode === "artist" ? [] : sliceIds(tracks, playlistCount * 5, 9, Math.min(5, limit));
+  const pending = makePending(mode === "artist" ? 100 : limit - held.length, 200 + playlistCount * 100, 4_242 + playlistCount)
     .filter((entry) => mode !== "artist" || !ownedTitles.has(entry.title.toLowerCase()))
-    .slice(0, 10)
+    .slice(0, limit - held.length)
     .map((entry) => mode === "artist" ? { ...entry, artists: [value], albumArtist: value } : entry);
-  const held = mode === "artist" ? [] : sliceIds(tracks, playlistCount * 5, 9, 15);
 
   persisted.playlists = [
     ...persisted.playlists,

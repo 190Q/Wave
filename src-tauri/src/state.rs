@@ -45,6 +45,7 @@ fn sanitise_settings(settings: &mut Settings) {
     }
     settings.audiobook_rewind_seconds = settings.audiobook_rewind_seconds.clamp(1, 300);
     settings.audiobook_min_minutes = settings.audiobook_min_minutes.clamp(1, 1440);
+    settings.generated_playlist_songs = settings.generated_playlist_songs.clamp(1, 100);
     if !matches!(settings.audiobook_match_mode.as_str(), "all" | "any" | "one" | "off") {
         settings.audiobook_match_mode = "all".to_string();
     }
@@ -183,6 +184,7 @@ pub struct Settings {
     pub resume_on_launch: bool,
     pub resume_collections: bool,
     pub shuffle_mode: String,
+    pub generated_playlist_songs: u32,
     pub show_automatic_collections: bool,
     pub audiobooks_in_automatic_collections: bool,
     pub audiobook_match_mode: String,
@@ -256,6 +258,7 @@ impl Default for Settings {
             resume_on_launch: true,
             resume_collections: true,
             shuffle_mode: "no-repeats".to_string(),
+            generated_playlist_songs: 50,
             show_automatic_collections: true,
             audiobooks_in_automatic_collections: false,
             audiobook_match_mode: "all".to_string(),
@@ -2242,6 +2245,18 @@ mod tests {
         let restored: Settings = serde_json::from_str(&saved).unwrap();
         assert!(!restored.show_automatic_collections);
         assert_eq!(restored.volume, 42);
+    }
+
+    #[test]
+    fn generated_playlist_length_defaults_and_round_trips() {
+        let old: Settings = serde_json::from_str(r#"{"volume":42}"#).unwrap();
+        assert_eq!(old.generated_playlist_songs, 50);
+        let changed = merge_settings(&old, patch(serde_json::json!({ "generatedPlaylistSongs": 75 }))).unwrap();
+        let restored: Settings = serde_json::from_value(serde_json::to_value(changed).unwrap()).unwrap();
+        assert_eq!(restored.generated_playlist_songs, 75);
+        assert_eq!(restored.volume, 42);
+        assert_eq!(merge_settings(&old, patch(serde_json::json!({ "generatedPlaylistSongs": 0 }))).unwrap().generated_playlist_songs, 1);
+        assert_eq!(merge_settings(&old, patch(serde_json::json!({ "generatedPlaylistSongs": 101 }))).unwrap().generated_playlist_songs, 100);
     }
 
     #[test]

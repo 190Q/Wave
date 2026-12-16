@@ -305,7 +305,7 @@ function setup(device = "desktop", androidPlatform = false) {
         shortcutSlots: [], reduceMotion: "system", searchAlgorithm: "substring",
         showTitlebar: null, analyticsEnabled: true, localApiEnabled: false, backgroundPlayback: true, stopPlaybackOnClose: true,
         miniShowShuffleRepeat: false, miniCoverBackground: true,
-        showAutomaticCollections: true, audiobooksInAutomaticCollections: false,
+        showAutomaticCollections: true, audiobooksInAutomaticCollections: false, generatedPlaylistSongs: 50,
         audiobookMatchMode: "all", audiobookIdentifyByGenre: true, audiobookIdentifyByLength: false, audiobookExtensions: ["m4b"], audiobookMinMinutes: 120,
         audiobookChapters: true, audiobookChaptersEnabled: true, audiobookMediaButtonsSeek: true,
         audiobookProgressPercentage: false, audiobookPercentageOnElapsed: false,
@@ -444,6 +444,26 @@ test("automatic collections are shown by default and the toggle saves both choic
   body.dispatch("click", { target: toggle });
   await Promise.resolve();
   assert.deepEqual(context.saved, [{ showAutomaticCollections: false }, { showAutomaticCollections: true }]);
+});
+
+test("generated playlist length is shown in library settings and saves a bounded count", async () => {
+  const { body, context } = setup();
+  mountSettings();
+  openSettings();
+  assert.match(body.innerHTML, /Generated playlist length/);
+  assert.match(body.innerHTML, /min="1" max="100" step="1" value="50" data-setting-number="generatedPlaylistSongs"/);
+  const input = { dataset: { settingNumber: "generatedPlaylistSongs" }, value: "75" };
+  body.dispatch("change", { target: input });
+  input.value = "150";
+  body.dispatch("change", { target: input });
+  assert.equal(input.value, "100");
+  input.value = "0";
+  body.dispatch("change", { target: input });
+  assert.equal(input.value, "1");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(context.saved, [
+    { generatedPlaylistSongs: 75 }, { generatedPlaylistSongs: 100 }, { generatedPlaylistSongs: 1 },
+  ]);
 });
 
 test("audiobooks are excluded from automatic collections by default and the toggle saves both choices", async () => {

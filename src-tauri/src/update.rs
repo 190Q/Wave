@@ -1,8 +1,7 @@
 //! Checking for a newer release and installing it.
 //!
-//! The latest release is read from GitHub's releases API, the installer for
-//! this platform is picked out of its assets, and Wave installs it itself
-//! rather than sending the user to the release page.
+//! Releases are read from GitHub's releases API, and the latest release's
+//! installer is used to update Wave without leaving the app.
 //!
 //! Windows and Linux install their matching release, while Android hands the
 //! download to the system installer for confirmation.
@@ -19,8 +18,8 @@ use crate::state::Store;
 #[path = "linux_update.rs"]
 mod linux;
 
-/// The latest release, from the public releases API.
-const RELEASES_URL: &str = "https://api.github.com/repos/190Q/Wave/releases/latest";
+const RELEASES_URL: &str = "https://api.github.com/repos/190Q/Wave/releases";
+const RELEASES_PER_PAGE: usize = 100;
 
 /// How long a metadata request may take before it is given up on.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -40,7 +39,7 @@ pub struct UpdateInfo {
     pub version: String,
     /// The release page, for a manual download.
     pub url: String,
-    /// The lines under the release's `Release notes` or legacy `New features` heading.
+    /// Release notes from every stable release since the installed version.
     pub features: Vec<String>,
     /// When the release was published, as RFC 3339.
     pub published_at: String,
@@ -77,9 +76,13 @@ struct Release {
     #[serde(default)]
     html_url: String,
     #[serde(default)]
-    body: String,
+    body: Option<String>,
     #[serde(default)]
     published_at: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
     #[serde(default)]
     assets: Vec<Asset>,
 }
@@ -112,8 +115,7 @@ fn client() -> Result<reqwest::blocking::Client, String> {
 fn check(app: &AppHandle) -> Result<Option<UpdateInfo>, String> {
     let store = app.state::<Store>();
     let current = app.package_info().version.to_string();
-    let release = latest_release(&client()?, &current)?;
-    let Some(info) = newer_release_info(release, &current) else {
+    let Some(info) = latest_update(&client()?, &current, RELEASES_URL)? else {
         // The app has caught up, so the offer no longer stands.
         store.update_saved(app, |state| state.update = None)?;
         return Ok(None);
@@ -157,7 +159,7 @@ fn release_info(release: Release, version: String) -> UpdateInfo {
     UpdateInfo {
         version,
         url: release.html_url,
-        features: feature_lines(&release.body),
+        features: feature_lines(release.body.as_deref().unwrap_or_default()),
         published_at: release.published_at,
         asset_name: asset
             .as_ref()
@@ -224,8 +226,7 @@ fn install_stored(app: &AppHandle) -> Result<(), String> {
     }
 
     let current = app.package_info().version.to_string();
-    let release = latest_release(&client()?, &current)?;
-    let info = newer_release_info(release, &current);
+    let info = latest_update(&client()?, &current, RELEASES_URL)?;
     store.update_saved(app, |state| state.update = info.clone())?;
     let _ = app.emit(UPDATE_OFFER_EVENT, &info);
     let info = info.ok_or("Wave is already up to date")?;
@@ -300,10 +301,63 @@ pub async fn install_update(app: AppHandle) -> Result<bool, String> {
     .map_err(|e| format!("the update stopped unexpectedly: {e}"))?
 }
 
-/// Reads the latest release from GitHub's releases API.
-fn latest_release(client: &reqwest::blocking::Client, current: &str) -> Result<Release, String> {
+fn latest_update(
+    client: &reqwest::blocking::Client,
+    current: &str,
+    releases_url: &str,
+) -> Result<Option<UpdateInfo>, String> {
+    let release = read_release_metadata(client, &format!("{releases_url}/latest"), current)?;
+    let Some(mut info) = newer_release_info(release, current) else {
+        return Ok(None);
+    };
+
+    let mut releases = Vec::new();
+    let mut page = 1;
+    loop {
+        let url = format!("{releases_url}?per_page={RELEASES_PER_PAGE}&page={page}");
+        let batch: Vec<Release> = read_release_metadata(client, &url, current)?;
+        let last_page = batch.len() < RELEASES_PER_PAGE;
+        releases.extend(batch);
+        if last_page {
+            break;
+        }
+        page += 1;
+    }
+
+    append_release_notes(&mut info, releases, current);
+    Ok(Some(info))
+}
+
+fn append_release_notes(info: &mut UpdateInfo, mut releases: Vec<Release>, current: &str) {
+    releases.retain(|release| {
+        let version = release.tag_name.trim();
+        !release.draft
+            && !release.prerelease
+            && is_newer(version, current)
+            && is_newer(&info.version, version)
+    });
+    releases.sort_by(|left, right| {
+        if is_newer(left.tag_name.trim(), right.tag_name.trim()) {
+            std::cmp::Ordering::Less
+        } else if is_newer(right.tag_name.trim(), left.tag_name.trim()) {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    });
+    for release in releases {
+        info.features
+            .extend(feature_lines(release.body.as_deref().unwrap_or_default()));
+    }
+}
+
+fn read_release_metadata<T: serde::de::DeserializeOwned>(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    current: &str,
+) -> Result<T, String> {
     let response = client
-        .get(RELEASES_URL)
+        .get(url)
         .header(reqwest::header::USER_AGENT, format!("Wave/{current}"))
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .timeout(REQUEST_TIMEOUT)
@@ -625,7 +679,7 @@ mod tests {
         let release = Release {
             tag_name: "v0.4.0".into(),
             html_url: "https://example.com/0.4.0".into(),
-            body: "## Release notes\n- Latest feature".into(),
+            body: Some("## Release notes\n- Latest feature".into()),
             ..Default::default()
         };
 
@@ -639,6 +693,101 @@ mod tests {
             ..Default::default()
         };
         assert!(newer_release_info(current, "0.2.0").is_none());
+    }
+
+    #[test]
+    fn notes_cover_every_intervening_stable_release_in_version_order() {
+        let latest = Release {
+            tag_name: "v0.5.0".into(),
+            html_url: "https://example.com/0.5.0".into(),
+            body: Some("## Release notes\n- Latest note".into()),
+            ..Default::default()
+        };
+        let mut info = newer_release_info(latest, "0.1.0").unwrap();
+        let release = |version: &str, note: &str| Release {
+            tag_name: version.into(),
+            body: Some(format!("## Release notes\n- {note}")),
+            ..Default::default()
+        };
+        let releases = vec![
+            release("v0.2.0", "Second note"),
+            Release {
+                prerelease: true,
+                ..release("v0.4.1", "Prerelease note")
+            },
+            release("v0.5.0", "Duplicate latest"),
+            release("v0.1.0", "Installed version"),
+            Release {
+                draft: true,
+                ..release("v0.4.2", "Draft note")
+            },
+            release("v0.4.0", "Fourth note"),
+            release("v0.6.0", "Future note"),
+            release("v0.3.0", "Third note"),
+            release("v0.0.9", "Older note"),
+        ];
+
+        append_release_notes(&mut info, releases, "0.1.0");
+
+        assert_eq!(info.version, "0.5.0");
+        assert_eq!(info.url, "https://example.com/0.5.0");
+        assert_eq!(
+            info.features,
+            vec!["Latest note", "Fourth note", "Third note", "Second note"]
+        );
+    }
+
+    #[test]
+    fn release_notes_are_collected_from_all_api_pages() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let releases_url = format!("http://{}/releases", server.server_addr());
+        let mut first_page = vec![
+            serde_json::json!({ "tag_name": "v0.4.0", "body": "## Release notes\n- Latest note" }),
+            serde_json::json!({ "tag_name": "v0.3.0", "body": "## Release notes\n- Third note" }),
+            serde_json::json!({ "tag_name": "v0.2.5", "body": null }),
+        ];
+        first_page.extend((0..97).map(|_| serde_json::json!({ "tag_name": "v0.1.0" })));
+        let responses = [
+            (
+                "/releases/latest",
+                serde_json::json!({
+                    "tag_name": "v0.4.0",
+                    "html_url": "https://example.com/0.4.0",
+                    "body": "## Release notes\n- Latest note"
+                })
+                .to_string(),
+            ),
+            ("/releases?per_page=100&page=1", serde_json::to_string(&first_page).unwrap()),
+            (
+                "/releases?per_page=100&page=2",
+                serde_json::json!([{ "tag_name": "v0.2.0", "body": "## Release notes\n- Second note" }])
+                    .to_string(),
+            ),
+        ];
+        let server_thread = std::thread::spawn(move || {
+            for (path, body) in responses {
+                let request = server
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(request.url(), path);
+                request
+                    .respond(tiny_http::Response::from_string(body))
+                    .unwrap();
+            }
+        });
+
+        let info = latest_update(&client().unwrap(), "0.1.0", &releases_url)
+            .unwrap()
+            .unwrap();
+        server_thread.join().unwrap();
+
+        assert_eq!(info.version, "0.4.0");
+        assert_eq!(info.url, "https://example.com/0.4.0");
+        assert_eq!(
+            info.features,
+            vec!["Latest note", "Third note", "Second note"]
+        );
     }
 
     #[cfg(windows)]

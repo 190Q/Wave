@@ -147,12 +147,13 @@ test("Android and desktop show the same release details, actions and progress", 
   const views = [];
   for (const device of ["desktop", "android"]) {
     const { context, elements } = setup(device);
-    context.state.update.features = ["A new feature <safe>"];
+    context.state.update.features = ["A new feature <safe>", "A note from an earlier release"];
     mountUpdate();
     openUpdate();
     assert.equal(context.checks, 0);
     assert.match(elements["update-body"].innerHTML, /What's new/);
     assert.match(elements["update-body"].innerHTML, /A new feature &lt;safe&gt;/);
+    assert.match(elements["update-body"].innerHTML, /A note from an earlier release/);
     assert.equal(elements["update-release"].hidden, false);
     assert.equal(elements["update-install"].hidden, false);
     elements["update-install"].dispatch("click");

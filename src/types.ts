@@ -666,7 +666,7 @@ export interface UpdateInfo {
   version: string;
   /** The release page. */
   url: string;
-  /** The release notes, empty when the release lists none. */
+  /** Release notes from stable releases newer than the installed version. */
   features: string[];
   /** When it was published, RFC 3339. */
   publishedAt: string;

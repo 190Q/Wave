@@ -5,23 +5,29 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { runLinuxScript } from "./helpers/linux-script.mjs";
 
 test("phone build scripts and window-class checks", () => {
   const script = fileURLToPath(new URL("./build-scripts.test.sh", import.meta.url));
-  let command = "sh";
-  let args = [script];
-  if (process.platform === "win32") {
-    const path = spawnSync("wsl.exe", ["--exec", "wslpath", "-a", script], { encoding: "utf8", timeout: 15_000 });
-    if (path.status !== 0) {
-      assert.fail("WSL with Python 3 is required for release script checks");
-    }
-    command = "wsl.exe";
-    args = ["--exec", "sh", path.stdout.trim()];
-  } else if (process.platform !== "linux") {
-    assert.fail("A Linux shell with Python 3 is required for release script checks");
-  }
-  const result = spawnSync(command, args, { encoding: "utf8", timeout: 120_000 });
-  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}\n${result.error ?? ""}`);
+  runLinuxScript(script);
+});
+
+test("Linux script checks allow slow WSL startup and report startup errors", () => {
+  const calls = [];
+  runLinuxScript("C:\\wave\\test.sh", {
+    platform: "win32",
+    run: (command, args, options) => {
+      calls.push({ command, args, options });
+      return { status: 0, stdout: "/mnt/c/wave/test.sh\n" };
+    },
+  });
+  assert.equal(calls[0].options.timeout, 120_000);
+  assert.deepEqual(calls[1].args, ["--exec", "sh", "/mnt/c/wave/test.sh"]);
+
+  assert.throws(() => runLinuxScript("test.sh", {
+    platform: "win32",
+    run: () => ({ status: null, stderr: "startup details", error: Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }) }),
+  }), /WSL path conversion timed out after 120 seconds[\s\S]*startup details[\s\S]*timed out/);
 });
 
 test("JavaScript scripts parse successfully", () => {

@@ -57,10 +57,12 @@ already running to listen at double speed until you release it.
 
 Press ``Shift+` `` in the editor to open or close its shortcut list. The full
 keyboard reference is also in **Settings → Shortcuts**. Useful starting points
-are the arrow keys to seek, `T` to stamp a selected lyric at
-the playhead, `I` and `O` to mark a range, `R` to play that range, `X` to cut
-audio, and `Shift+X` to cut audio and lyrics. `Ctrl+S` saves, and `Ctrl+Z`
-undoes an edit.
+are the arrow keys or `H` and `L` to seek, `J` and `K` to select lyrics,
+`gg` and `Shift+G` to select the first or last lyric, and `T` to stamp a
+selected lyric at the playhead. Use `[` and `]` to adjust its time, `I` and
+`O` to mark a range, `R` to play that range, `X` to cut audio, and `Shift+X`
+to cut audio and lyrics. `Ctrl+S` saves, `U` or `Ctrl+Z` undoes an edit, and
+`Ctrl+R` redoes it. Single-letter shortcuts are ignored while typing.
 
 ## Moving playlists and music
 

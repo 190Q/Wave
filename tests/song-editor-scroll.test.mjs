@@ -577,6 +577,123 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     assert.ok(visualScroll() > 0);
   });
 
+  await t.test("Vim shortcuts navigate and edit without interrupting text fields", async () => {
+    const state = globalThis.__songEditorTest;
+    state.savedCuts = null;
+    state.lyrics = "[00:01.000]First\n[00:02.000]Second\n[00:03.000]Third";
+    openSongEditor(track.id);
+    await settle();
+    element("tab-lyrics").dispatch("click");
+    const audio = state.audio;
+    const lines = element("lines");
+    const press = (key, options = {}) => {
+      let prevented = false;
+      windowEvents.dispatch("keydown", {
+        target: viewport, key, code: key, stopImmediatePropagation() {},
+        preventDefault() { prevented = true; }, ...options,
+      });
+      return prevented;
+    };
+    const selected = () => element("lyric-track").innerHTML
+      .match(/song-editor-chip is-selected(?: is-active)?"\s+data-chip="(\d+)"/)?.[1] ?? null;
+    const times = () => [...element("lines-content").innerHTML.matchAll(/data-lyric-time="\d+"[^>]*value="([^"]*)"/g)]
+      .map((match) => match[1]);
+
+    audio.currentTime = 10;
+    assert.equal(press("h"), true);
+    assert.equal(audio.currentTime, 9);
+    assert.equal(press("l"), true);
+    assert.equal(audio.currentTime, 10);
+    press("H", { shiftKey: true });
+    assert.equal(audio.currentTime, 9.8);
+    press("L", { shiftKey: true });
+    assert.equal(audio.currentTime, 10);
+
+    element("cut-start").value = "00:04.000";
+    element("cut-end").value = "00:06.000";
+    element("cut-end").dispatch("input");
+    press("h", { altKey: true });
+    press("L", { altKey: true, shiftKey: true });
+    assert.equal(element("cut-start").value, "00:03.900");
+    assert.equal(element("cut-end").value, "00:06.100");
+
+    audio.currentTime = 0;
+    audio.dispatch("timeupdate");
+    press("j");
+    assert.equal(selected(), "0");
+    press("j");
+    assert.equal(selected(), "1");
+    press("k");
+    assert.equal(selected(), "0");
+    press("G", { shiftKey: true });
+    assert.equal(selected(), "2");
+    press("g");
+    press("g", { repeat: true });
+    assert.equal(selected(), "2");
+    press("g");
+    assert.equal(selected(), "0");
+    press("G", { shiftKey: true });
+    press("g");
+    press("h");
+    press("g");
+    assert.equal(selected(), "2");
+    press("g");
+    assert.equal(selected(), "0");
+
+    press("]");
+    assert.deepEqual(times(), ["00:01.100", "00:02.000", "00:03.000"]);
+    press("`", { code: "Backquote", shiftKey: true });
+    assert.equal(element("shortcuts-backdrop").hidden, false);
+    assert.equal(press("r", { ctrlKey: true }), true);
+    assert.equal(times()[0], "00:01.100");
+    element("shortcuts-close").dispatch("click");
+    press("{", { shiftKey: true });
+    assert.deepEqual(times(), ["00:00.600", "00:02.000", "00:03.000"]);
+    press("K", { shiftKey: true });
+    assert.deepEqual(times(), ["00:01.100", "00:02.000", "00:03.000"]);
+    press("U", { shiftKey: true });
+    assert.equal(times()[0], "");
+    assert.equal(press("u"), true);
+    assert.equal(times()[0], "00:01.100");
+    assert.equal(press("r", { ctrlKey: true }), true);
+    assert.equal(times()[0], "");
+    press("u");
+    press("u");
+    press("u");
+    press("u");
+    assert.equal(times()[0], "00:01.000");
+
+    const input = new HTMLInputElement();
+    input.dataset.lyricText = "0";
+    input.value = "First";
+    input.validity = { valid: true };
+    input.selectionStart = 2;
+    input.closest = (selector) => selector === ".song-editor-lines" ? lines : null;
+    let caret = null;
+    input.focus = () => { document.activeElement = input; };
+    input.setSelectionRange = (start, end) => { caret = [start, end]; };
+    lines.querySelector = (selector) => selector === '[data-lyric-text="0"]' ? input : null;
+    for (const key of ["u", "h", "j", "k", "l", "g", "]"]) {
+      assert.equal(press(key, { target: input }), false);
+    }
+    assert.equal(times()[0], "00:01.000");
+    assert.equal(press("r", { ctrlKey: true, target: input }), true);
+    assert.equal(times()[0], "00:01.100");
+    assert.equal(document.activeElement, input);
+    assert.deepEqual(caret, [2, 2]);
+    assert.equal(press("u", { target: new HTMLTextAreaElement() }), false);
+    assert.equal(press("r", { ctrlKey: true, target: new HTMLTextAreaElement() }), true);
+    assert.equal(times()[0], "00:01.100");
+    assert.equal(press("h", { target: new HTMLSelectElement() }), false);
+    assert.equal(press("j", { target: Object.assign(new Element(), { isContentEditable: true }) }), false);
+    lines.querySelector = () => null;
+    document.activeElement = null;
+
+    press("u");
+    assert.equal(element("save").disabled, true);
+    element("close").dispatch("click");
+  });
+
   await t.test("one highlight follows active lyrics and respects reduced motion", async () => {
     globalThis.__songEditorTest.lyrics = "[00:01.000]First\n[00:02.000]Second\n[00:03.000]Third";
     openSongEditor(track.id);

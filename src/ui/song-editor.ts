@@ -178,6 +178,7 @@ function mountSongEditor(): void {
   let spacePauseOnRelease = false;
   let spaceTimer: number | null = null;
   let selectingRange = false;
+  let firstLineKeyPending = false;
   let lyricsScroll = 0;
   let cutsScroll = 0;
   const views = new Map<string, EditorView>();
@@ -941,6 +942,7 @@ function mountSongEditor(): void {
     waveTasks = new Map();
     selectedLine = null;
     selectedRange = null;
+    firstLineKeyPending = false;
     stopAt = null;
     previewSignature = "";
     loaded = false;
@@ -1041,6 +1043,7 @@ function mountSongEditor(): void {
   undo.addEventListener("click", () => restore(history?.undo() ?? null));
   redo.addEventListener("click", () => restore(history?.redo() ?? null));
   modal.addEventListener("pointerdown", (event) => {
+    firstLineKeyPending = false;
     if (!shortcutsBackdrop.hidden) return;
     const target = event.target as Element;
     if (timingOpen && !timingControls.contains(target) && !timingToggle.contains(target)) closeTiming();
@@ -1122,12 +1125,18 @@ function mountSongEditor(): void {
   };
 
   window.addEventListener("keydown", (event) => {
+    const firstLineKey = firstLineKeyPending && !event.repeat && event.key === "g"
+      && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
+    if (!event.repeat) firstLineKeyPending = false;
     if (modal.hidden || confirming || document.documentElement.classList.contains("is-mini-player")) return;
     const target = event.target as HTMLElement | null;
     const textInput = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
       || target instanceof HTMLSelectElement || target?.isContentEditable === true;
+    const redoShortcut = event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
+      && event.key.toLowerCase() === "r";
     if (event.isComposing) return;
     if (editorMenuOpen) {
+      if (redoShortcut) event.preventDefault();
       if (textInput) return;
       if ((event.key === "Enter" || event.code === "Space") && !target?.closest(".menu")) event.preventDefault();
       if (!event.ctrlKey && !event.altKey && !event.metaKey && !event.repeat
@@ -1144,6 +1153,7 @@ function mountSongEditor(): void {
       return;
     }
     if (isOtherPopupShowing(dismissEditor)) return;
+    if (redoShortcut) event.preventDefault();
     const shortcutListKey = event.code === "Backquote" && event.shiftKey
       && !event.ctrlKey && !event.altKey && !event.metaKey;
     if (!shortcutsBackdrop.hidden) {
@@ -1191,12 +1201,15 @@ function mountSongEditor(): void {
       if (!event.repeat) byId(event.shiftKey ? "import-audio" : "import-lyrics").click();
       return;
     }
-    if (command && (key === "z" || (!event.shiftKey && key === "y"))
-      && (!textInput || lyricInput)) {
+    const undoKey = (command && key === "z" && !event.shiftKey)
+      || (!textInput && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && key === "u");
+    const redoKey = (command && ((key === "z" && event.shiftKey) || (key === "y" && !event.shiftKey)))
+      || redoShortcut;
+    if ((undoKey || redoKey) && (!textInput || lyricInput)) {
       event.preventDefault();
       event.stopImmediatePropagation?.();
       if (busy || !loaded) return;
-      if (key === "z" && !event.shiftKey && lyricInput && target instanceof HTMLInputElement && !target.validity.valid) {
+      if (undoKey && lyricInput && target instanceof HTMLInputElement && !target.validity.valid) {
         const line = lyrics.lines[Number(target.dataset.lyricTime)];
         target.value = line?.timeMs === null || line?.timeMs === undefined ? "" : formatEditTime(line.timeMs);
         target.setCustomValidity("");
@@ -1209,7 +1222,7 @@ function mountSongEditor(): void {
           : `[data-lyric-time="${target.dataset.lyricTime}"]`
         : null;
       const caret = target instanceof HTMLInputElement ? target.selectionStart : null;
-      restore(event.shiftKey || key === "y" ? history?.redo() ?? null : history?.undo() ?? null);
+      restore(redoKey ? history?.redo() ?? null : history?.undo() ?? null);
       if (selector) {
         const input = lines.querySelector<HTMLInputElement>(selector);
         input?.focus();
@@ -1230,8 +1243,8 @@ function mountSongEditor(): void {
     }
     if (textInput || event.ctrlKey || event.metaKey) return;
     const done = (): void => { event.preventDefault(); event.stopPropagation(); };
-    const arrow = event.key === "ArrowLeft" || event.key === "ArrowRight";
-    const direction = event.key === "ArrowLeft" ? -1 : 1;
+    const arrow = event.key === "ArrowLeft" || event.key === "ArrowRight" || key === "h" || key === "l";
+    const direction = event.key === "ArrowLeft" || key === "h" ? -1 : 1;
     if (event.altKey) {
       if (arrow) { done(); nudgeRange(event.shiftKey ? "endMs" : "startMs", direction * 100); }
       else if (key === "j" || key === "k") {
@@ -1308,14 +1321,23 @@ function mountSongEditor(): void {
         updateLines();
       }
     } else if (lower.dataset.tab === "lyrics") {
-      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-        done(); stepLine(event.key === "ArrowUp" ? -1 : 1);
+      if (event.key === "ArrowUp" || event.key === "ArrowDown"
+        || (!event.shiftKey && (key === "j" || key === "k"))) {
+        done(); stepLine(event.key === "ArrowUp" || key === "k" ? -1 : 1);
+      } else if (key === "g" && !event.repeat) {
+        done();
+        if (event.shiftKey) selectLine(lyrics.lines.length - 1);
+        else if (firstLineKey) selectLine(0);
+        else firstLineKeyPending = true;
       } else if (event.key === "Enter") {
         done(); focusLine(event.shiftKey ? "time" : "text");
       } else if (key === "t" && !event.repeat) {
         done(); stampLine(!event.shiftKey);
-      } else if (key === "j" || key === "k") {
-        done(); nudgeLine((key === "j" ? -1 : 1) * (event.shiftKey ? 500 : 100));
+      } else if (key === "[" || key === "]" || key === "{" || key === "}"
+        || (event.shiftKey && (key === "j" || key === "k"))) {
+        done();
+        const backwards = key === "[" || key === "{" || key === "j";
+        nudgeLine((backwards ? -1 : 1) * (event.shiftKey ? 500 : 100));
       } else if (key === "s" && !event.repeat) {
         done();
         if (event.shiftKey) byId("sort-lines").click();
@@ -1325,7 +1347,7 @@ function mountSongEditor(): void {
         if (time !== null && time !== undefined) { done(); playFrom(time - (event.shiftKey ? 300 : 0)); }
       } else if (!event.shiftKey && key === "n" && !event.repeat) {
         done(); byId("add-line").click();
-      } else if (!event.shiftKey && key === "u" && selectedLine !== null && !event.repeat) {
+      } else if (event.shiftKey && key === "u" && selectedLine !== null && !event.repeat) {
         done();
         if (!canRepaintLines()) return;
         lyrics.lines[selectedLine].timeMs = null;
@@ -1342,7 +1364,7 @@ function mountSongEditor(): void {
     resetSpace();
     if (pause) togglePlay();
   }, true);
-  window.addEventListener("blur", resetSpace);
+  window.addEventListener("blur", () => { firstLineKeyPending = false; resetSpace(); });
   document.addEventListener("visibilitychange", () => { if (document.hidden) resetSpace(); });
   play.addEventListener("click", togglePlay);
   viewport.addEventListener("scroll", () => {

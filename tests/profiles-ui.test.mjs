@@ -73,7 +73,7 @@ test("Android profile controls wait for startup artwork", async () => {
 });
 
 for (const device of ["desktop", "android", "linuxPhone"]) {
-  test(`${device} top-bar controls and profile image have matching sizes`, async () => {
+  test(`${device} top-bar controls keep their intended sizes`, async () => {
     const context = await browser.newContext({
       viewport: { width: 1000, height: 800 }, hasTouch: device !== "desktop", reducedMotion: "reduce",
     });
@@ -102,18 +102,32 @@ for (const device of ["desktop", "android", "linuxPhone"]) {
             };
             const topbar = document.querySelector(".topbar");
             return {
+              rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
               avatar: rect("#profile-open .profile-avatar"),
               image: document.querySelector("#profile-open img") ? rect("#profile-open img") : null,
               buttons: ["#library-open", "#search-open", "#import-open", "#profile-open", "#settings-open"].map(rect),
+              profileBackground: getComputedStyle(document.querySelector("#profile-open")).backgroundColor,
+              searchBackground: getComputedStyle(document.querySelector("#search-open")).backgroundColor,
               fits: topbar.scrollWidth <= topbar.clientWidth,
             };
           });
           assert.equal(layout.fits, true);
           assert.equal(layout.avatar.width, layout.avatar.height);
           if (layout.image) assert.deepEqual(layout.image, layout.avatar);
-          for (const button of layout.buttons) {
-            assert.equal(button.height, layout.avatar.height, JSON.stringify({ size, layout }));
-            if (size.width <= 832) assert.equal(button.width, layout.avatar.width, JSON.stringify({ size, layout }));
+          if (device === "desktop") {
+            assert.equal(layout.profileBackground, layout.searchBackground);
+            assert.notEqual(layout.profileBackground, "rgba(0, 0, 0, 0)");
+            assert.ok(Math.abs(layout.avatar.width - 1.35 * layout.rem) < 0.1);
+            for (const index of [1, 4]) {
+              assert.equal(layout.buttons[index].width, 2 * layout.rem);
+            }
+            for (const button of layout.buttons) assert.ok(button.height < 2.5 * layout.rem);
+          } else {
+            assert.equal(layout.profileBackground, "rgba(0, 0, 0, 0)");
+            for (const button of layout.buttons) {
+              assert.equal(button.height, layout.avatar.height, JSON.stringify({ size, layout }));
+              if (size.width <= 832) assert.equal(button.width, layout.avatar.width, JSON.stringify({ size, layout }));
+            }
           }
         }
       }
@@ -208,8 +222,6 @@ for (const device of ["desktop", "android"]) {
           assert.ok(Math.abs(size.width - size.height) < 1, `${selector} should be round`);
         }
       }
-      assert.equal(await page.locator("#profile-open").evaluate((button) => getComputedStyle(button).backgroundColor),
-        "rgba(0, 0, 0, 0)");
       assert.equal(await page.locator("#profile-name").evaluate((element) => getComputedStyle(element).opacity),
         device === "desktop" ? "1" : "0");
       assert.match(await page.locator("#profile-open").getAttribute("aria-label"), /Default/);

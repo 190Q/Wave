@@ -53,6 +53,9 @@ for (const device of ["desktop", "android"]) {
       });
       await page.locator("#library-open").click();
       await page.locator("#sheet.is-open").waitFor();
+      await page.locator("#sheet").evaluate((sheet) =>
+        Promise.all(sheet.getAnimations().map((animation) => animation.finished)),
+      );
 
       const openArtistPrompt = async () => {
         await page.locator("#new-playlist").click();

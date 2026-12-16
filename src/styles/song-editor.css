@@ -112,7 +112,7 @@
 }
 
 .song-editor-wave-track canvas {
-  position: sticky;
+  position: relative;
   left: 0;
   display: block;
   height: 100%;

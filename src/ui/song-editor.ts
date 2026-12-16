@@ -157,7 +157,12 @@ function mountSongEditor(): void {
   let pixelsPerSecond = 10;
   let timelineWidth = 0;
   let timelineDuration = 0;
+  let waveStart = 0;
+  let waveEnd = 0;
+  let rulerSignature = "";
   let followPlayback = true;
+  let followOffset = 0;
+  let followTarget: number | null = null;
   let selectedLine: number | null = null;
   let selectedRange: AudioCut | null = null;
   let activeLine: number | null = null;
@@ -348,9 +353,10 @@ function mountSongEditor(): void {
       if (device() === "desktop" || tab === "cuts") cutsScroll = cutsList.scrollTop;
       views.set(track.id, {
         tab, position: current(), zoom: pixelsPerSecond, followPlayback,
-        timelineScroll: viewport.scrollLeft, bodyScroll: body.scrollTop, lyricsScroll, cutsScroll,
+        timelineScroll: scrollPosition(), bodyScroll: body.scrollTop, lyricsScroll, cutsScroll,
       });
     }
+    clearFollowOffset();
     if (editorMenuOpen) closeMenu();
     generation += 1;
     waveGeneration += 1;
@@ -394,13 +400,32 @@ function mountSongEditor(): void {
     }
   };
 
+  const scrollPosition = (): number => viewport.scrollLeft + followOffset;
+  const snapPixel = (value: number, ratio = window.devicePixelRatio || 1): number => Math.round(value * ratio) / ratio;
   const xAt = (ms: number): number => timelineDuration > 0 ? ms / timelineDuration * timelineWidth : 0;
   const timeAt = (clientX: number): number => {
     const x = clientX - inner.getBoundingClientRect().left;
     return Math.round(Math.min(duration(), Math.max(0, x / Math.max(1, timelineWidth) * timelineDuration)));
   };
+  const clearFollowOffset = (): void => {
+    const left = scrollPosition();
+    const wasFollowing = followTarget !== null;
+    followOffset = 0;
+    followTarget = null;
+    inner.style.transform = "";
+    waveStatus.style.transform = "";
+    viewport.scrollLeft = left;
+    if (wasFollowing) playhead.style.transform = `translateX(${xAt(current())}px)`;
+  };
+  const setFollowOffset = (left: number): void => {
+    followTarget = left;
+    followOffset = snapPixel(left) - viewport.scrollLeft;
+    inner.style.transform = followOffset ? `translateX(${-followOffset}px)` : "";
+    waveStatus.style.transform = followOffset ? `translateX(${followOffset}px)` : "";
+  };
   const setFollow = (on: boolean): void => {
     followPlayback = on;
+    if (!on) clearFollowOffset();
     followButton.setAttribute("aria-pressed", String(on));
   };
   const seekTo = (ms: number, resumeFollow = false): void => {
@@ -415,42 +440,63 @@ function mountSongEditor(): void {
     } else {
       pendingSeek = target;
     }
-    paintClock();
     followPlayhead();
+    paintClock();
   };
 
   const paintWave = (): void => {
     const width = Math.max(1, viewport.clientWidth);
     const height = Math.max(1, waveTrack.clientHeight);
     const ratio = window.devicePixelRatio || 1;
-    wave.width = Math.round(width * ratio);
-    wave.height = Math.round(height * ratio);
-    wave.style.width = `${width}px`;
+    const unit = Math.max(1, Math.round(3 * ratio)) / ratio;
+    const barWidth = Math.max(1, Math.round(2 * ratio)) / ratio;
+    const margin = Math.min(width, 512);
+    waveStart = Math.max(0, Math.floor((scrollPosition() - margin) / unit) * unit);
+    const canvasWidth = Math.ceil(Math.max(1, Math.min(width + margin * 2, timelineWidth - waveStart)) * ratio);
+    const canvasHeight = Math.round(height * ratio);
+    waveEnd = waveStart + canvasWidth / ratio;
+    if (wave.width !== canvasWidth) wave.width = canvasWidth;
+    if (wave.height !== canvasHeight) wave.height = canvasHeight;
+    wave.style.left = `${waveStart}px`;
+    wave.style.width = `${canvasWidth / ratio}px`;
     const ctx = wave.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.clearRect(0, 0, width, height);
+    ctx.clearRect(0, 0, canvasWidth / ratio, height);
     ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
     const audioWidth = xAt(duration());
     if (!peaks.length || !audioWidth) return;
-    const scroll = viewport.scrollLeft;
-    for (let at = Math.max(0, Math.floor(scroll / 3) * 3); at < scroll + width && at < audioWidth; at += 3) {
+    for (let index = Math.floor(waveStart / unit + 1e-9); index * unit < waveEnd && index * unit < audioWidth; index += 1) {
+      const at = index * unit;
       const from = Math.floor(at / audioWidth * peaks.length);
-      const to = Math.min(peaks.length, Math.max(from + 1, Math.ceil((at + 3) / audioWidth * peaks.length)));
+      const to = Math.min(peaks.length, Math.max(from + 1, Math.ceil((at + unit) / audioWidth * peaks.length)));
       let peak = 0;
       for (let index = from; index < to; index += 1) peak = Math.max(peak, peaks[index] ?? 0);
       const bar = Math.max(2, Math.min(1, peak) * height * 0.9);
-      ctx.fillRect(at - scroll, (height - bar) / 2, 2, bar);
+      ctx.fillRect(at - waveStart, (height - bar) / 2, barWidth, bar);
+    }
+  };
+
+  const ensureWaveVisible = (): void => {
+    const left = Math.max(0, scrollPosition());
+    const right = Math.min(timelineWidth, left + viewport.clientWidth);
+    const buffer = Math.min(64, viewport.clientWidth / 4);
+    if ((waveStart > 0 && left < waveStart + buffer) || (waveEnd < timelineWidth && right > waveEnd - buffer)) {
+      paintWave();
     }
   };
 
   const paintRuler = (): void => {
     const length = timelineDuration;
-    if (!length || !timelineWidth) { ruler.innerHTML = ""; return; }
+    if (!length || !timelineWidth) { ruler.innerHTML = ""; rulerSignature = ""; return; }
     const intervals = [1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000, 1800000, 3600000];
     const step = intervals.find((value) => xAt(value) >= 70) ?? 3600000;
-    const first = Math.max(0, Math.floor(viewport.scrollLeft / timelineWidth * length / step) * step);
-    const last = Math.min(length, (viewport.scrollLeft + viewport.clientWidth) / timelineWidth * length + step);
+    const left = scrollPosition();
+    const first = Math.max(0, Math.floor(left / timelineWidth * length / step) * step);
+    const last = Math.min(length, (left + viewport.clientWidth) / timelineWidth * length + step);
+    const signature = `${timelineWidth}:${length}:${step}:${first}:${Math.floor(last / step)}`;
+    if (signature === rulerSignature) return;
+    rulerSignature = signature;
     let html = "";
     for (let ms = first; ms <= last; ms += step) {
       html += `<span class="song-editor-tick" style="left:${xAt(ms)}px">${formatEditTime(ms).replace(/\.\d{3}$/, "")}</span>`;
@@ -583,7 +629,9 @@ function mountSongEditor(): void {
       fillIcons(play);
       play.setAttribute("aria-label", label);
     }
-    playhead.style.transform = `translateX(${xAt(ms)}px)`;
+    const x = xAt(ms);
+    const playheadX = followTarget === null ? x : scrollPosition() + snapPixel(x - followTarget);
+    playhead.style.transform = `translateX(${playheadX}px)`;
     let active = -1;
     let latest = -1;
     lyrics.lines.forEach((line, index) => {
@@ -626,6 +674,7 @@ function mountSongEditor(): void {
     timelineDuration = Math.max(duration(), lastLyric >= duration() ? lastLyric + 3200 : lastLyric);
     timelineWidth = Math.max(viewport.clientWidth, Math.min(2_000_000, timelineDuration / 1000 * pixelsPerSecond));
     inner.style.width = `${timelineWidth}px`;
+    if (followTarget !== null) setFollowOffset(Math.max(0, Math.min(followTarget, timelineWidth - viewport.clientWidth)));
     paintRuler();
     paintWave();
     paintCuts();
@@ -818,8 +867,14 @@ function mountSongEditor(): void {
   const followPlayhead = (): void => {
     if (!followPlayback) return;
     const x = xAt(current());
-    if (x > viewport.scrollLeft + viewport.clientWidth * 0.85 || x < viewport.scrollLeft) {
-      viewport.scrollLeft = Math.max(0, x - viewport.clientWidth * 0.2);
+    const shown = scrollPosition();
+    const left = followTarget ?? shown;
+    const anchor = viewport.clientWidth / 2;
+    if (x > left + anchor || x < shown || x > shown + viewport.clientWidth) {
+      const target = Math.max(0, Math.min(timelineWidth - viewport.clientWidth, x - anchor));
+      setFollowOffset(target);
+      ensureWaveVisible();
+      paintRuler();
     }
   };
   const tick = (): void => {
@@ -839,8 +894,8 @@ function mountSongEditor(): void {
       paintClock();
     }
     if (playing()) {
-      paintClock();
       followPlayhead();
+      paintClock();
       frame = requestAnimationFrame(tick);
     }
   };
@@ -1290,9 +1345,16 @@ function mountSongEditor(): void {
   window.addEventListener("blur", resetSpace);
   document.addEventListener("visibilitychange", () => { if (document.hidden) resetSpace(); });
   play.addEventListener("click", togglePlay);
-  viewport.addEventListener("scroll", () => { paintRuler(); paintWave(); });
+  viewport.addEventListener("scroll", () => {
+    paintRuler();
+    ensureWaveVisible();
+  });
   viewport.addEventListener("pointerdown", (event) => {
     if (event.button === 1) setFollow(false);
+    else if (event.pointerType === "touch" && followOffset) clearFollowOffset();
+  }, true);
+  viewport.addEventListener("pointercancel", (event) => {
+    if (event.pointerType === "touch") setFollow(false);
   });
   viewport.addEventListener("wheel", (event) => {
     if (event.ctrlKey || event.shiftKey || event.deltaX !== 0) setFollow(false);
@@ -1318,7 +1380,7 @@ function mountSongEditor(): void {
   const zoom = (factor: number, fitAll = false): void => {
     if (!timelineDuration) return;
     const anchor = current();
-    const position = xAt(anchor) - viewport.scrollLeft;
+    const position = xAt(anchor) - scrollPosition();
     const offset = position >= 0 && position <= viewport.clientWidth ? position : viewport.clientWidth / 2;
     const fit = viewport.clientWidth * 1000 / timelineDuration;
     pixelsPerSecond = fitAll ? fit : Math.max(fit, Math.min(Math.max(200, fit * 40), Math.max(pixelsPerSecond, fit) * factor));
@@ -1343,11 +1405,13 @@ function mountSongEditor(): void {
   followButton.addEventListener("click", () => {
     setFollow(!followPlayback);
     if (followPlayback) followPlayhead();
+    paintClock();
   });
   const fitEditor = (): void => {
     if (modal.hidden || document.documentElement.classList.contains("is-mini-player")) return;
-    const timelineScroll = viewport.scrollLeft;
+    const timelineScroll = scrollPosition();
     const lyricsScrollTop = lines.scrollTop;
+    clearFollowOffset();
     paintTimeline();
     paintHighlight(activeRow);
     viewport.scrollLeft = timelineScroll;

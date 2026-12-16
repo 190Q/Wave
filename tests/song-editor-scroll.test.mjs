@@ -284,7 +284,9 @@ test("song editor timeline navigation and lyric selection", async (t) => {
   };
   const viewport = element("viewport");
   element("shortcuts-backdrop").hidden = true;
-  element("timeline-inner").getBoundingClientRect = () => ({ left: -viewport.scrollLeft });
+  const inner = element("timeline-inner");
+  const visualScroll = () => viewport.scrollLeft - (parseFloat(inner.style.transform?.match(/translateX\(([^)]+)px\)/)?.[1]) || 0);
+  inner.getBoundingClientRect = () => ({ left: -visualScroll() });
   const modal = new Element();
   modal.hidden = true;
   modal.querySelector = (selector) => selector.startsWith("#song-editor-")
@@ -364,9 +366,24 @@ test("song editor timeline navigation and lyric selection", async (t) => {
   const audio = globalThis.__songEditorTest.audio;
   element("play").dispatch("click");
   await settle();
+  for (const [time, scroll] of [[4.9, 0], [5, 0], [5.1, 1], [5.2, 2]]) {
+    audio.currentTime = time;
+    advance();
+    assert.ok(Math.abs(visualScroll() - scroll) < 0.001);
+  }
+  window.devicePixelRatio = 1.25;
+  for (const time of [5.21, 5.23, 5.25, 5.3]) {
+    audio.currentTime = time;
+    advance();
+    const expected = Math.round((time * 10 - 50) * 1.25) / 1.25;
+    const playhead = parseFloat(element("playhead").style.transform.match(/translateX\(([^)]+)px\)/)[1]);
+    assert.ok(Math.abs(visualScroll() - expected) < 0.001);
+    assert.ok(Math.abs(playhead - visualScroll() - 50.4) < 0.001);
+  }
+  window.devicePixelRatio = 1;
   audio.currentTime = 9;
   advance();
-  assert.equal(viewport.scrollLeft, 70);
+  assert.equal(visualScroll(), 40);
 
   await t.test("uncut preview plays the original audio without decoding a cut preview", async () => {
     const state = globalThis.__songEditorTest;
@@ -413,15 +430,15 @@ test("song editor timeline navigation and lyric selection", async (t) => {
   viewport.dispatch("wheel", { shiftKey: true, deltaY: 200 });
   currentAudio.currentTime = 10;
   advance();
-  assert.equal(viewport.scrollLeft, 270);
+  assert.equal(viewport.scrollLeft, 240);
   viewport.dispatch("wheel", { shiftKey: true, deltaY: -100 });
   advance();
-  assert.equal(viewport.scrollLeft, 170);
+  assert.equal(viewport.scrollLeft, 140);
 
   element("ruler").dispatch("pointerdown", { clientX: 50 });
   currentAudio.currentTime = 30;
   advance();
-  assert.equal(viewport.scrollLeft, 280);
+  assert.equal(visualScroll(), 250);
 
   viewport.dispatch("pointerdown", { button: 1 });
   viewport.scrollLeft = 400;
@@ -467,7 +484,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
   element("ruler").dispatch("pointerdown", { clientX: 0 });
   reopenedAudio.currentTime = 9;
   advance();
-  assert.equal(viewport.scrollLeft, 70);
+  assert.equal(visualScroll(), 40);
 
   await t.test("uncut playback falls back when the equaliser cannot read the audio", async () => {
     const state = globalThis.__songEditorTest;
@@ -518,19 +535,20 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     viewport.scrollLeft = 400;
     press("Home");
     assert.equal(audio.currentTime, 0);
-    assert.equal(viewport.scrollLeft, 0);
+    assert.equal(visualScroll(), 0);
     press("End");
     assert.equal(audio.currentTime, 120);
     const width = parseFloat(element("timeline-inner").style.width);
-    const scrollLeft = Math.min(viewport.scrollLeft, width - viewport.clientWidth);
+    const scrollLeft = visualScroll();
     assert.ok(scrollLeft > 0);
+    assert.equal(scrollLeft, width - viewport.clientWidth);
     assert.ok(width >= scrollLeft && width <= scrollLeft + viewport.clientWidth);
 
     audio.currentTime = 60;
     viewport.scrollLeft = 500;
     press("ArrowRight");
     assert.equal(audio.currentTime, 61);
-    assert.ok(viewport.scrollLeft <= 610 && viewport.scrollLeft + viewport.clientWidth >= 610);
+    assert.ok(visualScroll() <= 610 && visualScroll() + viewport.clientWidth >= 610);
 
     const lyricSeek = new Element();
     lyricSeek.dataset.lyricSeek = "0";
@@ -538,7 +556,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     viewport.scrollLeft = 0;
     element("lines").dispatch("click", { target: lyricSeek });
     assert.equal(audio.currentTime, 60);
-    assert.ok(viewport.scrollLeft <= 600 && viewport.scrollLeft + viewport.clientWidth >= 600);
+    assert.ok(visualScroll() <= 600 && visualScroll() + viewport.clientWidth >= 600);
 
     viewport.dispatch("wheel", { shiftKey: true, deltaY: -100 });
     const manuallyScrolled = viewport.scrollLeft;
@@ -556,7 +574,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     await settle();
     press("End");
     assert.equal(state.audio.currentTime, 120);
-    assert.ok(viewport.scrollLeft > 0);
+    assert.ok(visualScroll() > 0);
   });
 
   await t.test("one highlight follows active lyrics and respects reduced motion", async () => {
@@ -1752,12 +1770,16 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     const bars = [];
     element("wave").getContext = () => ({
       setTransform() {}, clearRect() { bars.length = 0; },
-      fillRect(x) { bars.push(x); },
+      fillRect(x, y, width) { bars.push({ x, width }); },
     });
     viewport.scrollLeft = 1160;
     viewport.dispatch("scroll");
     assert.ok(bars.length > 0);
-    assert.ok(bars.every((x) => x < 20));
+    assert.ok(bars.every(({ width }) => width === 2));
+    assert.equal(bars[1].x - bars[0].x, 3);
+    const waveStart = parseFloat(element("wave").style.left);
+    assert.ok(bars.some(({ x }) => x + waveStart >= 1160));
+    assert.ok(bars.every(({ x }) => x + waveStart < 1180));
     viewport.scrollLeft = 0;
     state.audio.currentTime = 2.5;
     advance();
@@ -1860,6 +1882,8 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     element("close").dispatch("click");
     openSongEditor(track.id);
     await settle();
+    viewport.dispatch("pointerdown", { button: 1 });
+    viewport.scrollLeft = 0;
     const lyricsBefore = element("lines-content").innerHTML;
     state.audio.currentTime = 2;
     assert.equal(key("i"), true);

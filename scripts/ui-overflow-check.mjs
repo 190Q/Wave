@@ -3222,8 +3222,224 @@ test("phone editor tabs animate and switch on horizontal swipes", async (t) => {
   }
 });
 
-test("song editor waveform bars stay anchored while the timeline scrolls", async () => {
+test("song editor follows the playhead on device pixels", async () => {
+  const { context, page } = await openApp({ ...viewports[0], width: 720, deviceScaleFactor: 1.25 });
+  try {
+    await page.evaluate(() => {
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        window.editorFollowAudio = this;
+        return play.call(this);
+      };
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      window.__TAURI_INTERNALS__.invoke = (command, ...args) => command === "editor_waveform"
+        ? Promise.resolve(Array(2000).fill(0.9))
+        : invoke(command, ...args);
+      const fillRect = CanvasRenderingContext2D.prototype.fillRect;
+      CanvasRenderingContext2D.prototype.fillRect = function (...args) {
+        if (this.canvas.id === "song-editor-wave") {
+          window.editorFollowPaintScroll = document.querySelector("#song-editor-viewport").scrollLeft;
+        }
+        return fillRect.apply(this, args);
+      };
+      const clearRect = CanvasRenderingContext2D.prototype.clearRect;
+      window.editorFollowPaints = 0;
+      CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+        if (this.canvas.id === "song-editor-wave") window.editorFollowPaints += 1;
+        return clearRect.apply(this, args);
+      };
+    });
+    const trackId = await firstTrack(page);
+    await invoke(page, "song-editor", "openSongEditor", trackId);
+    await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert
+      && window.editorFollowPaintScroll !== undefined);
+    await page.locator("#song-editor-play").click();
+    await page.waitForFunction(() => window.editorFollowAudio && !window.editorFollowAudio.paused);
+    const positions = await page.evaluate(async () => {
+      window.editorFollowTime = 60;
+      Object.defineProperty(window.editorFollowAudio, "currentTime", {
+        configurable: true,
+        get: () => window.editorFollowTime,
+        set: (value) => { window.editorFollowTime = value; },
+      });
+      const inner = document.querySelector("#song-editor-timeline-inner");
+      const viewport = document.querySelector("#song-editor-viewport");
+      const wave = document.querySelector("#song-editor-wave");
+      const playhead = document.querySelector("#song-editor-playhead");
+      for (let frame = 0; frame < 120 && !inner.style.transform; frame += 1) {
+        await new Promise(requestAnimationFrame);
+      }
+      const samples = [];
+      for (let index = 0; index < 8; index += 1) {
+        window.editorFollowTime = 60 + index * 0.02;
+        await new Promise(requestAnimationFrame);
+        const left = inner.getBoundingClientRect().left;
+        const shown = viewport.scrollLeft - new DOMMatrix(getComputedStyle(inner).transform).m41;
+        samples.push({
+          left,
+          shown,
+          expected: Math.round((window.editorFollowTime * 10 - viewport.clientWidth / 2) * devicePixelRatio) / devicePixelRatio,
+          playhead: new DOMMatrix(getComputedStyle(playhead).transform).m41 - shown,
+          anchor: Math.round(viewport.clientWidth / 2 * devicePixelRatio) / devicePixelRatio,
+          waveOffset: wave.getBoundingClientRect().left - left,
+          scroll: viewport.scrollLeft,
+          paints: window.editorFollowPaints,
+        });
+      }
+      return samples;
+    });
+    assert.ok(positions.some((position, index) => index > 0 && Math.abs(position.shown - positions[index - 1].shown) < 0.01));
+    assert.ok(positions.some((position, index) => index > 0 && position.shown > positions[index - 1].shown + 0.1));
+    for (const position of positions) {
+      assert.ok(Math.abs(position.shown - position.expected) < 0.001, JSON.stringify(positions));
+      assert.ok(Math.abs(position.playhead - position.anchor) < 0.001, JSON.stringify(positions));
+    }
+    for (let index = 1; index < positions.length; index += 1) {
+      const step = positions[index - 1].left - positions[index].left;
+      assert.ok(Math.abs(step * 1.25 - Math.round(step * 1.25)) < 0.01, JSON.stringify(positions));
+      assert.ok(Math.abs(positions[index].waveOffset - positions[0].waveOffset) < 0.01, JSON.stringify(positions));
+      assert.equal(positions[index].paints, positions[0].paints, JSON.stringify(positions));
+    }
+    assert.equal(positions.at(-1).scroll, positions[0].scroll, JSON.stringify(positions));
+    const opacity = await page.locator("#song-editor-wave").evaluate((wave) => {
+      const pixels = wave.getContext("2d").getImageData(20, Math.floor(wave.height / 2), 120, 1).data;
+      return Array.from(pixels).filter((_, index) => index % 4 === 3);
+    });
+    assert.equal(Math.min(...opacity), 0);
+    assert.ok(Math.max(...opacity) >= 139 && Math.max(...opacity) <= 141);
+    assert.equal(await page.locator("#song-editor-wave-track").evaluate((track) => getComputedStyle(track).backgroundColor),
+      "rgba(0, 0, 0, 0)");
+    await page.locator("#song-editor-viewport").focus();
+    await page.keyboard.press("Home");
+    const clip = await page.evaluate(() => {
+      const viewport = document.querySelector("#song-editor-viewport").getBoundingClientRect();
+      const wave = document.querySelector("#song-editor-wave-track").getBoundingClientRect();
+      return {
+        x: Math.ceil(viewport.left + 4), y: Math.floor(wave.top + wave.height / 2),
+        width: Math.floor(viewport.width - 8), height: 2,
+      };
+    });
+    const times = await page.evaluate(() => {
+      const anchor = document.querySelector("#song-editor-viewport").clientWidth / 2;
+      const centre = Math.round((600 - anchor) * devicePixelRatio) / devicePixelRatio + anchor;
+      return [(centre - 0.1 / devicePixelRatio) / 10, (centre + 0.1 / devicePixelRatio) / 10];
+    });
+    const frames = [];
+    for (const time of times) {
+      await page.evaluate(async (position) => {
+        window.editorFollowTime = position;
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+      }, time);
+      frames.push(await page.screenshot({ clip, scale: "device" }));
+    }
+    assert.deepEqual(frames[1], frames[0]);
+    const beforeManualScroll = await page.locator("#song-editor-timeline-inner").evaluate((inner) => inner.getBoundingClientRect().left);
+    await page.locator("#song-editor-viewport").dispatchEvent("wheel", { shiftKey: true, deltaY: 20 });
+    const afterManualScroll = await page.locator("#song-editor-timeline-inner").evaluate((inner) => ({
+      left: inner.getBoundingClientRect().left, transform: inner.style.transform,
+    }));
+    assert.equal(afterManualScroll.transform, "");
+    assert.ok(Math.abs(beforeManualScroll - afterManualScroll.left - 20) < 1);
+    await page.locator("#song-editor-follow").click();
+    await page.evaluate(() => { window.editorFollowTime = 90; });
+    await page.waitForFunction(() => Math.abs(new DOMMatrix(
+      getComputedStyle(document.querySelector("#song-editor-timeline-inner")).transform,
+    ).m41) > 100);
+    await page.evaluate(() => { document.querySelector("#song-editor-wave-status").textContent = "Loading waveform..."; });
+    const visualPosition = () => page.evaluate(() => {
+      const viewport = document.querySelector("#song-editor-viewport");
+      const inner = document.querySelector("#song-editor-timeline-inner");
+      const wave = document.querySelector("#song-editor-wave");
+      return {
+        left: viewport.getBoundingClientRect().left + viewport.clientLeft - inner.getBoundingClientRect().left,
+        shown: viewport.scrollLeft - new DOMMatrix(getComputedStyle(inner).transform).m41,
+        native: viewport.scrollLeft,
+        status: document.querySelector("#song-editor-wave-status").getBoundingClientRect().left - viewport.getBoundingClientRect().left,
+        waveStart: parseFloat(wave.style.left),
+        waveEnd: parseFloat(wave.style.left) + parseFloat(wave.style.width),
+        width: viewport.clientWidth,
+        ticks: document.querySelectorAll("#song-editor-ruler .song-editor-tick").length,
+      };
+    });
+    const beforeResize = await visualPosition();
+    assert.ok(beforeResize.native > 0, JSON.stringify(beforeResize));
+    assert.ok(Math.abs(beforeResize.shown * 1.25 - Math.round(beforeResize.shown * 1.25)) < 0.001, JSON.stringify(beforeResize));
+    assert.ok(beforeResize.waveStart <= beforeResize.left
+      && beforeResize.waveEnd >= beforeResize.left + beforeResize.width, JSON.stringify(beforeResize));
+    assert.ok(beforeResize.ticks > 0, JSON.stringify(beforeResize));
+    assert.ok(beforeResize.status >= 0 && beforeResize.status < 30, JSON.stringify(beforeResize));
+    await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+    assert.ok(Math.abs((await visualPosition()).left - beforeResize.left) < 1);
+    await page.evaluate(() => { window.editorFollowTime = 100; });
+    await page.waitForFunction(() => Math.abs(new DOMMatrix(
+      getComputedStyle(document.querySelector("#song-editor-timeline-inner")).transform,
+    ).m41) > 10);
+    const saved = await visualPosition();
+    await page.locator("#song-editor-close").click();
+    await page.locator("#song-editor-modal").waitFor({ state: "hidden" });
+    await invoke(page, "song-editor", "openSongEditor", trackId);
+    await page.waitForFunction((left) => !document.querySelector(".song-editor-body").inert
+      && Math.abs(document.querySelector("#song-editor-viewport").scrollLeft - left) < 1, saved.left);
+    assert.ok(Math.abs((await visualPosition()).left - saved.left) < 1);
+  } finally {
+    await context.close();
+  }
+});
+
+test("phone timeline can scroll in either direction after following playback", async () => {
   const { context, page } = await openApp({ ...viewports[4], hasTouch: true });
+  const session = await context.newCDPSession(page);
+  try {
+    await page.evaluate(() => {
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        window.editorFollowAudio = this;
+        return play.call(this);
+      };
+    });
+    await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+    await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
+    await page.locator("#song-editor-play").tap();
+    await page.waitForFunction(() => window.editorFollowAudio && !window.editorFollowAudio.paused);
+    await page.evaluate(() => {
+      Object.defineProperty(window.editorFollowAudio, "currentTime", {
+        configurable: true, get: () => 60, set: () => {},
+      });
+    });
+    await page.waitForFunction(() => !!document.querySelector("#song-editor-timeline-inner").style.transform);
+    const position = () => page.evaluate(() => {
+      const viewport = document.querySelector("#song-editor-viewport");
+      const inner = document.querySelector("#song-editor-timeline-inner");
+      return {
+        left: viewport.getBoundingClientRect().left - inner.getBoundingClientRect().left,
+        native: viewport.scrollLeft,
+        follow: document.querySelector("#song-editor-follow").getAttribute("aria-pressed"),
+      };
+    });
+    const before = await position();
+    assert.ok(before.left > 100 && before.native === 0, JSON.stringify(before));
+    await swipe(session, page, "#song-editor-viewport", "right");
+    await page.waitForTimeout(150);
+    const after = await position();
+    assert.equal(after.follow, "false", JSON.stringify({ before, after }));
+    assert.ok(after.left < before.left - 10, JSON.stringify({ before, after }));
+    await page.evaluate(() => document.querySelector("#song-editor-follow").click());
+    await page.waitForFunction(() => !!document.querySelector("#song-editor-timeline-inner").style.transform);
+    const beforeForward = await position();
+    await swipe(session, page, "#song-editor-viewport", "left");
+    await page.waitForTimeout(150);
+    const afterForward = await position();
+    assert.equal(afterForward.follow, "false", JSON.stringify({ beforeForward, afterForward }));
+    assert.ok(afterForward.left > beforeForward.left + 10, JSON.stringify({ beforeForward, afterForward }));
+  } finally {
+    await session.detach();
+    await context.close();
+  }
+});
+
+test("song editor waveform bars stay anchored while the timeline scrolls", async () => {
+  const { context, page } = await openApp({ ...viewports[4], hasTouch: true, deviceScaleFactor: 1.25 });
   try {
     await page.evaluate(() => {
       const invoke = window.__TAURI_INTERNALS__.invoke;
@@ -3233,25 +3449,75 @@ test("song editor waveform bars stay anchored while the timeline scrolls", async
       const fillRect = CanvasRenderingContext2D.prototype.fillRect;
       window.editorWaveBars = [];
       CanvasRenderingContext2D.prototype.fillRect = function (x, y, width, height) {
-        if (this.canvas.id === "song-editor-wave") window.editorWaveBars.push({ x, height });
+        if (this.canvas.id === "song-editor-wave") {
+          window.editorWaveBars.push({ x: Math.round((x + parseFloat(this.canvas.style.left)) * 1000) / 1000, height, width });
+        }
         return fillRect.call(this, x, y, width, height);
       };
     });
     await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
     await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert
       && !document.querySelector("#song-editor-wave-status").textContent && window.editorWaveBars.length > 0);
+    const before = await page.evaluate(() => {
+      window.editorWaveBars = [];
+      document.querySelector("#song-editor-zoom-in").click();
+      const canvas = document.querySelector("#song-editor-wave");
+      const pixels = canvas.getContext("2d").getImageData(0, Math.floor(canvas.height / 2), canvas.width, 1).data;
+      return {
+        bars: window.editorWaveBars.map(({ x, height }) => [x, height]),
+        widths: window.editorWaveBars.map(({ width }) => width),
+        start: Math.round(parseFloat(canvas.style.left) * devicePixelRatio),
+        pixels: Array.from(pixels).filter((_, index) => index % 4 === 3),
+      };
+    });
+    assert.ok(before.widths.length > 1 && before.widths.every((width) => Math.abs(width * 1.25 - 3) < 0.001));
+    assert.ok(Math.abs((before.bars[1][0] - before.bars[0][0]) * 1.25 - 4) < 0.001);
     const sample = (offset) => page.evaluate((scroll) => {
       const viewport = document.querySelector("#song-editor-viewport");
       viewport.scrollLeft = scroll;
       window.editorWaveBars = [];
       viewport.dispatchEvent(new Event("scroll"));
-      return window.editorWaveBars.map(({ x, height }) => [x + viewport.scrollLeft, height]);
+      const canvas = document.querySelector("#song-editor-wave");
+      const pixels = canvas.getContext("2d").getImageData(0, Math.floor(canvas.height / 2), canvas.width, 1).data;
+      return {
+        bars: window.editorWaveBars.map(({ x, height }) => [x, height]),
+        start: parseFloat(canvas.style.left),
+        end: parseFloat(canvas.style.left) + parseFloat(canvas.style.width),
+        scroll: viewport.scrollLeft,
+        width: viewport.clientWidth,
+        startPixel: Math.round(parseFloat(canvas.style.left) * devicePixelRatio),
+        pixels: Array.from(pixels).filter((_, index) => index % 4 === 3),
+      };
     }, offset);
-    const before = new Map(await sample(200));
-    const after = await sample(201);
-    const shared = after.filter(([position]) => before.has(position));
+    const stable = await sample(200);
+    assert.deepEqual(stable.bars, []);
+    const clip = await page.evaluate(() => {
+      const viewport = document.querySelector("#song-editor-viewport").getBoundingClientRect();
+      const wave = document.querySelector("#song-editor-wave-track").getBoundingClientRect();
+      return { x: Math.ceil(viewport.left + 4), y: Math.floor(wave.top + wave.height / 2), width: 120, height: 2 };
+    });
+    const originalFrame = await page.screenshot({ clip, scale: "device" });
+    const after = await sample(stable.end - stable.width - 32);
+    assert.ok(after.scroll + after.width < stable.end);
+    assert.ok(after.start <= after.scroll && after.end >= after.scroll + after.width);
+    const original = new Map(before.bars);
+    const shared = after.bars.filter(([position]) => original.has(position));
     assert.ok(shared.length > 50);
-    for (const [position, height] of shared) assert.equal(height, before.get(position));
+    for (const [position, height] of shared) assert.equal(height, original.get(position));
+    const start = Math.max(before.start, after.startPixel) + 4;
+    const end = Math.min(before.start + before.pixels.length, after.startPixel + after.pixels.length) - 4;
+    assert.ok(end - start > 100);
+    assert.deepEqual(
+      after.pixels.slice(start - after.startPixel, end - after.startPixel),
+      before.pixels.slice(start - before.start, end - before.start),
+    );
+    await sample(stable.scroll);
+    assert.deepEqual(await page.screenshot({ clip, scale: "device" }), originalFrame);
+    const restored = await sample(0);
+    assert.equal(restored.start, 0);
+    assert.deepEqual(restored.pixels, before.pixels);
+    const last = await sample(100000);
+    assert.ok(last.start <= last.scroll && last.end >= last.scroll + last.width);
   } finally {
     await context.close();
   }

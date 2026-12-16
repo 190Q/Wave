@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Waveform follow demo</title>
+  <style>
+    body {
+      max-width: 950px;
+      margin: 3rem auto;
+      padding: 0 1rem;
+      background: #191b22;
+      color: #e5e5e5;
+      font: 14px/1.5 system-ui, sans-serif;
+    }
+    h1 { font-size: 1.3rem; }
+    p { color: #b0b0b0; }
+    h2 { margin: 1.5rem 0 0.5rem; font-size: 1rem; }
+    button { padding: 0.4rem 0.8rem; cursor: pointer; }
+    .viewport {
+      overflow-x: auto;
+      overflow-y: hidden;
+      scrollbar-width: none;
+      border: 1px solid rgb(255 255 255 / 0.08);
+      border-radius: 0.75rem;
+      background: rgb(0 0 0 / 0.35);
+    }
+    .viewport::-webkit-scrollbar { display: none; }
+    .timeline { position: relative; overflow: clip; }
+    .wave-track { position: relative; height: 7rem; }
+    .current .wave-track { background: rgb(255 255 255 / 0.06); }
+    canvas { position: relative; left: 0; display: block; height: 100%; }
+    .playhead {
+      position: absolute;
+      inset-block: 0;
+      left: 0;
+      width: 2px;
+      margin-left: -1px;
+      background: white;
+      box-shadow: 0 0 0.6rem rgb(255 255 255 / 0.6);
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <h1>Waveform follow demo</h1>
+  <p>The bars appear to flash while moving. Both examples use the current continuous follow motion at the editor's default 10 pixels per second. Peaks are generated; there is no audio.</p>
+  <button type="button" id="play">Pause</button>
+  <h2>Original appearance</h2>
+  <div class="viewport original">
+    <div class="timeline">
+      <div class="wave-track"><canvas></canvas></div>
+      <div class="playhead"></div>
+    </div>
+  </div>
+  <h2>Current appearance</h2>
+  <div class="viewport current">
+    <div class="timeline">
+      <div class="wave-track"><canvas></canvas></div>
+      <div class="playhead"></div>
+    </div>
+  </div>
+  <script>
+    const duration = 240;
+    const pixelsPerSecond = 10;
+    const timelineWidth = duration * pixelsPerSecond;
+    const peaks = Array.from({ length: 4800 }, (_, index) => {
+      const envelope = 0.2 + Math.abs(Math.sin(index * 0.013) * Math.sin(index * 0.0037)) * 0.7;
+      return Math.min(1, envelope * (0.35 + 0.65 * Math.abs(Math.sin(index * 1.791))));
+    });
+    const tracks = [...document.querySelectorAll(".viewport")].map((viewport) => ({
+      viewport,
+      timeline: viewport.querySelector(".timeline"),
+      waveTrack: viewport.querySelector(".wave-track"),
+      wave: viewport.querySelector("canvas"),
+      playhead: viewport.querySelector(".playhead"),
+      original: viewport.classList.contains("original"),
+      waveStart: 0,
+      waveEnd: 0,
+    }));
+
+    function paintWave(track, left) {
+      const width = Math.max(1, track.viewport.clientWidth);
+      const height = Math.max(1, track.waveTrack.clientHeight);
+      const ratio = window.devicePixelRatio || 1;
+      const margin = Math.min(width, 512);
+      track.waveStart = Math.max(0, Math.floor((left - margin) * ratio) / ratio);
+      const canvasWidth = Math.ceil(Math.max(1, Math.min(width + margin * 2, timelineWidth - track.waveStart)) * ratio);
+      const canvasHeight = Math.round(height * ratio);
+      track.waveEnd = track.waveStart + canvasWidth / ratio;
+      if (track.wave.width !== canvasWidth) track.wave.width = canvasWidth;
+      if (track.wave.height !== canvasHeight) track.wave.height = canvasHeight;
+      track.wave.style.left = `${track.waveStart}px`;
+      track.wave.style.width = `${canvasWidth / ratio}px`;
+      const ctx = track.wave.getContext("2d");
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.clearRect(0, 0, canvasWidth / ratio, height);
+      ctx.fillStyle = track.original ? "rgba(255, 255, 255, 0.55)" : "rgba(255, 255, 255, 0.36)";
+      if (!track.original) ctx.beginPath();
+      for (let at = Math.max(0, Math.floor(track.waveStart / 3) * 3); at < track.waveEnd && at < timelineWidth; at += 3) {
+        const from = Math.floor(at / timelineWidth * peaks.length);
+        const to = Math.min(peaks.length, Math.max(from + 1, Math.ceil((at + 3) / timelineWidth * peaks.length)));
+        let peak = 0;
+        for (let index = from; index < to; index += 1) peak = Math.max(peak, peaks[index] ?? 0);
+        const bar = Math.max(2, Math.min(1, peak) * height * 0.9);
+        if (track.original) ctx.fillRect(at - track.waveStart, (height - bar) / 2, 2, bar);
+        else ctx.rect(at - track.waveStart, (height - bar) / 2, 2, bar);
+      }
+      if (!track.original) ctx.fill();
+    }
+
+    let position = 60;
+    let previous = null;
+    let playing = true;
+    const button = document.querySelector("#play");
+    button.addEventListener("click", () => {
+      playing = !playing;
+      button.textContent = playing ? "Pause" : "Play";
+    });
+
+    function tick(now) {
+      if (previous !== null && playing) position += (now - previous) / 1000;
+      previous = now;
+      if (position >= duration - 1) position = 60;
+      const x = Math.round(position * 1000) / 1000 * pixelsPerSecond;
+      for (const track of tracks) {
+        track.timeline.style.width = `${timelineWidth}px`;
+        const width = track.viewport.clientWidth;
+        const left = Math.max(0, Math.min(timelineWidth - width, x - width / 2));
+        track.timeline.style.transform = `translateX(${-left}px)`;
+        track.playhead.style.transform = `translateX(${x}px)`;
+        const buffer = Math.min(64, width / 4);
+        if (!track.waveEnd || (track.waveStart > 0 && left < track.waveStart + buffer)
+          || (track.waveEnd < timelineWidth && left + width > track.waveEnd - buffer)) {
+          paintWave(track, left);
+        }
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

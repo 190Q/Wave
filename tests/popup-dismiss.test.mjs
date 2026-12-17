@@ -35,8 +35,8 @@ const mocks = {
     export const createPlaylistWithTracks = () => Promise.resolve();
     export const removeTracksFromPlaylist = () => Promise.resolve();
     export const openCollection = () => {};
-    export const playCollection = () => {};
-    export const playTrackInContext = () => {};
+    export const playCollection = (id) => globalThis.__popupTest.played.push(["collection", id]);
+    export const playTrackInContext = (id) => globalThis.__popupTest.played.push(["track", id]);
     export const toggleLibrary = () => {};
   `,
   "./artwork": "export const collectionCoverHtml = () => ''; export const resultCoverHtml = () => ''; export const mosaicHtml = () => '';",
@@ -113,6 +113,7 @@ class Element {
   querySelectorAll() { return []; }
   getBoundingClientRect() { return { left: 0, top: 0, right: 100, bottom: 40, width: 100, height: 40 }; }
   focus() { this.focused = true; }
+  scrollIntoView() {}
   setAttribute() {}
   removeAttribute() {}
   remove() { this.removed = true; }
@@ -160,6 +161,7 @@ function setup(device = "linuxPhone") {
   globalThis.getComputedStyle = () => ({ paddingLeft: "0" });
   const context = {
     device,
+    played: [],
     subscribers: [],
     state: {
       search: "", settings: { searchAlgorithm: "fuzzy" }, collections: [],
@@ -194,6 +196,9 @@ for (const type of ["pointerdown", "touchstart", "click"]) {
     assert.equal(elements.search.value, "");
     window.flush(220);
     assert.equal(elements["search-modal"].hidden, true);
+    focusSearch();
+    assert.equal(elements.search.value, "");
+    assert.equal(context.state.search, "");
   });
 
   test(`outside ${type} dismisses menus without closing for an inside press`, () => {
@@ -286,9 +291,51 @@ test("reopening search cancels its pending close", () => {
   window.flush(220);
   assert.equal(elements["search-modal"].hidden, false);
   assert.equal(elements["search-modal"].classList.contains("is-closed"), false);
-  assert.equal(elements.search.value, "song");
-  assert.equal(context.state.search, "song");
+  assert.equal(elements.search.value, "");
+  assert.equal(context.state.search, "");
 });
+
+test("closing search with Escape clears its query", () => {
+  const { context, elements, window } = setup();
+  mountTopbar();
+  focusSearch();
+  elements.search.value = "song";
+  elements.search.emit("input");
+  elements.search.emit("keydown", elements.search, { key: "Escape", preventDefault() {} });
+  window.flush(220);
+  focusSearch();
+  assert.equal(elements.search.value, "");
+  assert.equal(context.state.search, "");
+});
+
+for (const type of ["collection", "track"]) {
+  for (const method of ["click", "keyboard"]) {
+    test(`selecting a ${type} with ${method} clears the search query`, () => {
+      const { context, elements, window } = setup();
+      mountTopbar();
+      focusSearch();
+      elements.search.value = "song";
+      elements.search.emit("input");
+      const row = new Element();
+      row.dataset = { [type]: "result" };
+      row.closest = (selector) => selector === `[data-${type}]` ? row : null;
+      elements["results-list"].querySelectorAll = () => [row];
+
+      if (method === "click") {
+        elements.results.emit("click", row);
+      } else {
+        elements.search.emit("keydown", elements.search, { key: "ArrowDown", preventDefault() {} });
+        elements.search.emit("keydown", elements.search, { key: "Enter", preventDefault() {} });
+      }
+
+      assert.deepEqual(context.played, [[type, "result"]]);
+      window.flush(220);
+      focusSearch();
+      assert.equal(elements.search.value, "");
+      assert.equal(context.state.search, "");
+    });
+  }
+}
 
 test("a suppressed long-press click does not dismiss its menu", () => {
   const { document, window } = setup("desktop");

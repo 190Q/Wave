@@ -68,9 +68,6 @@ export function mountTopbar(): void {
   libraryButton.addEventListener("click", () => toggleLibrary());
 
   let resultsOpen = false;
-  let savedQuery = "";
-  let savedResult = -1;
-  let savedScrollTop = 0;
 
   const fitDrop = (): void => {
     const height = search.offsetHeight;
@@ -174,7 +171,6 @@ export function mountTopbar(): void {
   };
 
   const openSearch = (): void => {
-    const reopening = searchModal.hidden || searchModal.classList.contains("is-closed");
     if (closeTimer !== null) {
       window.clearTimeout(closeTimer);
       closeTimer = null;
@@ -186,20 +182,10 @@ export function mountTopbar(): void {
     setOrigin();
     void searchModal.offsetWidth;
     searchModal.classList.remove("is-closed");
-    if (reopening) {
-      search.value = savedQuery;
-      resultsOpen = savedQuery.trim().length > 0;
-      if (resultsOpen) setSearch(savedQuery);
-    }
     search.focus();
     if (search.value.trim()) {
       resultsOpen = true;
       syncResults();
-      if (reopening) {
-        if (savedResult >= 0) activateResult(savedResult);
-        resultsList.scrollTop = savedScrollTop;
-        updateResultsOverflow();
-      }
     }
   };
 
@@ -207,9 +193,6 @@ export function mountTopbar(): void {
     if (searchModal.hidden || searchModal.classList.contains("is-closed")) {
       return;
     }
-    savedQuery = search.value;
-    savedResult = activeResult;
-    if (resultsOpen) savedScrollTop = resultsList.scrollTop;
     setOrigin();
     searchModal.classList.add("is-closed");
     resultsOpen = false;
@@ -227,9 +210,6 @@ export function mountTopbar(): void {
 
   search.addEventListener("input", () => {
     resultsOpen = true;
-    savedQuery = search.value;
-    savedScrollTop = 0;
-    savedResult = -1;
     setSearch(search.value);
   });
   search.addEventListener("focus", () => {
@@ -294,7 +274,6 @@ export function mountTopbar(): void {
   });
 
   resultsList.addEventListener("scroll", () => {
-    if (resultsOpen && !searchModal.classList.contains("is-closed")) savedScrollTop = resultsList.scrollTop;
     updateResultsOverflow();
   });
 
@@ -302,7 +281,6 @@ export function mountTopbar(): void {
     if (document.documentElement.classList.contains("is-mini-player")) return;
     const target = event.target as Node;
     if (resultsOpen && !results.contains(target) && !search.contains(target)) {
-      savedScrollTop = resultsList.scrollTop;
       resultsOpen = false;
       syncResults();
     }

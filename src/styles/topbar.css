@@ -131,6 +131,10 @@
   font-weight: 700;
 }
 
+:where([data-device="desktop"]) .profile-avatar {
+  transition: width 0.3s var(--ease), height 0.3s var(--ease);
+}
+
 .profile-avatar.has-picture {
   overflow: hidden;
   background: none;
@@ -164,6 +168,28 @@
     grid-template-columns: auto 0fr;
     gap: 0;
     padding: 0.4rem;
+  }
+
+  [data-device="desktop"] .topbar {
+    --topbar-control-size: 2rem;
+  }
+
+  [data-device="desktop"] .topbar .pill {
+    flex: none;
+    width: var(--topbar-control-size);
+    height: var(--topbar-control-size);
+    min-width: var(--topbar-control-size);
+    min-height: var(--topbar-control-size);
+  }
+
+  [data-device="desktop"] .topbar .profile-open {
+    background: none;
+    padding: 0;
+  }
+
+  [data-device="desktop"] .topbar .profile-avatar {
+    width: var(--topbar-control-size);
+    height: var(--topbar-control-size);
   }
 }
 

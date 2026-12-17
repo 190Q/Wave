@@ -225,6 +225,74 @@ async function openApp(viewport) {
   return { context, page };
 }
 
+test("compact desktop buttons match in size without changing the phone layout", async (t) => {
+  for (const viewport of [viewports[0], { ...viewports[0], name: "desktop touch", hasTouch: true }, viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const phone = viewport.device !== "desktop";
+      const { context, page } = await openApp({ ...viewport, hasTouch: viewport.hasTouch ?? phone });
+      try {
+        const profile = page.locator("#profile-open");
+        const background = () => profile.evaluate((button) => {
+          button.getAnimations().forEach((animation) => animation.finish());
+          return getComputedStyle(button).backgroundColor;
+        });
+        if (phone) {
+          assert.equal(await background(), "rgba(0, 0, 0, 0)");
+          assert.equal(await profile.locator(".profile-avatar").evaluate((avatar) =>
+            getComputedStyle(avatar).width), "44px");
+        } else {
+          assert.notEqual(await background(), "rgba(0, 0, 0, 0)");
+          assert.ok(Math.abs(await profile.locator(".profile-avatar").evaluate((avatar) =>
+            avatar.getBoundingClientRect().width) - 21.6) < 0.1);
+          for (const width of [720, 320]) {
+            await page.setViewportSize({ width, height: 800 });
+            assert.equal(await background(), "rgba(0, 0, 0, 0)");
+            const sizes = await page.locator(".topbar .pill").evaluateAll((buttons) => buttons.map((button) => {
+              const bounds = button.getBoundingClientRect();
+              const icon = button.querySelector(".profile-avatar, .btn-icon").getBoundingClientRect();
+              const centreX = bounds.x + bounds.width / 2;
+              const centreY = bounds.y + bounds.height / 2;
+              return {
+                id: button.id,
+                width: bounds.width,
+                height: bounds.height,
+                iconX: icon.x + icon.width / 2,
+                iconY: icon.y + icon.height / 2,
+                centreX,
+                centreY,
+                clickable: button.contains(document.elementFromPoint(centreX, centreY)),
+              };
+            }));
+            assert.equal(sizes.length, 5);
+            for (const size of sizes) {
+              assert.equal(size.width, 32, `${size.id} width`);
+              assert.equal(size.height, 32, `${size.id} height`);
+              assert.ok(Math.abs(size.iconX - size.centreX) < 0.1, `${size.id} icon is centred horizontally`);
+              assert.ok(Math.abs(size.iconY - size.centreY) < 0.1, `${size.id} icon is centred vertically`);
+              assert.equal(size.clickable, true, `${size.id} is clickable`);
+            }
+            const avatar = await profile.locator(".profile-avatar").evaluate((element) => ({
+              width: element.getBoundingClientRect().width,
+              height: element.getBoundingClientRect().height,
+              fontSize: getComputedStyle(element).fontSize,
+            }));
+            assert.equal(avatar.width, 32);
+            assert.equal(avatar.height, 32);
+            assert.equal(avatar.fontSize, "13px");
+          }
+          await profile.hover();
+          assert.equal(await background(), "rgba(0, 0, 0, 0)");
+          await page.mouse.move(0, 0);
+          await page.setViewportSize({ width: 1200, height: 800 });
+          assert.notEqual(await background(), "rgba(0, 0, 0, 0)");
+        }
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("shortcut settings retain assignments and work on desktop and narrow touch layouts", async (t) => {
   for (const viewport of [viewports[0], { ...viewports[5], hasTouch: true }]) {
     await t.test(viewport.name, async () => {

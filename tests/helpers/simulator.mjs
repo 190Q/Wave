@@ -29,10 +29,11 @@ export async function prepareSimulator(page, { persistFont = false } = {}) {
 }
 
 export async function waitForModule(page, path, predicate, options) {
-  await page.waitForFunction(() => typeof window.__TAURI_INTERNALS__?.invoke === "function", null, options);
+  const waitOptions = { polling: 100, ...options };
+  await page.waitForFunction(() => typeof window.__TAURI_INTERNALS__?.invoke === "function", null, waitOptions);
   const module = await page.evaluateHandle((url) => import(url), path);
   try {
-    await page.waitForFunction(predicate, module, options);
+    await page.waitForFunction(predicate, module, waitOptions);
   } finally {
     await module.dispose();
   }

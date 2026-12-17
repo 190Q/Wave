@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BlobWriter, Uint8ArrayReader, ZipWriter } from "@zip.js/zip.js";
 import { chromium } from "playwright";
-import { prepareSimulator, waitForApp } from "./helpers/simulator.mjs";
+import { prepareSimulator, waitForApp, waitForModule } from "./helpers/simulator.mjs";
 import { createTestServer } from "./helpers/vite.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -67,6 +67,45 @@ async function customFontWidth(page) {
     return context.measureText("Music for every moment").width;
   });
 }
+
+test("simulator readiness does not depend on animation frames", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.route("**/readiness-test.html", (route) => route.fulfill({ contentType: "text/html", body: "" }));
+    await page.route("**/readiness-test.js", (route) => route.fulfill({
+      contentType: "text/javascript",
+      body: `
+        let ready = false;
+        let waiting = false;
+        export function isReady() {
+          if (!waiting) {
+            waiting = true;
+            setTimeout(() => { ready = true; }, 100);
+          }
+          return ready;
+        }
+      `,
+    }));
+    await page.goto(`${baseUrl}/readiness-test.html`);
+    await page.evaluate(() => {
+      window.requestAnimationFrame = () => 0;
+      let bridge;
+      let waiting = false;
+      Object.defineProperty(window, "__TAURI_INTERNALS__", {
+        get() {
+          if (!waiting) {
+            waiting = true;
+            setTimeout(() => { bridge = { invoke() {} }; }, 100);
+          }
+          return bridge;
+        },
+      });
+    });
+    await waitForModule(page, "/readiness-test.js", (module) => module.isReady(), { timeout: 5000 });
+  } finally {
+    await page.close();
+  }
+});
 
 for (const device of ["desktop", "android"]) {
   test(`${device} font selection, imports and ZIP replacement persist`, async () => {

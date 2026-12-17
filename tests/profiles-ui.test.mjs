@@ -103,6 +103,7 @@ for (const device of ["desktop", "android", "linuxPhone"]) {
             const topbar = document.querySelector(".topbar");
             return {
               rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+              compact: matchMedia("(max-width: 52rem)").matches,
               avatar: rect("#profile-open .profile-avatar"),
               image: document.querySelector("#profile-open img") ? rect("#profile-open img") : null,
               buttons: ["#library-open", "#search-open", "#import-open", "#profile-open", "#settings-open"].map(rect),
@@ -115,9 +116,14 @@ for (const device of ["desktop", "android", "linuxPhone"]) {
           assert.equal(layout.avatar.width, layout.avatar.height);
           if (layout.image) assert.deepEqual(layout.image, layout.avatar);
           if (device === "desktop") {
-            assert.equal(layout.profileBackground, layout.searchBackground);
-            assert.notEqual(layout.profileBackground, "rgba(0, 0, 0, 0)");
-            assert.ok(Math.abs(layout.avatar.width - 1.35 * layout.rem) < 0.1);
+            if (layout.compact) {
+              assert.equal(layout.profileBackground, "rgba(0, 0, 0, 0)");
+              assert.equal(layout.avatar.width, 2 * layout.rem);
+            } else {
+              assert.equal(layout.profileBackground, layout.searchBackground);
+              assert.notEqual(layout.profileBackground, "rgba(0, 0, 0, 0)");
+              assert.ok(Math.abs(layout.avatar.width - 1.35 * layout.rem) < 0.1);
+            }
             for (const index of [1, 4]) {
               assert.equal(layout.buttons[index].width, 2 * layout.rem);
             }

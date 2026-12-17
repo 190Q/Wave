@@ -2392,11 +2392,12 @@ mod tests {
 
     #[test]
     fn discord_setting_is_desktop_only_and_legacy_state_still_loads() {
-        let legacy = serde_json::json!({ "settings": { "discordPresence": true, "volume": 42 } });
+        let legacy = serde_json::json!({ "settings": { "discordPresence": true, "discordShareCovers": true, "volume": 42 } });
         let state: PersistedState = serde_json::from_value(legacy).unwrap();
         assert_eq!(state.settings.volume, 42);
         let settings = serde_json::to_value(&state.settings).unwrap();
         assert_eq!(settings.get("discordPresence").is_some(), cfg!(desktop));
+        assert!(settings.get("discordShareCovers").is_none());
         let result = merge_settings(&state.settings, patch(serde_json::json!({ "discordPresence": false })));
         assert_eq!(result.is_ok(), cfg!(desktop));
     }

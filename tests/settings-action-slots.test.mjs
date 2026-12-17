@@ -795,6 +795,7 @@ test("Discord presence appears on desktop and Linux phones, not Android", () => 
     mountSettings();
     openSettings();
     assert.equal(body.innerHTML.includes('data-toggle="discordPresence"'), visible);
+    assert.equal(body.innerHTML.includes('data-toggle="discordShareCovers"'), false);
     if (visible) {
       assert.match(body.innerHTML, /Show the song on your Discord profile/);
       assert.doesNotMatch(body.innerHTML, /the way Spotify does/);

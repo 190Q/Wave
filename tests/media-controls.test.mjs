@@ -340,6 +340,18 @@ test("Android forwards play, pause and queue updates with both optional surfaces
   assert.equal(context.songs.at(-1).playing, true);
 });
 
+test("presence reports the catalogue ID when songs have identical metadata", async () => {
+  const { player } = setup();
+  context.tracks.set("one", { id: "one", title: "Same", path: "one", durationMs: 120000 });
+  context.tracks.set("two", { id: "two", title: "Same", path: "two", durationMs: 120000 });
+  for (const listener of context.subscribers) listener();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(context.songs.at(-1).trackId, "one");
+  player.next();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(context.songs.at(-1).trackId, "two");
+});
+
 test("Android handles direct media controls without waiting for the Tauri event bridge", () => {
   const { engine, player } = setup(AndroidPlayer, mountAndroidPresence, false);
   context.androidControl({ detail: { action: "pause" } });

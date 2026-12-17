@@ -371,6 +371,7 @@ impl Queue {
         }
         let track = self.track()?;
         Some(crate::presence::NowPlaying {
+            track_id: track.id.clone(),
             title: track.title.clone(),
             artist: track.artist.clone(),
             album: track.album.clone(),
@@ -3185,6 +3186,17 @@ mod tests {
             replace,
             ..Sync::default()
         }
+    }
+
+    #[test]
+    fn native_presence_reports_the_current_track_id_and_cover() {
+        let mut queue = Queue::default();
+        let mut update = sync(false);
+        update.tracks[0].artwork = "/music/cover.jpg".into();
+        queue.sync(update).unwrap();
+        let playing = queue.now_playing().unwrap();
+        assert_eq!(playing.track_id, "one");
+        assert_eq!(playing.artwork, "/music/cover.jpg");
     }
 
     #[test]

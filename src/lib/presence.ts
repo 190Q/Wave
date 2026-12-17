@@ -326,6 +326,7 @@ function nowPlaying(): NowPlaying | null {
 
   const snapshot = player.snapshot();
   return {
+    trackId: track.id,
     title: track.title,
     artist: track.artist ?? "",
     album: track.album ?? "",
@@ -350,7 +351,8 @@ function sameMediaState(next: NowPlaying | null, last: NowPlaying | null): boole
     return next === last;
   }
 
-  return next.title === last.title &&
+  return next.trackId === last.trackId &&
+    next.title === last.title &&
     next.artist === last.artist &&
     next.album === last.album &&
     next.artwork === last.artwork &&

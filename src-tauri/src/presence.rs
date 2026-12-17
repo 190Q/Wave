@@ -71,6 +71,7 @@ const SEEK_STEP_MS: u64 = 10_000;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NowPlaying {
+    pub track_id: String,
     pub title: String,
     pub artist: String,
     pub album: String,
@@ -136,6 +137,7 @@ pub struct Presence {
 
 #[derive(Default)]
 struct Workers {
+    song: Option<NowPlaying>,
     system: Option<Sender<SystemMessage>>,
     /// Kept so the app can wait for the controls to be let go of.
     system_thread: Option<JoinHandle<()>>,
@@ -169,7 +171,8 @@ impl Presence {
 
     /// Shows a song, or takes everything down when there is none.
     pub fn show(&self, song: Option<NowPlaying>) {
-        let workers = self.guard();
+        let mut workers = self.guard();
+        workers.song = song.clone();
         if let Some(system) = workers.system.as_ref() {
             let _ = system.send(SystemMessage::Show(song.clone()));
         }
@@ -219,7 +222,9 @@ impl Presence {
         if discord {
             if workers.discord.is_none() {
                 let id = discord_client_id(&self.app);
-                workers.discord = Some(start_discord(id.clone()));
+                let sender = start_discord(id.clone());
+                let _ = sender.send(DiscordMessage::Show(workers.song.clone()));
+                workers.discord = Some(sender);
                 workers.discord_id = id;
             }
         } else if let Some(sender) = workers.discord.take() {
@@ -252,7 +257,9 @@ impl Presence {
         if let Some(sender) = workers.discord.take() {
             let _ = sender.send(DiscordMessage::Stop);
         }
-        workers.discord = Some(start_discord(wanted.clone()));
+        let sender = start_discord(wanted.clone());
+        let _ = sender.send(DiscordMessage::Show(workers.song.clone()));
+        workers.discord = Some(sender);
         workers.discord_id = wanted;
     }
 
@@ -494,7 +501,8 @@ fn rewritten(shown: Option<&NowPlaying>, next: Option<&NowPlaying>) -> bool {
 /// The tags that make one song different from another, without the position.
 #[cfg(desktop)]
 fn same_track(left: &NowPlaying, right: &NowPlaying) -> bool {
-    left.title == right.title
+    left.track_id == right.track_id
+        && left.title == right.title
         && left.artist == right.artist
         && left.album == right.album
         && left.duration_ms == right.duration_ms
@@ -629,6 +637,7 @@ struct Anchor {
 #[cfg(desktop)]
 #[derive(Clone, PartialEq, Eq)]
 struct Shown {
+    track_id: String,
     title: String,
     artist: String,
     album: String,
@@ -709,6 +718,7 @@ impl Discord {
 
         let stamps = stamps(self.anchor.as_ref(), &song);
         let wanted = Shown {
+            track_id: song.track_id.clone(),
             title: song.title.clone(),
             artist: song.artist.clone(),
             album: song.album.clone(),
@@ -815,6 +825,15 @@ fn start_discord(client_id: Option<String>) -> Sender<DiscordMessage> {
 }
 
 #[cfg(desktop)]
+fn latest_discord_message(receiver: &Receiver<DiscordMessage>, mut message: DiscordMessage) -> DiscordMessage {
+    while matches!(message, DiscordMessage::Show(_)) {
+        let Ok(next) = receiver.try_recv() else { break };
+        message = next;
+    }
+    message
+}
+
+#[cfg(desktop)]
 fn run_discord(client_id: Option<String>, receiver: Receiver<DiscordMessage>) {
     let Some(client_id) = client_id else {
         eprintln!(
@@ -826,7 +845,6 @@ fn run_discord(client_id: Option<String>, receiver: Receiver<DiscordMessage>) {
     };
 
     let mut discord = Discord::new(client_id);
-
     loop {
         let wait = if discord.waiting() {
             DISCORD_RETRY
@@ -834,7 +852,7 @@ fn run_discord(client_id: Option<String>, receiver: Receiver<DiscordMessage>) {
             IDLE
         };
 
-        match receiver.recv_timeout(wait) {
+        match receiver.recv_timeout(wait).map(|message| latest_discord_message(&receiver, message)) {
             Ok(DiscordMessage::Show(song)) => discord.show(song),
             Ok(DiscordMessage::Stop) => {
                 discord.stop();
@@ -903,6 +921,7 @@ mod tests {
 
     fn song(title: &str, position_ms: u64, playing: bool) -> NowPlaying {
         NowPlaying {
+            track_id: "track".to_string(),
             title: title.to_string(),
             artist: "Slowdive".to_string(),
             album: "Souvlaki".to_string(),
@@ -912,6 +931,63 @@ mod tests {
             artwork: "C:\\cover.jpg".to_string(),
             colour: "#334455".to_string(),
         }
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn discord_activity_uses_the_wave_logo() {
+        let song = song("Alison", 0, true);
+        let activity = serde_json::to_value(activity(&song, (100, 200))).unwrap();
+        assert_eq!(activity["type"], 2);
+        assert_eq!(activity["status_display_type"], 2);
+        assert_eq!(activity["details"], "Alison");
+        assert_eq!(activity["state"], "Slowdive");
+        assert_eq!(activity["timestamps"], serde_json::json!({ "start": 100, "end": 200 }));
+        assert_eq!(activity["assets"]["large_image"], "wave");
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn discord_uses_the_latest_queued_song_and_honours_stop() {
+        let (sender, receiver) = mpsc::channel();
+        sender.send(DiscordMessage::Show(Some(song("Old", 0, true)))).unwrap();
+        sender.send(DiscordMessage::Show(Some(song("New", 0, true)))).unwrap();
+        let first = receiver.recv().unwrap();
+        let DiscordMessage::Show(Some(latest)) = latest_discord_message(&receiver, first) else {
+            panic!("expected a song");
+        };
+        assert_eq!(latest.title, "New");
+
+        sender.send(DiscordMessage::Stop).unwrap();
+        sender.send(DiscordMessage::Show(Some(song("Ignored", 0, true)))).unwrap();
+        assert!(matches!(
+            latest_discord_message(&receiver, DiscordMessage::Show(None)),
+            DiscordMessage::Stop
+        ));
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn discord_updates_when_distinct_tracks_have_identical_tags() {
+        let first = song("Alison", 0, true);
+        let mut next = first.clone();
+        next.track_id = "another-track".to_string();
+        let mut discord = Discord::new("id".to_string());
+        discord.show(Some(next.clone()));
+        let (start, end) = stamps(discord.anchor.as_ref(), &next);
+        discord.shown = Some(Shown {
+            track_id: first.track_id,
+            title: next.title,
+            artist: next.artist,
+            album: next.album,
+            start,
+            end,
+        });
+        discord.client = Some(DiscordIpcClient::new("id"));
+
+        discord.push();
+        assert!(discord.client.is_none());
+        assert!(discord.shown.is_none());
     }
 
     #[cfg(desktop)]
@@ -1083,6 +1159,7 @@ mod tests {
         let mut discord = Discord::new("id".to_string());
         discord.client = Some(DiscordIpcClient::new("id"));
         discord.shown = Some(Shown {
+            track_id: "track".to_string(),
             title: "Alison".to_string(),
             artist: "Slowdive".to_string(),
             album: "Souvlaki".to_string(),
@@ -1112,6 +1189,18 @@ mod tests {
         assert_eq!(response["cmd"], "SET_ACTIVITY");
         assert_ne!(response["evt"], "ERROR");
         assert_eq!(response["data"]["details"], "Wave presence verification");
+
+        for title in ["Wave next song verification", "Wave third song verification"] {
+            let mut next = song(title, 0, true);
+            next.track_id = title.to_string();
+            next.artist = "Wave test artist".to_string();
+            discord.show(Some(next));
+            discord.push();
+            let (_, response) = discord.client.as_mut().unwrap().recv().unwrap();
+            assert_ne!(response["evt"], "ERROR");
+            assert_eq!(response["data"]["details"], title);
+            assert_eq!(response["data"]["state"], "Wave test artist");
+        }
 
         discord.show(Some(song("Wave presence verification", 30_000, false)));
         discord.push();

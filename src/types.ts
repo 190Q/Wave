@@ -275,6 +275,7 @@ export interface Settings {
 
 /** What the system's own controls and Discord are told about the song playing. */
 export interface NowPlaying {
+  trackId: string;
   title: string;
   artist: string;
   album: string;

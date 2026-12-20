@@ -1578,12 +1578,15 @@ function swellHtml(
 }
 
 function swellBody(summary: SwellSummary, window: SwellWindow): string {
+  const duration = listeningDuration(summary.msListened);
+  const note = plural(summary.listens, "listen");
+
   return [
     `<div class="swell-grid">
       <section class="swell-card">
-        <h4 class="swell-label">Minutes listened</h4>
-        <p class="swell-figure">${escapeHtml(formatTotalDuration(summary.msListened))}</p>
-        <p class="swell-note">${escapeHtml(mediaText(summary))}</p>
+        <h4 class="swell-label">Time listened</h4>
+        <p class="swell-figure">${escapeHtml(duration)}</p>
+        <p class="swell-note">${escapeHtml(note)}</p>
       </section>
       <section class="swell-card">
         <h4 class="swell-label">Genres explored</h4>
@@ -1735,15 +1738,8 @@ function swellHeadline(summary: SwellSummary | null): string {
   return parts.join(", ");
 }
 
-/** The minutes split, but only when more than one kind of thing was on. */
-function mediaText(summary: SwellSummary): string {
-  const used = summary.byMediaType.filter((total) => total.ms > 0);
-  if (used.length <= 1) {
-    return summary.listens > 0 ? plural(summary.listens, "listen") : "Nothing yet";
-  }
-  return used
-    .map((total) => `${formatTotalDuration(total.ms)} ${total.mediaType}`)
-    .join(", ");
+function listeningDuration(ms: number): string {
+  return ms > 0 && ms < 30_000 ? "<1 min" : formatTotalDuration(ms);
 }
 
 function genreText(summary: SwellSummary): string {

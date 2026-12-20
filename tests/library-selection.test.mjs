@@ -7,6 +7,7 @@ const context = {};
 globalThis.__librarySelectionTest = context;
 
 const mocks = {
+  "swell-ipc": "export const analyticsSwell = async () => globalThis.__librarySelectionTest.swellSummary;",
   "../lib/device": `
     export const device = () => globalThis.__librarySelectionTest.touch ? "android" : "desktop";
     export const isTouch = () => globalThis.__librarySelectionTest.touch;
@@ -75,6 +76,9 @@ const vite = await createServer({
     name: "library-selection-test-mocks",
     enforce: "pre",
     resolveId(source, importer) {
+      if (importer && /[\\/]src[\\/]lib[\\/]swell\.ts$/.test(importer) && source === "./ipc") {
+        return "\0library-selection-test:swell-ipc";
+      }
       if (importer && /[\\/]src[\\/]ui[\\/]library\.ts$/.test(importer) && source in mocks) {
         return `\0library-selection-test:${source}`;
       }
@@ -207,6 +211,37 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
 function rightClick(list, row) {
   return list.dispatch("contextmenu", row, { clientX: 30, clientY: 40 });
 }
+
+test("listening time shows the listen count for all media", async () => {
+  const { list, pane } = setup({ open: false });
+  context.state.settings.analyticsEnabled = true;
+  context.swellSummary = {
+    msListened: 1478 * 60_000, plays: 30, listens: 32, uniqueArtists: 1,
+    byMediaType: [{ mediaType: "music", ms: 1478 * 60_000, plays: 30 }],
+    topSongs: [], topArtists: [], artistSprint: [], topGenres: [], genresExplored: 0, topAlbums: [],
+  };
+
+  list.dispatch("click", new FakeElement({ collection: "swell" }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(pane.innerHTML, /class="swell-figure">24 hr 38 min<\/p>/);
+  assert.match(pane.innerHTML, /class="swell-note">32 listens<\/p>/);
+
+  context.swellSummary = {
+    ...context.swellSummary,
+    msListened: 320_000,
+    byMediaType: [
+      { mediaType: "music", ms: 120_000, plays: 1 },
+      { mediaType: "audiobook", ms: 180_000, plays: 1 },
+      { mediaType: "podcast", ms: 20_000, plays: 0 },
+    ],
+  };
+  context.state.analyticsRevision = 1;
+  context.render();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(pane.innerHTML, /class="swell-figure">5 min<\/p>/);
+  assert.match(pane.innerHTML, /class="swell-note">32 listens<\/p>/);
+  assert.doesNotMatch(pane.innerHTML, /of music|of audiobooks|of podcasts/);
+});
 
 test("generates by an entered artist on desktop and phone, and respects cancellation", async () => {
   for (const touch of [false, true]) {

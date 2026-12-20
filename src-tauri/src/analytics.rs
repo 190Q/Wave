@@ -876,7 +876,7 @@ fn swell(conn: &Connection, from: i64, to: i64, bucket: &str) -> rusqlite::Resul
                     COALESCE(SUM(p.ms_played), 0) \
              FROM plays p LEFT JOIN tracks t ON t.track_id = p.track_id \
              WHERE {RANGE_COND} \
-             GROUP BY media_type \
+             GROUP BY COALESCE(t.media_type, 'music') \
              ORDER BY 3 DESC"
         ))?;
         stmt.query_map(params![from, to], |row| {
@@ -1615,9 +1615,13 @@ mod tests {
         store
             .record_play(&play("two", "b", at + 60_000, 240_000, true, "ended"))
             .unwrap();
+        store
+            .record_play(&play("three", "missing", at + 120_000, 20_000, false, "skipped"))
+            .unwrap();
 
         let (from, to) = span(at);
         let summary = store.swell(from, to, "month").unwrap();
+        assert_eq!(summary.by_media_type.len(), 2);
         let music = summary
             .by_media_type
             .iter()
@@ -1628,8 +1632,10 @@ mod tests {
             .iter()
             .find(|total| total.media_type == "audiobook")
             .unwrap();
-        assert_eq!(music.ms, 120_000);
+        assert_eq!(music.ms, 140_000);
+        assert_eq!(music.plays, 1);
         assert_eq!(audiobook.ms, 240_000);
+        assert_eq!(summary.ms_listened, music.ms + audiobook.ms);
     }
 
     #[test]

@@ -65,6 +65,8 @@ export function mountConfirm(): void {
   let dismissibleChoice = false;
   let closeTimer: number | null = null;
   let prompt: ConfirmOptions["input"];
+  let openingId = 0;
+  let opening = false;
   const picker = mountSuggestionPicker(dialog, "#confirm-input[data-suggestions]", {
     query: (input) => input.value,
     proposals: (_input, query) => {
@@ -80,11 +82,14 @@ export function mountConfirm(): void {
       ${item.subtitle ? `<span class="slot-option-sub">${escapeHtml(item.subtitle)}</span>` : ""}`,
     choose: (item, input) => { input.value = item.name; },
     empty: "No suggestions. You can still enter a name.",
+    canOpen: () => !opening,
     highlightFirst: true,
     cycleOnTab: true,
   });
 
   const openDialog = (): void => {
+    const currentOpening = ++openingId;
+    opening = !!prompt?.suggestions;
     if (closeTimer !== null) {
       window.clearTimeout(closeTimer);
       closeTimer = null;
@@ -98,9 +103,27 @@ export function mountConfirm(): void {
     dialog.scrollTop = 0;
     void dialog.offsetWidth;
     dialog.classList.remove("is-closed");
+    if (prompt?.suggestions) {
+      const panel = dialog.querySelector<HTMLElement>(".confirm-panel");
+      const transitions = [dialog, panel].flatMap((element) => element?.getAnimations().filter((animation) =>
+        "transitionProperty" in animation && animation.transitionProperty === "transform",
+      ) ?? []);
+      const finishOpening = (): void => {
+        if (currentOpening !== openingId) return;
+        opening = false;
+        if (input && document.activeElement === input && !picker.isOpen) picker.open(input);
+      };
+      if (transitions.length) {
+        void Promise.allSettled(transitions.map((transition) => transition.finished)).then(finishOpening);
+      } else {
+        finishOpening();
+      }
+    }
   };
 
   const closeDialog = (answer: boolean | null): void => {
+    openingId += 1;
+    opening = false;
     picker.close();
     if (!dialog.open || dialog.classList.contains("is-closed")) {
       return;

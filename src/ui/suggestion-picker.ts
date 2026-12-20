@@ -8,6 +8,7 @@ interface SuggestionOptions<T> {
   empty: string;
   onOpen?(input: HTMLInputElement): void;
   onClose?(input: HTMLInputElement): void;
+  canOpen?(): boolean;
   openWithEmptyQuery?: boolean;
   highlightFirst?: boolean;
   cycleOnTab?: boolean;
@@ -21,7 +22,7 @@ export function mountSuggestionPicker<T>(
   body: HTMLElement,
   selector: string,
   options: SuggestionOptions<T>,
-): { close(): void; reposition(): void; readonly isOpen: boolean } {
+): { open(input: HTMLInputElement): void; close(): void; reposition(): void; readonly isOpen: boolean } {
   let input: HTMLInputElement | null = null;
   let picker: HTMLElement | null = null;
   let proposals: T[] = [];
@@ -80,6 +81,7 @@ export function mountSuggestionPicker<T>(
     close();
   };
   const open = (field: HTMLInputElement): void => {
+    if (options.canOpen && !options.canOpen()) return;
     close();
     input = field;
     picker = document.createElement("div");
@@ -166,5 +168,5 @@ export function mountSuggestionPicker<T>(
   });
   body.addEventListener("scroll", close);
   window.addEventListener("resize", close);
-  return { close, reposition, get isOpen() { return picker !== null; } };
+  return { open, close, reposition, get isOpen() { return picker !== null; } };
 }

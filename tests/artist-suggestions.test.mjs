@@ -33,11 +33,11 @@ after(async () => {
   await server?.close();
 });
 
-for (const device of ["desktop", "android"]) {
+for (const device of ["desktop", "android", "linuxPhone"]) {
   test(`${device} artist suggestions support selection and manual entry`, async () => {
     const context = await browser.newContext({
       viewport: device === "desktop" ? { width: 1000, height: 800 } : { width: 390, height: 844 },
-      hasTouch: device === "android",
+      hasTouch: device !== "desktop",
     });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
@@ -65,7 +65,44 @@ for (const device of ["desktop", "android"]) {
         await page.getByRole("menuitem", { name: "Generate by artist", exact: true }).click();
       };
 
+      const slowOpening = await page.addStyleTag({ content: `
+        #confirm-dialog, #confirm-dialog .confirm-panel { transition-duration: 0.8s !important; }
+      ` });
+      await page.evaluate(() => {
+        window.suggestionFrames = [];
+        const sample = () => {
+          const dialog = document.querySelector("#confirm-dialog");
+          const picker = dialog.querySelector("[role=listbox]");
+          const input = document.querySelector("#confirm-input");
+          if (!dialog.open) {
+            requestAnimationFrame(sample);
+            return;
+          }
+          const running = dialog.getAnimations({ subtree: true }).some((animation) =>
+            animation.transitionProperty === "transform" && animation.playState === "running",
+          );
+          const pickerBox = picker?.getBoundingClientRect();
+          const inputBox = input.getBoundingClientRect();
+          window.suggestionFrames.push({
+            running,
+            visible: !!picker && getComputedStyle(picker).visibility === "visible",
+            aligned: !!pickerBox && Math.abs(pickerBox.left - inputBox.left) < 2 &&
+              (pickerBox.bottom <= inputBox.top || pickerBox.top >= inputBox.bottom) &&
+              pickerBox.left >= 0 && pickerBox.right <= innerWidth &&
+              pickerBox.top >= 0 && pickerBox.bottom <= innerHeight,
+          });
+          if (running || !picker) requestAnimationFrame(sample);
+          else window.suggestionOpeningComplete = true;
+        };
+        requestAnimationFrame(sample);
+      });
       await openArtistPrompt();
+      await page.waitForFunction(() => window.suggestionOpeningComplete);
+      const frames = await page.evaluate(() => window.suggestionFrames);
+      assert.ok(frames.some((frame) => frame.running), "The opening animation was sampled");
+      assert.ok(frames.every((frame) => !frame.visible || frame.aligned), JSON.stringify(frames));
+      assert.ok(frames.at(-1).visible && frames.at(-1).aligned, "Suggestions appear beside the input");
+      await slowOpening.evaluate((style) => style.remove());
       const input = page.locator("#confirm-input");
       const picker = page.locator("#confirm-dialog [role=listbox]");
       await picker.waitFor();
@@ -87,7 +124,7 @@ for (const device of ["desktop", "android"]) {
       const suggestion = picker.getByRole("option", { name: /Vela Nova/ });
       await suggestion.waitFor();
       assert.equal(await picker.getByRole("option").count(), 1);
-      if (device === "android") await suggestion.tap();
+      if (device !== "desktop") await suggestion.tap();
       else await suggestion.click();
       assert.equal(await input.inputValue(), "Vela Nova");
       assert.equal(await input.getAttribute("aria-expanded"), "false");
@@ -105,6 +142,7 @@ for (const device of ["desktop", "android"]) {
 
       await openArtistPrompt();
       await input.fill("Not In Library");
+      await picker.waitFor();
       assert.match(await picker.innerText(), /No suggestions/);
       await input.press("Tab");
       assert.equal(await page.locator("#confirm-cancel").evaluate((button) => button === document.activeElement), true);
@@ -123,6 +161,7 @@ for (const device of ["desktop", "android"]) {
 
       await openArtistPrompt();
       await input.fill("vela");
+      await picker.waitFor();
       await input.press("Enter");
       assert.equal(await input.inputValue(), "Vela Nova");
       assert.equal(await picker.count(), 0);
@@ -138,6 +177,42 @@ for (const device of ["desktop", "android"]) {
       await input.fill("A name");
       await input.press("Enter");
       await page.waitForFunction(() => window.plainPromptResult === "A name");
+
+      const slowTyping = await page.addStyleTag({ content: `
+        #confirm-dialog, #confirm-dialog .confirm-panel { transition-duration: 0.8s !important; }
+      ` });
+      const typing = await page.evaluate(async () => {
+        const confirm = await import("/src/ui/popup-confirm.ts");
+        void confirm.promptDialog("Artist", "Name", "Generate", {
+          items: [{ name: "Vela Nova" }], algorithm: "substring",
+        }).then((value) => { window.earlyPromptResult = value; });
+        const input = document.querySelector("#confirm-input");
+        input.value = "vela";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        const state = {
+          focused: document.activeElement === input,
+          expanded: input.getAttribute("aria-expanded"),
+          suggestions: document.querySelectorAll("#confirm-dialog [role=listbox]").length,
+        };
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+        return state;
+      });
+      assert.deepEqual(typing, { focused: true, expanded: "false", suggestions: 0 });
+      await page.waitForFunction(() => window.earlyPromptResult === "vela");
+      await slowTyping.evaluate((style) => style.remove());
+
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const reducedMotion = await page.evaluate(async () => {
+        const confirm = await import("/src/ui/popup-confirm.ts");
+        void confirm.promptDialog("Artist", "Name", "Generate", {
+          items: [{ name: "Vela Nova" }], algorithm: "substring",
+        });
+        return {
+          expanded: document.querySelector("#confirm-input").getAttribute("aria-expanded"),
+          suggestions: document.querySelectorAll("#confirm-dialog [role=listbox]").length,
+        };
+      });
+      assert.deepEqual(reducedMotion, { expanded: "true", suggestions: 1 });
     } finally {
       await context.close();
     }

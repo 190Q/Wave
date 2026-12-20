@@ -7,7 +7,7 @@ import {
   artworkUrlFor, currentTrack, getState, miniPlayerExitInProgress,
   miniPlayerTransitionPending, player, prefetchArtwork, subscribe,
 } from "../lib/state";
-import { resumePopup, suspendPopup } from "./popups";
+import { resumeOverlay, suspendOverlay } from "./overlay-coordinator";
 
 const RESTORE_TIMEOUT_MS = 500;
 const MINI_WIDTH = 340;
@@ -69,7 +69,7 @@ export function mountMiniPlayer(): MiniPlayer {
       miniHeight: window.innerHeight,
     };
     prepared = null;
-    suspendPopup();
+    suspendOverlay();
     root.classList.add("is-mini-player");
     for (const dialog of dialogs) {
       dialog.close();
@@ -96,7 +96,7 @@ export function mountMiniPlayer(): MiniPlayer {
       dialog.showModal();
     }
     if (seek) seek.showModal();
-    resumePopup();
+    resumeOverlay();
     for (const { element, top, left } of previous?.scroll ?? []) {
       if (!element.isConnected) continue;
       element.scrollTop = top;

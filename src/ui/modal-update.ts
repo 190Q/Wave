@@ -11,7 +11,7 @@ import { escapeHtml } from "../lib/format";
 import { reduceMotionActive } from "../lib/motion";
 import { getState, installUpdate, setNotice, subscribe } from "../lib/state";
 import type { UpdateInfo, UpdateProgress } from "../types";
-import { claimPopup, listenForBackdropPress, releasePopup } from "./popups";
+import { claimOverlay, listenForBackdropPress, releaseOverlay } from "./overlay-coordinator";
 import { listenForSwipeUp } from "./swipe-dismiss";
 
 /** Matches the dialog's open/close transition in the stylesheet. */
@@ -102,7 +102,7 @@ export function mountUpdate(): void {
       closeTimer = null;
     }
     waitingForFocus = false;
-    claimPopup(closeDialog);
+    claimOverlay(closeDialog);
     render();
     // Start collapsed, then let the stylesheet play it in.
     dialog.classList.add("is-closed");
@@ -123,7 +123,7 @@ export function mountUpdate(): void {
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
       dialog.close();
-      releasePopup(closeDialog);
+      releaseOverlay(closeDialog);
     }, DIALOG_MS);
   };
 

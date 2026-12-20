@@ -17,9 +17,9 @@ import {
   toggleQueue,
 } from "../lib/state";
 import { mountLyricsSheet, type LyricsSheet } from "./lyrics-sheet";
-import { openBookmarkEditor } from "./bookmarks";
+import { openBookmarkEditor } from "./popup-bookmark-editor";
 import type { MiniPlayer } from "./mini-player";
-import { openSeekTime } from "./seek-time";
+import { openSeekTime } from "./popup-seek-time";
 import type { SheetVisibility } from "./sheet-visibility";
 import { mountTouch } from "./touch";
 

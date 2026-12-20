@@ -20,13 +20,13 @@ const mocks = {
     };
   `,
   "../lib/player": "export const SEEK_STEP_MS = 10000;",
-  "./add-to-playlist": "export const openAddToPlaylist = (anchor, ids) => globalThis.__windowSlotTest.calls.push(['playlist', anchor, ids]);",
-  "./bookmarks": "export const openBookmarks = (id) => globalThis.__windowSlotTest.calls.push(['bookmarks', id]);",
+  "./popup-add-to-playlist": "export const openAddToPlaylist = (anchor, ids) => globalThis.__windowSlotTest.calls.push(['playlist', anchor, ids]);",
+  "./modal-bookmarks": "export const openBookmarks = (id) => globalThis.__windowSlotTest.calls.push(['bookmarks', id]);",
   "./dock": `
     export const toggleCurrentLike = () => globalThis.__windowSlotTest.calls.push(["like"]);
     export const stepVolumeFromKey = (direction) => globalThis.__windowSlotTest.calls.push(["volume", direction]);
   `,
-  "./eq": "export const openEq = () => globalThis.__windowSlotTest.calls.push(['eq']);",
+  "./page-equaliser": "export const openEq = () => globalThis.__windowSlotTest.calls.push(['eq']);",
   "../lib/state": `
     const context = () => globalThis.__windowSlotTest;
     export const getState = () => context().state;
@@ -54,12 +54,12 @@ const mocks = {
     export const toggleQueue = () => {};
   `,
   "./library": "export const openSwell = () => {};",
-  "./seek-time": "export const openSeekTime = () => globalThis.__windowSlotTest.calls.push(['jump']);",
-  "./settings": "export const openSettings = () => globalThis.__windowSlotTest.calls.push(['open-settings']);",
-  "./song-editor": "export const openSongEditor = (id) => globalThis.__windowSlotTest.calls.push(['song-editor', id]);",
-  "./theme": "export const openTheme = () => globalThis.__windowSlotTest.calls.push(['theme']);",
-  "./topbar": "export const focusSearch = () => {};",
-  "./track-editor": "export const openTrackEditor = (id) => globalThis.__windowSlotTest.calls.push(['track-editor', id]);",
+  "./popup-seek-time": "export const openSeekTime = () => globalThis.__windowSlotTest.calls.push(['jump']);",
+  "./modal-settings": "export const openSettings = () => globalThis.__windowSlotTest.calls.push(['open-settings']);",
+  "./page-song-editor": "export const openSongEditor = (id) => globalThis.__windowSlotTest.calls.push(['song-editor', id]);",
+  "./modal-theme": "export const openTheme = () => globalThis.__windowSlotTest.calls.push(['theme']);",
+  "./popup-search": "export const focusSearch = () => {};",
+  "./modal-track-editor": "export const openTrackEditor = (id) => globalThis.__windowSlotTest.calls.push(['track-editor', id]);",
 };
 
 const vite = await createServer({

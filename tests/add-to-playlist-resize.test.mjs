@@ -42,7 +42,7 @@ const vite = await createServer({
     name: "add-to-test-mocks",
     enforce: "pre",
     resolveId(source, importer) {
-      if (importer && /[\\/]src[\\/]ui[\\/]add-to-playlist\.ts$/.test(importer) && source in mocks) {
+      if (importer && /[\\/]src[\\/]ui[\\/]popup-add-to-playlist\.ts$/.test(importer) && source in mocks) {
         return `\0add-to-test:${source}`;
       }
     },
@@ -125,7 +125,7 @@ function setup(touch) {
   return { panel, anchor, viewport, windowEvents, documentEvents };
 }
 
-const { openAddToPlaylist, closeAddToPlaylist } = await vite.ssrLoadModule("/src/ui/add-to-playlist.ts");
+const { openAddToPlaylist, closeAddToPlaylist } = await vite.ssrLoadModule("/src/ui/popup-add-to-playlist.ts");
 
 test("touch keyboard resize keeps search and new playlist editors within the visual viewport", () => {
   const { panel, anchor, viewport, windowEvents } = setup(true);

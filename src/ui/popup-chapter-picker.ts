@@ -2,7 +2,7 @@ import { chapterIndex, type PlaybackChapter } from "../lib/audiobook";
 import { formatDuration } from "../lib/format";
 import { getState, loadAudiobookChapters, playFromCollection, playTrackInContext, player } from "../lib/state";
 import type { Track } from "../types";
-import { claimPopup, listenForBackdropPress, releasePopup } from "./popups";
+import { claimOverlay, listenForBackdropPress, releaseOverlay } from "./overlay-coordinator";
 
 const DIALOG_MS = 220;
 let open: ((trackId: string, collectionId: string | null) => void) | null = null;
@@ -35,7 +35,7 @@ export function mountChapterPicker(): void {
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
       dialog.close();
-      releasePopup(close);
+      releaseOverlay(close);
     }, DIALOG_MS);
   };
   const paint = (): void => {
@@ -60,7 +60,7 @@ export function mountChapterPicker(): void {
     position.textContent = "";
     if (closeTimer !== null) window.clearTimeout(closeTimer);
     closeTimer = null;
-    claimPopup(close);
+    claimOverlay(close);
     dialog.classList.add("is-closed");
     if (!dialog.open) dialog.showModal();
     void dialog.offsetWidth;

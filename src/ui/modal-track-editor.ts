@@ -1,7 +1,7 @@
 import { device, isTouch } from "../lib/device";
 import { editTrack, getState } from "../lib/state";
 import type { TrackMetadata } from "../types";
-import { claimPopup, listenForBackdropPress, releasePopup } from "./popups";
+import { claimOverlay, listenForBackdropPress, releaseOverlay } from "./overlay-coordinator";
 
 const DIALOG_MS = 220;
 
@@ -38,7 +38,7 @@ export function mountTrackEditor(): void {
       closeTimer = null;
       dialog.close();
       currentId = null;
-      releasePopup(close);
+      releaseOverlay(close);
     }, DIALOG_MS);
   };
 
@@ -58,7 +58,7 @@ export function mountTrackEditor(): void {
     field("title").setCustomValidity("");
     error.hidden = true;
     error.textContent = "";
-    claimPopup(close);
+    claimOverlay(close);
     dialog.classList.add("is-closed");
     if (!dialog.open) {
       dialog.showModal();

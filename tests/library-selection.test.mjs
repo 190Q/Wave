@@ -40,11 +40,11 @@ const mocks = {
       setSort = () => {}, shuffleCollection = (id) => context.shuffledCollections.push(id),
       toggleLibrary = () => {}, toggleLikeTrack = () => {};
   `,
-  "./add-to-playlist": "export const closeAddToPlaylist = () => {}, openAddToPlaylist = () => {};",
+  "./popup-add-to-playlist": "export const closeAddToPlaylist = () => {}, openAddToPlaylist = () => {};",
   "./artwork": 'export const collectionCoverHtml = () => "", plainCoverStyle = () => "";',
-  "./bookmarks": "export const openBookmarks = (id) => globalThis.__librarySelectionTest.bookmarkPicks.push(id);",
-  "./chapter-picker": "export const openChapterPicker = (id, collection) => globalThis.__librarySelectionTest.chapterPicks.push({ id, collection });",
-  "./confirm": `
+  "./modal-bookmarks": "export const openBookmarks = (id) => globalThis.__librarySelectionTest.bookmarkPicks.push(id);",
+  "./popup-chapter-picker": "export const openChapterPicker = (id, collection) => globalThis.__librarySelectionTest.chapterPicks.push({ id, collection });",
+  "./popup-confirm": `
     export const confirmDialog = async (options) => { globalThis.__librarySelectionTest.confirmed.push(options); return true; };
     export const promptDialog = async (...args) => {
       globalThis.__librarySelectionTest.prompted.push(args);
@@ -53,16 +53,16 @@ const mocks = {
   `,
   "./covers": "export const hydrateCovers = () => {};",
   "./icons": "export const fillIcons = () => {};",
-  "./import-dialog": "export const openImport = () => {};",
-  "./menu": `
+  "./modal-import": "export const openImport = () => {};",
+  "./popup-menu": `
     export const openMenu = (anchor, items, at, options) => {
       globalThis.__librarySelectionTest.menu = { anchor, items, at, options };
     };
   `,
   "./modal-navigation": "export const animateNavigation = () => {}, onHorizontalSwipe = () => {};",
-  "./track-editor": "export const openTrackEditor = () => {};",
-  "./seek-time": "export const openSeekTime = () => {};",
-  "./song-editor": "export const openSongEditor = (id) => globalThis.__librarySelectionTest.edited.push(id);",
+  "./modal-track-editor": "export const openTrackEditor = () => {};",
+  "./popup-seek-time": "export const openSeekTime = () => {};",
+  "./page-song-editor": "export const openSongEditor = (id) => globalThis.__librarySelectionTest.edited.push(id);",
 };
 
 const vite = await createServer({

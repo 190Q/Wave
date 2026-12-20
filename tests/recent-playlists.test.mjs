@@ -43,7 +43,7 @@ const vite = await createServer({
     name: "recents-test-mocks",
     enforce: "pre",
     resolveId(source, importer) {
-      if (importer && /[\\/]src[\\/]ui[\\/]topbar\.ts$/.test(importer) && source in mocks) {
+      if (importer && /[\\/]src[\\/]ui[\\/](topbar|popup-search)\.ts$/.test(importer) && source in mocks) {
         return `\0recents-test:${source}`;
       }
     },

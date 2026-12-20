@@ -30,8 +30,8 @@ const mocks = {
     export const installUpdate = async () => { context().installs += 1; };
     export const setNotice = () => {};
   `,
-  "./popups": `export const claimPopup = () => {}; export const releasePopup = () => {};
-    export { listenForBackdropPress } from "/src/ui/popups.ts";`,
+  "./overlay-coordinator": `export const claimOverlay = () => {}; export const releaseOverlay = () => {};
+    export { listenForBackdropPress } from "/src/ui/overlay-coordinator.ts";`,
 };
 
 const vite = await createServer({
@@ -46,7 +46,7 @@ const vite = await createServer({
     name: "update-test-mocks",
     enforce: "pre",
     resolveId(source, importer) {
-      if (importer && /[\\/]src[\\/]ui[\\/](update|swipe-dismiss)\.ts$/.test(importer) && source in mocks) {
+      if (importer && /[\\/]src[\\/]ui[\\/](modal-update|swipe-dismiss)\.ts$/.test(importer) && source in mocks) {
         return `\0update-test:${source}`;
       }
     },
@@ -116,7 +116,7 @@ function setup(device = "android") {
   return { context, elements };
 }
 
-const { mountUpdate, openUpdate } = await vite.ssrLoadModule("/src/ui/update.ts");
+const { mountUpdate, openUpdate } = await vite.ssrLoadModule("/src/ui/modal-update.ts");
 
 test("the update backdrop ignores releases from inside and closes on a backdrop press", () => {
   for (const device of ["desktop", "android"]) {

@@ -1,29 +1,23 @@
-/** Told to a popup when another one has taken the screen. */
 type Dismiss = () => void;
 
-/** The popup holding the screen, `null` while there is none. */
 let showing: Dismiss | null = null;
 let suspended: Dismiss[] = [];
 let deferred: Dismiss[] = [];
 
-export function suspendPopup(): void {
+export function suspendOverlay(): void {
   suspended = [...deferred, ...(showing ? [showing] : [])];
   showing = null;
   deferred = [];
 }
 
-export function resumePopup(): void {
+export function resumeOverlay(): void {
   if (showing === null) showing = suspended.pop() ?? null;
   deferred.push(...suspended);
   suspended = [];
 }
 
-/**
- * Marks a popup as the one on screen. Whatever held the screen before it is
- * told to go, so only the newest popup is ever left standing. A popup already
- * on screen claims it again rather than dismissing itself.
- */
-export function claimPopup(dismiss: Dismiss): void {
+/** Dismisses the previous overlay when a different one takes its place. */
+export function claimOverlay(dismiss: Dismiss): void {
   const previous = showing;
   showing = dismiss;
   if (previous !== null && previous !== dismiss) {
@@ -33,18 +27,17 @@ export function claimPopup(dismiss: Dismiss): void {
   deferred = deferred.filter((item) => item !== dismiss);
 }
 
-export function claimPopupIfFree(dismiss: Dismiss): void {
+export function claimOverlayIfFree(dismiss: Dismiss): void {
   if (showing === null) {
     showing = dismiss;
   }
 }
 
-export function isOtherPopupShowing(dismiss: Dismiss): boolean {
+export function isOtherOverlayShowing(dismiss: Dismiss): boolean {
   return showing !== null && showing !== dismiss;
 }
 
-/** Forgets the claim, once a popup has finished closing. */
-export function releasePopup(dismiss: Dismiss): void {
+export function releaseOverlay(dismiss: Dismiss): void {
   if (showing === dismiss) {
     showing = deferred.pop() ?? null;
   }
@@ -52,27 +45,27 @@ export function releasePopup(dismiss: Dismiss): void {
   deferred = deferred.filter((item) => item !== dismiss);
 }
 
-export function dismissPopup(): void {
+export function dismissOverlay(): void {
   showing?.();
 }
 
-export async function withPopupOpen<T>(
+export async function withOverlayOpen<T>(
   dialog: HTMLDialogElement,
   dismiss: Dismiss,
   ask: () => Promise<T>,
 ): Promise<T> {
   const wasOpen = dialog.open && !dialog.classList.contains("is-closed");
   if (wasOpen) {
-    releasePopup(dismiss);
+    releaseOverlay(dismiss);
   }
   try {
     return await ask();
   } finally {
     if (wasOpen && dialog.open && !dialog.classList.contains("is-closed")) {
-      if (isOtherPopupShowing(dismiss)) {
+      if (isOtherOverlayShowing(dismiss)) {
         dismiss();
       } else {
-        claimPopup(dismiss);
+        claimOverlay(dismiss);
       }
     }
   }

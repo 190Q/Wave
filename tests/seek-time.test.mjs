@@ -35,7 +35,7 @@ const vite = await createServer({
     name: "seek-time-test-mocks",
     enforce: "pre",
     resolveId(source, importer) {
-      if (importer && /[\\/]src[\\/]ui[\\/]seek-time\.ts$/.test(importer) && source in mocks) {
+      if (importer && /[\\/]src[\\/]ui[\\/]popup-seek-time\.ts$/.test(importer) && source in mocks) {
         return `\0seek-time-test:${source}`;
       }
     },
@@ -45,7 +45,7 @@ const vite = await createServer({
   }],
 });
 after(() => vite.close());
-const { mountSeekTime, openSeekTime, parseSeekTime } = await vite.ssrLoadModule("/src/ui/seek-time.ts");
+const { mountSeekTime, openSeekTime, parseSeekTime } = await vite.ssrLoadModule("/src/ui/popup-seek-time.ts");
 const { formatDuration } = await vite.ssrLoadModule("/src/lib/format.ts");
 
 class Element {

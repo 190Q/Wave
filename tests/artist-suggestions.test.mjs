@@ -130,7 +130,7 @@ for (const device of ["desktop", "android"]) {
       await page.locator("#confirm-dialog:not([open])").waitFor({ state: "attached" });
 
       await page.evaluate(async () => {
-        const confirm = await import("/src/ui/confirm.ts");
+        const confirm = await import("/src/ui/popup-confirm.ts");
         void confirm.promptDialog("Plain prompt", "Name", "Save").then((value) => { window.plainPromptResult = value; });
       });
       assert.equal(await input.getAttribute("role"), null);

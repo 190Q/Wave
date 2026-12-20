@@ -1,6 +1,6 @@
 import { device } from "../lib/device";
 import { dialogFits } from "./fit";
-import { listenForPress } from "./popups";
+import { listenForPress } from "./overlay-coordinator";
 
 /** How far a drop keeps off the bottom of the window. */
 const MARGIN = 8;

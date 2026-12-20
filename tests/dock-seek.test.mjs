@@ -30,9 +30,9 @@ const mocks = {
     export const toggleLikeTrack = (id) => globalThis.__dockTest.likedTracks.push(id);
     export const toggleQueue = () => {};
   `,
-  "./bookmarks": "export const openBookmarkEditor = (id) => globalThis.__dockTest.bookmarks.push(id);",
+  "./popup-bookmark-editor": "export const openBookmarkEditor = (id) => globalThis.__dockTest.bookmarks.push(id);",
   "./touch": "export const mountTouch = () => {};",
-  "./seek-time": "export const openSeekTime = () => { globalThis.__dockTest.opens += 1; };",
+  "./popup-seek-time": "export const openSeekTime = () => { globalThis.__dockTest.opens += 1; };",
 };
 
 const context = {

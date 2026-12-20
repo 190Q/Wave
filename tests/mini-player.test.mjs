@@ -47,9 +47,9 @@ const mocks = {
     };
   `,
   "../lib/motion": "export const reduceMotionActive = () => true; export const subscribeMotion = () => {};",
-  "./popups": `
-    export const suspendPopup = () => { globalThis.__miniTest.suspended++; };
-    export const resumePopup = () => { globalThis.__miniTest.restored++; };
+  "./overlay-coordinator": `
+    export const suspendOverlay = () => { globalThis.__miniTest.suspended++; };
+    export const resumeOverlay = () => { globalThis.__miniTest.restored++; };
   `,
 };
 
@@ -77,7 +77,7 @@ const vite = await createServer({
 after(() => vite.close());
 const { mountMiniPlayer } = await vite.ssrLoadModule("/src/ui/mini-player.ts");
 const { mountDockTitle } = await vite.ssrLoadModule("/src/ui/dock-title.ts");
-const popups = await vite.ssrLoadModule("/src/ui/popups.ts");
+const popups = await vite.ssrLoadModule("/src/ui/overlay-coordinator.ts");
 
 function element() {
   const classes = new Set();
@@ -291,24 +291,24 @@ test("mini mode resumes the interface once, including after a rapid re-entry", (
 
 test("popup ownership survives new mini-player popups and repeated transitions", () => {
   const closed = [];
-  const editor = () => { closed.push("editor"); popups.releasePopup(editor); };
-  const seek = () => { closed.push("seek"); popups.releasePopup(seek); };
-  popups.claimPopup(editor);
-  popups.suspendPopup();
-  popups.claimPopup(seek);
-  popups.resumePopup();
-  popups.suspendPopup();
-  popups.releasePopup(seek);
-  popups.resumePopup();
-  popups.dismissPopup();
+  const editor = () => { closed.push("editor"); popups.releaseOverlay(editor); };
+  const seek = () => { closed.push("seek"); popups.releaseOverlay(seek); };
+  popups.claimOverlay(editor);
+  popups.suspendOverlay();
+  popups.claimOverlay(seek);
+  popups.resumeOverlay();
+  popups.suspendOverlay();
+  popups.releaseOverlay(seek);
+  popups.resumeOverlay();
+  popups.dismissOverlay();
   assert.deepEqual(closed, ["editor"]);
 
-  popups.claimPopup(editor);
-  popups.suspendPopup();
-  popups.claimPopup(seek);
-  popups.resumePopup();
-  popups.dismissPopup();
-  popups.dismissPopup();
+  popups.claimOverlay(editor);
+  popups.suspendOverlay();
+  popups.claimOverlay(seek);
+  popups.resumeOverlay();
+  popups.dismissOverlay();
+  popups.dismissOverlay();
   assert.deepEqual(closed, ["editor", "seek", "editor"]);
 });
 

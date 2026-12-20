@@ -2,7 +2,7 @@ import { escapeHtml } from "../lib/format";
 import { scoreItems } from "../lib/search";
 import type { SearchAlgorithm } from "../types";
 import { highlightHtml } from "./highlight";
-import { claimPopup, listenForBackdropPress, releasePopup } from "./popups";
+import { claimOverlay, listenForBackdropPress, releaseOverlay } from "./overlay-coordinator";
 import { mountSuggestionPicker } from "./suggestion-picker";
 
 const DIALOG_MS = 220;
@@ -89,7 +89,7 @@ export function mountConfirm(): void {
       window.clearTimeout(closeTimer);
       closeTimer = null;
     }
-    claimPopup(dismissed);
+    claimOverlay(dismissed);
     // Start collapsed, then let the stylesheet play it in.
     dialog.classList.add("is-closed");
     if (!dialog.open) {
@@ -112,7 +112,7 @@ export function mountConfirm(): void {
       const resolve = settle;
       settle = null;
       resolve?.(answer);
-      releasePopup(dismissed);
+      releaseOverlay(dismissed);
     }, DIALOG_MS);
   };
 

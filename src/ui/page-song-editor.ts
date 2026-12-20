@@ -15,13 +15,13 @@ import {
   connectPreviewAudio, createCutPreviewOutput, getState, player, previewAudioPath, previewStagedAudioPath, saveEditedSong,
 } from "../lib/state";
 import type { AudioCut, EditorCutRecord, Track } from "../types";
-import { confirmDialog } from "./confirm";
+import { confirmDialog } from "./popup-confirm";
 import { fillIcons } from "./icons";
-import { closeMenu, openMenu, type MenuItem } from "./menu";
+import { closeMenu, openMenu, type MenuItem } from "./popup-menu";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { paintMovingHighlight } from "./moving-highlight";
-import { claimPopup, claimPopupIfFree, isOtherPopupShowing, listenForBackdropPress, releasePopup } from "./popups";
-import { createSongEditor } from "./song-editor-markup";
+import { claimOverlay, claimOverlayIfFree, isOtherOverlayShowing, listenForBackdropPress, releaseOverlay } from "./overlay-coordinator";
+import { createSongEditor } from "./page-song-editor-markup";
 
 interface EditorSnapshot {
   lyrics: EditorLyrics;
@@ -342,7 +342,7 @@ function mountSongEditor(): void {
   const finishClose = (): void => {
     closeTimer = null;
     modal.hidden = true;
-    releasePopup(dismissEditor);
+    releaseOverlay(dismissEditor);
   };
   const forceClose = (): void => {
     if (modal.hidden || busy) return;
@@ -384,7 +384,7 @@ function mountSongEditor(): void {
     if (dirty()) {
       confirming = true;
       const currentGeneration = generation;
-      releasePopup(dismissEditor);
+      releaseOverlay(dismissEditor);
       void confirmDialog({
         title: "Discard unsaved changes?",
         message: "Your changes to the audio and lyrics will be lost.",
@@ -394,7 +394,7 @@ function mountSongEditor(): void {
         confirming = false;
         if (currentGeneration !== generation || modal.hidden) return;
         if (confirmed) forceClose();
-        else claimPopupIfFree(dismissEditor);
+        else claimOverlayIfFree(dismissEditor);
       });
     } else {
       forceClose();
@@ -962,7 +962,7 @@ function mountSongEditor(): void {
     lyricFile.value = "";
     player.pause();
     player.finishTransitions();
-    claimPopup(dismissEditor);
+    claimOverlay(dismissEditor);
     modal.hidden = false;
     modal.classList.add("is-closed");
     void panel.offsetWidth;
@@ -1022,7 +1022,7 @@ function mountSongEditor(): void {
     if (direction === "right" && lower.dataset.tab === "cuts") setTab("lyrics", true);
   };
   const canSwipeTabs = (): boolean =>
-    device() !== "desktop" && !modal.hidden && !body.inert && !confirming && !isOtherPopupShowing(dismissEditor);
+    device() !== "desktop" && !modal.hidden && !body.inert && !confirming && !isOtherOverlayShowing(dismissEditor);
   onHorizontalSwipe(lower, swipeTab, canSwipeTabs);
   onHorizontalSwipe(tabs, swipeTab, canSwipeTabs);
   selectModeButton.addEventListener("click", () => setSelectMode(!selectingRange));
@@ -1152,7 +1152,7 @@ function mountSongEditor(): void {
       }
       return;
     }
-    if (isOtherPopupShowing(dismissEditor)) return;
+    if (isOtherOverlayShowing(dismissEditor)) return;
     if (redoShortcut) event.preventDefault();
     const shortcutListKey = event.code === "Backquote" && event.shiftKey
       && !event.ctrlKey && !event.altKey && !event.metaKey;
@@ -1268,7 +1268,7 @@ function mountSongEditor(): void {
           spacePauseOnRelease = true;
           spaceTimer = window.setTimeout(() => {
             spaceTimer = null;
-            if (!spaceDown || !playing() || modal.hidden || confirming || isOtherPopupShowing(dismissEditor)) return;
+            if (!spaceDown || !playing() || modal.hidden || confirming || isOtherOverlayShowing(dismissEditor)) return;
             spaceFast = true;
             spacePauseOnRelease = false;
             if (preview) preview.setPlaybackRate(2);
@@ -1360,7 +1360,7 @@ function mountSongEditor(): void {
   window.addEventListener("keyup", (event) => {
     if (event.code !== "Space" || !spaceDown) return;
     event.preventDefault();
-    const pause = spacePauseOnRelease && playing() && !modal.hidden && !confirming && !isOtherPopupShowing(dismissEditor);
+    const pause = spacePauseOnRelease && playing() && !modal.hidden && !confirming && !isOtherOverlayShowing(dismissEditor);
     resetSpace();
     if (pause) togglePlay();
   }, true);
@@ -1665,7 +1665,7 @@ function mountSongEditor(): void {
 
   modal.addEventListener("contextmenu", (event) => {
     if (!shortcutsBackdrop.hidden) { event.preventDefault(); return; }
-    if (busy || !loaded || confirming || (isOtherPopupShowing(dismissEditor) && !editorMenuOpen)) return;
+    if (busy || !loaded || confirming || (isOtherOverlayShowing(dismissEditor) && !editorMenuOpen)) return;
     const target = event.target as HTMLElement;
     if (target.closest("input, textarea, select, [contenteditable]")) return;
     event.preventDefault();
@@ -1690,12 +1690,12 @@ function mountSongEditor(): void {
         { label: "Set cut end here", action: () => setEnd(at) },
       );
     }
-    releasePopup(dismissEditor);
+    releaseOverlay(dismissEditor);
     editorMenuOpen = true;
     openMenu(modal, items, { x: event.clientX, y: event.clientY }, {
       onClose: () => {
         editorMenuOpen = false;
-        if (!modal.hidden && !confirming) claimPopupIfFree(dismissEditor);
+        if (!modal.hidden && !confirming) claimOverlayIfFree(dismissEditor);
       },
     });
   });

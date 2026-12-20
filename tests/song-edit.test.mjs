@@ -137,8 +137,8 @@ test("shared and phone markup leave the editor to its lazy-loaded module", async
 });
 
 test("the editor offers both cut modes and describes their effects", async () => {
-  const markup = await readFile(new URL("../src/ui/song-editor-markup.ts", import.meta.url), "utf8");
-  const editor = await readFile(new URL("../src/ui/song-editor.ts", import.meta.url), "utf8");
+  const markup = await readFile(new URL("../src/ui/page-song-editor-markup.ts", import.meta.url), "utf8");
+  const editor = await readFile(new URL("../src/ui/page-song-editor.ts", import.meta.url), "utf8");
   assert.match(markup, /id="song-editor-cut-audio-only"[^>]*aria-pressed="true">Audio only/);
   assert.match(markup, /id="song-editor-cut-audio-lyrics"[^>]*aria-pressed="false">Audio and lyrics/);
   assert.match(editor, /Timed lines in the cut are removed; later lines move with the audio/);
@@ -157,7 +157,7 @@ test("audio editor shortcuts share the settings reference", async () => {
   const { shortcutResultsHtml } = await vite.ssrLoadModule("/src/ui/shortcuts-settings.ts");
   const { escapeHtml } = await vite.ssrLoadModule("/src/lib/format.ts");
   const settings = shortcutResultsHtml("", "editor");
-  const markup = await readFile(new URL("../src/ui/song-editor-markup.ts", import.meta.url), "utf8");
+  const markup = await readFile(new URL("../src/ui/page-song-editor-markup.ts", import.meta.url), "utf8");
   for (const group of groups) {
     for (const bind of group.binds) assert.ok(settings.includes(escapeHtml(bind.action)));
   }

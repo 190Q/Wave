@@ -38,8 +38,8 @@ const mocks = {
     };
     export const exportDiagnostics = async () => { context().diagnosticActions.push("export"); return true; };
   `,
-  "./confirm": `
-    import { confirmDialog as realConfirm } from "/src/ui/confirm.ts";
+  "./popup-confirm": `
+    import { confirmDialog as realConfirm } from "/src/ui/popup-confirm.ts";
     export const confirmDialog = (options) => globalThis.__settingsTest.realDialogs
       ? realConfirm(options) : Promise.resolve(globalThis.__settingsTest.confirm);
     export const promptDialog = async () => null;
@@ -99,15 +99,15 @@ const mocks = {
       toggle: () => show(), dismiss() {}, refresh() {}, fit() {}, isOpen: false,
     });
   `,
-  "./bookmarks": "export const openBookmarks = () => {};",
+  "./modal-bookmarks": "export const openBookmarks = () => {};",
   "./collection-picker": `
     export const mountCollectionPicker = () => ({ close() {}, isOpen: false });
   `,
   "./suggestion-picker": `
     export const mountSuggestionPicker = () => ({ close() {}, isOpen: false });
   `,
-  "./eq": "export const openEq = () => {};",
-  "./theme": "export const openTheme = () => {};",
+  "./page-equaliser": "export const openEq = () => {};",
+  "./modal-theme": "export const openTheme = () => {};",
   "./icons": "export const fillIcons = () => {};",
   "./modal-navigation": "export const onHorizontalSwipe = () => () => {}; export const animateNavigation = () => {};",
   "./picker": `
@@ -139,8 +139,8 @@ const mocks = {
       };
     };
   `,
-  "./popups": `export * from "/src/ui/popups.ts";`,
-  "./update": "export const openUpdate = () => { globalThis.__settingsTest.updateOpens += 1; };",
+  "./overlay-coordinator": `export * from "/src/ui/overlay-coordinator.ts";`,
+  "./modal-update": "export const openUpdate = () => { globalThis.__settingsTest.updateOpens += 1; };",
 };
 
 const vite = await createServer({
@@ -154,7 +154,7 @@ const vite = await createServer({
     name: "settings-test-mocks",
     enforce: "pre",
     resolveId(source, importer) {
-      if (importer && /[\\/]src[\\/]ui[\\/]settings\.ts$/.test(importer) && source in mocks) {
+      if (importer && /[\\/]src[\\/]ui[\\/]modal-settings\.ts$/.test(importer) && source in mocks) {
         return `\0settings-test:${source}`;
       }
     },
@@ -324,11 +324,11 @@ function setup(device = "desktop", androidPlatform = false) {
 }
 
 globalThis.navigator ??= { userAgent: "" };
-const { mountSettings, openSettings } = await vite.ssrLoadModule("/src/ui/settings.ts");
+const { mountSettings, openSettings } = await vite.ssrLoadModule("/src/ui/modal-settings.ts");
 const { slotChoices, shortcutResultsHtml } = await vite.ssrLoadModule("/src/ui/shortcuts-settings.ts");
 const { KEYBIND_GROUPS, SLOT_ACTIONS } = await vite.ssrLoadModule("/src/lib/keybinds.ts");
-const { mountConfirm } = await vite.ssrLoadModule("/src/ui/confirm.ts");
-const { claimPopup, releasePopup } = await vite.ssrLoadModule("/src/ui/popups.ts");
+const { mountConfirm } = await vite.ssrLoadModule("/src/ui/popup-confirm.ts");
+const { claimOverlay, releaseOverlay } = await vite.ssrLoadModule("/src/ui/overlay-coordinator.ts");
 const { setAndroidPlatform } = await vite.ssrLoadModule("\0settings-test:../lib/device");
 
 test("shortcut settings use every real action and keybind, including ungrouped actions", () => {
@@ -725,9 +725,9 @@ test("deleting a CPU diagnostic keeps settings and its saved changes open", asyn
     assert.deepEqual(context.saved, [{ resumeOnLaunch: true }]);
 
     const otherPopup = () => {};
-    claimPopup(otherPopup);
+    claimOverlay(otherPopup);
     assert.equal(dialog.classList.contains("is-closed"), true);
-    releasePopup(otherPopup);
+    releaseOverlay(otherPopup);
     flush();
   }
 });
@@ -755,13 +755,13 @@ test("a different popup dismisses both the CPU confirmation and settings", async
   assert.equal(elements["confirm-dialog"].open, true);
   assert.equal(dialog.classList.contains("is-closed"), false);
   const otherPopup = () => {};
-  claimPopup(otherPopup);
+  claimOverlay(otherPopup);
   flush();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(elements["confirm-dialog"].open, false);
   assert.equal(dialog.classList.contains("is-closed"), true);
   assert.deepEqual(context.diagnosticActions, []);
-  releasePopup(otherPopup);
+  releaseOverlay(otherPopup);
   flush();
 });
 

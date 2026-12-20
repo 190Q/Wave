@@ -135,10 +135,10 @@ const vite = await createServer({
     name: "import-compact-test-mocks",
     enforce: "pre",
     resolveId(source, importer) {
-      if (source === "./popups" && importer && /[\\/]src[\\/]ui[\\/]drop\.ts$/.test(importer)) {
+      if (source === "./overlay-coordinator" && importer && /[\\/]src[\\/]ui[\\/]drop\.ts$/.test(importer)) {
         return;
       }
-      if (importer && /[\\/]src[\\/]ui[\\/](import-dialog|drop)\.ts$/.test(importer) && source in mocks) {
+      if (importer && /[\\/]src[\\/]ui[\\/](modal-import|drop)\.ts$/.test(importer) && source in mocks) {
         return `\0import-compact-test:${source}`;
       }
     },
@@ -244,9 +244,9 @@ function clickImport(elements, action) {
   });
 }
 
-const { mountImportDialog } = await vite.ssrLoadModule("/src/ui/import-dialog.ts");
-const { mountConfirm } = await vite.ssrLoadModule("/src/ui/confirm.ts");
-const { claimPopup } = await vite.ssrLoadModule("/src/ui/popups.ts");
+const { mountImportDialog } = await vite.ssrLoadModule("/src/ui/modal-import.ts");
+const { mountConfirm } = await vite.ssrLoadModule("/src/ui/popup-confirm.ts");
+const { claimOverlay } = await vite.ssrLoadModule("/src/ui/overlay-coordinator.ts");
 
 test("credential forms survive status updates, save and report errors", async () => {
   for (const service of ["spotify", "tidal"]) {
@@ -1327,7 +1327,7 @@ test("a different popup dismisses both the confirmation and the import panel", a
   elements["import-open"].dispatch("click");
   clickImport(elements, "folder");
   const answer = context.chooseFolder();
-  claimPopup(() => {});
+  claimOverlay(() => {});
   assert.equal(await answer, null);
   assert.equal(dialog.classList.contains("is-closed"), true);
 });

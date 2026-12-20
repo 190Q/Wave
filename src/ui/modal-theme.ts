@@ -21,7 +21,7 @@ import {
   themeColour,
 } from "../lib/state";
 import { fillIcons } from "./icons";
-import { claimPopup, isOtherPopupShowing, listenForBackdropPress, releasePopup } from "./popups";
+import { claimOverlay, isOtherOverlayShowing, listenForBackdropPress, releaseOverlay } from "./overlay-coordinator";
 import { themeWipe } from "./wipe";
 
 /** Matches the dialog's open/close transition in the stylesheet. */
@@ -138,7 +138,7 @@ export function mountTheme(): void {
       window.clearTimeout(closeTimer);
       closeTimer = null;
     }
-    claimPopup(dismissDialog);
+    claimOverlay(dismissDialog);
     // Start collapsed, then let the stylesheet play it in.
     dialog.classList.add("is-closed");
     if (!dialog.open) {
@@ -160,10 +160,10 @@ export function mountTheme(): void {
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
       dialog.close();
-      releasePopup(dismissDialog);
+      releaseOverlay(dismissDialog);
       const restore = onClose;
       onClose = undefined;
-      if (!isOtherPopupShowing(dismissDialog) && !document.documentElement.classList.contains("is-mini-player")) {
+      if (!isOtherOverlayShowing(dismissDialog) && !document.documentElement.classList.contains("is-mini-player")) {
         restore?.();
       }
     }, DIALOG_MS);

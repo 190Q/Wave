@@ -17,7 +17,7 @@ const vite = await createServer({
     name: "menu-viewport-test-device",
     enforce: "pre",
     resolveId(source, importer) {
-      if (importer && /[\\/]src[\\/]ui[\\/]menu\.ts$/.test(importer) && source === "../lib/device") {
+      if (importer && /[\\/]src[\\/]ui[\\/]popup-menu\.ts$/.test(importer) && source === "../lib/device") {
         return "\0menu-viewport-test:device";
       }
     },
@@ -62,7 +62,7 @@ globalThis.window = {
   removeEventListener() {},
 };
 
-const { openMenu, closeMenu } = await vite.ssrLoadModule("/src/ui/menu.ts");
+const { openMenu, closeMenu } = await vite.ssrLoadModule("/src/ui/popup-menu.ts");
 const anchor = { closest: () => null, getBoundingClientRect: () => ({ top: 100, right: 120, bottom: 140 }) };
 const items = Array.from({ length: 9 }, (_, index) => ({ label: `Action ${index}`, action() {} }));
 

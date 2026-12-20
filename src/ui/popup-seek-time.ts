@@ -1,7 +1,7 @@
 import { isTouch } from "../lib/device";
 import { formatDuration } from "../lib/format";
 import { player } from "../lib/state";
-import { claimPopup, listenForBackdropPress, releasePopup } from "./popups";
+import { claimOverlay, listenForBackdropPress, releaseOverlay } from "./overlay-coordinator";
 
 const DIALOG_MS = 220;
 
@@ -47,7 +47,7 @@ export function mountSeekTime(): void {
       closeTimer = null;
       dialog.close();
       currentId = null;
-      releasePopup(close);
+      releaseOverlay(close);
     }, DIALOG_MS);
   };
 
@@ -71,7 +71,7 @@ export function mountSeekTime(): void {
     input.value = formatDuration(snapshot.positionMs);
     hint.textContent = `Enter seconds, m:ss or h:mm:ss${snapshot.durationMs > 0 ? `, up to ${formatDuration(snapshot.durationMs)}` : ""}.`;
     clearError();
-    claimPopup(close);
+    claimOverlay(close);
     dialog.classList.add("is-closed");
     if (!dialog.open) {
       dialog.showModal();

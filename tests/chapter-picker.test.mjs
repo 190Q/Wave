@@ -14,7 +14,7 @@ const vite = await createServer({
     name: "chapter-picker-mocks",
     enforce: "pre",
     resolveId(source, importer) {
-      if (source === "../lib/state" && /[\\/]chapter-picker\.ts$/.test(importer ?? "")) return "\0chapter-picker-state";
+      if (source === "../lib/state" && /[\\/]popup-chapter-picker\.ts$/.test(importer ?? "")) return "\0chapter-picker-state";
     },
     load(id) {
       if (id !== "\0chapter-picker-state") return;
@@ -74,7 +74,7 @@ test("chapter picker ignores stale reads and plays the chosen chapter of the sel
       play() { this.playing = true; },
     },
   };
-  const { mountChapterPicker, openChapterPicker } = await vite.ssrLoadModule("/src/ui/chapter-picker.ts");
+  const { mountChapterPicker, openChapterPicker } = await vite.ssrLoadModule("/src/ui/popup-chapter-picker.ts");
   mountChapterPicker();
   openChapterPicker("first", null);
   openChapterPicker("second", "books");

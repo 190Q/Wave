@@ -1,9 +1,8 @@
 import { iconMarkup, type IconName } from "../assets/icons/index";
 import { device, insets, isTouch, ZERO_INSETS } from "../lib/device";
 import { escapeHtml } from "../lib/format";
-import { claimPopup, listenForPress, releasePopup } from "./popups";
-
-const MENU_SHEET_MS = 220;
+import { closeMenuSheet, openMenuSheet } from "./bottom-sheet-menu";
+import { claimOverlay, listenForPress, releaseOverlay } from "./overlay-coordinator";
 
 export interface MenuItem {
   label: string;
@@ -39,7 +38,7 @@ export function openMenu(
     return;
   }
 
-  claimPopup(closeMenu);
+  claimOverlay(closeMenu);
 
   const menu = document.createElement("div");
   menu.className = "menu";
@@ -75,18 +74,7 @@ export function openMenu(
   if (!phoneSheet) {
     position(menu, anchor, at, options?.fitViewport === true);
   } else {
-    menu.classList.add("is-phone-sheet", "is-closed");
-    if (options?.picker) menu.classList.add("is-picker");
-    scrim = document.createElement("div");
-    scrim.className = "menu-scrim";
-    scrim.classList.add("is-closed");
-    scrim.addEventListener("click", (event) => {
-      if (!event.defaultPrevented) closeMenu();
-    });
-    host.appendChild(scrim);
-    void menu.offsetWidth;
-    menu.classList.remove("is-closed");
-    scrim.classList.remove("is-closed");
+    scrim = openMenuSheet(menu, host, options?.picker === true, closeMenu);
   }
 
   const onOutsidePress = (event: Event) => {
@@ -182,23 +170,12 @@ export function closeMenu(): void {
   open = null;
   scrim = null;
   if (closingMenu && closingScrim) {
-    closingMenu.inert = true;
-    closingMenu.classList.add("is-closed");
-    closingScrim.classList.add("is-closed");
-    const remove = (): void => {
-      closingMenu.remove();
-      closingScrim.remove();
-    };
-    if (closingMenu.getAnimations?.().length === 0) {
-      remove();
-    } else {
-      window.setTimeout(remove, MENU_SHEET_MS);
-    }
+    closeMenuSheet(closingMenu, closingScrim);
   } else {
     closingMenu?.remove();
     closingScrim?.remove();
   }
-  releasePopup(closeMenu);
+  releaseOverlay(closeMenu);
   const closed = onClose;
   onClose = null;
   closed?.();

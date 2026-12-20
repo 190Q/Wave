@@ -12,7 +12,7 @@ import type { Playlist } from "../types";
 import { mosaicHtml } from "./artwork";
 import { hydrateCovers, releaseCovers } from "./covers";
 import { fillIcons } from "./icons";
-import { listenForPress } from "./popups";
+import { listenForPress } from "./overlay-coordinator";
 
 /** The panel that is up, so opening another one replaces it. */
 let dismiss: (() => void) | null = null;

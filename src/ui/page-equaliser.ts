@@ -36,7 +36,7 @@ import type { EqBand, EqBandKind, EqContextKind, EqPreset } from "../types";
 import { highlightHtml } from "./highlight";
 import { fillIcons } from "./icons";
 import { placePicker, windowFrame } from "./picker";
-import { claimPopup, releasePopup } from "./popups";
+import { claimOverlay, releaseOverlay } from "./overlay-coordinator";
 import { createSelector } from "./selector";
 import { paintSwitch } from "./switch";
 
@@ -1121,7 +1121,7 @@ export function mountEq(): void {
   const finishClose = (): void => {
     closeTimer = null;
     modal.hidden = true;
-    releasePopup(close);
+    releaseOverlay(close);
   };
 
   const close = (): void => {
@@ -1151,7 +1151,7 @@ export function mountEq(): void {
       return;
     }
 
-    claimPopup(close);
+    claimOverlay(close);
     modal.hidden = false;
     // A first look at the equaliser starts from a full set of bands.
     seedEqBands();

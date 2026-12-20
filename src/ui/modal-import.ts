@@ -54,14 +54,14 @@ import type {
   TidalAccount,
   TidalQuality,
 } from "../types";
-import { choiceDialog, confirmDialog } from "./confirm";
+import { choiceDialog, confirmDialog } from "./popup-confirm";
 import { createPanel } from "./drop";
 import { dialogFits } from "./fit";
 import { highlightHtml } from "./highlight";
 import { fillIcons } from "./icons";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { placePicker, windowFrame } from "./picker";
-import { claimPopup, listenForBackdropPress, releasePopup, withPopupOpen } from "./popups";
+import { claimOverlay, listenForBackdropPress, releaseOverlay, withOverlayOpen } from "./overlay-coordinator";
 import { createSelector } from "./selector";
 
 const DIALOG_MS = 220;
@@ -893,7 +893,7 @@ export function mountImportDialog(): void {
     setupService = null;
     authUrl = "";
     authMessage = "";
-    claimPopup(close);
+    claimOverlay(close);
     closeCombo(true);
     bitratePicker.close();
     render();
@@ -955,7 +955,7 @@ export function mountImportDialog(): void {
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
       dialog.close();
-      releasePopup(close);
+      releaseOverlay(close);
     }, DIALOG_MS);
   };
 
@@ -985,7 +985,7 @@ export function mountImportDialog(): void {
   backButton?.addEventListener("click", backToCategories);
 
   const askWithoutClosing = <T>(ask: () => Promise<T>): Promise<T> =>
-    withPopupOpen(dialog, close, ask);
+    withOverlayOpen(dialog, close, ask);
 
   const runTidalAuth = async (action: "start" | "finish" | "sign-out"): Promise<void> => {
     if (authBusy) return;

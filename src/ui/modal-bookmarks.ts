@@ -1,40 +1,26 @@
-import { device, isTouch } from "../lib/device";
+import { device } from "../lib/device";
 import { escapeHtml, formatDuration, plural } from "../lib/format";
 import {
   deleteBookmark,
   getState,
   playTrackInContext,
   player,
-  saveBookmark,
   subscribe,
 } from "../lib/state";
-import type { Bookmark, Track } from "../types";
+import type { Track } from "../types";
 import { mosaicHtml } from "./artwork";
-import { confirmDialog } from "./confirm";
+import { confirmDialog } from "./popup-confirm";
 import { hydrateCovers, releaseCovers } from "./covers";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
-import { claimPopup, listenForBackdropPress, releasePopup, withPopupOpen } from "./popups";
-import { parseSeekTime } from "./seek-time";
+import { claimOverlay, listenForBackdropPress, releaseOverlay, withOverlayOpen } from "./overlay-coordinator";
+import { mountBookmarkEditor, showBookmarkEditor } from "./popup-bookmark-editor";
 
 const DIALOG_MS = 220;
 
 let showBrowser: ((trackId?: string) => void) | null = null;
-let showEditor: ((trackId: string, bookmark?: Bookmark) => Promise<void>) | null = null;
 
 export function openBookmarks(trackId?: string): void {
   showBrowser?.(trackId);
-}
-
-export function openBookmarkEditor(trackId: string): void {
-  void showEditor?.(trackId);
-}
-
-export function nextBookmarkName(bookmarks: readonly Bookmark[]): string {
-  const highest = bookmarks.reduce((max, bookmark) => {
-    const number = /^Bookmark (\d+)$/.exec(bookmark.name)?.[1];
-    return number ? Math.max(max, Number(number)) : max;
-  }, 0);
-  return `Bookmark ${highest + 1}`;
 }
 
 export function mountBookmarks(): void {
@@ -46,29 +32,14 @@ export function mountBookmarks(): void {
   const back = element<HTMLButtonElement>("bookmark-back");
   const close = element("bookmark-close");
   const editor = element<HTMLDialogElement>("bookmark-editor");
-  const form = element<HTMLFormElement>("bookmark-form");
-  const editorTitle = element("bookmark-editor-title");
-  const hint = element("bookmark-hint");
-  const name = element<HTMLInputElement>("bookmark-name");
-  const time = element<HTMLInputElement>("bookmark-time");
-  const error = element("bookmark-error");
-  const manage = element<HTMLButtonElement>("bookmark-manage");
-  const cancel = element("bookmark-cancel");
-  const save = element<HTMLButtonElement>("bookmark-save");
-  if (!dialog || !categories || !body || !heading || !current || !back || !close ||
-      !editor || !form || !editorTitle || !hint || !name || !time || !error || !manage || !cancel || !save) return;
+  if (!dialog || !categories || !body || !heading || !current || !back || !close || !editor) return;
+  if (!mountBookmarkEditor(dialog, editor, openBookmarks)) return;
 
   let selected: string | null = null;
   let detail = device() === "desktop";
   let listScroll = 0;
   const bodyScroll = new Map<string, number>();
   let closeTimer: number | null = null;
-  let editorTimer: number | null = null;
-  let editorTrack = "";
-  let editing: Bookmark | undefined;
-  let finishEditor: (() => void) | null = null;
-  let saving = false;
-  let editorVersion = 0;
   let painted = "";
 
   const books = (): Track[] => {
@@ -148,7 +119,7 @@ export function mountBookmarks(): void {
       closeTimer = null;
       dialog.close();
       releaseCovers(categories);
-      releasePopup(closeBrowser);
+      releaseOverlay(closeBrowser);
     }, DIALOG_MS);
   };
 
@@ -158,7 +129,7 @@ export function mountBookmarks(): void {
     closeTimer = null;
     selected = trackId ?? books().find((track) => (getState().bookmarks[track.id]?.length ?? 0) > 0)?.id ?? null;
     detail = device() === "desktop" || Boolean(trackId);
-    claimPopup(closeBrowser);
+    claimOverlay(closeBrowser);
     dialog.classList.add("is-closed");
     if (!dialog.open) dialog.showModal();
     render(true);
@@ -206,9 +177,9 @@ export function mountBookmarks(): void {
         closeBrowser();
       }
     } else if (bookmarkId?.dataset.bookmarkEdit && bookmark) {
-      void withPopupOpen(dialog, closeBrowser, () => showEditor!(trackId, bookmark));
+      void withOverlayOpen(dialog, closeBrowser, () => showBookmarkEditor(trackId, bookmark));
     } else if (bookmarkId?.dataset.bookmarkDelete && bookmark) {
-      void withPopupOpen(dialog, closeBrowser, () => confirmDialog({
+      void withOverlayOpen(dialog, closeBrowser, () => confirmDialog({
         title: "Delete bookmark",
         message: `Delete "${bookmark.name}"?`,
         confirmLabel: "Delete",
@@ -217,7 +188,7 @@ export function mountBookmarks(): void {
         if (confirmed) void deleteBookmark(trackId, bookmark.id);
       });
     } else if (target.closest("[data-bookmark-add]")) {
-      void withPopupOpen(dialog, closeBrowser, () => showEditor!(trackId));
+      void withOverlayOpen(dialog, closeBrowser, () => showBookmarkEditor(trackId));
     }
   });
 
@@ -236,108 +207,6 @@ export function mountBookmarks(): void {
   }, () => device() !== "desktop" && dialog.open && detail && !editor.open);
   subscribe(() => {
     if (dialog.open && !dialog.classList.contains("is-closed")) render();
-  });
-
-  const clearError = (): void => {
-    error.hidden = true;
-    error.textContent = "";
-    name.removeAttribute("aria-invalid");
-    time.removeAttribute("aria-invalid");
-    time.setCustomValidity("");
-    name.setCustomValidity("");
-  };
-
-  const closeEditor = (): void => {
-    if (!editor.open || editor.classList.contains("is-closed")) return;
-    editor.classList.add("is-closed");
-    editorTimer = window.setTimeout(() => {
-      editorTimer = null;
-      editor.close();
-      releasePopup(closeEditor);
-      const finish = finishEditor;
-      finishEditor = null;
-      finish?.();
-    }, DIALOG_MS);
-  };
-
-  showEditor = (trackId, bookmark) => {
-    const track = getState().tracksById.get(trackId);
-    if (!track) return Promise.resolve();
-    if (editorTimer !== null) {
-      window.clearTimeout(editorTimer);
-      editorTimer = null;
-    }
-    finishEditor?.();
-    editorVersion += 1;
-    editorTrack = trackId;
-    editing = bookmark;
-    saving = false;
-    save.disabled = false;
-    manage.hidden = Boolean(bookmark) || dialog.open;
-    editorTitle.textContent = bookmark ? "Edit bookmark" : "Add bookmark";
-    name.value = bookmark?.name ?? nextBookmarkName(getState().bookmarks[trackId] ?? []);
-    time.value = formatDuration(bookmark?.positionMs ?? (player.currentId === trackId ? player.positionMs : 0));
-    hint.textContent = `Enter seconds, m:ss or h:mm:ss${track.durationMs > 0 ? `, up to ${formatDuration(track.durationMs)}` : ""}.`;
-    clearError();
-    claimPopup(closeEditor);
-    editor.classList.add("is-closed");
-    if (!editor.open) editor.showModal();
-    void editor.offsetWidth;
-    editor.classList.remove("is-closed");
-    name.focus({ preventScroll: true });
-    if (!isTouch()) name.select();
-    return new Promise((resolve) => { finishEditor = resolve; });
-  };
-
-  cancel.addEventListener("click", closeEditor);
-  editor.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    closeEditor();
-  });
-  listenForBackdropPress(editor, closeEditor);
-  name.addEventListener("input", clearError);
-  time.addEventListener("input", clearError);
-  manage.addEventListener("click", () => {
-    const trackId = editorTrack;
-    closeEditor();
-    openBookmarks(trackId);
-  });
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    if (saving) return;
-    const track = getState().tracksById.get(editorTrack);
-    if (!track) {
-      closeEditor();
-      return;
-    }
-    const position = parseSeekTime(time.value);
-    const message = !name.value.trim() ? "Enter a bookmark name."
-      : position === null ? "Enter a time in seconds, m:ss or h:mm:ss."
-        : track.durationMs > 0 && position > track.durationMs ? `Enter a time up to ${formatDuration(track.durationMs)}.`
-          : "";
-    if (message) {
-      const input = !name.value.trim() ? name : time;
-      error.textContent = message;
-      error.hidden = false;
-      input.setAttribute("aria-invalid", "true");
-      input.setCustomValidity(message);
-      input.focus();
-      return;
-    }
-    const bookmark: Bookmark = {
-      id: editing?.id ?? `bookmark-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
-      name: name.value.trim(),
-      positionMs: position!,
-    };
-    saving = true;
-    save.disabled = true;
-    const version = editorVersion;
-    void saveBookmark(editorTrack, bookmark).then((saved) => {
-      if (version !== editorVersion) return;
-      saving = false;
-      save.disabled = false;
-      if (saved) closeEditor();
-    });
   });
 }
 

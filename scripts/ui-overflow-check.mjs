@@ -26,6 +26,7 @@ test("audiobook bookmarks can be saved, opened and edited without losing the bro
         const trackId = await page.evaluate(async () => {
           const { currentTrack, getState, player } = await import("/src/lib/state.ts");
           getState().settings.audiobookMatchMode = "any";
+          getState().settings.audiobookIdentifyByGenre = true;
           const track = currentTrack();
           track.genre = "Audiobook";
           const snapshot = player.snapshot();
@@ -102,6 +103,7 @@ test("audiobook bookmark settings and song menu open the selected book", async (
     const { trackId, emptyId } = await page.evaluate(async () => {
       const { getState, saveBookmark, player } = await import("/src/lib/state.ts");
       getState().settings.audiobookMatchMode = "any";
+      getState().settings.audiobookIdentifyByGenre = true;
       const tracks = getState().tracks.filter((track) => track.id !== player.currentId).slice(0, 31);
       for (const track of tracks) {
         track.genre = "Audiobook";
@@ -506,7 +508,7 @@ test("phone theme choices update while saving without interrupting the dialog an
           }
         });
 
-        await invoke(page, "theme", "openTheme");
+        await invoke(page, "modal-theme", "openTheme");
         await page.locator("#picker-hex").fill("#543210");
         await page.locator("#picker-apply").click();
         await page.waitForFunction(() => typeof window.releaseThemeWrite === "function");
@@ -1048,8 +1050,8 @@ test("phone bottom sheets slide in and out and respect reduced motion", async (t
       try {
         await page.waitForFunction(() => !document.documentElement.classList.contains("is-starting"));
         const transitions = await page.evaluate(async () => {
-          const { openMenu, closeMenu } = await import("/src/ui/menu.ts");
-          const { confirmDialog, promptDialog } = await import("/src/ui/confirm.ts");
+          const { openMenu, closeMenu } = await import("/src/ui/popup-menu.ts");
+          const { confirmDialog, promptDialog } = await import("/src/ui/popup-confirm.ts");
           const measure = (element) => {
             const animation = element.getAnimations().find((item) => item.transitionProperty === "transform");
             if (!animation) return null;
@@ -1098,7 +1100,7 @@ test("phone bottom sheets slide in and out and respect reduced motion", async (t
         await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({ reduceMotion: "on" }));
         await page.waitForFunction(() => document.documentElement.classList.contains("is-reduced-motion"));
         const reduced = await page.evaluate(async () => {
-          const { openMenu, closeMenu } = await import("/src/ui/menu.ts");
+          const { openMenu, closeMenu } = await import("/src/ui/popup-menu.ts");
           openMenu(document.querySelector("#search-open"), [{ label: "Test", action() {} }]);
           const menu = document.querySelector(".menu.is-phone-sheet");
           const menuTransition = getComputedStyle(menu).transitionProperty;
@@ -1689,7 +1691,7 @@ test("song context menus use a phone sheet before deletion", async (t) => {
           (await import("/src/lib/state.ts")).getState().tracksById.has(trackId), id), true);
         await page.evaluate(() => document.querySelector("#sheet-close").click());
         await page.evaluate(async () => {
-          const { openMenu } = await import("/src/ui/menu.ts");
+          const { openMenu } = await import("/src/ui/popup-menu.ts");
           openMenu(document.querySelector("#search-open"), [{ label: "Test", action() {} }]);
         });
         assert.equal(await page.locator(".menu.is-phone-sheet").isVisible(), true);
@@ -1707,7 +1709,7 @@ test("modal content keeps its width when scrolling starts and stops", async (t) 
     await t.test(viewport.name, async () => {
       const { context, page } = await openApp(viewport === viewports[1] ? viewports[0] : viewport);
       try {
-        await invoke(page, "import-dialog", "openImport");
+        await invoke(page, "modal-import", "openImport");
         await selectImportSection(page, "local");
         if (viewport === viewports[1]) {
           await page.setViewportSize({ width: viewport.width, height: viewport.height });
@@ -1824,18 +1826,18 @@ test("phone scrollbars reach the screen edge without moving content", async (t) 
         await page.locator("#settings-close").click();
 
         await page.evaluate(async () => {
-          (await import("/src/ui/import-dialog.ts")).openImport(document.querySelector("#sheet-close"));
+          (await import("/src/ui/modal-import.ts")).openImport(document.querySelector("#sheet-close"));
         });
         await checkEdge("#import-nav", "#import-nav .import-nav-item",
           ".tabbed-layout { margin-right: 0 !important; } .tabbed-nav { padding-right: max(0px, 1.25rem - var(--dialog-scrollbar-width, 0px)) !important; }");
         await page.locator("#import-close").click();
 
-        await invoke(page, "eq", "openEq");
+        await invoke(page, "page-equaliser", "openEq");
         await checkEdge("#eq-side", "#eq-side .eq-group",
           ".eq-body { margin-right: 0 !important; } .eq-side { padding-right: max(0px, 1.25rem - var(--dialog-scrollbar-width, 0px)) !important; }");
         await page.locator("#eq-close").click();
 
-        await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+        await invoke(page, "page-song-editor", "openSongEditor", await firstTrack(page));
         const editorGutter = viewport.width <= 960 || viewport.height <= 608 ? "stable" : "auto";
         const editorBaseline = `.song-editor-body { margin-right: 0 !important; padding-right: 0 !important; scrollbar-gutter: ${editorGutter} !important; }` +
           ".song-editor-lower { margin-right: 0 !important; }" +
@@ -2059,11 +2061,11 @@ test("import and settings sidebar tabs share dimensions at desktop widths", asyn
         };
       }, { nav, button });
       try {
-        await invoke(page, "settings", "openSettings");
+        await invoke(page, "modal-settings", "openSettings");
         const settings = await dimensions("#settings-categories", ".settings-category-button");
         await page.locator("#settings-close").click();
         await page.locator("#settings-dialog").waitFor({ state: "hidden" });
-        await invoke(page, "import-dialog", "openImport");
+        await invoke(page, "modal-import", "openImport");
         const importing = await dimensions("#import-nav", ".import-nav-item");
         assert.deepEqual(importing, settings);
       } finally {
@@ -2077,18 +2079,18 @@ test("popup backdrops ignore releases from inside", async (t) => {
   const { context, page } = await openApp(viewports[0]);
   const popups = [
     { name: "search", popup: "#search-modal", inside: "#search", open: () => page.locator("#search-open").click() },
-    { name: "theme", popup: "#theme-dialog", inside: "#picker-hex", open: () => invoke(page, "theme", "openTheme") },
+    { name: "theme", popup: "#theme-dialog", inside: "#picker-hex", open: () => invoke(page, "modal-theme", "openTheme") },
     { name: "settings", popup: "#settings-dialog", inside: ".settings-head h2", open: () => page.locator("#settings-open").click() },
     { name: "import", popup: "#import-dialog", inside: "#import-title", open: () => page.locator("#import-open").click() },
-    { name: "update", popup: "#update-dialog", inside: "#update-title", open: () => invoke(page, "update", "openUpdate") },
+    { name: "update", popup: "#update-dialog", inside: "#update-title", open: () => invoke(page, "modal-update", "openUpdate") },
     {
       name: "confirmation", popup: "#confirm-dialog", inside: "#confirm-title",
-      open: () => invoke(page, "confirm", "confirmDialog", { title: "Test", message: "Test", confirmLabel: "Confirm" }),
+      open: () => invoke(page, "popup-confirm", "confirmDialog", { title: "Test", message: "Test", confirmLabel: "Confirm" }),
     },
-    { name: "seek", popup: "#seek-dialog", inside: "#seek-title", open: () => invoke(page, "seek-time", "openSeekTime") },
+    { name: "seek", popup: "#seek-dialog", inside: "#seek-title", open: () => invoke(page, "popup-seek-time", "openSeekTime") },
     {
       name: "track editor", popup: "#track-editor-dialog", inside: "#track-editor-title",
-      open: async () => invoke(page, "track-editor", "openTrackEditor", await firstTrack(page)),
+      open: async () => invoke(page, "modal-track-editor", "openTrackEditor", await firstTrack(page)),
     },
   ];
   try {
@@ -2198,7 +2200,7 @@ test("library rows remain clickable after saving a song", async (t) => {
 test("volume changes leave the theme and equaliser alone", async () => {
   const { context, page } = await openApp(viewports[0]);
   try {
-    await invoke(page, "eq", "openEq");
+    await invoke(page, "page-equaliser", "openEq");
     const counts = await page.evaluate(async () => {
       const { player } = await import("/src/lib/state.ts");
       const html = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
@@ -2233,7 +2235,7 @@ test("volume changes leave the theme and equaliser alone", async () => {
 test("equaliser pickers survive unrelated updates and close when rebuilt", async () => {
   const { context, page } = await openApp(viewports[0]);
   try {
-    await invoke(page, "eq", "openEq");
+    await invoke(page, "page-equaliser", "openEq");
     const drop = page.locator(".eq-band-shape").first();
     await drop.click();
     const picker = page.locator(".eq-picker");
@@ -2297,7 +2299,7 @@ test("equaliser spectrum updates quickly with the original sharp shape only whil
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.evaluate(async () => {
       const { eqChain, player } = await import("/src/lib/state.ts");
-      const ui = await import("/src/ui/eq.ts");
+      const ui = await import("/src/ui/page-equaliser.ts");
       const snapshot = player.snapshot.bind(player);
       window.eqSpectrum = { reads: 0, level: 40, playing: true, capture: null, path: null };
       player.snapshot = () => ({ ...snapshot(), playing: window.eqSpectrum.playing });
@@ -2429,7 +2431,7 @@ test("equaliser spectrum updates quickly with the original sharp shape only whil
 
     await page.locator("#eq-close").click();
     await expectStopped();
-    await invoke(page, "eq", "openEq");
+    await invoke(page, "page-equaliser", "openEq");
     await expectResumed();
   } finally {
     await context.close();
@@ -2442,7 +2444,7 @@ test("equaliser graph starts sharp and highlights individual bands", async () =>
     await page.emulateMedia({ reducedMotion: "no-preference" });
     const initial = await page.evaluate(async () => {
       const state = await import("/src/lib/state.ts");
-      const ui = await import("/src/ui/eq.ts");
+      const ui = await import("/src/ui/page-equaliser.ts");
       state.seedEqBands();
       const [first, second] = state.getState().settings.eqBands;
       state.updateEqBand(first.id, { gain: 5 });
@@ -2659,7 +2661,7 @@ test("mini player preserves an edited song dialog while a new seek dialog stays 
   const miniSize = { width: 340, height: 92 };
   try {
     await delayMiniWrites(page);
-    await invoke(page, "track-editor", "openTrackEditor", await firstTrack(page));
+    await invoke(page, "modal-track-editor", "openTrackEditor", await firstTrack(page));
     const title = page.locator('#track-editor-form [name="title"]');
     await title.fill("Unsaved title");
     await page.locator("#track-editor-cancel").focus();
@@ -2691,7 +2693,7 @@ test("mini player keeps song editor edits and keyboard controls", async () => {
   const { context, page } = await openApp(viewports[0]);
   try {
     await delayMiniWrites(page);
-    await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+    await invoke(page, "page-song-editor", "openSongEditor", await firstTrack(page));
     await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
     await page.locator("#song-editor-add-line").click();
     const line = page.locator("#song-editor-lines [data-lyric-text]").last();
@@ -2773,7 +2775,7 @@ test("mini player preserves the equaliser, menus and pending confirmations", asy
       try {
         await delayMiniWrites(page);
         if (kind === "equaliser") {
-          await invoke(page, "eq", "openEq");
+          await invoke(page, "page-equaliser", "openEq");
           await page.locator("#eq-close").focus();
         } else if (kind === "menu") {
           await page.locator("#library-open").click();
@@ -2781,7 +2783,7 @@ test("mini player preserves the equaliser, menus and pending confirmations", asy
           await page.locator(".menu").waitFor({ state: "visible" });
         } else {
           await page.evaluate(async () => {
-            const { confirmDialog } = await import("/src/ui/confirm.ts");
+            const { confirmDialog } = await import("/src/ui/popup-confirm.ts");
             window.confirmResult = "pending";
             void confirmDialog({ title: "Keep this question", message: "Continue?", confirmLabel: "Yes" })
               .then((result) => { window.confirmResult = result; });
@@ -2993,7 +2995,7 @@ test("search restores its query, selection and scroll after reopening", async (t
         assert.ok(scrollTop > 0);
         await page.keyboard.press("Escape");
         assert.equal(await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().search), "");
-        await invoke(page, "topbar", "focusSearch");
+        await invoke(page, "popup-search", "focusSearch");
         assert.equal(await page.locator("#search").inputValue(), "Search fixture");
         assert.equal(await page.locator("#results-list .is-active").getAttribute("data-track"), selected);
         assert.equal(await page.locator("#results-list").evaluate((list) => list.scrollTop), scrollTop);
@@ -3030,13 +3032,13 @@ test("modal sections and scroll positions survive reopening", async (t) => {
             document.querySelector(selector).style.maxHeight = "12rem";
           }
         });
-        await invoke(page, "settings", "openSettings");
+        await invoke(page, "modal-settings", "openSettings");
         await page.locator('[data-category="audiobooks"]').click();
         const settingsScroll = await scroll("#settings-body");
         assert.ok(settingsScroll > 0);
         await page.locator("#settings-close").click();
         await page.locator("#settings-dialog").waitFor({ state: "hidden" });
-        await invoke(page, "settings", "openSettings");
+        await invoke(page, "modal-settings", "openSettings");
         assert.equal(await page.locator('[data-settings-page="audiobooks"]').isVisible(), true);
         assert.equal(await page.locator("#settings-body").evaluate((element) => element.scrollTop), settingsScroll);
         if (phone) {
@@ -3045,7 +3047,7 @@ test("modal sections and scroll positions survive reopening", async (t) => {
           assert.ok(categoriesScroll > 0);
           await page.locator("#settings-close").click();
           await page.locator("#settings-dialog").waitFor({ state: "hidden" });
-          await invoke(page, "settings", "openSettings");
+          await invoke(page, "modal-settings", "openSettings");
           assert.equal(await page.locator("#settings-categories").evaluate((element) => element.scrollTop), categoriesScroll);
         }
         await page.locator('[data-category="library"]').click();
@@ -3055,7 +3057,7 @@ test("modal sections and scroll positions survive reopening", async (t) => {
         await page.locator("#settings-close").click();
         await page.locator("#settings-dialog").waitFor({ state: "hidden" });
 
-        await invoke(page, "import-dialog", "openImport");
+        await invoke(page, "modal-import", "openImport");
         await selectImportSection(page, "spotify-setup");
         await page.waitForFunction(() => !document.querySelector("#import-client-secret").disabled);
         await page.locator("#import-client-secret").fill("unsaved");
@@ -3063,7 +3065,7 @@ test("modal sections and scroll positions survive reopening", async (t) => {
         assert.ok(importScroll > 0);
         await page.locator("#import-close").click();
         await page.locator("#import-dialog").waitFor({ state: "hidden" });
-        await invoke(page, "import-dialog", "openImport");
+        await invoke(page, "modal-import", "openImport");
         assert.equal(await page.locator("#import-panel-spotify-setup").isVisible(), true);
         await page.waitForFunction(() => !document.querySelector("#import-client-secret").disabled);
         assert.equal(await page.locator("#import-client-secret").inputValue(), "");
@@ -3074,7 +3076,7 @@ test("modal sections and scroll positions survive reopening", async (t) => {
           assert.ok(navScroll > 0);
           await page.locator("#import-close").click();
           await page.locator("#import-dialog").waitFor({ state: "hidden" });
-          await invoke(page, "import-dialog", "openImport");
+          await invoke(page, "modal-import", "openImport");
           assert.equal(await page.locator("#import-nav").evaluate((element) => element.scrollTop), navScroll);
         }
         await selectImportSection(page, "local");
@@ -3110,46 +3112,46 @@ test("other scrollable dialogs restore their positions", async (t) => {
             automatic: false, assetName: "", url: "", publishedAt: "",
           };
         });
-        await invoke(page, "eq", "openEq");
+        await invoke(page, "page-equaliser", "openEq");
         const eqScroll = await scroll("#eq-side");
         assert.ok(eqScroll > 0);
         await page.locator("#eq-close").click();
         await page.locator("#eq-modal").waitFor({ state: "hidden" });
-        await invoke(page, "eq", "openEq");
+        await invoke(page, "page-equaliser", "openEq");
         assert.equal(await page.locator("#eq-side").evaluate((element) => element.scrollTop), eqScroll);
         await page.locator("#eq-close").click();
         await page.locator("#eq-modal").waitFor({ state: "hidden" });
 
-        await invoke(page, "update", "openUpdate");
+        await invoke(page, "modal-update", "openUpdate");
         const updateScroll = await scroll("#update-body");
         assert.ok(updateScroll > 0);
-        await invoke(page, "update", "openUpdate");
+        await invoke(page, "modal-update", "openUpdate");
         assert.equal(await page.locator("#update-body").evaluate((element) => element.scrollTop), updateScroll);
         await page.locator("#update-close").click();
         await page.locator("#update-dialog").waitFor({ state: "hidden" });
-        await invoke(page, "update", "openUpdate");
+        await invoke(page, "modal-update", "openUpdate");
         assert.equal(await page.locator("#update-body").evaluate((element) => element.scrollTop), updateScroll);
         await page.locator("#update-close").click();
         await page.locator("#update-dialog").waitFor({ state: "hidden" });
 
         await page.locator("#track-editor-dialog").evaluate((dialog) => { dialog.style.maxHeight = "12rem"; });
-        await invoke(page, "track-editor", "openTrackEditor", await firstTrack(page));
+        await invoke(page, "modal-track-editor", "openTrackEditor", await firstTrack(page));
         const trackScroll = await scroll("#track-editor-dialog");
         assert.ok(trackScroll > 0);
         await page.locator("#track-editor-cancel").evaluate((button) => button.click());
         await page.locator("#track-editor-dialog").waitFor({ state: "hidden" });
-        await invoke(page, "track-editor", "openTrackEditor", await firstTrack(page));
+        await invoke(page, "modal-track-editor", "openTrackEditor", await firstTrack(page));
         assert.equal(await page.locator("#track-editor-dialog").evaluate((element) => element.scrollTop), trackScroll);
         await page.locator("#track-editor-cancel").evaluate((button) => button.click());
         await page.locator("#track-editor-dialog").waitFor({ state: "hidden" });
 
         if (phone) {
-          await invoke(page, "theme", "openTheme");
+          await invoke(page, "modal-theme", "openTheme");
           const themeScroll = await scroll("#theme-dialog");
           assert.ok(themeScroll > 0);
           await page.locator("#theme-close").evaluate((button) => button.click());
           await page.locator("#theme-dialog").waitFor({ state: "hidden" });
-          await invoke(page, "theme", "openTheme");
+          await invoke(page, "modal-theme", "openTheme");
           assert.equal(await page.locator("#theme-dialog").evaluate((element) => element.scrollTop), themeScroll);
         }
       } finally {
@@ -3173,7 +3175,7 @@ test("song editor restores each track's view on desktop and phones", async (t) =
             : invoke(command, ...args);
           return (await import("/src/lib/state.ts")).getState().tracks.slice(0, 2).map((track) => track.id);
         });
-        await invoke(page, "song-editor", "openSongEditor", tracks[0]);
+        await invoke(page, "page-song-editor", "openSongEditor", tracks[0]);
         await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
         const lyricsScroll = await page.locator("#song-editor-lines").evaluate((element) => {
           element.scrollTop = 300;
@@ -3188,7 +3190,7 @@ test("song editor restores each track's view on desktop and phones", async (t) =
         assert.ok(timelineScroll > 0);
         await page.locator("#song-editor-close").click();
         await page.locator("#song-editor-modal").waitFor({ state: "hidden" });
-        await invoke(page, "song-editor", "openSongEditor", tracks[0]);
+        await invoke(page, "page-song-editor", "openSongEditor", tracks[0]);
         await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
         if (phone) {
           assert.equal(await page.locator("#song-editor-tab-cuts").getAttribute("aria-pressed"), "true");
@@ -3198,7 +3200,7 @@ test("song editor restores each track's view on desktop and phones", async (t) =
         assert.equal(await page.locator("#song-editor-lines").evaluate((element) => element.scrollTop), lyricsScroll);
         await page.locator("#song-editor-close").click();
         await page.locator("#song-editor-modal").waitFor({ state: "hidden" });
-        await invoke(page, "song-editor", "openSongEditor", tracks[1]);
+        await invoke(page, "page-song-editor", "openSongEditor", tracks[1]);
         await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
         assert.equal(await page.locator("#song-editor-viewport").evaluate((element) => element.scrollLeft), 0);
       } finally {
@@ -3213,7 +3215,7 @@ test("phone editor sheet backdrop dismisses without activating the editor", asyn
     await t.test(viewport.name, async () => {
       const { context, page } = await openApp({ ...viewport, hasTouch: true });
       try {
-        await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+        await invoke(page, "page-song-editor", "openSongEditor", await firstTrack(page));
         await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
         await page.locator("#song-editor-viewport").dispatchEvent("contextmenu", { bubbles: true });
         const menu = page.locator(".menu.is-phone-sheet:not(.is-closed)");
@@ -3242,7 +3244,7 @@ test("phone editor tabs animate and switch on horizontal swipes", async (t) => {
       const session = await context.newCDPSession(page);
       try {
         await page.evaluate(() => window.__WAVE_SIM__.setLyricsAvailable(true));
-        await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+        await invoke(page, "page-song-editor", "openSongEditor", await firstTrack(page));
         await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
         await page.locator(".song-editor-panel").evaluate(
           (panel) => Promise.all(panel.getAnimations().map((animation) => animation.finished)),
@@ -3318,7 +3320,7 @@ test("song editor follows the playhead on device pixels", async () => {
       };
     });
     const trackId = await firstTrack(page);
-    await invoke(page, "song-editor", "openSongEditor", trackId);
+    await invoke(page, "page-song-editor", "openSongEditor", trackId);
     await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert
       && window.editorFollowPaintScroll !== undefined);
     await page.locator("#song-editor-play").click();
@@ -3446,7 +3448,7 @@ test("song editor follows the playhead on device pixels", async () => {
     const saved = await visualPosition();
     await page.locator("#song-editor-close").click();
     await page.locator("#song-editor-modal").waitFor({ state: "hidden" });
-    await invoke(page, "song-editor", "openSongEditor", trackId);
+    await invoke(page, "page-song-editor", "openSongEditor", trackId);
     await page.waitForFunction((left) => !document.querySelector(".song-editor-body").inert
       && Math.abs(document.querySelector("#song-editor-viewport").scrollLeft - left) < 1, saved.left);
     assert.ok(Math.abs((await visualPosition()).left - saved.left) < 1);
@@ -3466,7 +3468,7 @@ test("phone timeline can scroll in either direction after following playback", a
         return play.call(this);
       };
     });
-    await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+    await invoke(page, "page-song-editor", "openSongEditor", await firstTrack(page));
     await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
     await page.locator("#song-editor-play").tap();
     await page.waitForFunction(() => window.editorFollowAudio && !window.editorFollowAudio.paused);
@@ -3523,7 +3525,7 @@ test("song editor waveform bars stay anchored while the timeline scrolls", async
         return fillRect.call(this, x, y, width, height);
       };
     });
-    await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+    await invoke(page, "page-song-editor", "openSongEditor", await firstTrack(page));
     await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert
       && !document.querySelector("#song-editor-wave-status").textContent && window.editorWaveBars.length > 0);
     const before = await page.evaluate(() => {
@@ -3596,7 +3598,7 @@ test("phone editor controls are centred and zoom follows the playhead", async (t
     await t.test(viewport.name, async () => {
       const { context, page } = await openApp({ ...viewport, hasTouch: true });
       try {
-        await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+        await invoke(page, "page-song-editor", "openSongEditor", await firstTrack(page));
         await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
         for (const id of ["play", "save", "select-mode"]) {
           const alignment = await page.locator(`#song-editor-${id}`).evaluate((button) => {
@@ -3651,7 +3653,7 @@ test("phone editor actions fit and restore their labels when space permits", asy
     await t.test(viewport.name, async () => {
       const { context, page } = await openApp({ ...viewport, hasTouch: true });
       try {
-        await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+        await invoke(page, "page-song-editor", "openSongEditor", await firstTrack(page));
         await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
         const check = async (compact) => {
           await page.waitForFunction((expected) =>
@@ -3803,7 +3805,7 @@ test("phone song editor preserves editing, touch navigation and saved cuts", asy
         await input.fill("Edited on a phone");
         await page.locator("#song-editor-save").click();
         await page.locator("#song-editor-modal").waitFor({ state: "hidden" });
-        await invoke(page, "song-editor", "openSongEditor", id);
+        await invoke(page, "page-song-editor", "openSongEditor", id);
         await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
         assert.equal(await page.locator("#song-editor-lines [data-lyric-text]").first().inputValue(), "Edited on a phone");
         await page.locator("#song-editor-tab-cuts").click();
@@ -3826,14 +3828,14 @@ test("song editor shortcut list opens without interrupting edits", async (t) => 
       try {
         let settingsSize = null;
         if (viewport.name === "desktop") {
-          await invoke(page, "settings", "openSettings");
+          await invoke(page, "modal-settings", "openSettings");
           settingsSize = await page.locator("#settings-dialog").boundingBox();
           assert.ok(settingsSize);
           await page.locator("#settings-close").click();
           await page.locator("#settings-dialog").waitFor({ state: "hidden" });
         }
         await page.evaluate(() => window.__WAVE_SIM__.setLyricsAvailable(true));
-        await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+        await invoke(page, "page-song-editor", "openSongEditor", await firstTrack(page));
         await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
         const input = page.locator("#song-editor-lines [data-lyric-text]").first();
         const shortcuts = page.locator("#song-editor-shortcuts-backdrop");
@@ -3951,7 +3953,7 @@ test("song editor popup, icons and playback shortcuts work together", async () =
         return node;
       };
     });
-    await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+    await invoke(page, "page-song-editor", "openSongEditor", await firstTrack(page));
     await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
     for (const id of ["play", "undo", "redo", "zoom-in", "zoom-out", "zoom-fit", "follow", "add-line", "sort-lines", "timing-toggle", "add-cut"]) {
       assert.equal(await page.locator(`#song-editor-${id} svg`).count(), 1, id);
@@ -4090,7 +4092,7 @@ test("song editor preview and shortcuts follow the editing workflow", async () =
         return play.call(this);
       };
     });
-    await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+    await invoke(page, "page-song-editor", "openSongEditor", await firstTrack(page));
     await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
     const viewport = page.locator("#song-editor-viewport");
     const clock = page.locator("#song-editor-position");
@@ -4233,7 +4235,7 @@ test("song editor sorts existing lyrics and inserts a line at the playhead", asy
         return invoke(command, ...args);
       };
     });
-    await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+    await invoke(page, "page-song-editor", "openSongEditor", await firstTrack(page));
     await page.waitForFunction(() => !document.querySelector(".song-editor-body").inert);
     const texts = page.locator("#song-editor-lines [data-lyric-text]");
     const values = () => texts.evaluateAll((inputs) => inputs.map((input) => input.value));
@@ -4268,7 +4270,7 @@ test("song editor playback continues while seeking and dragging lyrics", async (
         return play.call(this);
       };
     });
-    await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+    await invoke(page, "page-song-editor", "openSongEditor", await firstTrack(page));
     const toolbar = await page.locator(".song-editor-lyric-actions").evaluate((element) =>
       [...element.querySelectorAll("button")].filter((button) => button.getClientRects().length).map((button) => button.id));
     assert.deepEqual(toolbar, [
@@ -4996,7 +4998,7 @@ test("switches slide in settings and the equaliser unless motion is reduced", as
         await page.locator("#settings-close").click();
         await page.locator("#settings-dialog").waitFor({ state: "hidden" });
 
-        await invoke(page, "eq", "openEq");
+        await invoke(page, "page-equaliser", "openEq");
         await expectSlide("#eq-auto");
         await expectSlide("#eq-limiter");
 
@@ -5129,7 +5131,7 @@ test("phone notices stay below overlays and above the playback bar", async (t) =
         );
 
         await page.evaluate(async () => {
-          const { openMenu } = await import("/src/ui/menu.ts");
+          const { openMenu } = await import("/src/ui/popup-menu.ts");
           openMenu(document.querySelector("#search-open"), [{ label: "Test", action() {} }]);
         });
         await expectOverlayAboveNotice(".menu-scrim");
@@ -5140,7 +5142,7 @@ test("phone notices stay below overlays and above the playback bar", async (t) =
         await page.keyboard.press("Escape");
         await page.locator("#search-modal").waitFor({ state: "hidden" });
 
-        await invoke(page, "eq", "openEq");
+        await invoke(page, "page-equaliser", "openEq");
         await expectOverlayAboveNotice("#eq-modal");
         await page.locator("#eq-close").click();
         await page.locator("#eq-modal").waitFor({ state: "hidden" });
@@ -5856,7 +5858,7 @@ const cases = [
   {
     name: "theme panel",
     async run(page) {
-      await invoke(page, "theme", "openTheme");
+      await invoke(page, "modal-theme", "openTheme");
       await check(page, "#theme-dialog");
     },
   },
@@ -5914,7 +5916,7 @@ const cases = [
   {
     name: "equaliser and picker",
     async run(page, viewport) {
-      await invoke(page, "eq", "openEq");
+      await invoke(page, "page-equaliser", "openEq");
       await check(page, "#eq-panel");
       const drop = page.locator(viewport.device === "desktop" ? ".eq-band-shape" : "#eq-side .eq-drop").first();
       assert.ok(await drop.count(), "The equaliser picker trigger is missing");
@@ -5927,7 +5929,7 @@ const cases = [
   {
     name: "update",
     async run(page) {
-      await invoke(page, "update", "openUpdate");
+      await invoke(page, "modal-update", "openUpdate");
       await check(page, "#update-dialog");
       await page.evaluate(async () => {
         window.__WAVE_SIM__.setUpdateAvailable(true);
@@ -5940,7 +5942,7 @@ const cases = [
   {
     name: "confirmation",
     async run(page) {
-      await invoke(page, "confirm", "confirmDialog", {
+      await invoke(page, "popup-confirm", "confirmDialog", {
         title: "Import this folder",
         message: "Add only the songs to your library, or also create a playlist from this folder?",
         confirmLabel: "As a playlist",
@@ -5952,14 +5954,14 @@ const cases = [
   {
     name: "seek",
     async run(page) {
-      await invoke(page, "seek-time", "openSeekTime");
+      await invoke(page, "popup-seek-time", "openSeekTime");
       await check(page, "#seek-dialog");
     },
   },
   {
     name: "track editor",
     async run(page) {
-      await invoke(page, "track-editor", "openTrackEditor", await firstTrack(page));
+      await invoke(page, "modal-track-editor", "openTrackEditor", await firstTrack(page));
       await check(page, "#track-editor-dialog");
     },
   },
@@ -5968,7 +5970,7 @@ const cases = [
     async run(page) {
       const id = await firstTrack(page);
       await page.evaluate(async (trackId) => {
-        const { openAddToPlaylist } = await import("/src/ui/add-to-playlist.ts");
+        const { openAddToPlaylist } = await import("/src/ui/popup-add-to-playlist.ts");
         openAddToPlaylist(document.querySelector("#search-open"), [trackId]);
       }, id);
       await check(page, ".add-to");
@@ -5995,7 +5997,7 @@ const cases = [
   {
     name: "song editor",
     async run(page) {
-      await invoke(page, "song-editor", "openSongEditor", await firstTrack(page));
+      await invoke(page, "page-song-editor", "openSongEditor", await firstTrack(page));
       await check(page, "#song-editor-modal");
     },
   },
@@ -6008,7 +6010,7 @@ const cases = [
         await page.evaluate(async () => (await import("/src/lib/state.ts")).toggleMiniPlayer());
         await page.locator("html.is-mini-player").waitFor();
         await check(page, "#stage");
-        await invoke(page, "seek-time", "openSeekTime");
+        await invoke(page, "popup-seek-time", "openSeekTime");
         await check(page, "#seek-dialog");
       } finally {
         await page.setViewportSize({ width: viewport.width, height: viewport.height });

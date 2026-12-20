@@ -245,7 +245,7 @@ try:
     print(f"Touch-only backdrop event dismissed search: {touch_type}", flush=True)
 
     javascript("""(() => {
-      import("/src/ui/menu.ts").then(({ openMenu }) => {
+      import("/src/ui/popup-menu.ts").then(({ openMenu }) => {
         openMenu(document.getElementById("search-open"), [{ label: "Test", action() {} }]);
       });
       return true;

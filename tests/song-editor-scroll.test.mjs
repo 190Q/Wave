@@ -60,7 +60,7 @@ const mocks = {
   `,
   "./icons": "export const fillIcons = () => {};",
   "./modal-navigation": "export const animateNavigation = () => {}; export const onHorizontalSwipe = () => () => {};",
-  "./song-editor-markup": "export const createSongEditor = () => globalThis.__songEditorTest.modal;",
+  "./page-song-editor-markup": "export const createSongEditor = () => globalThis.__songEditorTest.modal;",
 };
 
 const vite = await createServer({
@@ -74,10 +74,10 @@ const vite = await createServer({
     name: "song-editor-scroll-test-mocks",
     enforce: "pre",
     resolveId(source, importer) {
-      if (importer && /[\\/]src[\\/]ui[\\/]song-editor\.ts$/.test(importer) && source in mocks) {
+      if (importer && /[\\/]src[\\/]ui[\\/]page-song-editor\.ts$/.test(importer) && source in mocks) {
         return `\0song-editor-scroll-test:${source}`;
       }
-      if (importer && /[\\/]src[\\/]ui[\\/]menu\.ts$/.test(importer) && source === "../lib/device") {
+      if (importer && /[\\/]src[\\/]ui[\\/]popup-menu\.ts$/.test(importer) && source === "../lib/device") {
         return `\0song-editor-scroll-test:${source}`;
       }
     },
@@ -87,9 +87,9 @@ const vite = await createServer({
   }],
 });
 after(() => vite.close());
-const { openSongEditor } = await vite.ssrLoadModule("/src/ui/song-editor.ts");
-const { mountConfirm } = await vite.ssrLoadModule("/src/ui/confirm.ts");
-const { claimPopup, dismissPopup, releasePopup } = await vite.ssrLoadModule("/src/ui/popups.ts");
+const { openSongEditor } = await vite.ssrLoadModule("/src/ui/page-song-editor.ts");
+const { mountConfirm } = await vite.ssrLoadModule("/src/ui/popup-confirm.ts");
+const { claimOverlay, dismissOverlay, releaseOverlay } = await vite.ssrLoadModule("/src/ui/overlay-coordinator.ts");
 
 class Element {
   constructor() {
@@ -1098,7 +1098,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
 
     let otherDismissals = 0;
     const otherPopup = () => { otherDismissals += 1; };
-    claimPopup(otherPopup);
+    claimOverlay(otherPopup);
     assertUnchanged();
     prevented = false;
     windowEvents.dispatch("keydown", {
@@ -1106,16 +1106,16 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     });
     assert.equal(prevented, false);
     assert.equal(dialog.open, false);
-    releasePopup(otherPopup);
+    releaseOverlay(otherPopup);
 
     element("close").dispatch("click");
-    claimPopup(otherPopup);
+    claimOverlay(otherPopup);
     await finishDialog();
     assert.equal(otherDismissals, 0);
     assertUnchanged();
-    dismissPopup();
+    dismissOverlay();
     assert.equal(otherDismissals, 1);
-    releasePopup(otherPopup);
+    releaseOverlay(otherPopup);
 
     element("close").dispatch("click");
     accept.dispatch("click");
@@ -1982,7 +1982,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     document.dispatch("keydown", { key: "Escape" });
     assert.equal(menu.removed, true);
     assert.equal(modal.hidden, false);
-    dismissPopup();
+    dismissOverlay();
     assert.equal(modal.hidden, true);
 
     openSongEditor(track.id);
@@ -1990,12 +1990,12 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     menu = openContext();
     let otherDismissed = false;
     const dismissOther = () => { otherDismissed = true; };
-    claimPopup(dismissOther);
+    claimOverlay(dismissOther);
     assert.equal(menu.removed, true);
     assert.equal(modal.hidden, false);
-    dismissPopup();
+    dismissOverlay();
     assert.equal(otherDismissed, true);
-    releasePopup(dismissOther);
+    releaseOverlay(dismissOther);
     element("close").dispatch("click");
     openSongEditor(track.id);
     await settle();

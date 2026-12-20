@@ -47,7 +47,7 @@ const vite = await createServer({
     name: "theme-test-mocks",
     enforce: "pre",
     resolveId(source, importer) {
-      if (importer && /[\\/]src[\\/]ui[\\/](theme|fit|drop)\.ts$/.test(importer) && source in mocks) {
+      if (importer && /[\\/]src[\\/]ui[\\/](modal-theme|fit|drop)\.ts$/.test(importer) && source in mocks) {
         return `\0theme-test:${source}`;
       }
     },
@@ -128,9 +128,9 @@ function setup(device, height) {
   return { context, elements, dialog };
 }
 
-const { mountTheme, openTheme } = await vite.ssrLoadModule("/src/ui/theme.ts");
+const { mountTheme, openTheme } = await vite.ssrLoadModule("/src/ui/modal-theme.ts");
 const { createPanel } = await vite.ssrLoadModule("/src/ui/drop.ts");
-const { claimPopup, releasePopup } = await vite.ssrLoadModule("/src/ui/popups.ts");
+const { claimOverlay, releaseOverlay } = await vite.ssrLoadModule("/src/ui/overlay-coordinator.ts");
 
 test("the theme shortcut opens the picker at any window height", () => {
   for (const height of [800, 350]) {
@@ -261,10 +261,10 @@ test("theme close restores its caller unless another popup takes over", async ()
   openTheme(() => { restored += 1; });
   elements["theme-close"].dispatch("click");
   const other = () => {};
-  claimPopup(other);
+  claimOverlay(other);
   await new Promise((resolve) => setTimeout(resolve, 250));
   assert.equal(restored, 1);
-  releasePopup(other);
+  releaseOverlay(other);
 });
 
 test("closed panels do not measure whether the dialog fits", () => {

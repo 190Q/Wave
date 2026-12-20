@@ -61,22 +61,22 @@ import type {
   SwellSummary,
 } from "../types";
 import { createPanel } from "./drop";
-import { openBookmarks } from "./bookmarks";
-import { confirmDialog, promptDialog } from "./confirm";
+import { openBookmarks } from "./modal-bookmarks";
+import { confirmDialog, promptDialog } from "./popup-confirm";
 import { mountCollectionPicker } from "./collection-picker";
-import { openEq } from "./eq";
+import { openEq } from "./page-equaliser";
 import { dialogFits } from "./fit";
 import { fillIcons } from "./icons";
 import { highlightHtml } from "./highlight";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
-import { openMenu, type MenuPoint } from "./menu";
-import { claimPopup, listenForBackdropPress, releasePopup, withPopupOpen } from "./popups";
+import { openMenu, type MenuPoint } from "./popup-menu";
+import { claimOverlay, listenForBackdropPress, releaseOverlay, withOverlayOpen } from "./overlay-coordinator";
 import { createSelector } from "./selector";
 import { actionSlotsHtml, SHORTCUT_FILTERS, shortcutResultsHtml, slotChoices, type ShortcutFilter } from "./shortcuts-settings";
 import { mountSuggestionPicker } from "./suggestion-picker";
 import { paintSwitch } from "./switch";
-import { openTheme } from "./theme";
-import { openUpdate } from "./update";
+import { openTheme } from "./modal-theme";
+import { openUpdate } from "./modal-update";
 
 const DIALOG_MS = 220;
 const SEGMENT_CHOICE_MS = 280;
@@ -453,7 +453,7 @@ export function mountSettings(): void {
     renderCategories();
     paintNavigation();
     render();
-    claimPopup(closeDialog);
+    claimOverlay(closeDialog);
     // Start collapsed, then let the stylesheet play it in.
     dialog.classList.add("is-closed");
     trigger.classList.add("is-open");
@@ -499,7 +499,7 @@ export function mountSettings(): void {
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
       dialog.close();
-      releasePopup(closeDialog);
+      releaseOverlay(closeDialog);
     }, DIALOG_MS);
   };
 
@@ -1128,7 +1128,7 @@ export function mountSettings(): void {
       case "diagnostic-delete": {
         const action = command === "diagnostic-start" ? "start"
           : command === "diagnostic-stop" ? "stop" : "delete";
-        if (action === "delete" && !(await withPopupOpen(dialog, closeDialog, () => confirmDialog({
+        if (action === "delete" && !(await withOverlayOpen(dialog, closeDialog, () => confirmDialog({
           title: "Delete CPU diagnostic",
           message: "Delete the retained recording? Export it first if you want to keep it.",
           confirmLabel: "Delete",
@@ -1210,7 +1210,7 @@ export function mountSettings(): void {
     const selected = currentProfiles()?.profiles.find((entry) => entry.id === profileId);
     try {
       if (action === "create") {
-        const name = await withPopupOpen(dialog, closeDialog, () => promptDialog("New profile", "Profile name", "Create"));
+        const name = await withOverlayOpen(dialog, closeDialog, () => promptDialog("New profile", "Profile name", "Create"));
         if (name === null) return;
         profileBusy = true;
         render();
@@ -1224,7 +1224,7 @@ export function mountSettings(): void {
         await switchProfile(selected.id);
         return;
       } else if (action === "delete" && selected) {
-        if (!(await withPopupOpen(dialog, closeDialog, () => confirmDialog({
+        if (!(await withOverlayOpen(dialog, closeDialog, () => confirmDialog({
           title: "Delete profile",
           message: `Remove "${selected.name}"? Its files and music will be kept on this device.`,
           confirmLabel: "Delete",
@@ -1283,7 +1283,7 @@ export function mountSettings(): void {
     const selected = snapshot?.profiles.find((profile) => profile.id === id);
     if (!snapshot || !selected || profileBusy) return;
     const index = snapshot.profiles.indexOf(selected);
-    releasePopup(closeDialog);
+    releaseOverlay(closeDialog);
     openMenu(anchor, [
       { label: "Switch profile", disabled: id === snapshot.activeId, action: () => void runProfileAction("switch", id) },
       { label: "Rename", action: () => {
@@ -1302,7 +1302,7 @@ export function mountSettings(): void {
       { label: "Move down", disabled: index === snapshot.profiles.length - 1, action: () => void runProfileAction("down", id) },
       { label: "Delete profile", danger: true, disabled: id === "default" || id === snapshot.activeId, action: () => void runProfileAction("delete", id) },
     ], at, { fitViewport: true, phoneSheet: true, title: selected.name, onClose: () => {
-      if (dialog.open && !dialog.classList.contains("is-closed")) claimPopup(closeDialog);
+      if (dialog.open && !dialog.classList.contains("is-closed")) claimOverlay(closeDialog);
     } });
   };
 

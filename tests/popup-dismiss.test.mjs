@@ -57,7 +57,7 @@ const vite = await createServer({
     name: "popup-dismiss-test-mocks",
     enforce: "pre",
     resolveId(source, importer) {
-      if (importer && /[\\/]src[\\/]ui[\\/](topbar|menu|drop|add-to-playlist)\.ts$/.test(importer) && source in mocks) {
+      if (importer && /[\\/]src[\\/]ui[\\/](topbar|popup-search|popup-menu|drop|popup-add-to-playlist)\.ts$/.test(importer) && source in mocks) {
         return `\0popup-dismiss:${source}`;
       }
     },
@@ -172,10 +172,11 @@ function setup(device = "linuxPhone") {
   return { context, document, elements, window };
 }
 
-const { mountTopbar, focusSearch } = await vite.ssrLoadModule("/src/ui/topbar.ts");
-const { openMenu, closeMenu } = await vite.ssrLoadModule("/src/ui/menu.ts");
+const { mountTopbar } = await vite.ssrLoadModule("/src/ui/topbar.ts");
+const { focusSearch } = await vite.ssrLoadModule("/src/ui/popup-search.ts");
+const { openMenu, closeMenu } = await vite.ssrLoadModule("/src/ui/popup-menu.ts");
 const { createPanel } = await vite.ssrLoadModule("/src/ui/drop.ts");
-const { openAddToPlaylist } = await vite.ssrLoadModule("/src/ui/add-to-playlist.ts");
+const { openAddToPlaylist } = await vite.ssrLoadModule("/src/ui/popup-add-to-playlist.ts");
 
 for (const type of ["pointerdown", "touchstart", "click"]) {
   test(`search dismisses on backdrop ${type} but not inside the panel`, () => {

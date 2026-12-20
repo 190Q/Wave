@@ -678,7 +678,7 @@ for (const device of ["desktop", "android"]) {
       await page.locator("#settings-close").click();
       await page.locator("#settings-dialog").waitFor({ state: "hidden" });
       if (device === "desktop") await page.setViewportSize({ width: 720, height: 360 });
-      await page.evaluate(async () => (await import("/src/ui/theme.ts")).openTheme());
+      await page.evaluate(async () => (await import("/src/ui/modal-theme.ts")).openTheme());
       if (device === "desktop") {
         assert.equal(await page.locator("#theme-dialog").evaluate((dialog) =>
           getComputedStyle(dialog).overflowY === "auto" && dialog.scrollHeight > dialog.clientHeight), true);

@@ -61,8 +61,8 @@ test("phone startup reports failed simulator scripts", async () => {
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
-    await page.route("**/src/ui/theme.ts*", (route) => route.abort());
-    await assert.rejects(openApp(page, "android", { timeout: 1000 }), /src\/ui\/theme\.ts.*ERR_FAILED/);
+    await page.route("**/src/ui/modal-theme.ts*", (route) => route.abort());
+    await assert.rejects(openApp(page, "android", { timeout: 1000 }), /src\/ui\/modal-theme\.ts.*ERR_FAILED/);
   } finally {
     await context.close();
   }

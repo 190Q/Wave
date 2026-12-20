@@ -17,16 +17,16 @@ import {
   updateSettings,
 } from "../lib/state";
 import type { SnapPart } from "../types";
-import { openAddToPlaylist } from "./add-to-playlist";
-import { openBookmarks } from "./bookmarks";
+import { openAddToPlaylist } from "./popup-add-to-playlist";
+import { openBookmarks } from "./modal-bookmarks";
 import { stepVolumeFromKey, toggleCurrentLike } from "./dock";
-import { openEq } from "./eq";
+import { openEq } from "./page-equaliser";
 import { openSwell } from "./library";
-import { openSeekTime } from "./seek-time";
-import { openSettings } from "./settings";
-import { openTheme } from "./theme";
-import { focusSearch } from "./topbar";
-import { openTrackEditor } from "./track-editor";
+import { openSeekTime } from "./popup-seek-time";
+import { openSettings } from "./modal-settings";
+import { openTheme } from "./modal-theme";
+import { focusSearch } from "./popup-search";
+import { openTrackEditor } from "./modal-track-editor";
 
 type AppWindow = ReturnType<typeof getCurrentWindow>;
 
@@ -120,7 +120,7 @@ export async function runSlotAction(action: string, slot: number): Promise<void>
     case "open-song-editor": {
       const track = currentSong();
       if (!track) return;
-      const { openSongEditor } = await import("./song-editor");
+      const { openSongEditor } = await import("./page-song-editor");
       const editor = document.getElementById("song-editor-modal");
       if (currentTrack()?.id === track.id && !document.documentElement.classList.contains("is-mini-player") &&
           !document.querySelector("dialog:modal") && (!editor || editor.hidden)) {

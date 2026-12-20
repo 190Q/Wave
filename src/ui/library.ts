@@ -64,21 +64,21 @@ import type {
   SwellSummary,
   Track,
 } from "../types";
-import { closeAddToPlaylist, openAddToPlaylist } from "./add-to-playlist";
+import { closeAddToPlaylist, openAddToPlaylist } from "./popup-add-to-playlist";
 import { collectionCoverHtml, plainCoverStyle } from "./artwork";
-import { openBookmarks } from "./bookmarks";
-import { openChapterPicker } from "./chapter-picker";
-import { confirmDialog, promptDialog } from "./confirm";
+import { openBookmarks } from "./modal-bookmarks";
+import { openChapterPicker } from "./popup-chapter-picker";
+import { confirmDialog, promptDialog } from "./popup-confirm";
 import { coverPlayHtml, syncCoverPlay } from "./cover-play";
 import { hydrateCovers } from "./covers";
 import { fillIcons } from "./icons";
 import { highlightHtml } from "./highlight";
-import { openImport } from "./import-dialog";
-import { openMenu, type MenuItem, type MenuPoint } from "./menu";
+import { openImport } from "./modal-import";
+import { openMenu, type MenuItem, type MenuPoint } from "./popup-menu";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { paintMovingHighlight } from "./moving-highlight";
-import { openSeekTime } from "./seek-time";
-import { openTrackEditor } from "./track-editor";
+import { openSeekTime } from "./popup-seek-time";
+import { openTrackEditor } from "./modal-track-editor";
 import { WindowedList } from "./windowed";
 
 /** What the sort button calls each order. */
@@ -1846,7 +1846,7 @@ export function openTrackMenu(
       items.push({ label: "Edit metadata", action: () => openTrackEditor(trackIds[0]) });
       items.push({
         label: "Edit audio & lyrics",
-        action: () => import("./song-editor").then(({ openSongEditor }) => openSongEditor(trackIds[0])),
+        action: () => import("./page-song-editor").then(({ openSongEditor }) => openSongEditor(trackIds[0])),
       });
       items.push({ label: "Replace cover", action: () => void replaceTrackCover(trackIds[0]) });
     }

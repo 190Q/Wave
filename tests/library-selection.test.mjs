@@ -528,7 +528,7 @@ test("desktop song selection never adds a toolbar and keeps the context menu", a
   assert.deepEqual(context.menu.at, { x: 30, y: 40 });
   assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true });
   const labels = context.menu.items.map(({ label }) => label);
-  for (const label of ["Like", "Add to playlist", "Edit song", "Edit audio & lyrics", "Remove from this playlist", "Delete song"]) {
+  for (const label of ["Like", "Add to playlist", "Edit metadata", "Edit audio & lyrics", "Remove from this playlist", "Delete song"]) {
     assert.ok(labels.includes(label));
   }
   await context.menu.items.find(({ label }) => label === "Edit audio & lyrics").action();

@@ -2161,7 +2161,7 @@ test("library rows remain clickable after saving a song", async (t) => {
         assert.ok(selected.index);
         await page.locator(`[data-track-index="${selected.index}"] .track-title`).click({ button: "right" });
         await page.getByRole("menuitem", {
-          name: editor === "metadata" ? "Edit song" : "Edit audio & lyrics",
+          name: editor === "metadata" ? "Edit metadata" : "Edit audio & lyrics",
         }).click();
         if (editor === "metadata") {
           await page.locator('#track-editor-form [name="title"]').fill("Edited song");

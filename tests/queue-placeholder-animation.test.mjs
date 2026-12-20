@@ -192,9 +192,13 @@ class FakeElement {
   getAttribute(name) { return this[name] ?? null; }
   getBoundingClientRect() { return { left: 0, top: 0, right: 400, bottom: 800 }; }
   animate(keyframes, options) {
+    const startedAt = performance.now();
+    const progress = () => Math.min(Math.max(((context.animationNow ?? startedAt) - startedAt) / options.duration, 0), 1);
     const animation = {
       keyframes,
       options,
+      effect: { getComputedTiming: () => ({ progress: 1 - (1 - progress()) ** 3 }) },
+      get playState() { return progress() === 1 ? "finished" : "running"; },
       cancel() { this.cancelled = true; },
       finish() { this.onfinish?.(); },
     };
@@ -233,6 +237,7 @@ function setup(kind = "android", observeSize = false, visibility, idleUnloaded =
   context.bookId = null;
   context.chapters = [];
   context.chapterSeeks = [];
+  context.animationNow = null;
   context.snapshot = snapshot("first", 30);
   const carousel = new FakeElement();
   const stage = new FakeElement();
@@ -294,6 +299,7 @@ const { createSheetVisibility } = await vite.ssrLoadModule("/src/ui/sheet-visibi
 function runFrame(frames, time = performance.now()) {
   const [id, callback] = frames.entries().next().value;
   frames.delete(id);
+  context.animationNow = time;
   callback(time);
 }
 
@@ -510,19 +516,113 @@ test("Android swipes keep card shading and position continuous when interrupted"
   assert.deepEqual(context.moves, ["first-1"]);
   assert.equal(Number(second.dataset.offset), released);
   assert.equal(carousel.classList.contains("is-positioning"), true);
+  const animation = second.animations.at(-1);
+  const trackedAnimation = first.animations.at(-1);
+  const initialTransform = second.style.transform;
+  assert.equal(animation.keyframes.length, 9);
+  assert.equal(animation.keyframes[0].transform, initialTransform);
+  assert.match(trackedAnimation.keyframes[0].filter, /^brightness/);
 
-  runFrame(frames, performance.now() + 100);
-  const settling = Number(second.dataset.offset);
+  assert.equal(frames.size, 0);
+  context.animationNow = performance.now() + 100;
+  const settling = released * (1 - trackedAnimation.effect.getComputedTiming().progress);
   assert.ok(settling < released && settling > 0);
+  assert.equal(Number(second.dataset.offset), released);
+  assert.equal(second.style.transform, initialTransform);
 
   carousel.dispatch("pointerdown", { clientX: 118 });
   assert.equal(carousel.classList.contains("is-positioning"), false);
+  assert.equal(animation.cancelled, true);
+  assert.ok(Math.abs(Number(second.dataset.offset) - settling) < 0.0001);
   carousel.dispatch("pointermove", { clientX: 108 });
   runFrame(frames);
   assert.ok(Math.abs(Number(second.dataset.offset) - (settling - 10 / 144)) < 0.0001);
   const dragged = second.dataset.offset;
   context.render();
   assert.equal(second.dataset.offset, dragged);
+  carousel.dispatch("pointerup", { clientX: 108 });
+  const nextAnimation = first.animations.at(-1);
+  assert.notEqual(nextAnimation, trackedAnimation);
+  trackedAnimation.finish();
+  assert.equal(nextAnimation.cancelled, undefined);
+  assert.equal(carousel.classList.contains("is-positioning"), true);
+});
+
+test("Android settling needs no animation frames between release and completion", () => {
+  const { carousel, live, frames } = setup("android");
+  carousel.dispatch("pointerdown", { clientX: 200 });
+  carousel.dispatch("pointermove", { clientX: 155 });
+  runFrame(frames);
+  carousel.dispatch("pointerup", { clientX: 155 });
+  const offsets = live.children.map((card) => card.dataset.offset);
+  const animation = live.children[0].animations.at(-1);
+  assert.equal(frames.size, 0);
+
+  for (const elapsed of [80, 160, 250]) {
+    context.animationNow = performance.now() + elapsed;
+    assert.deepEqual(live.children.map((card) => card.dataset.offset), offsets);
+  }
+
+  const settling = Number(offsets[0]) * (1 - animation.effect.getComputedTiming().progress);
+  context.render();
+  assert.ok(Math.abs(Number(live.children[0].dataset.offset) - settling) < 0.0001);
+  assert.equal(animation.cancelled, undefined);
+  assert.equal(frames.size, 0);
+
+  animation.finish();
+  assert.equal(live.children[0].dataset.offset, "0");
+});
+
+test("Android only animates visible cards and changing filters during a short settle", () => {
+  const { carousel, live, frames } = setup("android");
+  context.reducedMotion = true;
+  context.snapshot.cursor = 10;
+  context.snapshot.currentId = "first-10";
+  context.change();
+  context.reducedMotion = false;
+
+  const current = live.children.find((card) => card.dataset.slot === "10");
+  const next = live.children.find((card) => card.dataset.slot === "11");
+  const entering = live.children.find((card) => card.dataset.slot === "5");
+  carousel.dispatch("pointerdown", { clientX: 200 });
+  carousel.dispatch("pointermove", { clientX: 155 });
+  runFrame(frames);
+  carousel.dispatch("pointerup", { clientX: 155 });
+
+  assert.ok(current.animations.at(-1).keyframes.every((frame) => frame.filter));
+  assert.ok(next.animations.at(-1).keyframes.every((frame) => !("filter" in frame)));
+  assert.equal(entering.animations.length, 0);
+  assert.equal(entering.classList.contains("is-out-of-range"), true);
+  assert.equal(entering.style.opacity, "0");
+
+  const firstAnimated = live.children.find((card) => card.animations.length > 0);
+  firstAnimated.animations.at(-1).finish();
+  assert.equal(entering.classList.contains("is-out-of-range"), false);
+  assert.equal(entering.style.opacity, "1");
+  assert.equal(entering.dataset.offset, "-5");
+});
+
+test("Android finishes a callback-free settle when motion is reduced or the queue is hidden", () => {
+  for (const hide of [false, true]) {
+    const visibility = createSheetVisibility();
+    const { carousel, live, frames } = setup("android", false, visibility);
+    carousel.dispatch("pointerdown", { clientX: 200 });
+    carousel.dispatch("pointermove", { clientX: 155 });
+    runFrame(frames);
+    carousel.dispatch("pointerup", { clientX: 155 });
+    const animation = live.children[0].animations.at(-1);
+    assert.equal(frames.size, 0);
+
+    if (hide) {
+      visibility.update(600, 600);
+    } else {
+      context.reducedMotion = true;
+      context.motionChanged();
+    }
+    assert.equal(animation.cancelled, true);
+    assert.equal(carousel.classList.contains("is-positioning"), false);
+    assert.equal(live.children[0].dataset.offset, "0");
+  }
 });
 
 test("Android does not animate cards entering or leaving during a long swipe", () => {
@@ -539,6 +639,24 @@ test("Android does not animate cards entering or leaving during a long swipe", (
   assert.equal(live.children.some((card) => card.dataset.slot === "0"), false);
   assert.ok(live.children.every((card) => !card.classList.contains("is-leaving")));
   assert.equal(frames.size, 0);
+});
+
+test("Android interruption uses the browser's current position between frames", () => {
+  const { carousel, live, frames } = setup("android");
+  const second = live.children.find((card) => card.dataset.slot === "1");
+  carousel.dispatch("pointerdown", { clientX: 200 });
+  carousel.dispatch("pointermove", { clientX: 118 });
+  runFrame(frames);
+  const released = Number(second.dataset.offset);
+  carousel.dispatch("pointerup", { clientX: 118 });
+
+  context.animationNow = performance.now() + 150;
+  carousel.dispatch("pointerdown", { clientX: 118 });
+  const interrupted = Number(second.dataset.offset);
+  assert.ok(interrupted < released && interrupted > 0);
+  carousel.dispatch("pointermove", { clientX: 108 });
+  runFrame(frames);
+  assert.ok(Math.abs(Number(second.dataset.offset) - (interrupted - 10 / 144)) < 0.0001);
 });
 
 test("Android stacking follows the visible position during track changes", () => {
@@ -561,6 +679,26 @@ test("Android stacking follows the visible position during track changes", () =>
   assert.equal(second.dataset.offset, "0");
 });
 
+test("Android clears the current card highlight when settling backwards", () => {
+  const { live, frames } = setup("android");
+  const first = live.children.find((card) => card.dataset.slot === "0");
+  const second = live.children.find((card) => card.dataset.slot === "1");
+  context.reducedMotion = true;
+  context.snapshot.cursor = 1;
+  context.snapshot.currentId = "first-1";
+  context.change();
+  context.reducedMotion = false;
+  context.snapshot.cursor = 0;
+  context.snapshot.currentId = "first-0";
+  context.change();
+  assert.equal(second.classList.contains("is-current"), true);
+
+  runFrame(frames, performance.now() + 40);
+  assert.equal(second.classList.contains("is-current"), false);
+  runFrame(frames, performance.now() + 500);
+  assert.equal(first.classList.contains("is-current"), true);
+});
+
 test("an Android swipe past the queue edge does not restart the current track", () => {
   const { carousel, live, frames } = setup("android");
   carousel.dispatch("pointerdown", { clientX: 100 });
@@ -569,6 +707,7 @@ test("an Android swipe past the queue edge does not restart the current track", 
   assert.ok(Number(live.children[0].dataset.offset) > 0);
   carousel.dispatch("pointerup", { clientX: 300 });
   assert.deepEqual(context.moves, []);
+  assert.ok(live.children[0].animations.at(-1).keyframes.every((frame) => frame.filter));
   runFrame(frames, performance.now() + 500);
   assert.equal(live.children[0].dataset.offset, "0");
 });

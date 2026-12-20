@@ -121,6 +121,8 @@ export function mountQueue(visibility?: SheetVisibility): void {
   let paintedCenter = Number.NaN;
   let positionTarget = Number.NaN;
   let positionFrame: number | null = null;
+  let positionFrom = 0;
+  const positionAnimations = new Map<HTMLElement, Animation>();
 
   /** The pointer position the next frame will use. */
   let dragX = 0;
@@ -183,7 +185,18 @@ export function mountQueue(visibility?: SheetVisibility): void {
   const isReshuffle = (order: readonly string[]): boolean =>
     order.length > 0 && order.length === renderedIds.size && order.every((id) => renderedIds.has(id));
 
+  const currentPosition = (): number => {
+    const progress = positionAnimations.values().next().value?.effect?.getComputedTiming().progress;
+    if (progress !== null && progress !== undefined) {
+      return positionFrom + (positionTarget - positionFrom) * progress;
+    }
+    return paintedCenter;
+  };
+
   const stopPosition = (): void => {
+    paintedCenter = currentPosition();
+    for (const animation of positionAnimations.values()) animation.cancel();
+    positionAnimations.clear();
     if (positionFrame !== null) {
       window.cancelAnimationFrame(positionFrame);
       positionFrame = null;
@@ -493,6 +506,19 @@ export function mountQueue(visibility?: SheetVisibility): void {
     }
   };
 
+  const cardTransform = (offset: number): string => {
+    const distance = Math.abs(offset);
+    return `translateX(${offset * spacingRem}rem) ` +
+      `translateY(${(distance * distance * ARC_DROP_REM).toFixed(3)}rem) ` +
+      `rotate(${offset * ARC_ANGLE_DEG}deg) ` +
+      `scale(${1 - Math.min(distance, VISIBLE_RANGE) * 0.04})`;
+  };
+
+  const cardFilter = (offset: number): string => {
+    const shade = Math.min(Math.max(-offset, 0), 1);
+    return `brightness(${1 - shade * 0.55}) saturate(${1 - shade * 0.3})`;
+  };
+
   const place = (total: number, virtualCenter: number, animate: boolean): void => {
     if (total === 0) {
       return;
@@ -512,28 +538,25 @@ export function mountQueue(visibility?: SheetVisibility): void {
 
       const distance = Math.abs(offset);
       const hidden = distance > VISIBLE_RANGE;
+      if (android) card.classList.toggle("is-out-of-range", hidden);
 
-      const transform =
-        `translateX(${offset * spacingRem}rem) ` +
-        `translateY(${(distance * distance * ARC_DROP_REM).toFixed(3)}rem) ` +
-        `rotate(${offset * ARC_ANGLE_DEG}deg) ` +
-        `scale(${1 - Math.min(distance, VISIBLE_RANGE) * 0.04})`;
-
-      const normal = noAnimation()
-        ? "none"
-        : bouncing
-          ? SPRING_TRANSITION
-          : rapid
-            ? "transform 0.16s linear"
-            : "";
-      const wanted = !animate || jumped ? "none" : normal;
-      if (card.style.transition !== wanted) {
-        card.style.transition = wanted;
-      }
-      card.style.transform = transform;
-      if (jumped && animate) {
-        void card.offsetWidth;
-        card.style.transition = normal;
+      if (!positionAnimations.has(card)) {
+        const normal = noAnimation()
+          ? "none"
+          : bouncing
+            ? SPRING_TRANSITION
+            : rapid
+              ? "transform 0.16s linear"
+              : "";
+        const wanted = !animate || jumped ? "none" : normal;
+        if (card.style.transition !== wanted) {
+          card.style.transition = wanted;
+        }
+        card.style.transform = cardTransform(offset);
+        if (jumped && animate) {
+          void card.offsetWidth;
+          card.style.transition = normal;
+        }
       }
       const relative = slot - leftSlot;
       const rank = relative <= 0
@@ -548,10 +571,10 @@ export function mountQueue(visibility?: SheetVisibility): void {
 
       card.classList.toggle("is-current", offset === 0);
       card.classList.toggle("is-past", offset < 0);
-      if (android) {
+      if (android && !positionAnimations.has(card)) {
         const shade = Math.min(Math.max(-offset, 0), 1);
         card.style.filter = shade > 0 && shade < 1
-          ? `brightness(${1 - shade * 0.55}) saturate(${1 - shade * 0.3})`
+          ? cardFilter(offset)
           : "";
       }
     }
@@ -583,8 +606,8 @@ export function mountQueue(visibility?: SheetVisibility): void {
       place(total, centre, false);
       return;
     }
-    if (positionFrame !== null && positionTarget === centre) {
-      place(total, paintedCenter, false);
+    if (positionAnimations.size > 0 && positionTarget === centre) {
+      place(total, currentPosition(), false);
       return;
     }
     stopPosition();
@@ -594,28 +617,64 @@ export function mountQueue(visibility?: SheetVisibility): void {
     }
 
     const from = paintedCenter;
-    const startedAt = performance.now();
     const duration = bouncing ? 420 : rapid ? 160 : 450;
-    const spring = bouncing;
+    positionFrom = from;
     positionTarget = centre;
     place(total, from, false);
     carousel.classList.add("is-positioning");
 
-    const step = (now: number): void => {
-      const progress = Math.min(Math.max((now - startedAt) / duration, 0), 1);
-      const remaining = 1 - progress;
-      const eased = spring
-        ? 1 - 2.70158 * remaining ** 3 + 1.70158 * remaining ** 2
-        : 1 - remaining ** 3;
-      place(total, from + (centre - from) * eased, false);
-      if (progress < 1) {
+    const shortSettle = !bouncing && Number.isInteger(centre) && Math.abs(centre - from) < 0.5;
+    for (const [slot, card] of cards) {
+      // A short snap cannot bring hidden cards into view before it finishes.
+      if (shortSettle && Math.abs(slot - from) > VISIBLE_RANGE) continue;
+      const filterChanges = bouncing || cardFilter(slot - from) !== cardFilter(slot - centre);
+      const keyframes = Array.from({ length: 9 }, (_, index) => {
+        const offset = slot - (from + (centre - from) * index / 8);
+        const transform = cardTransform(offset);
+        return filterChanges ? { transform, filter: cardFilter(offset) } : { transform };
+      });
+      const animation = card.animate(keyframes, {
+        duration,
+        easing: bouncing ? "cubic-bezier(0.34, 1.56, 0.64, 1)" : "cubic-bezier(0.333, 1, 0.667, 1)",
+        fill: "both",
+      });
+      positionAnimations.set(card, animation);
+    }
+
+    const finish = (): void => {
+      positionFrame = null;
+      stopPosition();
+      place(total, centre, false);
+      if (newlyVisible(paintedCenter)) render();
+    };
+    const animation = positionAnimations.values().next().value;
+    if (animation && shortSettle) {
+      animation.onfinish = () => {
+        if (positionAnimations.values().next().value === animation) finish();
+      };
+      return;
+    }
+
+    let stackingPosition = Math.ceil(from * 2);
+    let centredOnCard = Number.isInteger(from);
+    const step = (): void => {
+      const animation = positionAnimations.values().next().value;
+      const progress = animation?.effect?.getComputedTiming().progress ?? 0;
+      const current = from + (centre - from) * progress;
+      if (animation && animation.playState !== "finished") {
+        const nextStackingPosition = Math.ceil(current * 2);
+        const nextCentredOnCard = Number.isInteger(current);
+        if (nextStackingPosition !== stackingPosition || nextCentredOnCard !== centredOnCard) {
+          stackingPosition = nextStackingPosition;
+          centredOnCard = nextCentredOnCard;
+          place(total, current, false);
+        } else {
+          paintedCenter = current;
+        }
         positionFrame = requestAnimationFrame(step);
         if (newlyVisible(paintedCenter)) render();
       } else {
-        positionFrame = null;
-        carousel.classList.remove("is-positioning");
-        positionTarget = Number.NaN;
-        if (newlyVisible(paintedCenter)) render();
+        finish();
       }
     };
     positionFrame = requestAnimationFrame(step);
@@ -791,8 +850,11 @@ export function mountQueue(visibility?: SheetVisibility): void {
     dragPointerId = event.pointerId;
     dragStartX = event.clientX;
     dragX = event.clientX;
+    if (android) {
+      stopPosition();
+      place(queueSnapshot().order.length, paintedCenter, false);
+    }
     dragBase = android && Number.isFinite(paintedCenter) ? paintedCenter : centerSlot;
-    if (android) stopPosition();
     dragRem = 0;
     suppressClick = false;
     carousel.setPointerCapture(event.pointerId);
@@ -1168,7 +1230,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
     if (pendingSweep) dirty = true;
     cancelPendingSweep();
     timedOutSweep = "";
-    if (android && positionFrame !== null) {
+    if (android && (positionFrame !== null || positionAnimations.size > 0)) {
       stopPosition();
       place(queueSnapshot().order.length, centerSlot, false);
     }

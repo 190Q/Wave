@@ -63,7 +63,7 @@
 }
 
 .carousel.is-dragging .card,
-.carousel.is-positioning .card {
+.carousel.is-positioning .card:not(.is-out-of-range) {
   will-change: transform;
 }
 

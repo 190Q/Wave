@@ -499,6 +499,62 @@ test("Android and desktop drag frames reuse positioning until artwork enters vie
   }
 });
 
+test("desktop drag previews the cover selected on release in both directions", () => {
+  for (const [distance, target] of [[-36, 2], [-72, 3], [-108, 3], [36, 2], [72, 2], [108, 1]]) {
+    const { carousel, live, frames } = setup("desktop");
+    context.reducedMotion = true;
+    context.snapshot.cursor = 2;
+    context.snapshot.currentId = "first-2";
+    context.change();
+
+    carousel.dispatch("pointerdown", { clientX: 200 });
+    carousel.dispatch("pointermove", { clientX: 200 + distance });
+    runFrame(frames);
+
+    const selected = live.children.find((card) => Number(card.dataset.slot) === target);
+    assert.ok(selected);
+    for (const card of live.children) {
+      const slot = Number(card.dataset.slot);
+      assert.equal(card.classList.contains("is-current"), slot === target);
+      assert.equal(card.classList.contains("is-past"), slot < target);
+      if (card !== selected) assert.ok(Number(selected.style.zIndex) > Number(card.style.zIndex));
+    }
+
+    carousel.dispatch("pointerup", { clientX: 200 + distance });
+    assert.equal(context.snapshot.cursor, target);
+  }
+});
+
+test("desktop drag previews the correct cover at queue edges and across a loop", () => {
+  for (const { start, repeat, distance, slot, target } of [
+    { start: 0, repeat: "off", distance: 1000, slot: 0, target: 0 },
+    { start: 29, repeat: "off", distance: -1000, slot: 29, target: 29 },
+    { start: 0, repeat: "all", distance: 108, slot: -1, target: 29 },
+  ]) {
+    const { carousel, live, frames } = setup("desktop");
+    context.reducedMotion = true;
+    context.snapshot.cursor = start;
+    context.snapshot.currentId = `first-${start}`;
+    context.snapshot.repeat = repeat;
+    context.change();
+
+    carousel.dispatch("pointerdown", { clientX: 200 });
+    carousel.dispatch("pointermove", { clientX: 200 + distance });
+    runFrame(frames);
+
+    const selected = live.children.find((card) => Number(card.dataset.slot) === slot);
+    assert.ok(selected);
+    assert.equal(selected.classList.contains("is-current"), true);
+    assert.equal(selected.classList.contains("is-past"), false);
+    for (const card of live.children) {
+      if (card !== selected) assert.ok(Number(selected.style.zIndex) > Number(card.style.zIndex));
+    }
+
+    carousel.dispatch("pointerup", { clientX: 200 + distance });
+    assert.equal(context.snapshot.cursor, target);
+  }
+});
+
 test("Android swipes keep card shading and position continuous when interrupted", () => {
   const { carousel, live, frames } = setup("android");
   const first = live.children.find((card) => card.dataset.slot === "0");

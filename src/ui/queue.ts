@@ -526,7 +526,14 @@ export function mountQueue(visibility?: SheetVisibility): void {
     if (android) paintedCenter = virtualCenter;
 
     const leftSlot = Math.floor(virtualCenter);
-    const rightCloser = virtualCenter - leftSlot > 0.5;
+    const previewSlot = dragging && device() === "desktop"
+      ? renderedLooping
+        ? Math.round(virtualCenter)
+        : Math.max(0, Math.min(total - 1, Math.round(virtualCenter)))
+      : null;
+    const rightCloser = previewSlot !== null
+      ? previewSlot > leftSlot
+      : virtualCenter - leftSlot > 0.5;
 
     for (const [slot, card] of cards) {
       const offset = slot - virtualCenter;
@@ -569,8 +576,8 @@ export function mountQueue(visibility?: SheetVisibility): void {
       if (card.style.opacity !== opacity) card.style.opacity = opacity;
       if (card.style.pointerEvents !== pointerEvents) card.style.pointerEvents = pointerEvents;
 
-      card.classList.toggle("is-current", offset === 0);
-      card.classList.toggle("is-past", offset < 0);
+      card.classList.toggle("is-current", previewSlot !== null ? slot === previewSlot : offset === 0);
+      card.classList.toggle("is-past", previewSlot !== null ? slot < previewSlot : offset < 0);
       if (android && !positionAnimations.has(card)) {
         const shade = Math.min(Math.max(-offset, 0), 1);
         card.style.filter = shade > 0 && shade < 1

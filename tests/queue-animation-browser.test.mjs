@@ -34,6 +34,60 @@ after(async () => {
   await server?.close();
 });
 
+test("desktop dragging highlights the undimmed cover that will be selected", async () => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  try {
+    const page = await context.newPage();
+    await page.route("**/queue-animation-test.html?*", (route) => route.fulfill({
+      contentType: "text/html",
+      body: html,
+    }));
+    await page.goto(`${baseUrl}/queue-animation-test.html?device=desktop`);
+    await waitForApp(page);
+    await page.locator("#queue-toggle").click();
+    await page.waitForTimeout(600);
+
+    const first = page.locator('.carousel-live .card[data-slot="0"]');
+    const bounds = await first.boundingBox();
+    assert.ok(bounds);
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + bounds.height / 2;
+    const spacing = await page.evaluate(() => {
+      const root = getComputedStyle(document.documentElement);
+      return (parseFloat(root.getPropertyValue("--card-spacing")) || 6.5) * parseFloat(root.fontSize);
+    });
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - spacing * 0.25, y);
+    await page.waitForFunction(() => {
+      const card = document.querySelector('.carousel-live .card[data-slot="0"]');
+      return Number(card?.dataset.offset) < 0 && card.classList.contains("is-current");
+    });
+    assert.equal(await first.evaluate((card) => getComputedStyle(card).filter), "none");
+
+    await page.mouse.move(x - spacing * 0.75, y);
+    await page.waitForFunction(() =>
+      document.querySelector('.carousel-live .card[data-slot="1"]')?.classList.contains("is-current"));
+    const preview = await page.evaluate(() => {
+      const first = document.querySelector('.carousel-live .card[data-slot="0"]');
+      const next = document.querySelector('.carousel-live .card[data-slot="1"]');
+      return {
+        firstFilter: getComputedStyle(first).filter,
+        nextFilter: getComputedStyle(next).filter,
+        firstLayer: Number(getComputedStyle(first).zIndex),
+        nextLayer: Number(getComputedStyle(next).zIndex),
+      };
+    });
+    assert.notEqual(preview.firstFilter, "none");
+    assert.equal(preview.nextFilter, "none");
+    assert.ok(preview.nextLayer > preview.firstLayer);
+    await page.mouse.up();
+    await page.waitForFunction(async () => (await import("/src/lib/state.ts")).player.snapshot().cursor === 1);
+  } finally {
+    await context.close();
+  }
+});
+
 test("Android queue settles with browser animations and remains draggable when interrupted", async () => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
   try {

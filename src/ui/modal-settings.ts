@@ -369,9 +369,10 @@ export function mountSettings(): void {
   const savedCategory = availableCategories.find((item) => item.id === savedNavigation?.category);
   let category: Category = savedCategory?.id ?? "playback";
   let showingDetail = device() === "desktop" || (!!savedCategory && savedNavigation?.showingDetail === true);
+  let rememberedNavigation = { category, showingDetail };
   const saveNavigation = (): void => {
     try {
-      window.localStorage.setItem(NAVIGATION_KEY, JSON.stringify({ category, showingDetail }));
+      window.localStorage.setItem(NAVIGATION_KEY, JSON.stringify(rememberedNavigation));
     } catch {}
   };
   const scrollPositions = new Map<Category, number>();
@@ -448,6 +449,7 @@ export function mountSettings(): void {
       window.clearTimeout(closeTimer);
       closeTimer = null;
     }
+    ({ category, showingDetail } = rememberedNavigation);
     syncDraft();
     openSlot = null;
     renderCategories();
@@ -566,7 +568,7 @@ export function mountSettings(): void {
     }
   };
 
-  const openCategory = (next: Category): void => {
+  const openCategory = (next: Category, remember = true): void => {
     if (profileSwitchInProgress()) return;
     if (!availableCategories.some((item) => item.id === next)) {
       return;
@@ -584,7 +586,10 @@ export function mountSettings(): void {
     }
     category = next;
     showingDetail = true;
-    saveNavigation();
+    if (remember) {
+      rememberedNavigation = { category, showingDetail };
+      saveNavigation();
+    }
     paintNavigation();
     render();
     body.scrollTop = scrollPositions.get(category) ?? 0;
@@ -605,6 +610,7 @@ export function mountSettings(): void {
     setOpenSlot(null);
     scrollPositions.set(category, body.scrollTop);
     showingDetail = false;
+    rememberedNavigation.showingDetail = false;
     saveNavigation();
     paintNavigation();
     if (refreshPending) render();
@@ -1202,7 +1208,7 @@ export function mountSettings(): void {
     if (profileSwitchInProgress()) return;
     panel.dismiss();
     openDialog();
-    openCategory("profiles");
+    openCategory("profiles", false);
   });
   const runProfileAction = async (action: string, profileId?: string): Promise<void> => {
     if (profileBusy) return;

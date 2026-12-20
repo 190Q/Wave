@@ -73,6 +73,76 @@ test("Android profile controls wait for startup artwork", async () => {
 });
 
 for (const device of ["desktop", "android", "linuxPhone"]) {
+  test(`${device} profile shortcut does not change remembered settings navigation`, async () => {
+    const context = await browser.newContext({
+      viewport: device === "desktop" ? { width: 1000, height: 800 } : { width: 320, height: 844 },
+      reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+    await prepareSimulator(page);
+    await page.route("**/profile-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
+    const navigation = () => page.evaluate(() => JSON.parse(localStorage.getItem("wave:settings-navigation")));
+    const closeSettings = async () => {
+      await page.locator("#settings-close").click();
+      await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+    };
+    try {
+      await page.goto(`${baseUrl}/profile-test.html?device=${device}`);
+      await waitForApp(page);
+      await page.locator("#profile-open").click();
+      assert.equal(await page.locator('[data-settings-page="profiles"]').isVisible(), true);
+      assert.equal(await navigation(), null);
+      await closeSettings();
+
+      await page.locator("#settings-open").click();
+      if (device === "desktop") {
+        assert.equal(await page.locator('[data-settings-page="playback"]').isVisible(), true);
+      } else {
+        assert.equal(await page.locator("#settings-dialog").evaluate((dialog) => dialog.classList.contains("is-detail")), false);
+      }
+      await page.locator('[data-category="appearance"]').click();
+      assert.deepEqual(await navigation(), { category: "appearance", showingDetail: true });
+      await closeSettings();
+
+      await page.locator("#profile-open").click();
+      assert.equal(await page.locator('[data-settings-page="profiles"]').isVisible(), true);
+      assert.deepEqual(await navigation(), { category: "appearance", showingDetail: true });
+      await closeSettings();
+      await page.locator("#settings-open").click();
+      assert.equal(await page.locator('[data-settings-page="appearance"]').isVisible(), true);
+      await closeSettings();
+
+      await page.reload();
+      await waitForApp(page);
+      await page.locator("#settings-open").click();
+      assert.equal(await page.locator('[data-settings-page="appearance"]').isVisible(), true);
+      await closeSettings();
+      await page.locator("#profile-open").click();
+      if (device !== "desktop") await page.locator("#settings-back").click();
+      await page.locator('[data-category="library"]').click();
+      assert.deepEqual(await navigation(), { category: "library", showingDetail: true });
+      await closeSettings();
+      await page.locator("#settings-open").click();
+      assert.equal(await page.locator('[data-settings-page="library"]').isVisible(), true);
+      await closeSettings();
+
+      if (device !== "desktop") {
+        await page.locator("#profile-open").click();
+        await page.locator("#settings-back").click();
+        assert.deepEqual(await navigation(), { category: "library", showingDetail: false });
+        await closeSettings();
+        await page.reload();
+        await waitForApp(page);
+        await page.locator("#settings-open").click();
+        assert.equal(await page.locator("#settings-dialog").evaluate((dialog) => dialog.classList.contains("is-detail")), false);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+for (const device of ["desktop", "android", "linuxPhone"]) {
   test(`${device} top-bar controls keep their intended sizes`, async () => {
     const context = await browser.newContext({
       viewport: { width: 1000, height: 800 }, hasTouch: device !== "desktop", reducedMotion: "reduce",
@@ -245,6 +315,8 @@ for (const device of ["desktop", "android"]) {
       await page.locator("#settings-close").click();
       await page.locator("#settings-dialog").waitFor({ state: "hidden" });
       await page.locator("#profile-open").click();
+      if (device !== "desktop") await page.locator("#settings-back").click();
+      await page.locator('[data-category="profiles"]').click();
       const create = page.getByRole("button", { name: "New profile" });
       assert.equal(await create.evaluate((button) =>
         button.parentElement.classList.contains("settings-section-head") && !button.classList.contains("pill")), true);

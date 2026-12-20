@@ -128,7 +128,7 @@ fn run_inner(
         })
         .collect();
 
-    report.phase("downloading", &download_message(jobs.len()));
+    report.phase("downloading", &download_message(jobs.len(), reused.len()));
     report.count(jobs.len());
     for label in &reused {
         report.reuse(label);
@@ -217,11 +217,16 @@ fn playlist_name(catalog: &Catalog, id: &str) -> String {
         .unwrap_or_else(|| "Generated playlist".to_string())
 }
 
-fn download_message(total: usize) -> String {
-    if total == 1 {
-        return "Downloading 1 song.".to_string();
+fn download_message(total: usize, reused: usize) -> String {
+    if total == 0 && reused > 0 {
+        return format!("{reused} already in your library.");
     }
-    format!("Downloading {total} songs.")
+    let noun = if total == 1 { "song" } else { "songs" };
+    let message = format!("Downloading {total} {noun}.");
+    if reused > 0 {
+        return format!("{message} {reused} already in your library.");
+    }
+    message
 }
 
 #[cfg(any(target_os = "android", test))]
@@ -257,7 +262,7 @@ fn fill_phone(
         playlist: Some(playlist_id.to_string()),
         ..ImportOutcome::default()
     };
-    report.phase("downloading", &download_message(chosen.len()));
+    report.phase("downloading", &download_message(chosen.len(), 0));
     report.count(chosen.len());
 
     for (position, track) in chosen.iter().enumerate() {
@@ -668,7 +673,8 @@ mod tests {
 
     #[test]
     fn says_how_many_songs_it_is_fetching() {
-        assert_eq!(download_message(1), "Downloading 1 song.");
-        assert_eq!(download_message(7), "Downloading 7 songs.");
+        assert_eq!(download_message(1, 0), "Downloading 1 song.");
+        assert_eq!(download_message(7, 2), "Downloading 7 songs. 2 already in your library.");
+        assert_eq!(download_message(0, 9), "9 already in your library.");
     }
 }

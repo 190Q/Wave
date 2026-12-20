@@ -578,6 +578,20 @@ test("desktop imported playlists offer bulk retry for pending downloads", () => 
   assert.deepEqual(context.downloaded, [{ id: "playlist", entries: [] }]);
 });
 
+test("playlist download progress explains songs already in the library", () => {
+  const { progress } = setup({ pending: true });
+  context.state.downloadPlaylistId = "playlist";
+  context.state.downloadProgress = {
+    phase: "downloading", done: 0, total: 7, message: "Starting...", failures: [],
+  };
+  context.render();
+  assert.match(progress.innerHTML, /0 of 7 - Starting/);
+
+  context.state.downloadProgress.message = "Downloading 7 songs. 2 already in your library.";
+  context.render();
+  assert.match(progress.innerHTML, /0 of 7 - Downloading 7 songs\. 2 already in your library\./);
+});
+
 test("touch selection retains Select all and Clear selection in the menu", () => {
   const { list, pane, rows } = setup({ touch: true, kind: "generated" });
   rightClick(list, rows[0]);

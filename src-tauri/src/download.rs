@@ -1483,11 +1483,25 @@ fn is_year(word: &str) -> bool {
 /// Downloads one hit to where the song is going.
 fn pull(tools: &Tools, candidate: &Candidate, target: &Path) -> Result<PathBuf, String> {
     retry_with_clients(tools, || Ok(()), |player| {
-        pull_with_clients(tools, candidate, target, player)
+        let result = pull_with_clients(tools, candidate, target, player, 4);
+        if result.as_ref().is_err_and(|error| missing_fragment(error)) {
+            if let Some(dir) = target.parent() {
+                clear(dir, target);
+            }
+            return pull_with_clients(tools, candidate, target, player, 1);
+        }
+        result
     }).map_err(|error| friendly(&error, tools))
 }
 
-fn pull_with_clients(tools: &Tools, candidate: &Candidate, target: &Path, player: Player) -> Result<PathBuf, String> {
+fn missing_fragment(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    error.contains(".part-frag")
+        && (error.contains("no such file or directory")
+            || error.contains("the system cannot find the file specified"))
+}
+
+fn pull_with_clients(tools: &Tools, candidate: &Candidate, target: &Path, player: Player, fragments: usize) -> Result<PathBuf, String> {
     let template = output_template(target);
 
     let mut command = yt_dlp_command(&tools.yt_dlp);
@@ -1508,7 +1522,7 @@ fn pull_with_clients(tools: &Tools, candidate: &Candidate, target: &Path, player
         .arg("--fragment-retries")
         .arg("5")
         .arg("--concurrent-fragments")
-        .arg("4");
+        .arg(fragments.to_string());
     command.args(player_args(player));
     if player != Player::Anonymous {
         command.arg("--format").arg("bestaudio/best");
@@ -1659,6 +1673,9 @@ fn failure_reason(stderr: &[u8], stdout: &[u8]) -> Option<String> {
 }
 
 fn friendly(reason: &str, _tools: &Tools) -> String {
+    if missing_fragment(reason) {
+        return "A temporary download fragment went missing. Try downloading this song again.".to_string();
+    }
     if format_unavailable(reason) {
         return "YouTube did not provide a usable audio format. Try again later, or update Wave and any configured yt-dlp and Deno tools.".to_string();
     }
@@ -2835,6 +2852,41 @@ mod tests {
         }
         fs::write(&path, file).unwrap();
         path
+    }
+
+    #[test]
+    fn missing_fragments_retry_once_without_parallel_fragments() {
+        let dir = tempfile::tempdir().unwrap();
+        let executable = dir.path().join(format!("fake-yt-dlp{}", std::env::consts::EXE_SUFFIX));
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/fake-yt-dlp.rs");
+        let output = Command::new("rustc")
+            .arg("--edition=2024").arg(fixture).arg("-o").arg(&executable)
+            .output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        silent_mp3(dir.path());
+        fs::write(dir.path().join("missing-fragment"), "").unwrap();
+        let job = dir.path().join("job");
+        fs::create_dir(&job).unwrap();
+        let mut tools = tools(None, None);
+        tools.yt_dlp = YtDlp::Exe(executable);
+        let target = job.join("audio.mp3");
+
+        assert_eq!(pull(&tools, &hit("aaaaaaaaaaa", "Song"), &target).unwrap(), target);
+        let calls = fs::read_to_string(dir.path().join("calls.log")).unwrap();
+        assert_eq!(calls.lines().count(), 2);
+        assert!(calls.lines().next().unwrap().ends_with("fragments=4"));
+        assert!(calls.lines().last().unwrap().ends_with("fragments=1"));
+        assert!(missing_fragment("ERROR: [WinError 2] The system cannot find the file specified: 'audio.mp4.part-Frag55'"));
+        assert!(!missing_fragment("ERROR: [Errno 2] No such file or directory: 'ffmpeg'"));
+
+        fs::remove_file(&target).unwrap();
+        fs::write(dir.path().join("calls.log"), "").unwrap();
+        fs::write(dir.path().join("missing-fragment-always"), "").unwrap();
+        assert_eq!(
+            pull(&tools, &hit("aaaaaaaaaaa", "Song"), &target).unwrap_err(),
+            "A temporary download fragment went missing. Try downloading this song again."
+        );
+        assert_eq!(fs::read_to_string(dir.path().join("calls.log")).unwrap().lines().count(), 2);
     }
 
     #[test]

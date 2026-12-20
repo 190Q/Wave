@@ -1174,7 +1174,7 @@ function syncProgress(list: HTMLElement, state: AppState, collection: Collection
   const progress =
     collection && state.downloadPlaylistId === collection.id ? state.downloadProgress : null;
   const signature = progress
-    ? `${progress.phase}\u0000${progress.done}\u0000${progress.total}\u0000${progress.failures.length}`
+    ? `${progress.phase}\u0000${progress.done}\u0000${progress.total}\u0000${progress.message}\u0000${progress.failures.join("\u0000")}`
     : "";
   if (holder.dataset.progress === signature) {
     return;

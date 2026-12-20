@@ -9,7 +9,8 @@ fn main() {
     let authenticated = has("--cookies") || has("--cookies-from-browser");
     let client = value("--extractor-args").unwrap_or("search");
     let stage = if has("-x") { "download" } else if has("--flat-playlist") { "search" } else { "lookup" };
-    let record = format!("{stage} {client} authenticated={authenticated}\n");
+    let fragments = value("--concurrent-fragments").unwrap_or("");
+    let record = format!("{stage} {client} authenticated={authenticated} fragments={fragments}\n");
     OpenOptions::new().create(true).append(true).open(dir.join("calls.log")).unwrap()
         .write_all(record.as_bytes()).unwrap();
 
@@ -41,6 +42,18 @@ fn main() {
         println!("NA\t{title}\tMichael Jackson\tMichael Jackson\tNA\tFalse\tTrue\t{title}");
     } else {
         let output = value("-o").unwrap().replace("%(ext)s", "mp3").replace("%%", "%");
+        let fragment = format!("{output}.part-Frag55");
+        if dir.join("missing-fragment").exists() {
+            if fragments == "4" || dir.join("missing-fragment-always").exists() {
+                fs::write(&fragment, b"unfinished").unwrap();
+                eprintln!("ERROR: Unable to download video: [Errno 2] No such file or directory: '{fragment}'");
+                std::process::exit(1);
+            }
+            if std::path::Path::new(&fragment).exists() {
+                eprintln!("ERROR: stale fragment was not removed");
+                std::process::exit(1);
+            }
+        }
         fs::copy(dir.join("silence.mp3"), &output).unwrap();
         println!("{output}");
     }

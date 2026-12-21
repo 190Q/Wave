@@ -490,6 +490,37 @@
         </div>
       </dialog>
 
+      <dialog class="duplicate-dialog" id="duplicate-dialog" aria-labelledby="duplicate-title" aria-describedby="duplicate-summary">
+        <header class="duplicate-head">
+          <div>
+            <h2 id="duplicate-title">Duplicate songs</h2>
+            <p id="duplicate-summary"></p>
+          </div>
+          <button class="pill icon-only" id="duplicate-close" type="button" data-duplicate-close aria-label="Close duplicate review">
+            <span class="btn-icon" data-icon="close"></span>
+          </button>
+        </header>
+        <div class="settings-row is-segmented duplicate-mode-row">
+          <div class="settings-text">
+            <span class="settings-label">Choose which copy to keep</span>
+          </div>
+          <div class="segmented duplicate-modes" role="group" aria-label="Choose which copy to keep">
+            <span class="segmented-thumb" aria-hidden="true"></span>
+            <button class="segment is-on" type="button" data-duplicate-mode="latest" aria-pressed="true">Latest added</button>
+            <button class="segment" type="button" data-duplicate-mode="oldest" aria-pressed="false">Oldest added</button>
+            <button class="segment" type="button" data-duplicate-mode="manual" aria-pressed="false">Choose each group</button>
+          </div>
+        </div>
+        <div class="duplicate-groups" id="duplicate-groups"></div>
+        <footer class="duplicate-foot">
+          <p>Removed copies are taken out of playlists. Linked original files are kept.</p>
+          <div class="confirm-actions">
+            <button class="pill" type="button" data-duplicate-close>Close</button>
+            <button class="pill pill-danger" id="duplicate-replace" type="button" data-duplicate-replace>Remove copies</button>
+          </div>
+        </footer>
+      </dialog>
+
       <dialog class="update-dialog" id="update-dialog" aria-labelledby="update-title">
         <div class="update-head">
           <h2 id="update-title">Update</h2>

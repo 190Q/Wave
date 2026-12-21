@@ -505,6 +505,7 @@ const handlers: Record<string, Handler> = {
   cancel_library_update: () => false,
 
   open_library_folder: () => undefined,
+  open_track_file: () => undefined,
   analyse_loudness: (): LoudnessOutcome => ({ measured: 0, skipped: 0, failures: [] }),
 
   import_folder: () => importOutcome(["The simulator does not import from disk."]),

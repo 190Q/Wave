@@ -80,6 +80,7 @@ import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { paintMovingHighlight } from "./moving-highlight";
 import { openSeekTime } from "./popup-seek-time";
 import { openTrackEditor } from "./modal-track-editor";
+import { openDuplicateReview } from "./modal-duplicates";
 import { WindowedList } from "./windowed";
 
 /** What the sort button calls each order. */
@@ -768,9 +769,12 @@ export function mountLibrary(): void {
   list.addEventListener("dragend", endDrag);
 
   folders.addEventListener("click", (event) => {
-    const button = (event.target as HTMLElement).closest<HTMLElement>("#sheet-add-folder");
-    if (button) {
-      openImport(button);
+    const target = event.target as HTMLElement;
+    if (target.closest("[data-check-duplicates]")) {
+      openDuplicateReview();
+    } else if (target.closest("#sheet-add-folder")) {
+      const button = target.closest<HTMLElement>("#sheet-add-folder");
+      if (button) openImport(button);
     }
   });
 
@@ -783,7 +787,7 @@ export function mountLibrary(): void {
     if (
       sheet.contains(target) ||
       target.closest(
-        ".menu, .menu-scrim, .results, .theme-dialog, .settings-dialog, .import-dialog, .confirm-dialog, .track-editor-dialog, .song-editor-modal, .seek-dialog, .add-to",
+        ".menu, .menu-scrim, .results, .theme-dialog, .settings-dialog, .import-dialog, .confirm-dialog, .duplicate-dialog, .track-editor-dialog, .song-editor-modal, .seek-dialog, .add-to",
       )
     ) {
       return;
@@ -1794,7 +1798,8 @@ function renderLibrary(state: AppState): string {
 
   if (device() !== "desktop") {
     const summary = [notes.join(". "), state.root].filter(Boolean).join(" - ");
-    return `<p class="folders-note">${escapeHtml(summary)}</p>
+    return `<div class="folders-head"><span>Library</span><button class="pill" type="button" data-check-duplicates>Check duplicates</button></div>
+      <p class="folders-note">${escapeHtml(summary)}</p>
       ${errors ? `<ul class="folder-list">${errors}</ul>` : ""}
       ${state.generateProgress ? progressHtml(state.generateProgress) : ""}`;
   }
@@ -1802,7 +1807,10 @@ function renderLibrary(state: AppState): string {
   return `
     <div class="folders-head">
       <span>Library</span>
-      <button class="pill" type="button" id="sheet-add-folder">Import</button>
+      <span class="folders-actions">
+        <button class="pill" type="button" data-check-duplicates>Check duplicates</button>
+        <button class="pill" type="button" id="sheet-add-folder">Import</button>
+      </span>
     </div>
     ${state.root ? `<p class="folder-path" title="${escapeHtml(state.root)}">${escapeHtml(state.root)}</p>` : ""}
     <p class="folders-note">${escapeHtml(notes.join(". "))}</p>

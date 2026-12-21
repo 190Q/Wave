@@ -2087,6 +2087,13 @@ test("popup backdrops ignore releases from inside", async (t) => {
       name: "confirmation", popup: "#confirm-dialog", inside: "#confirm-title",
       open: () => invoke(page, "popup-confirm", "confirmDialog", { title: "Test", message: "Test", confirmLabel: "Confirm" }),
     },
+    {
+      name: "duplicate review", popup: "#duplicate-dialog", inside: "#duplicate-title",
+      open: async () => {
+        await page.locator("#library-open").click();
+        await page.locator("[data-check-duplicates]").click();
+      },
+    },
     { name: "seek", popup: "#seek-dialog", inside: "#seek-title", open: () => invoke(page, "popup-seek-time", "openSeekTime") },
     {
       name: "track editor", popup: "#track-editor-dialog", inside: "#track-editor-title",
@@ -2115,6 +2122,209 @@ test("popup backdrops ignore releases from inside", async (t) => {
         await page.mouse.up();
       });
     }
+  } finally {
+    await context.close();
+  }
+});
+
+test("duplicate review opens from Library settings and lets a whole card select or open a copy", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    const latestTrackId = await page.evaluate(async () => {
+      const { getState } = await import("/src/lib/state.ts");
+      const state = getState();
+      const base = state.tracks[0];
+      const old = {
+        ...base,
+        id: "duplicate-ui-old",
+        title: "Duplicate UI test",
+        artist: "Duplicate UI artist",
+        path: "C:/Music/duplicate-old.mp3",
+        relativePath: "Songs/duplicate-old.mp3",
+        addedAt: 1,
+      };
+      const latest = {
+        ...old,
+        id: "duplicate-ui-latest",
+        path: "C:/Music/duplicate-latest.mp3",
+        relativePath: "Songs/duplicate-latest.mp3",
+        addedAt: 2,
+      };
+      state.tracks = [...state.tracks, old, latest];
+      return latest.id;
+    });
+
+    await page.locator("#settings-open").click();
+    await page.locator('[data-category="library"]').click();
+    const settingsSize = await page.locator("#settings-dialog").evaluate((dialog) => {
+      return { width: dialog.offsetWidth, height: dialog.offsetHeight };
+    });
+    await page.locator('[data-command="check-duplicates"]').click();
+    await page.locator("#duplicate-dialog[open]").waitFor();
+    const duplicateSize = await page.locator("#duplicate-dialog").evaluate((dialog) => {
+      return { width: dialog.offsetWidth, height: dialog.offsetHeight };
+    });
+    assert.deepEqual(duplicateSize, settingsSize);
+    assert.ok(await page.locator(".duplicate-mode-row").evaluate((row) => row.offsetHeight <= 54));
+    assert.equal(await page.locator('[data-duplicate-mode="latest"]').getAttribute("aria-pressed"), "true");
+    const footerAligned = await page.locator(".duplicate-foot").evaluate((footer) => {
+      const hint = footer.querySelector("p").getBoundingClientRect();
+      const actions = footer.querySelector(".confirm-actions").getBoundingClientRect();
+      return Math.abs((hint.top + hint.bottom - actions.top - actions.bottom) / 2);
+    });
+    assert.ok(footerAligned < 1, `Footer hint is ${footerAligned}px out of line with its buttons`);
+
+    const group = page.locator(".duplicate-group").filter({ has: page.getByRole("heading", { name: "Duplicate UI test" }) });
+    await page.locator('[data-duplicate-mode="manual"]').click();
+    const oldCard = group.locator(".duplicate-track").nth(0);
+    const latestCard = group.locator(".duplicate-track").nth(1);
+    assert.equal(await latestCard.locator("[data-keeper-input]").isChecked(), true);
+    const selectionControl = await oldCard.locator(".duplicate-keeper").evaluate((label) => {
+      const bounds = label.getBoundingClientRect();
+      const style = getComputedStyle(label);
+      return { width: bounds.width, height: bounds.height, overflow: style.overflow, clipPath: style.clipPath };
+    });
+    assert.ok(selectionControl.width <= 1 && selectionControl.height <= 1);
+    assert.equal(selectionControl.overflow, "hidden");
+    assert.equal(selectionControl.clipPath, "inset(50%)");
+    await oldCard.locator(".duplicate-track-content > .duplicate-track-head > strong").click();
+    assert.equal(await oldCard.locator("[data-keeper-input]").isChecked(), true);
+    assert.equal(await oldCard.evaluate((card) => card.classList.contains("is-kept")), true);
+    await oldCard.locator("[data-keeper-input]").focus();
+    assert.equal(await oldCard.evaluate((card) => getComputedStyle(card).outlineStyle), "solid");
+    await latestCard.locator(".duplicate-track-content > .duplicate-track-head > strong").click();
+    assert.equal(await latestCard.evaluate((card) => card.classList.contains("is-kept")), true);
+
+    await page.evaluate(() => {
+      const internals = window.__TAURI_INTERNALS__;
+      const invoke = internals.invoke;
+      window.__openedTrackIds = [];
+      internals.invoke = async (command, ...args) => {
+        if (command === "open_track_file") {
+          window.__openedTrackIds.push(args[0].trackId);
+          return;
+        }
+        return invoke(command, ...args);
+      };
+    });
+    await latestCard.locator(".duplicate-path-link").click();
+    const pathFocus = await latestCard.evaluate((card) => ({
+      outline: getComputedStyle(card).outlineStyle,
+      pathFocused: card.querySelector(".duplicate-path-link") === document.activeElement,
+    }));
+    assert.equal(pathFocus.pathFocused, true);
+    assert.equal(pathFocus.outline, "none");
+    assert.deepEqual(await page.evaluate(() => window.__openedTrackIds), [latestTrackId]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("duplicate mode control stays inside the dialog at phone widths", async (t) => {
+  for (const viewport of [
+    { ...viewports[0], name: "narrow desktop", width: 333, height: 720 },
+    { ...viewports[0], name: "small desktop", width: 360, height: 720 },
+    { ...viewports[0], name: "compact desktop", width: 720, height: 720 },
+    viewports[3],
+  ]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        await invoke(page, "modal-duplicates", "openDuplicateReview");
+        await page.locator("#duplicate-dialog[open]").waitFor();
+        const labels = await page.locator(".duplicate-modes .segment").evaluateAll((options) =>
+          options.map((option) => option.textContent.trim()),
+        );
+        assert.deepEqual(labels, ["Latest added", "Oldest added", "Choose each group"]);
+        const bounds = await page.locator(".duplicate-mode-row").evaluate((row) => {
+          const control = row.querySelector(".duplicate-modes");
+          const dialog = row.closest("#duplicate-dialog");
+          const dialogBounds = dialog.getBoundingClientRect();
+          const rowBounds = row.getBoundingClientRect();
+          const controlBounds = control.getBoundingClientRect();
+          const options = [...control.querySelectorAll(".segment")].map((option) => {
+            const optionBounds = option.getBoundingClientRect();
+            const range = document.createRange();
+            range.selectNodeContents(option);
+            const textBounds = range.getBoundingClientRect();
+            const style = getComputedStyle(option);
+            return {
+              fits: option.scrollWidth <= option.clientWidth + 1
+                && textBounds.left >= optionBounds.left - 1
+                && textBounds.right <= optionBounds.right + 1
+                && textBounds.top >= optionBounds.top - 1
+                && textBounds.bottom <= optionBounds.bottom + 1,
+              unclipped: style.overflowX === "visible" && style.textOverflow !== "ellipsis",
+            };
+          });
+          return {
+            outerLeft: rowBounds.left - dialogBounds.left,
+            outerRight: dialogBounds.right - rowBounds.right,
+            left: controlBounds.left - rowBounds.left,
+            right: rowBounds.right - controlBounds.right,
+            controlFits: control.scrollWidth <= control.clientWidth + 1,
+            options,
+          };
+        });
+        assert.ok(bounds.outerLeft >= -1 && bounds.outerRight >= -1, `Row is outside its dialog: ${JSON.stringify(bounds)}`);
+        assert.ok(bounds.left >= -1 && bounds.right >= -1, `Control is outside its row: ${JSON.stringify(bounds)}`);
+        assert.equal(bounds.controlFits, true);
+        assert.ok(bounds.options.every((option) => option.fits && option.unclipped), `A full label is clipped: ${JSON.stringify(bounds)}`);
+
+        await page.locator('[data-duplicate-mode="manual"]').click();
+        await page.waitForTimeout(300);
+        const thumbMatchesOption = await page.locator(".duplicate-modes").evaluate((control) => {
+          const thumb = control.querySelector(".segmented-thumb").getBoundingClientRect();
+          const selected = control.querySelector(".segment.is-on").getBoundingClientRect();
+          return ["left", "top", "width", "height"].every((key) =>
+            Math.abs(thumb[key] - selected[key]) < 1,
+          );
+        });
+        assert.equal(thumbMatchesOption, true, "Selection thumb follows the active option, including wrapped rows");
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("static UI text cannot be selected while editable and setup fields remain selectable", async () => {
+  const { context, page } = await openApp(viewports[0]);
+  try {
+    await invoke(page, "modal-duplicates", "openDuplicateReview");
+    const titleBounds = await page.locator("#duplicate-title").evaluate((title) => {
+      const range = document.createRange();
+      range.selectNodeContents(title);
+      const rect = range.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, y: rect.top + rect.height / 2 };
+    });
+    await page.mouse.move(titleBounds.left + 1, titleBounds.y);
+    await page.mouse.down();
+    await page.mouse.move(titleBounds.right - 1, titleBounds.y, { steps: 8 });
+    await page.mouse.up();
+    assert.equal(await page.evaluate(() => window.getSelection()?.toString() ?? ""), "");
+    assert.equal(await page.locator("#duplicate-title").evaluate((title) => getComputedStyle(title).userSelect), "none");
+
+    await page.locator("#duplicate-close").click();
+    await page.locator("#duplicate-dialog").waitFor({ state: "hidden" });
+    await page.locator("#search-open").click();
+    const search = page.locator("#search");
+    await search.fill("Editable text stays selectable");
+    await search.focus();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Shift+Home");
+    assert.deepEqual(await search.evaluate((input) => [input.selectionStart, input.selectionEnd]), [0, 30]);
+    assert.equal(await search.evaluate((input) => getComputedStyle(input).userSelect), "text");
+    await page.keyboard.press("Escape");
+    await page.locator("#search-modal").waitFor({ state: "hidden" });
+
+    await page.locator("#import-open").click();
+    await selectImportSection(page, "spotify-setup");
+    const importSelection = await page.evaluate(() => [
+      getComputedStyle(document.querySelector("#import-body .import-uri")).userSelect,
+      getComputedStyle(document.querySelector("#import-body .import-path")).userSelect,
+    ]);
+    assert.deepEqual(importSelection, ["none", "none"]);
   } finally {
     await context.close();
   }

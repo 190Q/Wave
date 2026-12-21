@@ -16,7 +16,8 @@
 }
 
 .tabbed-dialog input,
-.tabbed-dialog textarea {
+.tabbed-dialog textarea,
+.tabbed-dialog [contenteditable]:not([contenteditable="false"]) {
   user-select: text;
 }
 

@@ -62,6 +62,7 @@ import type {
 } from "../types";
 import { createPanel } from "./drop";
 import { openBookmarks } from "./modal-bookmarks";
+import { openDuplicateReview } from "./modal-duplicates";
 import { confirmDialog, promptDialog } from "./popup-confirm";
 import { mountCollectionPicker } from "./collection-picker";
 import { openEq } from "./page-equaliser";
@@ -1112,6 +1113,10 @@ export function mountSettings(): void {
         closeDialog();
         openBookmarks();
         return;
+      case "check-duplicates":
+        closeDialog();
+        openDuplicateReview();
+        return;
       case "check-update": {
         if (getState().update) {
           openUpdate();
@@ -1897,6 +1902,13 @@ function libraryHtml(state: AppState, settings: Settings, exportId: string): str
       "Include identified audiobooks in artist, album and genre collections.",
       settings.audiobooksInAutomaticCollections,
     )}
+    <div class="settings-row">
+      <div class="settings-text">
+        <span class="settings-label">Duplicate songs</span>
+        <span class="settings-hint">Compare songs with matching titles and artists, then choose which copies to keep.</span>
+      </div>
+      <button class="pill" type="button" data-command="check-duplicates">Check duplicates</button>
+    </div>
     ${toggleRow(
       "generatedPlaylistRequireYoutubeMatch",
       "Require a YouTube match",

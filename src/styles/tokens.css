@@ -63,17 +63,26 @@ body {
   height: 100%;
 }
 
+body,
+body *,
+body *::before,
+body *::after {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 body {
   background: #07070a;
   color: var(--text);
   font-family: var(--font-sans);
   overflow: hidden;
   line-height: 1.4;
-  user-select: none;
 }
 
 input,
-textarea {
+textarea,
+[contenteditable]:not([contenteditable="false"]) {
+  -webkit-user-select: text;
   user-select: text;
 }
 

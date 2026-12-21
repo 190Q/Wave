@@ -1612,6 +1612,34 @@ pub fn open_library_folder(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
+pub fn open_track_file(
+    app: AppHandle,
+    catalog: State<'_, Catalog>,
+    track_id: String,
+) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (app, catalog, track_id);
+        Err("Opening audio files is not supported on Android.".to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let root = library_root(&app)?;
+        let row = catalog
+            .track(&track_id)?
+            .filter(|row| !row.missing)
+            .ok_or_else(|| "That song is no longer in the library.".to_string())?;
+        let path = audio_file(&root, &row)?;
+        if !path.is_file() {
+            return Err("That audio file is no longer available.".to_string());
+        }
+        app.opener()
+            .open_path(path.to_string_lossy().into_owned(), None::<&str>)
+            .map_err(|error| format!("Could not open {}: {error}", path.display()))
+    }
+}
+
+#[tauri::command(async)]
 pub fn delete_tracks(
     app: AppHandle,
     store: State<'_, Store>,

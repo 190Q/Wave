@@ -351,6 +351,7 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
 :is([data-device="android"], [data-device="linuxPhone"]) .theme-dialog,
 :is([data-device="android"], [data-device="linuxPhone"]) .settings-dialog,
 :is([data-device="android"], [data-device="linuxPhone"]) .import-dialog,
+:is([data-device="android"], [data-device="linuxPhone"]) .duplicate-dialog,
 [data-device="linuxPhone"] .track-editor-dialog,
 [data-device="linuxPhone"] .update-dialog {
   margin: 0;
@@ -368,6 +369,7 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
 :is([data-device="android"], [data-device="linuxPhone"]) .theme-dialog[open],
 :is([data-device="android"], [data-device="linuxPhone"]) .settings-dialog[open],
 :is([data-device="android"], [data-device="linuxPhone"]) .import-dialog[open],
+:is([data-device="android"], [data-device="linuxPhone"]) .duplicate-dialog[open],
 [data-device="linuxPhone"] .track-editor-dialog[open],
 [data-device="linuxPhone"] .update-dialog[open] {
   height: 100%;

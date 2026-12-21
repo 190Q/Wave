@@ -2,6 +2,7 @@
 .settings-dialog,
 .import-dialog,
 .confirm-dialog,
+.duplicate-dialog,
 .seek-dialog,
 .track-editor-dialog,
 .update-dialog {
@@ -23,6 +24,7 @@
 .settings-dialog.is-closed,
 .import-dialog.is-closed,
 .confirm-dialog.is-closed,
+.duplicate-dialog.is-closed,
 .seek-dialog.is-closed,
 .track-editor-dialog.is-closed,
 .update-dialog.is-closed {
@@ -34,6 +36,7 @@
 .settings-dialog::backdrop,
 .import-dialog::backdrop,
 .confirm-dialog::backdrop,
+.duplicate-dialog::backdrop,
 .seek-dialog::backdrop,
 .track-editor-dialog::backdrop,
 .update-dialog::backdrop {
@@ -46,6 +49,7 @@
 .settings-dialog.is-closed::backdrop,
 .import-dialog.is-closed::backdrop,
 .confirm-dialog.is-closed::backdrop,
+.duplicate-dialog.is-closed::backdrop,
 .seek-dialog.is-closed::backdrop,
 .track-editor-dialog.is-closed::backdrop,
 .update-dialog.is-closed::backdrop {

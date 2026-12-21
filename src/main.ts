@@ -52,6 +52,7 @@ import { mountTitlebar } from "./ui/titlebar";
 import { focusSearch } from "./ui/popup-search";
 import { mountTopbar } from "./ui/topbar";
 import { mountTrackEditor } from "./ui/modal-track-editor";
+import { mountDuplicates } from "./ui/modal-duplicates";
 import { mountUpdate } from "./ui/modal-update";
 
 const NOTICE_TIMEOUT_MS = 6000;
@@ -87,6 +88,7 @@ function mount(switchingProfile: boolean): void {
   mountBookmarks();
   mountChapterPicker();
   mountTrackEditor();
+  mountDuplicates();
   mountTheme();
   mountSettings();
   mountEq();

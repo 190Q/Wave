@@ -633,14 +633,12 @@
   color: var(--muted);
 }
 
-/* Long enough to be worth copying by hand, so it is selectable. */
 .import-uri,
 .import-path {
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
   font-size: 0.72rem;
   color: var(--text);
   overflow-wrap: anywhere;
-  user-select: text;
 }
 
 .import-path {

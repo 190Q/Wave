@@ -541,6 +541,7 @@ pub fn run() {
             library_update::update_library,
             library_update::cancel_library_update,
             library::open_library_folder,
+            library::open_track_file,
             library::delete_tracks,
             loudness::analyse_loudness,
             import::import_folder,

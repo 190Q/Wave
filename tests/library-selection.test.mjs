@@ -61,6 +61,7 @@ const mocks = {
   `,
   "./modal-navigation": "export const animateNavigation = () => {}, onHorizontalSwipe = () => {};",
   "./modal-track-editor": "export const openTrackEditor = () => {};",
+  "./modal-duplicates": "export const openDuplicateReview = () => { globalThis.__librarySelectionTest.duplicateChecks += 1; };",
   "./popup-seek-time": "export const openSeekTime = () => {};",
   "./page-song-editor": "export const openSongEditor = (id) => globalThis.__librarySelectionTest.edited.push(id);",
 };
@@ -125,6 +126,7 @@ class FakeElement {
   closest(selector) {
     if (selector === "[data-track]" && this.dataset.track) return this;
     if (selector === "[data-collection]" && this.dataset.collection) return this;
+    if (selector === "[data-check-duplicates]" && this.dataset.checkDuplicates !== undefined) return this;
     if (selector === "[data-menu]" && this.dataset.menu) return this;
     if (selector === "[data-download]" && this.dataset.download) return this;
     if (selector === "[data-book-chapter]" && this.dataset.bookChapter !== undefined) return this;
@@ -159,6 +161,7 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
   const entries = pending ? [...ids, "waiting"] : ids;
   const collection = { id: "playlist", kind, name: "Playlist", subtitle: "3 songs", entries, trackIds: ids };
   context.touch = touch;
+  context.duplicateChecks = 0;
   context.menu = null;
   context.liked = [];
   context.played = [];
@@ -212,13 +215,21 @@ function rightClick(list, row) {
   return list.dispatch("contextmenu", row, { clientX: 30, clientY: 40 });
 }
 
+test("the library footer opens duplicate review", () => {
+  setup({ open: false });
+  const folders = context.elements.folders;
+  assert.match(folders.innerHTML, /data-check-duplicates/);
+  folders.dispatch("click", new FakeElement({ checkDuplicates: "" }));
+  assert.equal(context.duplicateChecks, 1);
+});
+
 test("listening time shows the listen count for all media", async () => {
   const { list, pane } = setup({ open: false });
   context.state.settings.analyticsEnabled = true;
   context.swellSummary = {
     msListened: 1478 * 60_000, plays: 30, listens: 32, uniqueArtists: 1,
     byMediaType: [{ mediaType: "music", ms: 1478 * 60_000, plays: 30 }],
-    topSongs: [], topArtists: [], artistSprint: [], topGenres: [], genresExplored: 0, topAlbums: [],
+    topSongs: [], topArtists: [], artistSprint: [], topGenres: [], genresExplored: 0, topAlbums: [], listeningTime: [],
   };
 
   list.dispatch("click", new FakeElement({ collection: "swell" }));

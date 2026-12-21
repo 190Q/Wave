@@ -3329,7 +3329,15 @@ export async function fetchLyrics(collectionId: string): Promise<void> {
   emit();
 }
 
-/** Opens the folder holding the config `.env`, writing the template first. */
+/** Opens a song's file through its library record. */
+export async function openTrackFile(trackId: string): Promise<void> {
+  try {
+    await ipc.openTrackFile(trackId);
+  } catch (error) {
+    setNotice(`Could not open the audio file: ${describe(error)}`);
+  }
+}
+
 export async function openSpotifyConfig(): Promise<void> {
   try {
     await ipc.openSpotifyConfig();

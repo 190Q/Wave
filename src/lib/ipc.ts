@@ -427,6 +427,10 @@ export function openLibraryFolder(): Promise<void> {
   return invoke("open_library_folder");
 }
 
+export function openTrackFile(trackId: string): Promise<void> {
+  return invoke("open_track_file", { trackId });
+}
+
 /** Measures the loudness of the given songs, so playback can level them. */
 export function analyseLoudness(trackIds: string[]): Promise<LoudnessOutcome> {
   return invoke("analyse_loudness", { trackIds });

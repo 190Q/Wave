@@ -9,7 +9,7 @@ const files = readdirSync(directory, { recursive: true })
   .filter((path) => path.endsWith(".test.mjs"))
   .sort()
   .map((path) => join(directory, path));
-const concurrency = Math.min(4, Math.max(1, availableParallelism() - 1));
+const concurrency = Math.min(2, Math.max(1, availableParallelism() - 1));
 const result = spawnSync(process.execPath, [
   "--test", `--test-concurrency=${concurrency}`, ...process.argv.slice(2), ...files,
 ], { stdio: "inherit" });

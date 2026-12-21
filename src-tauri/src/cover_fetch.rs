@@ -13,8 +13,7 @@ use crate::catalog::Catalog;
 use crate::import_source::fold;
 use crate::library::{self, library_root, track_label, Track};
 use crate::progress::{Output, Reporter};
-use crate::source::{client, read_env};
-use crate::spotify;
+use crate::source::client;
 
 /// Follows one covers fetch, song by song.
 pub const PROGRESS_EVENT: &str = "covers-fetch";
@@ -108,12 +107,6 @@ fn run_inner(
         return Err("there is nothing in that collection to find covers for".to_string());
     }
 
-    let token = if spotify::signed_in(app) {
-        spotify::access_token(app, &read_env(app)).ok()
-    } else {
-        None
-    };
-
     report.phase(
         "covers",
         &format!("Looking for covers for {} songs.", wanted.len()),
@@ -159,7 +152,7 @@ fn run_inner(
             continue;
         }
 
-        match find_cover(&root, &catalog, token.as_deref(), &track, hint.as_deref()) {
+        match find_cover(&root, &catalog, &track, hint.as_deref()) {
             Ok(Some(found)) => match write_cover(&root, &catalog, &track, &found.bytes) {
                 Ok(true) => {
                     outcome.restored += 1;
@@ -192,7 +185,7 @@ fn run_inner(
     Ok(outcome)
 }
 
-fn find_cover(root: &Path, catalog: &Catalog, token: Option<&str>, track: &Track, hint: Option<&str>) -> Result<Option<Found>, String> {
+fn find_cover(root: &Path, catalog: &Catalog, track: &Track, hint: Option<&str>) -> Result<Option<Found>, String> {
     let embedded_cover = {
         let _operation = catalog.library_operation();
         let known = crate::import::fetched_track(root, catalog, track)?;
@@ -211,8 +204,8 @@ fn find_cover(root: &Path, catalog: &Catalog, token: Option<&str>, track: &Track
 
     let url = hint
         .map(str::to_string)
-        .or_else(|| album_cover(token, &artist, &album, &mut refusals))
-        .or_else(|| song_cover(token, &artist, &track.title, &album, &mut refusals));
+        .or_else(|| album_cover(&artist, &album, &mut refusals))
+        .or_else(|| song_cover(&artist, &track.title, &album, &mut refusals));
 
     let Some(url) = url else {
         // Everything that was asked either refused or had nothing.
@@ -231,21 +224,12 @@ fn find_cover(root: &Path, catalog: &Catalog, token: Option<&str>, track: &Track
 }
 
 fn album_cover(
-    token: Option<&str>,
     artist: &str,
     album: &str,
     refusals: &mut Vec<String>,
 ) -> Option<String> {
     if album.trim().is_empty() {
         return None;
-    }
-
-    if let Some(token) = token {
-        match spotify::cover_url(token, artist, "", album) {
-            Ok(Some(url)) => return Some(url),
-            Ok(None) => {}
-            Err(error) => refusals.push(format!("Spotify: {error}")),
-        }
     }
 
     for source in SOURCES {
@@ -259,20 +243,11 @@ fn album_cover(
 }
 
 fn song_cover(
-    token: Option<&str>,
     artist: &str,
     title: &str,
     album: &str,
     refusals: &mut Vec<String>,
 ) -> Option<String> {
-    if let Some(token) = token {
-        match spotify::cover_url(token, artist, title, "") {
-            Ok(Some(url)) => return Some(url),
-            Ok(None) => {}
-            Err(error) => refusals.push(format!("Spotify: {error}")),
-        }
-    }
-
     for source in SOURCES {
         match source.song_cover(artist, title, album) {
             Ok(Some(url)) => return Some(url),
@@ -291,8 +266,8 @@ pub fn look_up(artist: &str, title: &str, album: &str) -> Option<Vec<u8>> {
     }
 
     let mut refusals = Vec::new();
-    let url = album_cover(None, artist, album.trim(), &mut refusals)
-        .or_else(|| song_cover(None, artist, title, album.trim(), &mut refusals));
+    let url = album_cover(artist, album.trim(), &mut refusals)
+        .or_else(|| song_cover(artist, title, album.trim(), &mut refusals));
 
     url.and_then(|url| download(&url).ok().flatten())
 }

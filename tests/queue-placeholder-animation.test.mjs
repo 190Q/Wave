@@ -197,6 +197,7 @@ class FakeElement {
     const animation = {
       keyframes,
       options,
+      startedAt,
       effect: { getComputedTiming: () => ({ progress: 1 - (1 - progress()) ** 3 }) },
       get playState() { return progress() === 1 ? "finished" : "running"; },
       cancel() { this.cancelled = true; },
@@ -722,11 +723,12 @@ test("Android stacking follows the visible position during track changes", () =>
   context.snapshot.cursor = 1;
   context.snapshot.currentId = "first-1";
   context.change();
+  const animation = first.animations.at(-1);
   assert.ok(Number(first.style.zIndex) > Number(second.style.zIndex));
 
-  runFrame(frames, performance.now() + 80);
+  runFrame(frames, animation.startedAt + animation.options.duration * 0.1);
   assert.ok(Number(first.style.zIndex) > Number(second.style.zIndex));
-  runFrame(frames, performance.now() + 150);
+  runFrame(frames, animation.startedAt + animation.options.duration * 0.3);
   assert.ok(Number(second.style.zIndex) > Number(first.style.zIndex));
 
   context.reducedMotion = true;

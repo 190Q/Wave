@@ -42,6 +42,7 @@ import { mountLibrary } from "./ui/library";
 import { mountMiniPlayer } from "./ui/mini-player";
 import { mountQueue } from "./ui/queue";
 import { mountScrollbars } from "./ui/scrollbars";
+import { mountPathLinks } from "./ui/path-links";
 import { mountSeekTime, openSeekTime } from "./ui/popup-seek-time";
 import { createSheetVisibility } from "./ui/sheet-visibility";
 import { mountSettings, openSettings } from "./ui/modal-settings";
@@ -68,6 +69,7 @@ function mount(switchingProfile: boolean): void {
     void showMainWindow().catch(() => {});
   }
   mountIcons();
+  mountPathLinks();
   mountMotion();
   mountFonts();
   mountScrollbars();

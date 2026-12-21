@@ -2198,10 +2198,10 @@ test("duplicate review opens from Library settings and lets a whole card select 
     await page.evaluate(() => {
       const internals = window.__TAURI_INTERNALS__;
       const invoke = internals.invoke;
-      window.__openedTrackIds = [];
+      window.__openedPaths = [];
       internals.invoke = async (command, ...args) => {
-        if (command === "open_track_file") {
-          window.__openedTrackIds.push(args[0].trackId);
+        if (command === "open_app_path") {
+          window.__openedPaths.push(args[0]);
           return;
         }
         return invoke(command, ...args);
@@ -2214,7 +2214,10 @@ test("duplicate review opens from Library settings and lets a whole card select 
     }));
     assert.equal(pathFocus.pathFocused, true);
     assert.equal(pathFocus.outline, "none");
-    assert.deepEqual(await page.evaluate(() => window.__openedTrackIds), [latestTrackId]);
+    assert.deepEqual(await page.evaluate(() => window.__openedPaths), [{
+      path: "C:/Music/duplicate-latest.mp3",
+      reveal: true,
+    }]);
   } finally {
     await context.close();
   }
@@ -2270,6 +2273,22 @@ test("duplicate mode control stays inside the dialog at phone widths", async (t)
         assert.ok(bounds.left >= -1 && bounds.right >= -1, `Control is outside its row: ${JSON.stringify(bounds)}`);
         assert.equal(bounds.controlFits, true);
         assert.ok(bounds.options.every((option) => option.fits && option.unclipped), `A full label is clipped: ${JSON.stringify(bounds)}`);
+
+        if (viewport.device !== "desktop") {
+          const scrollLayout = await page.locator(".duplicate-groups").evaluate((scroll) => {
+            const content = scroll.firstElementChild;
+            const dialog = scroll.closest("dialog");
+            return {
+              scrollPadding: getComputedStyle(scroll).paddingRight,
+              contentPadding: parseFloat(getComputedStyle(content).paddingRight),
+              scrollRight: scroll.getBoundingClientRect().right,
+              dialogContentRight: dialog.getBoundingClientRect().right - parseFloat(getComputedStyle(dialog).paddingRight),
+            };
+          });
+          assert.equal(scrollLayout.scrollPadding, "0px");
+          assert.ok(scrollLayout.contentPadding >= 16);
+          assert.ok(Math.abs(scrollLayout.scrollRight - scrollLayout.dialogContentRight) < 1);
+        }
 
         await page.locator('[data-duplicate-mode="manual"]').click();
         await page.waitForTimeout(300);

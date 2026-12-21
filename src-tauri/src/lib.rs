@@ -21,6 +21,7 @@ mod diagnostics_metrics;
 mod dev_library;
 mod download;
 mod download_log;
+mod file_opening;
 mod genre_fetch;
 mod identity;
 mod import;
@@ -470,6 +471,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             show_main_window,
             report_frontend_startup,
+            #[cfg(not(target_os = "android"))]
+            file_opening::open_app_path,
             profiles::get_profiles,
             profiles::create_profile,
             profiles::rename_profile,

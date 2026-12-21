@@ -63,6 +63,7 @@ import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { placePicker, windowFrame } from "./picker";
 import { claimOverlay, listenForBackdropPress, releaseOverlay, withOverlayOpen } from "./overlay-coordinator";
 import { createSelector } from "./selector";
+import { pathLinkHtml } from "./path-links";
 
 const DIALOG_MS = 220;
 const IMPORT_TABS = ["local", "link", "spotify-account", "tidal-account", "spotify-setup", "tidal-setup", "tools"] as const;
@@ -618,14 +619,21 @@ export function mountImportDialog(): void {
     if (setupService) {
       const details = setupService === "spotify" ? state.spotify : state.tidal;
       const message = body.querySelector<HTMLElement>("[data-setup-status]");
-      const path = body.querySelector<HTMLElement>("[data-setup-path]");
+      const path = body.querySelector<HTMLButtonElement>("[data-setup-path]");
       const redirect = body.querySelector<HTMLElement>("[data-setup-redirect]");
       const checking = setupService === "spotify" ? state.spotifyChecking : state.tidalChecking;
       if (message) message.textContent = checking ? "Checking the setup..."
         : setupService === "tidal" && details?.configured && details.accepted
           ? "Tidal developer credentials accepted. Catalogue or playlist access is not verified."
           : details?.message ?? "The setup has not been checked yet.";
-      if (path) path.textContent = details?.envPath ?? "";
+      if (path) {
+        const envPath = details?.envPath ?? "";
+        path.textContent = envPath;
+        path.dataset.revealPath = envPath;
+        path.disabled = !envPath;
+        path.hidden = !envPath;
+        path.title = envPath;
+      }
       if (redirect) redirect.textContent = state.spotify?.redirectUri || "http://127.0.0.1:45678";
     }
 
@@ -676,7 +684,7 @@ export function mountImportDialog(): void {
     const hint = body.querySelector<HTMLElement>("#import-log-hint")
       ?? overview?.querySelector<HTMLElement>("#import-log-hint");
     if (hint) {
-      hint.textContent = logHint();
+      hint.innerHTML = logHint();
     }
   };
 
@@ -1781,7 +1789,7 @@ function setupHtml(service: "spotify" | "tidal"): string {
       <p class="import-hint" data-setup-status aria-live="polite"></p>
       <p class="import-hint">Credentials are saved in the local config .env as plain text.</p>
       ${android ? "" : `<p class="import-hint">Alternatively, add ${prefix}_CLIENT_ID and ${prefix}_CLIENT_SECRET to the config .env${spotify ? "" : "; TIDAL_COUNTRY_CODE is optional"}.</p>
-      <p class="import-path" data-setup-path></p>
+      <button class="import-path path-link" type="button" data-setup-path hidden disabled></button>
       <div class="import-actions"><button class="pill" type="button" data-import="config">Open the config folder</button></div>`}
     </div>`;
 }
@@ -1815,7 +1823,7 @@ function toolsStatusHtml(state: AppState, service: "deezer" | "youtube"): string
     <div class="import-actions">
       <button class="pill" type="button" data-import="config">Open the config folder</button>
     </div>
-    <p class="import-hint">${escapeHtml(downloadHint(status))}</p>`;
+    <p class="import-hint">${downloadHint(status)}</p>`;
 }
 
 /** Says which downloader was found, so its location is never a mystery. */
@@ -1829,15 +1837,23 @@ function downloadHint(
   } | null,
 ): string {
   const ytDlp = status?.ytDlp
-    ? `yt-dlp found: ${status.ytDlpSource}`
+    ? `yt-dlp found: ${toolLocation(status.ytDlpSource, "yt_dlp")}`
     : "yt-dlp not found. Install it, or set YTDLP_PATH.";
   const ffmpeg = status?.ffmpeg
     ? "ffmpeg found."
     : "ffmpeg not found. Install it, or set FFMPEG_PATH.";
   const deno = status?.deno
-    ? `Deno found: ${status.denoSource}`
+    ? `Deno found: ${toolLocation(status.denoSource)}`
     : "Deno not found. YouTube needs it, so install it or set DENO_PATH.";
-  return `${ytDlp} ${ffmpeg} ${deno}`;
+  return `${ytDlp} ${ffmpeg} ${escapeHtml(deno)}`;
+}
+
+function toolLocation(source: string, moduleSuffix?: string): string {
+  const path = moduleSuffix && source.endsWith(` -m ${moduleSuffix}`)
+    ? source.slice(0, -(moduleSuffix.length + 4))
+    : source;
+  if (!/^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(path)) return escapeHtml(source);
+  return pathLinkHtml(path, { label: source, ariaLabel: `Show ${path} in its folder` });
 }
 
 function progressHtml(progress: ImportProgress): string {
@@ -1884,14 +1900,16 @@ function failuresHtml(failures: string[]): string {
 
 /** What the history section says about the log a download writes. */
 function logHint(): string {
-  const where = logPath ? ` It is kept at ${logPath}.` : "";
+  const where = logPath
+    ? ` It is kept at ${pathLinkHtml(logPath, { ariaLabel: `Show ${logPath} in its folder` })}.`
+    : "";
   return `The download log holds the last YouTube-based download's yt-dlp output. A song that would not download may say why there.${where}`;
 }
 
 function historySection(phone = false): string {
   return section("Recent imports", `<ul class="import-history" id="import-history"></ul>
     ${device() === "android" ? "" : `
-      <p class="import-hint import-log-hint" id="import-log-hint">${escapeHtml(logHint())}</p>
+      <p class="import-hint import-log-hint" id="import-log-hint">${logHint()}</p>
       <button class="${phone ? "import-text-action" : "pill"}" type="button" data-import="log">Open the download log</button>`}`);
 }
 

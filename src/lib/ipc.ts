@@ -422,6 +422,11 @@ export function cancelLibraryUpdate(): Promise<boolean> {
   return invoke("cancel_library_update");
 }
 
+/** Opens an existing folder or reveals an existing file in its folder. */
+export function openAppPath(path: string, reveal: boolean): Promise<void> {
+  return invoke("open_app_path", { path, reveal });
+}
+
 /** Opens the library folder in the file manager of whatever system this is. */
 export function openLibraryFolder(): Promise<void> {
   return invoke("open_library_folder");

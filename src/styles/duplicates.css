@@ -31,27 +31,21 @@
 }
 
 .duplicate-mode-row {
-  width: 100%;
   min-width: 0;
-  padding: 0.4rem 0.65rem;
 }
 
 .duplicate-modes .segment {
   flex: none;
-  padding-top: 0.15rem;
-  padding-bottom: 0.15rem;
   white-space: nowrap;
 }
 
 .duplicate-modes {
   flex-wrap: wrap;
   justify-content: flex-start;
-  gap: 0.1rem;
   max-width: 100%;
 }
 
 .duplicate-modes .segmented-thumb {
-  top: 0;
   bottom: auto;
 }
 
@@ -226,8 +220,7 @@
   font: inherit;
   text-align: left;
   text-overflow: ellipsis;
-  text-decoration: underline;
-  text-decoration-color: transparent;
+  text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -235,6 +228,7 @@
 :where(:root:not([data-touch="true"])) .duplicate-path-link:hover:not(:disabled),
 .duplicate-path-link:focus-visible {
   color: var(--accent);
+  text-decoration: underline;
   text-decoration-color: currentColor;
 }
 
@@ -262,29 +256,10 @@
 }
 
 @media (max-width: 42rem) {
-  .duplicate-mode-row {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .settings-row.is-segmented.duplicate-mode-row .settings-text {
-    flex: 0 1 auto;
-    width: 100%;
-    min-width: 0;
-  }
-
   .duplicate-modes {
-    flex: 0 1 auto;
-    width: 100%;
     min-width: 0;
     max-width: 100%;
     overflow: visible;
-  }
-
-  .duplicate-modes .segment {
-    padding-right: 0.25rem;
-    padding-left: 0.25rem;
-    white-space: nowrap;
   }
 
   .duplicate-specs {

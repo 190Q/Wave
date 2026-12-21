@@ -122,6 +122,7 @@ const mocks = {
       };
     };
   `,
+  "./path-links": "export const pathLinkHtml = (path) => `<button>${path}</button>`;",
 };
 
 const vite = await createServer({
@@ -451,7 +452,7 @@ test("desktop import places file selection beside folders and the log in recent 
   context.logPath = "D:\\Wave\\import.log";
   context.state.recentImports = [{ source: "files", name: "Picked files", detail: "2 songs" }];
   const history = { innerHTML: "" };
-  const hint = { textContent: "" };
+  const hint = { innerHTML: "" };
   elements["import-body"].querySelector = (selector) =>
     selector === "#import-history" ? history : selector === "#import-log-hint" ? hint : null;
   mountImportDialog();
@@ -465,7 +466,7 @@ test("desktop import places file selection beside folders and the log in recent 
   assert.match(local, /Wave playlist to search YouTube for missing songs/);
   assert.doesNotMatch(local, /Spotify/);
   assert.deepEqual(actions(recent), ["log"]);
-  assert.match(hint.textContent, /D:\\Wave\\import\.log/);
+  assert.match(hint.innerHTML, /D:\\Wave\\import\.log/);
   assert.match(history.innerHTML, /import-history-source">Files<\/span>/);
 
   for (const action of ["log", "files"]) {

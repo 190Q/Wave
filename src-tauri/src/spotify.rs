@@ -761,9 +761,11 @@ pub fn open_spotify_config(app: AppHandle) -> Result<(), String> {
     let _work = crate::profiles::Work::try_start()?;
     ensure_env_file(&app)?;
     let dir = config_dir(&app)?;
-    app.opener()
-        .open_path(dir.to_string_lossy().into_owned(), None::<&str>)
-        .map_err(|e| format!("could not open {}: {e}", dir.display()))
+    crate::file_opening::open_path(
+        &app,
+        &dir,
+        crate::file_opening::OpenOperation::OpenDirectory,
+    )
 }
 
 #[tauri::command]

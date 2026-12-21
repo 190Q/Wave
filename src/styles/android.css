@@ -375,6 +375,14 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
   height: 100%;
 }
 
+:is([data-device="android"], [data-device="linuxPhone"]) .duplicate-dialog > :is(.duplicate-head, .duplicate-mode-row, .duplicate-foot) {
+  margin-inline: 1rem;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .duplicate-groups-content {
+  padding-inline: 1rem;
+}
+
 :is([data-device="android"], [data-device="linuxPhone"]) .tabbed-layout,
 [data-device="linuxPhone"] .update-body {
   margin-right: calc(-1 * var(--inset-right));

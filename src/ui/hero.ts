@@ -1,9 +1,10 @@
 import { device } from "../lib/device";
 import { createVelocitySampler, springStep } from "../lib/drag-motion";
 import { activeLyricIndex } from "../lib/lrc";
-import { escapeHtml, joinMeta } from "../lib/format";
+import { escapeHtml } from "../lib/format";
 import { reduceMotionActive, subscribeMotion } from "../lib/motion";
 import type { PlayerSnapshot } from "../lib/player";
+import type { Collection } from "../types";
 import {
   currentTrack,
   ensureColour,
@@ -15,6 +16,7 @@ import {
 } from "../lib/state";
 import type { LyricLine } from "../types";
 import { plainCoverStyle } from "./artwork";
+import { openLibraryCollection } from "./library";
 import type { SheetVisibility } from "./sheet-visibility";
 
 /** Wheel deltas are normalised to pixels before accumulating. */
@@ -53,6 +55,12 @@ export function mountHero(visibility?: SheetVisibility): void {
   if (!hero || !cover || !source || !title || !artist || !meta || !panel || !lyricPage || !lyricTrack) {
     return;
   }
+
+  hero.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    const collection = target.closest<HTMLButtonElement>("[data-library-collection]");
+    if (collection?.dataset.libraryCollection) openLibraryCollection(collection.dataset.libraryCollection);
+  });
 
   const phone = device() !== "desktop";
   let catchingUp = false;
@@ -778,15 +786,24 @@ export function mountHero(visibility?: SheetVisibility): void {
     const track = currentTrack();
     const snapshot = player.snapshot();
     const { sourceName } = snapshot;
-    const { tracks } = getState();
+    const state = getState();
+    const sourceCollection = snapshot.sourceId
+      ? state.collections.find((collection) => collection.id === snapshot.sourceId)
+      : undefined;
+    const sourceCollectionId = sourceCollection?.id ?? "";
+    const { tracks } = state;
 
     if (!track) {
       hero.classList.add("is-empty");
       cover.removeAttribute("style");
       source.textContent = tracks.length === 0 ? "No library yet" : "Nothing playing";
+      delete source.dataset.collection;
       title.textContent = tracks.length === 0 ? "Import a folder to begin" : "Pick something to play";
+      delete title.dataset.trackId;
       artist.textContent = "";
+      delete artist.dataset.collection;
       meta.textContent = "";
+      delete meta.dataset.signature;
       panel.hidden = true;
       hero.classList.remove("has-lyrics");
       clearLines();
@@ -801,12 +818,35 @@ export function mountHero(visibility?: SheetVisibility): void {
     const coverStyle = plainCoverStyle(track, "now");
     const sourceText = sourceName ? `Playing from ${sourceName}` : "";
     const artistText = track.artist ?? "Unknown artist";
-    const metaText = joinMeta([track.album, track.year]);
+    const artistCollection = metadataCollection(track.id, "artist", track.artist ?? "");
+    const album = track.album?.trim() ?? "";
+    const albumCollection = album ? metadataCollection(track.id, "album", album) : undefined;
+    const metaSignature = JSON.stringify([album, track.year, albumCollection?.id ?? ""]);
     if (cover.getAttribute("style") !== coverStyle) cover.setAttribute("style", coverStyle);
-    if (source.textContent !== sourceText) source.textContent = sourceText;
-    if (title.textContent !== track.title) title.textContent = track.title;
-    if (artist.textContent !== artistText) artist.textContent = artistText;
-    if (meta.textContent !== metaText) meta.textContent = metaText;
+    if (source.textContent !== sourceText || source.dataset.collection !== sourceCollectionId) {
+      source.innerHTML = sourceCollection
+        ? `Playing from ${collectionLinkHtml(sourceName, sourceCollection)}`
+        : escapeHtml(sourceText);
+      source.dataset.collection = sourceCollectionId;
+    }
+    if (title.textContent !== track.title || title.dataset.trackId !== track.id) {
+      title.textContent = track.title;
+      title.dataset.trackId = track.id;
+    }
+    if (artist.textContent !== artistText || artist.dataset.collection !== (artistCollection?.id ?? "")) {
+      artist.innerHTML = artistCollection
+        ? collectionLinkHtml(artistText, artistCollection)
+        : escapeHtml(artistText);
+      artist.dataset.collection = artistCollection?.id ?? "";
+    }
+    if (meta.dataset.signature !== metaSignature) {
+      const parts = [
+        album ? albumCollection ? collectionLinkHtml(album, albumCollection) : escapeHtml(album) : "",
+        track.year === null ? "" : escapeHtml(String(track.year)),
+      ].filter(Boolean);
+      meta.innerHTML = parts.join(", ");
+      meta.dataset.signature = metaSignature;
+    }
 
     if (track.id !== lastTrackId) {
       if (phone && lastTrackId && (visibility ? visibility.visible("lyrics") : !panel.inert)) {
@@ -865,4 +905,20 @@ export function mountHero(visibility?: SheetVisibility): void {
   });
   layout();
   render();
+}
+
+function metadataCollection(
+  trackId: string,
+  kind: "artist" | "album" | "genre",
+  value: string,
+): Collection | undefined {
+  const matches = getState().collections.filter((collection) =>
+    collection.kind === kind && collection.trackIds.includes(trackId),
+  );
+  const name = value.trim().toLowerCase();
+  return matches.find((collection) => collection.name.trim().toLowerCase() === name) ?? matches[0];
+}
+
+function collectionLinkHtml(label: string, collection: Collection): string {
+  return `<button class="now-metadata-link" type="button" data-library-collection="${escapeHtml(collection.id)}" aria-label="Open ${escapeHtml(collection.kind)} ${escapeHtml(label)} in the library">${escapeHtml(label)}</button>`;
 }

@@ -105,6 +105,36 @@
   text-align: left;
 }
 
+.path-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: inherit;
+  text-decoration: none;
+  text-underline-offset: 0.12em;
+}
+
+.path-link.folder-path {
+  display: block;
+  width: 100%;
+}
+
+:where(:root:not([data-touch="true"])) .path-link:hover:not(:disabled),
+.path-link:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+}
+
+.path-link:disabled,
+.path-static {
+  cursor: default;
+  text-decoration: none;
+}
+
 .chapter-list::before {
   border: 0;
   border-radius: 0.5rem;

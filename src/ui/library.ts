@@ -81,6 +81,7 @@ import { paintMovingHighlight } from "./moving-highlight";
 import { openSeekTime } from "./popup-seek-time";
 import { openTrackEditor } from "./modal-track-editor";
 import { openDuplicateReview } from "./modal-duplicates";
+import { pathLinkHtml } from "./path-links";
 import { WindowedList } from "./windowed";
 
 /** What the sort button calls each order. */
@@ -96,6 +97,7 @@ const SWELL_ID = "swell";
 
 /** Set while the sheet is mounted, so a shortcut can open Wave Swell. */
 let openSwellPane: (() => void) | null = null;
+let openLibraryCollectionAction: ((id: string) => void) | null = null;
 
 /** The three windows, read together; `null` until the first read lands. */
 let swellLoad: SwellLoad | null = null;
@@ -106,6 +108,10 @@ let swellError: string | null = null;
 /** Opens Wave Swell, opening the library if it is shut. */
 export function openSwell(): void {
   openSwellPane?.();
+}
+
+export function openLibraryCollection(id: string): void {
+  openLibraryCollectionAction?.(id);
 }
 
 export function mountLibrary(): void {
@@ -132,6 +138,7 @@ export function mountLibrary(): void {
   let creating = false;
   let renaming: string | null = null;
   let openCollectionId: string | null = null;
+  let directlyOpenedCollectionId: string | null = null;
   let analyticsRevision = getState().analyticsRevision;
   let swellRefreshPending = false;
   let view: string | null = null;
@@ -214,6 +221,12 @@ export function mountLibrary(): void {
         row.classList.toggle("is-selected", selection.has(id));
       }
     }
+  };
+
+  openLibraryCollectionAction = (id) => {
+    if (!collectionById(id)) return;
+    openEntry(id, true);
+    if (!getState().libraryOpen) toggleLibrary(true);
   };
 
   const selectAll = (): void => {
@@ -383,9 +396,10 @@ export function mountLibrary(): void {
     openEntry(SWELL_ID);
   };
 
-  const openEntry = (id: string): void => {
+  const openEntry = (id: string, direct = false): void => {
     if (id !== openCollectionId) bookDetails = null;
     openCollectionId = id;
+    directlyOpenedCollectionId = direct ? id : null;
     renaming = null;
     creating = false;
     resetSelection();
@@ -406,6 +420,7 @@ export function mountLibrary(): void {
   element("sheet-close")?.addEventListener("click", () => toggleLibrary(false));
   const backToLibrary = (): void => {
     openCollectionId = null;
+    directlyOpenedCollectionId = null;
     bookDetails = null;
     resetSelection();
     render();
@@ -938,9 +953,13 @@ export function mountLibrary(): void {
     if (
       openCollectionId &&
       openCollectionId !== SWELL_ID &&
-      (!openCollection || !isCollectionVisible(openCollection, state.settings.showAutomaticCollections))
+      (!openCollection || (
+        !isCollectionVisible(openCollection, state.settings.showAutomaticCollections) &&
+        directlyOpenedCollectionId !== openCollectionId
+      ))
     ) {
       openCollectionId = null;
+      directlyOpenedCollectionId = null;
       resetSelection();
     }
 
@@ -1797,9 +1816,9 @@ function renderLibrary(state: AppState): string {
     .join("");
 
   if (device() !== "desktop") {
-    const summary = [notes.join(". "), state.root].filter(Boolean).join(" - ");
     return `<div class="folders-head"><span>Library</span><button class="pill" type="button" data-check-duplicates>Check duplicates</button></div>
-      <p class="folders-note">${escapeHtml(summary)}</p>
+      <p class="folders-note">${escapeHtml(notes.join(". "))}</p>
+      ${state.root ? `<p class="folder-path">${pathLinkHtml(state.root, { kind: "directory", className: "folder-path" })}</p>` : ""}
       ${errors ? `<ul class="folder-list">${errors}</ul>` : ""}
       ${state.generateProgress ? progressHtml(state.generateProgress) : ""}`;
   }
@@ -1812,7 +1831,7 @@ function renderLibrary(state: AppState): string {
         <button class="pill" type="button" id="sheet-add-folder">Import</button>
       </span>
     </div>
-    ${state.root ? `<p class="folder-path" title="${escapeHtml(state.root)}">${escapeHtml(state.root)}</p>` : ""}
+    ${state.root ? `<p class="folder-path">${pathLinkHtml(state.root, { kind: "directory", className: "folder-path" })}</p>` : ""}
     <p class="folders-note">${escapeHtml(notes.join(". "))}</p>
     ${errors ? `<ul class="folder-list">${errors}</ul>` : ""}
     ${state.generateProgress ? progressHtml(state.generateProgress) : ""}`;

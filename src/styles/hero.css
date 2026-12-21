@@ -59,6 +59,28 @@
   overflow-wrap: anywhere;
 }
 
+.now-metadata-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: left;
+  text-decoration: none;
+  text-underline-offset: 0.12em;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+:where(:root:not([data-touch="true"])) .now-metadata-link:hover,
+.now-metadata-link:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+}
+
 .now-artist {
   font-size: 1.25rem;
   color: var(--accent);

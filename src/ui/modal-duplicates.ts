@@ -6,10 +6,11 @@ import {
   type DuplicateKeepMode,
 } from "../lib/duplicates";
 import { escapeHtml, formatDuration, plural } from "../lib/format";
-import { deleteTracks, getState, openTrackFile, subscribe } from "../lib/state";
+import { deleteTracks, getState, subscribe } from "../lib/state";
 import type { Track } from "../types";
 import { confirmDialog } from "./popup-confirm";
 import { claimOverlay, listenForBackdropPress, releaseOverlay, withOverlayOpen } from "./overlay-coordinator";
+import { pathLinkHtml } from "./path-links";
 
 const DIALOG_MS = 220;
 
@@ -23,7 +24,7 @@ export function mountDuplicates(): void {
   const dialog = element<HTMLDialogElement>("duplicate-dialog");
   const close = element("duplicate-close");
   const summary = element("duplicate-summary");
-  const groupsHost = element("duplicate-groups");
+  const groupsHost = element("duplicate-groups-content");
   const replace = element<HTMLButtonElement>("duplicate-replace");
   if (!dialog || !close || !summary || !groupsHost || !replace) return;
 
@@ -62,9 +63,11 @@ export function mountDuplicates(): void {
     if (!picker || !thumb || !chosen) return;
 
     thumb.classList.toggle("no-anim", !animate);
+    const top = Number.parseFloat(getComputedStyle(thumb).top) || 0;
     thumb.style.width = `${chosen.offsetWidth}px`;
     thumb.style.height = `${chosen.offsetHeight}px`;
-    thumb.style.transform = `translate(${chosen.offsetLeft}px, ${chosen.offsetTop}px)`;
+    thumb.style.bottom = "auto";
+    thumb.style.transform = `translate(${chosen.offsetLeft}px, ${chosen.offsetTop - top}px)`;
     if (!animate) {
       void thumb.offsetWidth;
       thumb.classList.remove("no-anim");
@@ -146,12 +149,6 @@ export function mountDuplicates(): void {
     const modeButton = target.closest<HTMLButtonElement>("[data-duplicate-mode]");
     if (modeButton?.dataset.duplicateMode) {
       chooseMode(modeButton.dataset.duplicateMode as DuplicateKeepMode);
-      return;
-    }
-
-    const pathButton = target.closest<HTMLButtonElement>("[data-open-track]");
-    if (pathButton?.dataset.openTrack) {
-      void openTrackFile(pathButton.dataset.openTrack);
       return;
     }
 
@@ -265,7 +262,9 @@ function trackHtml(
       </div>
       <p class="duplicate-path" title="${escapeHtml(path)}">
         <span>File</span>
-        <button class="duplicate-path-link" type="button" data-open-track="${escapeHtml(track.id)}" aria-label="Open audio file: ${escapeHtml(path)}" title="Open audio file"${track.path ? "" : " disabled"}>${escapeHtml(path)}</button>
+        ${track.path
+          ? pathLinkHtml(track.path, { label: path, className: "duplicate-path-link", ariaLabel: `Show ${path} in its folder` })
+          : `<span class="duplicate-path-link">${escapeHtml(path)}</span>`}
       </p>
     </div>
   </article>`;

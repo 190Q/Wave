@@ -78,6 +78,7 @@ import { mountSuggestionPicker } from "./suggestion-picker";
 import { paintSwitch } from "./switch";
 import { openTheme } from "./modal-theme";
 import { openUpdate } from "./modal-update";
+import { pathLinkHtml } from "./path-links";
 
 const DIALOG_MS = 220;
 const SEGMENT_CHOICE_MS = 280;
@@ -1929,7 +1930,7 @@ function libraryHtml(state: AppState, settings: Settings, exportId: string): str
       <span class="settings-label">Library folder</span>
       ${
         state.root && !android
-          ? `<p class="folder-path" title="${escapeHtml(state.root)}">${escapeHtml(state.root)}</p>`
+          ? `<p class="folder-path">${pathLinkHtml(state.root, { kind: "directory", className: "folder-path" })}</p>`
           : ""
       }
       <div class="settings-actions">
@@ -2051,7 +2052,7 @@ function analyticsHtml(
       <span class="settings-label">Local database</span>
       ${
         stats && stats.path
-          ? `<p class="folder-path" title="${escapeHtml(stats.path)}">${escapeHtml(stats.path)}</p>`
+          ? `<p class="folder-path">${pathLinkHtml(stats.path, { className: "folder-path" })}</p>`
           : `<p class="settings-hint">The record could not be opened, so nothing is being kept.</p>`
       }
       <p class="settings-hint">${escapeHtml(notes.join(". "))}.</p>

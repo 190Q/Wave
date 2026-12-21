@@ -9,8 +9,6 @@ use lofty::prelude::{Accessor, AudioFile, ItemKey, TagExt, TaggedFileExt};
 use lofty::tag::{items::Timestamp, Tag};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime, State};
-#[cfg(not(target_os = "android"))]
-use tauri_plugin_opener::OpenerExt;
 
 use crate::catalog::{Catalog, TrackRow, LAYOUT_VERSION};
 use crate::identity;
@@ -1605,9 +1603,11 @@ pub fn open_library_folder(app: AppHandle) -> Result<(), String> {
     #[cfg(not(target_os = "android"))]
     {
         let root = library_root(&app)?;
-        app.opener()
-            .open_path(root.to_string_lossy().into_owned(), None::<&str>)
-            .map_err(|e| format!("could not open {}: {e}", root.display()))
+        crate::file_opening::open_path(
+            &app,
+            &root,
+            crate::file_opening::OpenOperation::OpenDirectory,
+        )
     }
 }
 
@@ -1633,9 +1633,11 @@ pub fn open_track_file(
         if !path.is_file() {
             return Err("That audio file is no longer available.".to_string());
         }
-        app.opener()
-            .open_path(path.to_string_lossy().into_owned(), None::<&str>)
-            .map_err(|error| format!("Could not open {}: {error}", path.display()))
+        crate::file_opening::open_path(
+            &app,
+            &path,
+            crate::file_opening::OpenOperation::OpenFile,
+        )
     }
 }
 

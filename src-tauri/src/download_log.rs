@@ -11,8 +11,6 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Runtime};
 #[cfg(target_os = "android")]
 use tauri::Manager;
-#[cfg(not(target_os = "android"))]
-use tauri_plugin_opener::OpenerExt;
 
 use crate::identity::now_ms;
 
@@ -207,9 +205,11 @@ pub(crate) fn open_log(app: &AppHandle, path: &Path) -> Result<(), String> {
     }
     #[cfg(not(target_os = "android"))]
     {
-        app.opener()
-            .open_path(shared.to_string_lossy().into_owned(), None::<&str>)
-            .map_err(|e| format!("could not open {}: {e}", shared.display()))
+        crate::file_opening::open_path(
+            app,
+            &shared,
+            crate::file_opening::OpenOperation::OpenFile,
+        )
     }
 }
 

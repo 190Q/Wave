@@ -642,8 +642,14 @@
 }
 
 .import-path {
+  display: block;
+  width: 100%;
   margin-bottom: 0.6rem;
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--muted);
+  text-align: left;
 }
 
 /* A failure stays up until the next attempt, so it is worth reading twice. */

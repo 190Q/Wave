@@ -146,6 +146,16 @@
   gap: 0.15rem;
 }
 
+.swell-time-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.0625rem;
+  height: 3rem;
+  min-width: 0;
+  border-radius: 0.3rem;
+  background: var(--raise);
+}
+
 /* The ranking grid again, so names and counts line up with the blocks above. */
 .swell-sprint-row {
   gap: 0.2rem 0.5rem;

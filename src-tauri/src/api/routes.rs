@@ -798,7 +798,14 @@ fn analytics_top_songs(call: &Call) -> Outcome {
 fn analytics_swell(call: &Call) -> Outcome {
     let (from, to) = window(call)?;
     let bucket = call.query.get("bucket").unwrap_or("month").to_string();
-    let swell = crate::analytics::analytics_swell(call.app.state::<Analytics>(), from, to, bucket)?;
+    let time_bucket = call.query.get("timeBucket").unwrap_or(&bucket).to_string();
+    let swell = crate::analytics::analytics_swell(
+        call.app.state::<Analytics>(),
+        from,
+        to,
+        bucket,
+        Some(time_bucket),
+    )?;
     Ok(serde_json::to_value(swell)?)
 }
 

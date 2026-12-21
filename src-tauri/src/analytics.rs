@@ -190,6 +190,14 @@ pub struct SprintPoint {
     pub count: i64,
 }
 
+/// How much time was heard in one day, month or year.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwellTimePoint {
+    pub key: String,
+    pub ms: i64,
+}
+
 /// One artist's streams, bucket by bucket, for the ranking-over-time chart.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -217,6 +225,7 @@ pub struct SwellSummary {
     /// The top hundred, each with its stream count.
     pub top_songs: Vec<TopSong>,
     pub top_artists: Vec<TopArtist>,
+    pub listening_time: Vec<SwellTimePoint>,
     pub artist_sprint: Vec<ArtistSprint>,
     pub top_genres: Vec<TopGenre>,
     pub genres_explored: i64,
@@ -657,6 +666,17 @@ impl Analytics {
         swell(&conn, from, to, bucket).map_err(db_error)
     }
 
+    pub fn swell_with_buckets(
+        &self,
+        from: i64,
+        to: i64,
+        bucket: &str,
+        time_bucket: &str,
+    ) -> Result<SwellSummary, String> {
+        let conn = self.guard();
+        swell_with_buckets(&conn, from, to, bucket, time_bucket).map_err(db_error)
+    }
+
     /// The three numbers `recommend_status` reads, without building a whole
     /// summary to get at them.
     pub fn marks(&self) -> Result<(i64, i64, i64), String> {
@@ -817,7 +837,22 @@ fn play_counts(conn: &Connection) -> rusqlite::Result<HashMap<String, i64>> {
         .collect()
 }
 
-fn swell(conn: &Connection, from: i64, to: i64, bucket: &str) -> rusqlite::Result<SwellSummary> {
+fn swell(
+    conn: &Connection,
+    from: i64,
+    to: i64,
+    bucket: &str,
+) -> rusqlite::Result<SwellSummary> {
+    swell_with_buckets(conn, from, to, bucket, bucket)
+}
+
+fn swell_with_buckets(
+    conn: &Connection,
+    from: i64,
+    to: i64,
+    bucket: &str,
+    time_bucket: &str,
+) -> rusqlite::Result<SwellSummary> {
     let (plays, listens, ms, unique_tracks, first, last): (
         i64,
         i64,
@@ -959,6 +994,23 @@ fn swell(conn: &Connection, from: i64, to: i64, bucket: &str) -> rusqlite::Resul
     // The chart wants the five artists as they moved through the window, so each
     // one is counted per bucket on top of the ranking above.
     let pattern = bucket_format(bucket);
+    let time_pattern = bucket_format(time_bucket);
+    let listening_time = {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT strftime('{time_pattern}', p.started_at / 1000, 'unixepoch', 'localtime'), \
+                    COALESCE(SUM(p.ms_played), 0) \
+             FROM plays p \
+             WHERE {RANGE_COND} \
+             GROUP BY 1 ORDER BY 1"
+        ))?;
+        stmt.query_map(params![from, to], |row| {
+            Ok(SwellTimePoint {
+                key: row.get(0)?,
+                ms: row.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
     let mut artist_sprint = Vec::with_capacity(top_artists.len());
     for artist in &top_artists {
         let mut stmt = conn.prepare(&format!(
@@ -997,6 +1049,7 @@ fn swell(conn: &Connection, from: i64, to: i64, bucket: &str) -> rusqlite::Resul
         by_media_type,
         top_songs: top_songs(conn, from, to, TOP_SONGS_LIMIT)?,
         top_artists,
+        listening_time,
         artist_sprint,
         top_genres,
         genres_explored,
@@ -1212,9 +1265,10 @@ pub fn analytics_swell(
     from: i64,
     to: i64,
     bucket: String,
+    time_bucket: Option<String>,
 ) -> Result<SwellSummary, String> {
     let _work = crate::profiles::Work::try_start()?;
-    analytics.swell(from, to, &bucket)
+    analytics.swell_with_buckets(from, to, &bucket, time_bucket.as_deref().unwrap_or(&bucket))
 }
 
 #[tauri::command(async)]
@@ -1764,6 +1818,7 @@ mod tests {
         assert_eq!(summary.listens, 1);
         assert_eq!(summary.plays, 0);
         assert_eq!(summary.ms_listened, 10_000);
+        assert_eq!(summary.listening_time[0].ms, 10_000);
         assert!(summary.top_songs.is_empty());
     }
 
@@ -1785,12 +1840,20 @@ mod tests {
         assert_eq!(days.artist_sprint[0].points.len(), 1);
         assert_eq!(days.artist_sprint[0].points[0].count, 1);
         assert_eq!(days.artist_sprint[0].points[0].key.len(), 10, "a day is YYYY-MM-DD");
+        assert_eq!(days.listening_time[0].ms, 180_000);
+        assert_eq!(days.listening_time[0].key.len(), 10, "time is grouped by day");
 
         let months = store.swell(from, to, "month").unwrap();
         assert_eq!(months.artist_sprint[0].points[0].key.len(), 7);
+        assert_eq!(months.listening_time[0].key.len(), 7, "time is grouped by month");
 
         let years = store.swell(from, to, "year").unwrap();
         assert_eq!(years.artist_sprint[0].points[0].key.len(), 4);
+        assert_eq!(years.listening_time[0].key.len(), 4, "time is grouped by year");
+
+        let all_time = store.swell_with_buckets(from, to, "month", "year").unwrap();
+        assert_eq!(all_time.artist_sprint[0].points[0].key.len(), 7);
+        assert_eq!(all_time.listening_time[0].key.len(), 4);
     }
 
     #[test]

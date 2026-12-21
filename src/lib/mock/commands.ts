@@ -585,7 +585,8 @@ const handlers: Record<string, Handler> = {
   analytics_remember_tracks: () => undefined,
   analytics_record_play: () => undefined,
   analytics_record_events: () => undefined,
-  analytics_swell: ({ from, to }) => swellSummary(count(from), count(to)),
+  analytics_swell: ({ from, to, bucket, timeBucket }) =>
+    swellSummary(count(from), count(to), text(bucket), text(timeBucket) || text(bucket)),
   analytics_top_songs: ({ limit }) => topSongs(count(limit) || 10),
   analytics_play_counts: () => playCounts(),
   analytics_recommendation_seeds: (): RecommendationSeeds => emptySeeds(),
@@ -928,7 +929,7 @@ function rankBy(ranked: RankedPlay[], name: (entry: RankedPlay) => string): Rank
   return [...groups.values()].sort((left, right) => right.plays - left.plays);
 }
 
-function swellSummary(from: number, to: number): SwellSummary {
+function swellSummary(from: number, to: number, bucket: string, timeBucket: string): SwellSummary {
   const ranked = rankedPlays();
   const plays = ranked.reduce((total, entry) => total + entry.plays, 0);
   const msListened = ranked.reduce((total, entry) => total + entry.plays * entry.track.durationMs, 0);
@@ -951,13 +952,13 @@ function swellSummary(from: number, to: number): SwellSummary {
     byMediaType: [{ mediaType: "music", plays, ms: msListened }],
     topSongs: topSongs(RANKED_LIMIT),
     topArtists: topArtists.map((entry) => ({ artist: entry.name, plays: entry.plays, ms: entry.ms })),
+    listeningTime: mockListeningTime(from, to, timeBucket, msListened),
     artistSprint: topArtists.slice(0, 5).map((entry) => ({
       artist: entry.name,
-      points: [
-        { key: "2026-01", count: Math.max(1, Math.round(entry.plays / 4)) },
-        { key: "2026-02", count: Math.max(1, Math.round(entry.plays / 3)) },
-        { key: "2026-03", count: Math.max(1, Math.round(entry.plays / 2)) },
-      ],
+      points: mockBucketKeys(from, to, bucket).map((key, index) => ({
+        key,
+        count: Math.max(1, Math.round((entry.plays * ((index % 5) + 1)) / 15)),
+      })),
     })),
     topGenres: topGenres.map((entry) => ({ genre: entry.name, plays: entry.plays, ms: entry.ms })),
     genresExplored: topGenres.length,
@@ -968,6 +969,47 @@ function swellSummary(from: number, to: number): SwellSummary {
       ms: entry.ms,
     })),
   };
+}
+
+function mockListeningTime(from: number, to: number, bucket: string, totalMs: number): { key: string; ms: number }[] {
+  const keys = mockBucketKeys(from, to, bucket);
+  const weights = keys.map((_, index) => (index % 5) + 1);
+  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+  return keys.map((key, index) => ({
+    key,
+    ms: totalWeight > 0 ? Math.round((totalMs * weights[index]) / totalWeight) : 0,
+  }));
+}
+
+function mockBucketKeys(from: number, to: number, bucket: string): string[] {
+  const end = new Date(Math.min(to, Date.now()));
+  const start = from <= 0
+    ? new Date(end.getFullYear() - 2, 0, 1)
+    : new Date(Math.max(from, 0));
+  const cursor = bucket === "day"
+    ? new Date(start.getFullYear(), start.getMonth(), start.getDate())
+    : bucket === "year"
+      ? new Date(start.getFullYear(), 0, 1)
+      : new Date(start.getFullYear(), start.getMonth(), 1);
+  const keys: string[] = [];
+
+  while (cursor.getTime() < end.getTime() && keys.length < 400) {
+    keys.push(mockTimeKey(cursor, bucket));
+    if (bucket === "day") cursor.setDate(cursor.getDate() + 1);
+    else if (bucket === "year") cursor.setFullYear(cursor.getFullYear() + 1);
+    else cursor.setMonth(cursor.getMonth() + 1);
+  }
+
+  return keys;
+}
+
+function mockTimeKey(date: Date, bucket: string): string {
+  const year = date.getFullYear();
+  if (bucket === "year") return String(year);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  return bucket === "day"
+    ? `${year}-${month}-${String(date.getDate()).padStart(2, "0")}`
+    : `${year}-${month}`;
 }
 
 function emptySeeds(): RecommendationSeeds {

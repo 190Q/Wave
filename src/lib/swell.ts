@@ -17,8 +17,10 @@ export interface SwellWindow {
   from: number;
   /** Epoch milliseconds, exclusive. */
   to: number;
-  /** How the sprint chart groups the window. */
+  /** How the artist chart groups the window. */
   bucket: SwellBucket;
+  /** How the listening-time chart groups the window. */
+  timeBucket: SwellBucket;
 }
 
 export interface SwellLoad {
@@ -43,16 +45,16 @@ export function swellWindow(period: SwellPeriod, now: Date = new Date()): SwellW
     case "month": {
       const from = new Date(now.getFullYear(), now.getMonth(), 1);
       const to = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-      return { period, from: from.getTime(), to: to.getTime(), bucket: "day" };
+      return { period, from: from.getTime(), to: to.getTime(), bucket: "day", timeBucket: "day" };
     }
     case "year": {
       const from = new Date(now.getFullYear(), 0, 1);
       const to = new Date(now.getFullYear() + 1, 0, 1);
-      return { period, from: from.getTime(), to: to.getTime(), bucket: "month" };
+      return { period, from: from.getTime(), to: to.getTime(), bucket: "month", timeBucket: "month" };
     }
     default:
       // Everything up to this moment, which is all the record can hold.
-      return { period, from: 0, to: now.getTime() + 1, bucket: "month" };
+      return { period, from: 0, to: now.getTime() + 1, bucket: "month", timeBucket: "year" };
   }
 }
 
@@ -103,7 +105,7 @@ export async function loadSwell(now: Date = new Date()): Promise<SwellLoad> {
     swellWindow(period, now),
   );
   const summaries = await Promise.all(
-    windows.map((window) => analyticsSwell(window.from, window.to, window.bucket)),
+    windows.map((window) => analyticsSwell(window.from, window.to, window.bucket, window.timeBucket)),
   );
 
   const loaded: Partial<Record<SwellPeriod, SwellSummary>> = {};
@@ -125,7 +127,7 @@ export async function loadSwellPeriod(
   now: Date = new Date(),
 ): Promise<SwellSummary> {
   const window = swellWindow(period, now);
-  return analyticsSwell(window.from, window.to, window.bucket);
+  return analyticsSwell(window.from, window.to, window.bucket, window.timeBucket);
 }
 
 export function swellAxis(
@@ -143,6 +145,23 @@ export function swellAxis(
       return window.period === "all" ? collectedKeys(summary) : monthKeys(new Date(window.from), to);
     default:
       return collectedKeys(summary);
+  }
+}
+
+/** The time chart's buckets, including quiet days and months in a fixed window. */
+export function listeningTimeAxis(
+  window: SwellWindow,
+  summary: SwellSummary | undefined,
+  now: Date = new Date(),
+): string[] {
+  const to = new Date(Math.min(window.to, now.getTime()));
+  switch (window.timeBucket) {
+    case "day":
+      return dayKeys(new Date(window.from), to);
+    case "month":
+      return monthKeys(new Date(window.from), to);
+    default:
+      return [...new Set((summary?.listeningTime ?? []).map((point) => point.key))].sort();
   }
 }
 

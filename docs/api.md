@@ -966,10 +966,12 @@ curl -s "http://127.0.0.1:45679/api/analytics/top-songs?from=1761900000000&to=17
 
 ### GET /api/analytics/swell
 
-Everything the Wave Swell pane shows for one window: the minutes listened and the time listened, split by music, audiobooks and podcasts; the stream and listen counts; the unique songs and artists; the first and last play; and the top songs, artists, genres and albums, with the top five artists bucket by bucket.
+Everything the Wave Swell pane shows for one window: the minutes listened and the time listened, split by music, audiobooks and podcasts; the stream and listen counts; the unique songs and artists; the first and last play; and the top songs, artists, genres and albums. It also returns listening time and top-artist streams bucket by bucket.
 
 - `from` and `to` Unix times in milliseconds. `from` is included and `to` is not. Left out, the whole record is read.
-- `bucket` the size of the buckets the artist movement is grouped into: `day`, `month` or `year`. `month` is the default.
+- `bucket` the size of the artist movement buckets: `day`, `month` or `year`. `month` is the default.
+- `timeBucket` the size of the listening-time buckets. It accepts the same values and defaults to `bucket`.
+- For example, `bucket=month&timeBucket=year` keeps artist movement monthly while grouping listening time yearly.
 
 ```sh
 curl -s "http://127.0.0.1:45679/api/analytics/swell?from=1761900000000&to=1762900000000&bucket=day"
@@ -990,6 +992,7 @@ curl -s "http://127.0.0.1:45679/api/analytics/swell?from=1761900000000&to=176290
   "byMediaType": [ { "mediaType": "music", "plays": 1801, "ms": 212300000 } ],
   "topSongs": [ { "trackId": "6f0a3c1e-...", "title": "Duality", "artist": "Slipknot", "album": "Vol. 3: (The Subliminal Verses)", "plays": 42, "ms": 8988000 } ],
   "topArtists": [ { "artist": "Slipknot", "plays": 118, "ms": 25208000 } ],
+  "listeningTime": [ { "key": "2026-11-12", "ms": 1800000 } ],
   "artistSprint": [ { "artist": "Slipknot", "points": [ { "key": "2026-11-12", "count": 9 } ] } ],
   "topGenres": [ { "genre": "Metal", "plays": 402, "ms": 86028000 } ],
   "genresExplored": 14,

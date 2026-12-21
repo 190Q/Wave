@@ -519,7 +519,7 @@ export interface TopAlbum {
 /** Which window Wave Swell is showing. */
 export type SwellPeriod = "month" | "year" | "all";
 
-/** How the sprint chart groups the window. */
+/** How the swell charts group the window. */
 export type SwellBucket = "day" | "month" | "year";
 
 /** One bucket of an artist's activity. */
@@ -527,6 +527,12 @@ export interface SprintPoint {
   /** `2026-03-14`, `2026-03` or `2026`, depending on the bucket. */
   key: string;
   count: number;
+}
+
+/** Time listened in one day, month or year. */
+export interface SwellTimePoint {
+  key: string;
+  ms: number;
 }
 
 /** One artist's streams, bucket by bucket, for the ranking-over-time chart. */
@@ -551,6 +557,7 @@ export interface SwellSummary {
   /** The top hundred, each with its stream count. */
   topSongs: TopSong[];
   topArtists: TopArtist[];
+  listeningTime: SwellTimePoint[];
   artistSprint: ArtistSprint[];
   topGenres: TopGenre[];
   genresExplored: number;

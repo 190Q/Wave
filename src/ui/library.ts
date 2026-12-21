@@ -38,6 +38,7 @@ import {
   SWELL_NAME,
   SWELL_PERIODS,
   bucketLabel,
+  listeningTimeAxis,
   loadSwell,
   loadSwellPeriod,
   sprintSeries,
@@ -1511,7 +1512,7 @@ function paintSwell(
   const summary = load?.summaries[period] ?? null;
   const signature = [
     period,
-    summary ? String(summary.listens) : "none",
+    summary ? `${summary.listens}:${summary.msListened}` : "none",
     reading ? "reading" : "settled",
     error ?? "",
     String(state.settings.analyticsEnabled),
@@ -1571,6 +1572,7 @@ function swellHtml(
 
   if (!swellHasEnough(summary)) {
     return `${opening}
+      ${summary.msListened > 0 ? listeningTimeBlock(summary, window) : ""}
       <p class="empty">Not enough here yet — ${escapeHtml(swellProgress(summary))}. Keep listening, or try a longer window.</p>${closing}`;
   }
 
@@ -1614,6 +1616,7 @@ function swellBody(summary: SwellSummary, window: SwellWindow): string {
       })),
       "No artists to rank yet.",
     ),
+    listeningTimeBlock(summary, window),
     sprintBlock(summary, window),
     rankBlock(
       "Top albums",
@@ -1636,6 +1639,29 @@ function swellBody(summary: SwellSummary, window: SwellWindow): string {
       "No genre tags to go on.",
     ),
   ].join("");
+}
+
+function listeningTimeBlock(summary: SwellSummary, window: SwellWindow): string {
+  const axis = listeningTimeAxis(window, summary);
+  if (axis.length < 2) {
+    return "";
+  }
+
+  const totals = new Map(summary.listeningTime.map((point) => [point.key, point.ms]));
+  const peak = Math.max(0, ...axis.map((key) => totals.get(key) ?? 0));
+  const unit = window.timeBucket === "day" ? "day" : window.timeBucket === "year" ? "year" : "month";
+  const bars = axis.map((key) => {
+    const ms = totals.get(key) ?? 0;
+    const fraction = ms > 0 && peak > 0 ? Math.max(ms / peak, 0.08) : 0;
+    const label = `${bucketLabel(key, window.timeBucket)}: ${listeningDuration(ms)}`;
+    return `<i class="swell-bar" style="--h: ${(fraction * 100).toFixed(1)}%" title="${escapeHtml(label)}"></i>`;
+  }).join("");
+
+  return `<section class="swell-block">
+    <h4 class="swell-label">Time listened by ${unit}</h4>
+    <div class="swell-time-bars">${bars}</div>
+    ${sprintAxis(axis, window.timeBucket)}
+  </section>`;
 }
 
 interface RankRow {
@@ -1739,7 +1765,7 @@ function swellHeadline(summary: SwellSummary | null): string {
 }
 
 function listeningDuration(ms: number): string {
-  return ms > 0 && ms < 30_000 ? "<1 min" : formatTotalDuration(ms);
+  return ms > 0 && ms < 60_000 ? "<1 min" : formatTotalDuration(ms);
 }
 
 function genreText(summary: SwellSummary): string {

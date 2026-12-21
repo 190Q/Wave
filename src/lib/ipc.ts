@@ -715,8 +715,9 @@ export function analyticsSwell(
   from: number,
   to: number,
   bucket: SwellBucket,
+  timeBucket: SwellBucket = bucket,
 ): Promise<SwellSummary> {
-  return invoke("analytics_swell", { from, to, bucket });
+  return invoke("analytics_swell", { from, to, bucket, timeBucket });
 }
 
 /** The ranked songs in a window, each with its stream count. */

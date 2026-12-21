@@ -4,6 +4,7 @@ import bookmark from "./bookmark.svg?raw";
 import close from "./close.svg?raw";
 import closeWindow from "./close-window.svg?raw";
 import covers from "./covers.svg?raw";
+import download from "./download.svg?raw";
 import editorClock from "./editor-clock.svg?raw";
 import editorFit from "./editor-fit.svg?raw";
 import editorFlag from "./editor-flag.svg?raw";
@@ -52,6 +53,7 @@ export const icons = {
   close,
   "close-window": closeWindow,
   covers,
+  download,
   "editor-clock": editorClock,
   "editor-fit": editorFit,
   "editor-flag": editorFlag,

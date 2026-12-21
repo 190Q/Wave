@@ -1666,7 +1666,7 @@ function linkSection(): string {
         data-import="link"
         aria-label="Import from the link"
       >
-        <span class="btn-icon" data-icon="import"></span>
+        <span class="btn-icon" data-icon="download"></span>
       </button>
     </div>
     ${tidalQualityHtml()}

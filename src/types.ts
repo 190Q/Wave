@@ -205,6 +205,7 @@ export interface Settings {
   resumeCollections: boolean;
   shuffleMode: ShuffleMode;
   generatedPlaylistSongs: number;
+  generatedPlaylistRequireYoutubeMatch: boolean;
   showAutomaticCollections: boolean;
   audiobooksInAutomaticCollections: boolean;
   audiobookMatchMode: AudiobookMatchMode;

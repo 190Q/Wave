@@ -93,6 +93,7 @@ type ToggleKey =
   | "resumeCollections"
   | "showAutomaticCollections"
   | "audiobooksInAutomaticCollections"
+  | "generatedPlaylistRequireYoutubeMatch"
   | "audiobookIdentifyByGenre"
   | "audiobookIdentifyByLength"
   | "audiobookChapters"
@@ -1895,6 +1896,12 @@ function libraryHtml(state: AppState, settings: Settings, exportId: string): str
       "Include audiobooks in automatic collections",
       "Include identified audiobooks in artist, album and genre collections.",
       settings.audiobooksInAutomaticCollections,
+    )}
+    ${toggleRow(
+      "generatedPlaylistRequireYoutubeMatch",
+      "Require a YouTube match",
+      "Check new songs while generating playlists, leave unmatched suggestions out and save matched videos for their later download. Songs already in your library are kept.",
+      settings.generatedPlaylistRequireYoutubeMatch,
     )}
     <div class="settings-row">
       <div class="settings-text">

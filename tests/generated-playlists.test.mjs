@@ -20,6 +20,10 @@ const { invokeCommand } = await vite.ssrLoadModule("/src/lib/mock/commands.ts");
 test("generated playlists follow the saved song count in every mode", async () => {
   const initial = await invokeCommand("get_state");
   assert.equal(initial.settings.generatedPlaylistSongs, 50);
+  assert.equal(initial.settings.generatedPlaylistRequireYoutubeMatch, true);
+
+  await invokeCommand("patch_settings", { patch: { generatedPlaylistRequireYoutubeMatch: false } });
+  assert.equal((await invokeCommand("get_state")).settings.generatedPlaylistRequireYoutubeMatch, false);
 
   for (const count of [1, 25, 100]) {
     await invokeCommand("patch_settings", { patch: { generatedPlaylistSongs: count } });

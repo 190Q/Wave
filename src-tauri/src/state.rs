@@ -185,6 +185,7 @@ pub struct Settings {
     pub resume_collections: bool,
     pub shuffle_mode: String,
     pub generated_playlist_songs: u32,
+    pub generated_playlist_require_youtube_match: bool,
     pub show_automatic_collections: bool,
     pub audiobooks_in_automatic_collections: bool,
     pub audiobook_match_mode: String,
@@ -259,6 +260,7 @@ impl Default for Settings {
             resume_collections: true,
             shuffle_mode: "no-repeats".to_string(),
             generated_playlist_songs: 50,
+            generated_playlist_require_youtube_match: true,
             show_automatic_collections: true,
             audiobooks_in_automatic_collections: false,
             audiobook_match_mode: "all".to_string(),
@@ -410,7 +412,7 @@ impl PendingTrack {
             isrc: self.isrc.clone(),
             cover_url: self.cover_url.clone(),
             duration_ms: self.duration_ms,
-            youtube_id: (self.source == "wavelist")
+            youtube_id: matches!(self.source.as_str(), "wavelist" | "youtube")
                 .then(|| crate::youtube::video_id(&self.source_id)).flatten(),
             tidal_id: (self.source == "tidal" || self.source == "wavelist-tidal")
                 .then(|| self.source_id.clone()),
@@ -418,7 +420,7 @@ impl PendingTrack {
                 .then(|| crate::tidal::track_link(&self.source_id)).flatten(),
             download_source: match self.source.as_str() {
                 "tidal" | "wavelist-tidal" => Some("tidal".to_string()),
-                "wavelist" => Some("youtube".to_string()),
+                "wavelist" | "youtube" => Some("youtube".to_string()),
                 _ => None,
             },
             ..TrackMeta::default()
@@ -2251,9 +2253,14 @@ mod tests {
     fn generated_playlist_length_defaults_and_round_trips() {
         let old: Settings = serde_json::from_str(r#"{"volume":42}"#).unwrap();
         assert_eq!(old.generated_playlist_songs, 50);
-        let changed = merge_settings(&old, patch(serde_json::json!({ "generatedPlaylistSongs": 75 }))).unwrap();
+        assert!(old.generated_playlist_require_youtube_match);
+        let changed = merge_settings(&old, patch(serde_json::json!({
+            "generatedPlaylistSongs": 75,
+            "generatedPlaylistRequireYoutubeMatch": false
+        }))).unwrap();
         let restored: Settings = serde_json::from_value(serde_json::to_value(changed).unwrap()).unwrap();
         assert_eq!(restored.generated_playlist_songs, 75);
+        assert!(!restored.generated_playlist_require_youtube_match);
         assert_eq!(restored.volume, 42);
         assert_eq!(merge_settings(&old, patch(serde_json::json!({ "generatedPlaylistSongs": 0 }))).unwrap().generated_playlist_songs, 1);
         assert_eq!(merge_settings(&old, patch(serde_json::json!({ "generatedPlaylistSongs": 101 }))).unwrap().generated_playlist_songs, 100);
@@ -2934,5 +2941,23 @@ mod tests {
         assert_eq!(meta.title, "Hey Jude");
         assert_eq!(meta.artists, vec!["The Beatles"]);
         assert_eq!(meta.track_number, Some(4));
+    }
+
+    #[test]
+    fn a_youtube_matched_pending_song_reuses_its_saved_video() {
+        let track = PendingTrack::from_meta(
+            &TrackMeta {
+                title: "Hey Jude".to_string(),
+                artists: vec!["The Beatles".to_string()],
+                youtube_id: Some("dQw4w9WgXcQ".to_string()),
+                ..TrackMeta::default()
+            },
+            "youtube",
+            "dQw4w9WgXcQ",
+        );
+
+        assert_eq!(track.source, "youtube");
+        assert_eq!(track.source_id, "dQw4w9WgXcQ");
+        assert_eq!(track.meta().youtube_id.as_deref(), Some("dQw4w9WgXcQ"));
     }
 }

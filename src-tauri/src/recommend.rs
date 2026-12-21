@@ -257,6 +257,7 @@ struct Candidate {
     track_number: Option<u32>,
     disc_number: Option<u32>,
     duration_ms: Option<u64>,
+    youtube_id: Option<String>,
     /// What the pool it came from is worth.
     weight: f64,
     /// The library already holds this song.
@@ -284,6 +285,7 @@ impl Candidate {
             track_number: self.track_number,
             disc_number: self.disc_number,
             duration_ms: self.duration_ms,
+            youtube_id: self.youtube_id.clone(),
             ..TrackMeta::default()
         }
     }
@@ -484,7 +486,8 @@ fn generate_inner(
     selection: Option<&str>,
     report: &mut Reporter,
 ) -> Result<GenerateOutcome, String> {
-    let limit = app.state::<Store>().snapshot().settings.generated_playlist_songs as usize;
+    let settings = app.state::<Store>().snapshot().settings;
+    let limit = settings.generated_playlist_songs as usize;
     report.phase("taste", "Reading your listening record.");
     if mode == Mode::Taste {
         let (plays, ms, _) = marks(app);
@@ -500,7 +503,7 @@ fn generate_inner(
     let held = import_source::catalog_index(&catalog)?;
     let mut rng = Rng::new();
 
-    let chosen = if mode == Mode::Artist {
+    let mut chosen = if mode == Mode::Artist {
         let name = selection.ok_or_else(|| "an artist playlist needs an artist".to_string())?;
         artist_playlist_songs(name, &taste, &held, report, limit)?
     } else {
@@ -536,6 +539,13 @@ fn generate_inner(
         });
     }
 
+    if settings.generated_playlist_require_youtube_match {
+        chosen = require_youtube_matches(app, chosen, report)?;
+        if chosen.is_empty() {
+            return Err("none of Deezer's suggestions had a matching YouTube video".to_string());
+        }
+    }
+
     // A song the library already holds takes its own id; the rest wait.
     let mut entries = Vec::new();
     let mut pending = Vec::new();
@@ -543,7 +553,7 @@ fn generate_inner(
         match import_source::held(&held, &candidate.meta()) {
             Some(id) => entries.push(id.clone()),
             None => {
-                let track = PendingTrack::from_meta(&candidate.meta(), SOURCE, &candidate.id);
+                let track = pending_track(candidate);
                 entries.push(track.id.clone());
                 pending.push(track);
             }
@@ -569,6 +579,98 @@ fn generate_inner(
         playlist_id,
         state,
     })
+}
+
+const MATCH_WORKERS: usize = 2;
+
+fn require_youtube_matches(
+    app: &AppHandle,
+    mut candidates: Vec<Candidate>,
+    report: &mut Reporter,
+) -> Result<Vec<Candidate>, String> {
+    let to_check: Vec<usize> = candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(position, candidate)| (!candidate.held).then_some(position))
+        .collect();
+    if to_check.is_empty() {
+        return Ok(candidates);
+    }
+
+    report.phase("matching", "Checking YouTube matches for new songs.");
+    report.count(to_check.len());
+
+    #[cfg(not(target_os = "android"))]
+    let tools = {
+        let bundled = crate::tools::bundled_dir(app);
+        crate::download::resolve_tools(&crate::source::read_env(app), bundled.as_deref())?
+    };
+    #[cfg(target_os = "android")]
+    let youtube = crate::youtube_phone::extractor()?;
+
+    let mut results = (0..to_check.len()).map(|_| None).collect::<Vec<_>>();
+    crate::download::in_parallel_with(
+        to_check.len(),
+        MATCH_WORKERS,
+        |position| {
+            let meta = candidates[to_check[position]].meta();
+            #[cfg(not(target_os = "android"))]
+            let result = crate::download::library_match(&tools, &meta);
+            #[cfg(target_os = "android")]
+            let result = crate::youtube_phone::library_match(&youtube, &meta);
+            (position, result)
+        },
+        |(position, result)| {
+            let candidate = &candidates[to_check[position]];
+            let label = candidate_label(candidate);
+            report.at(position + 1, &label);
+            if let Err(error) = &result {
+                report.fail(format!("{label}: {error}"));
+            }
+            results[position] = Some(result);
+        },
+    );
+
+    let mut failure = None;
+    for (position, result) in results.into_iter().enumerate() {
+        let Some(result) = result else {
+            return Err("YouTube match checking did not finish.".to_string());
+        };
+        match result {
+            Ok(video_id) => candidates[to_check[position]].youtube_id = video_id,
+            Err(error) => {
+                let label = candidate_label(&candidates[to_check[position]]);
+                if failure.is_none() {
+                    failure = Some(format!("Could not check a YouTube match for {label}: {error}"));
+                }
+            }
+        }
+    }
+    if let Some(error) = failure {
+        return Err(error);
+    }
+
+    Ok(keep_youtube_matches(candidates))
+}
+
+fn keep_youtube_matches(mut candidates: Vec<Candidate>) -> Vec<Candidate> {
+    candidates.retain(|candidate| candidate.held || candidate.youtube_id.is_some());
+    candidates
+}
+
+fn candidate_label(candidate: &Candidate) -> String {
+    let artists = candidate.artists.join(", ");
+    if artists.is_empty() {
+        candidate.title.clone()
+    } else {
+        format!("{artists} - {}", candidate.title)
+    }
+}
+
+fn pending_track(candidate: &Candidate) -> PendingTrack {
+    let (source, source_id) = candidate.youtube_id.as_deref()
+        .map_or((SOURCE, candidate.id.as_str()), |video_id| ("youtube", video_id));
+    PendingTrack::from_meta(&candidate.meta(), source, source_id)
 }
 
 fn playlist_name(mode: Mode, selection: Option<&str>) -> String {
@@ -944,6 +1046,7 @@ fn entries_pool(
                 track_number: meta.track_number,
                 disc_number: meta.disc_number,
                 duration_ms: meta.duration_ms,
+                youtube_id: None,
                 weight,
                 held: known,
             }
@@ -1057,6 +1160,7 @@ mod tests {
             track_number: None,
             disc_number: None,
             duration_ms: None,
+            youtube_id: None,
             weight,
             held: false,
         }
@@ -1136,6 +1240,23 @@ mod tests {
         assert!(chosen.iter().all(|candidate| !candidate.held));
         assert_eq!(playlist_name(Mode::Artist, Some("The Beatles")), "The Beatles Mix");
         assert_eq!(Mode::parse("artist"), Ok(Mode::Artist));
+    }
+
+    #[test]
+    fn youtube_matching_keeps_library_songs_and_matched_suggestions_only() {
+        let mut held = song("held", "Local song", "Local Artist", "Album", WANTED);
+        held.held = true;
+        let mut matched = song("matched", "Matched song", "New Artist", "Album", WANTED);
+        matched.youtube_id = Some("dQw4w9WgXcQ".to_string());
+        let unmatched = song("unmatched", "Unmatched song", "Other Artist", "Album", WANTED);
+
+        let kept = keep_youtube_matches(vec![held, matched.clone(), unmatched]);
+        assert_eq!(ids(&kept), ["held", "matched"]);
+
+        let pending = pending_track(&matched);
+        assert_eq!(pending.source, "youtube");
+        assert_eq!(pending.meta().youtube_id.as_deref(), Some("dQw4w9WgXcQ"));
+        assert_eq!(candidate_label(&matched), "New Artist - Matched song");
     }
 
     #[test]

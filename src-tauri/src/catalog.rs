@@ -2217,6 +2217,27 @@ mod tests {
     }
 
     #[test]
+    fn a_generated_playlist_keeps_its_youtube_video_for_later_downloads() {
+        let root = scratch("youtube-pending");
+        let catalog = Catalog::open(&root).unwrap();
+        let mut track = waiting("waiting", "Two");
+        track.source = "youtube".to_string();
+        track.source_id = "dQw4w9WgXcQ".to_string();
+        let id = catalog.create_generated_playlist(
+            "Matched",
+            &[track.id.clone()],
+            &[track],
+        ).unwrap();
+        drop(catalog);
+
+        let catalog = Catalog::open(&root).unwrap();
+        let pending = catalog.pending_tracks(&id).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].meta().youtube_id.as_deref(), Some("dQw4w9WgXcQ"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn pending_resolution_preserves_edits_and_other_completed_downloads() {
         let catalog = Catalog::in_memory().unwrap();
         for id in ["one", "two", "three"] {

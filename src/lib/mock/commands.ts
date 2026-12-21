@@ -59,6 +59,7 @@ const simulatedProfiles: SimProfiles = readProfiles() ?? {
 let tracks = simulatedProfiles.states[simulatedProfiles.metadata.activeId].tracks;
 let persisted = simulatedProfiles.states[simulatedProfiles.metadata.activeId].persisted;
 persisted.settings.generatedPlaylistSongs ??= 50;
+persisted.settings.generatedPlaylistRequireYoutubeMatch ??= true;
 
 function saveProfiles(): void {
   simulatedProfiles.states[simulatedProfiles.metadata.activeId] = { tracks, persisted };

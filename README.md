@@ -29,7 +29,8 @@ profiles.
   their tracks in order.
 - **Generated playlists:** Make a mix based on an artist, a genre or your
   listening history, using Deezer's catalogue. Taste-based mixes need enough
-  listening history; missing songs can be downloaded from YouTube.
+  listening history; new suggestions can be checked against YouTube before
+  they are added, and matched videos are saved for later downloads.
 - **Playlist transfers:** Export playlists on desktop for import into another
   Wave installation, with song details, timed lyrics and audio edited in Wave.
 - **Playback:** Use the queue, shuffle and repeat, and resume where you left
@@ -170,6 +171,10 @@ generated playlist by searching YouTube.
 
 Set the target length under **Settings → Library → Generated playlist length**.
 The default is 50 songs; a mix can be shorter if not enough songs match.
+By default, Wave also checks new suggestions against YouTube, leaves unmatched
+songs out and saves matched videos for later downloads. Switch off **Require a
+YouTube match** in **Settings → Library** to skip this check. Songs already in
+your library are kept.
 
 ### Importing from a link
 

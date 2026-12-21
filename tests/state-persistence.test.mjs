@@ -1043,6 +1043,56 @@ test("partial playlist downloads retain the results and error details", async ()
   }
 });
 
+test("playlist downloads immediately replace pending rows with resolved songs", async () => {
+  const originalDownload = globalThis.__testIpc.downloadPlaylist;
+  const originalScan = globalThis.__testIpc.scanLibrary;
+  const pending = {
+    id: "waiting-song", title: "Waiting", artists: ["Artist"], album: "Album",
+    albumArtist: "Artist", genres: [], isrc: "", coverUrl: null, coverPath: null,
+    releaseDate: "", trackNumber: null, discNumber: null, durationMs: 1000,
+  };
+  const unresolved = {
+    id: "download-playlist", name: "Generated", kind: "generated",
+    entries: [pending.id], trackIds: [], pending: [pending], createdAt: 0,
+  };
+  const resolved = {
+    ...unresolved, entries: ["downloaded-song"], trackIds: ["downloaded-song"], pending: [],
+  };
+  const track = {
+    id: "downloaded-song", title: "Waiting", path: "song", durationMs: 1000,
+    artist: "Artist", album: "Album", genre: null,
+  };
+  backend.playlists = [unresolved];
+  listeners.get("state-changed")({ payload: null });
+  await tick();
+  assert.equal(app.getState().pendingById.has(pending.id), true);
+
+  const scan = deferred();
+  globalThis.__testIpc.scanLibrary = () => scan.promise;
+  globalThis.__testIpc.downloadPlaylist = async () => {
+    listeners.get("library-landed")({ payload: [track] });
+    backend.playlists = [resolved];
+    return { ...outcome(), songs: 1, errors: [], state: clone(backend) };
+  };
+
+  try {
+    const downloading = app.downloadPending(unresolved.id, []);
+    await tick();
+    assert.deepEqual(app.getState().playlists[0].entries, [track.id]);
+    assert.equal(app.getState().pendingById.has(pending.id), false);
+    assert.deepEqual(app.getState().collections.find(({ id }) => id === unresolved.id).entries, [track.id]);
+
+    scan.resolve({ changed: [track], removed: [], root: "", skipped: 0, errors: [] });
+    await downloading;
+  } finally {
+    globalThis.__testIpc.downloadPlaylist = originalDownload;
+    globalThis.__testIpc.scanLibrary = originalScan;
+    backend.playlists = [];
+    listeners.get("state-changed")({ payload: null });
+    await tick();
+  }
+});
+
 test("repair results retain song-information refresh errors", async () => {
   const originalRead = globalThis.__testIpc.rereadTags;
   const originalCovers = globalThis.__testIpc.fetchCovers;

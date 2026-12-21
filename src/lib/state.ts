@@ -4025,7 +4025,7 @@ export async function downloadPending(playlistId: string, entryIds: string[]): P
 
   try {
     const outcome = await ipc.downloadPlaylist(playlistId, entryIds);
-    applyPersisted(outcome.state);
+    applyPersisted(outcome.state, false, false, true);
     await refreshImportedLyrics(outcome);
     const message = downloadSummary(outcome);
     setNotice(message);

@@ -587,9 +587,9 @@ test("playlist download progress explains songs already in the library", () => {
   context.render();
   assert.match(progress.innerHTML, /0 of 7 - Starting/);
 
-  context.state.downloadProgress.message = "Downloading 7 songs. 2 already in your library.";
+  context.state.downloadProgress.message = "Downloading 5 of 7 songs. 2 already in your library.";
   context.render();
-  assert.match(progress.innerHTML, /0 of 7 - Downloading 7 songs\. 2 already in your library\./);
+  assert.match(progress.innerHTML, /0 of 7 - Downloading 5 of 7 songs\. 2 already in your library\./);
 });
 
 test("touch selection retains Select all and Clear selection in the menu", () => {

@@ -88,6 +88,7 @@ fn run_inner(
 
     let mut wanted: Vec<Wanted> = Vec::new();
     let mut reused: Vec<String> = Vec::new();
+    let mut already_checked = 0usize;
     let mut restored_lyrics = 0usize;
 
     for (place, track) in chosen.iter().enumerate() {
@@ -96,6 +97,7 @@ fn run_inner(
 
         match import_source::held(&known, &meta) {
             Some(id) => {
+                already_checked += 1;
                 match lyrics::restore(&catalog, id, track.synced_lyrics.as_deref()) {
                     Ok(saved) => restored_lyrics += usize::from(saved),
                     Err(error) => {
@@ -128,10 +130,21 @@ fn run_inner(
         })
         .collect();
 
-    report.phase("downloading", &download_message(jobs.len(), reused.len()));
-    report.count(jobs.len());
+    report.count(chosen.len());
+    report.phase(
+        "downloading",
+        &download_message(
+            chosen.len(),
+            jobs.len(),
+            reused.len(),
+            already_checked - reused.len(),
+        ),
+    );
     for label in &reused {
         report.reuse(label);
+    }
+    if already_checked > 0 {
+        report.at(already_checked, reused.last().map(String::as_str).unwrap_or(""));
     }
 
     let mut songs = 0usize;
@@ -168,7 +181,7 @@ fn run_inner(
             Err(error) => report.fail(format!("{label}: {error}")),
         }
 
-        report.at(handled, &label);
+        report.at(already_checked + handled, &label);
     };
     if let Some(tools) = &tools {
         download::fetch_all(tools, &jobs, keep);
@@ -217,14 +230,23 @@ fn playlist_name(catalog: &Catalog, id: &str) -> String {
         .unwrap_or_else(|| "Generated playlist".to_string())
 }
 
-fn download_message(total: usize, reused: usize) -> String {
-    if total == 0 && reused > 0 {
-        return format!("{reused} already in your library.");
+fn download_message(selected: usize, downloading: usize, reused: usize, unprepared: usize) -> String {
+    if downloading == 0 && reused == selected && unprepared == 0 {
+        let noun = if reused == 1 { "song" } else { "songs" };
+        return format!("{reused} {noun} already in your library.");
     }
-    let noun = if total == 1 { "song" } else { "songs" };
-    let message = format!("Downloading {total} {noun}.");
+    let noun = if selected == 1 { "song" } else { "songs" };
+    let mut message = if reused == 0 && unprepared == 0 {
+        let downloading_noun = if downloading == 1 { "song" } else { "songs" };
+        format!("Downloading {downloading} {downloading_noun}.")
+    } else {
+        format!("Downloading {downloading} of {selected} {noun}.")
+    };
     if reused > 0 {
-        return format!("{message} {reused} already in your library.");
+        message.push_str(&format!(" {reused} already in your library."));
+    }
+    if unprepared > 0 {
+        message.push_str(&format!(" {unprepared} could not be prepared."));
     }
     message
 }
@@ -262,7 +284,10 @@ fn fill_phone(
         playlist: Some(playlist_id.to_string()),
         ..ImportOutcome::default()
     };
-    report.phase("downloading", &download_message(chosen.len(), 0));
+    report.phase(
+        "downloading",
+        &download_message(chosen.len(), chosen.len(), 0, 0),
+    );
     report.count(chosen.len());
 
     for (position, track) in chosen.iter().enumerate() {
@@ -673,8 +698,10 @@ mod tests {
 
     #[test]
     fn says_how_many_songs_it_is_fetching() {
-        assert_eq!(download_message(1, 0), "Downloading 1 song.");
-        assert_eq!(download_message(7, 2), "Downloading 7 songs. 2 already in your library.");
-        assert_eq!(download_message(0, 9), "9 already in your library.");
+        assert_eq!(download_message(1, 1, 0, 0), "Downloading 1 song.");
+        assert_eq!(download_message(9, 5, 4, 0), "Downloading 5 of 9 songs. 4 already in your library.");
+        assert_eq!(download_message(9, 0, 9, 0), "9 songs already in your library.");
+        assert_eq!(download_message(1, 0, 1, 0), "1 song already in your library.");
+        assert_eq!(download_message(9, 8, 0, 1), "Downloading 8 of 9 songs. 1 could not be prepared.");
     }
 }

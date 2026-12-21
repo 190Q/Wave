@@ -401,6 +401,7 @@ fn scan(call: &Call) -> Outcome {
         call.app.state::<Store>(),
         call.app.state::<Catalog>(),
         true,
+        false,
     )?;
 
     // The window applies this exactly as if it had scanned itself, so the two

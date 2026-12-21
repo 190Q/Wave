@@ -112,6 +112,7 @@ let backend;
 let scanTracks = [];
 let scanErrors = [];
 const scans = [];
+const backgroundScans = [];
 const writes = [];
 const likes = [];
 const playlists = [];
@@ -163,8 +164,9 @@ globalThis.__testIpc = new Proxy({
     sessions.push({ session: clone(session), ...request });
     return request.promise;
   },
-  scanLibrary(full) {
+  scanLibrary(full, background = false) {
     scans.push(full);
+    backgroundScans.push(background);
     return Promise.resolve({ changed: clone(scanTracks), removed: [], root: "", skipped: 0, errors: [...scanErrors] });
   },
   libraryInfo: async () => ({ tracks: scanTracks.length }),
@@ -214,6 +216,13 @@ await tick();
 test("Android settings include the local API but not Discord presence", () => {
   assert.equal("discordPresence" in app.getState().settings, false);
   assert.equal(app.getState().settings.localApiEnabled, false);
+});
+
+test("background library refreshes request the quiet scan path", async () => {
+  await app.rescan(false, false, true);
+  assert.equal(backgroundScans.at(-1), true);
+  await app.rescan();
+  assert.equal(backgroundScans.at(-1), false);
 });
 
 test("audiobook genre identification is disabled by default", () => {

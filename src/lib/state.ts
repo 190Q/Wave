@@ -2237,7 +2237,7 @@ let startupScanPending = false;
 export function reconcileAfterStartup(): void {
   if (!startupScanPending) return;
   startupScanPending = false;
-  void rescan();
+  void rescan(false, false, true);
 }
 
 export async function init(): Promise<string | null> {
@@ -2288,16 +2288,15 @@ export async function init(): Promise<string | null> {
     const nativeLive = nativeSnapshot?.live === true || linuxNativeStatus?.active === true;
     const deferQueueRepair = (state.settings.resumeOnLaunch || nativeLive || profiles.restoreOnSwitch) &&
       (resumable?.order.length ?? 0) > 0;
-    let cached = false;
+    const scanPending = isAndroidPlatform;
     if (isAndroidPlatform) {
       try {
         await applyScan(await ipc.cachedLibrary(), true, undefined, true);
-        cached = true;
       } catch {
-        // A full scan can recover a catalogue that could not be read.
+        // The background scan can recover a catalogue that could not be read.
       }
     }
-    if (!cached) await rescan(isAndroidPlatform, deferQueueRepair);
+    if (!isAndroidPlatform) await rescan(false, deferQueueRepair);
     if (state.settings.resumeOnLaunch || nativeLive || profiles.restoreOnSwitch) {
       const native = nativeSnapshot?.available ? nativeSnapshot : null;
       const nativeCurrentId = linuxNativeStatus?.active
@@ -2316,7 +2315,7 @@ export async function init(): Promise<string | null> {
         ? { ...resumable, cursor: index, positionMs: nativePositionMs }
         : resumable;
       const currentId = playback?.order[playback.cursor];
-      const incomplete = playback && (cached || state.scanErrors.length > 0) &&
+      const incomplete = playback && (scanPending || state.scanErrors.length > 0) &&
         [...playback.order, ...playback.sourceOrder].some((id) => !state.tracksById.has(id));
       if (incomplete) {
         if (currentId && state.tracksById.has(currentId)) {
@@ -2347,7 +2346,7 @@ export async function init(): Promise<string | null> {
       syncLinuxNativePlayback();
     }
     applyEqualiser();
-    startupScanPending = cached;
+    startupScanPending = scanPending;
     profileReady = true;
     if (profiles.restoreOnSwitch && state.scanErrors.length === 0 && !pendingPlayback) {
       await acknowledgeProfileSwitch();
@@ -2454,7 +2453,11 @@ let scanSequence = 0;
 let loudnessDuringScan: Map<string, { lufs: number; peak: number | null }> | null = null;
 let landedDuringScan: Map<string, Track> | null = null;
 
-export async function rescan(forceFull = false, deferQueueRepair = false): Promise<void> {
+export async function rescan(
+  forceFull = false,
+  deferQueueRepair = false,
+  background = false,
+): Promise<void> {
   const sequence = ++scanSequence;
   loudnessDuringScan = new Map();
   landedDuringScan = new Map();
@@ -2465,7 +2468,7 @@ export async function rescan(forceFull = false, deferQueueRepair = false): Promi
     const known = state.libraryInfo?.tracks;
     const full =
       forceFull || state.tracksById.size === 0 || (known !== undefined && state.tracksById.size !== known);
-    const summary = await ipc.scanLibrary(full);
+    const summary = await ipc.scanLibrary(full, background);
     if (sequence !== scanSequence) {
       return;
     }

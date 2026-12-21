@@ -19,14 +19,25 @@ pub struct Guard {
 
 impl Guard {
     pub fn start(app: &AppHandle, label: &str) -> Self {
+        Self::new(app, Some(label))
+    }
+
+    pub fn start_silent(app: &AppHandle) -> Self {
+        Self::new(app, None)
+    }
+
+    fn new(app: &AppHandle, label: Option<&str>) -> Self {
         let guard = Self {
             _work: crate::profiles::Work::start(),
-            plugin: app
-                .try_state::<LibraryWork>()
-                .map(|plugin| plugin.inner().clone()),
+            plugin: label.and_then(|_| {
+                app.try_state::<LibraryWork>()
+                    .map(|plugin| plugin.inner().clone())
+            }),
             id: uuid::Uuid::new_v4().to_string(),
         };
-        guard.label(label);
+        if let Some(label) = label {
+            guard.label(label);
+        }
         guard
     }
 

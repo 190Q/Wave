@@ -392,8 +392,8 @@ export function cleanupEditedAudio(trackId: string, oldPath: string): Promise<vo
   return invoke("cleanup_edited_audio", { trackId, oldPath });
 }
 
-export function scanLibrary(full: boolean): Promise<ScanSummary> {
-  return invoke("scan_library", { full });
+export function scanLibrary(full: boolean, background = false): Promise<ScanSummary> {
+  return invoke("scan_library", { full, background });
 }
 
 export function cachedLibrary(): Promise<ScanSummary> {

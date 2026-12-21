@@ -1212,10 +1212,17 @@ pub fn scan_library(
     store: State<'_, Store>,
     catalog: State<'_, Catalog>,
     full: bool,
+    background: bool,
 ) -> Result<ScanSummary, String> {
     let _work = crate::profiles::Work::try_start()?;
     #[cfg(target_os = "android")]
-    let guard = crate::library_work::Guard::start(&app, "Scanning your library");
+    let guard = if background {
+        crate::library_work::Guard::start_silent(&app)
+    } else {
+        crate::library_work::Guard::start(&app, "Scanning your library")
+    };
+    #[cfg(not(target_os = "android"))]
+    let _ = background;
     let mut summary = scan(&app, &catalog, full);
     if let Err(error) = crate::transfer::resolve_imported(&catalog) {
         summary.errors.push(error);

@@ -54,6 +54,7 @@ import { mountTitlebar } from "./ui/titlebar";
 import { focusSearch } from "./ui/popup-search";
 import { mountTopbar } from "./ui/topbar";
 import { mountTrackEditor } from "./ui/modal-track-editor";
+import { mountTrackAutomixEditor } from "./ui/modal-track-automix";
 import { mountDuplicates } from "./ui/modal-duplicates";
 import { mountUpdate } from "./ui/modal-update";
 
@@ -97,6 +98,7 @@ function mount(switchingProfile: boolean): void {
   mountBookmarks();
   mountChapterPicker();
   mountTrackEditor();
+  mountTrackAutomixEditor();
   mountDuplicates();
   mountTheme();
   mountSettings();

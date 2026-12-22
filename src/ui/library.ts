@@ -81,6 +81,7 @@ import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { paintMovingHighlight } from "./moving-highlight";
 import { openSeekTime } from "./popup-seek-time";
 import { openTrackEditor } from "./modal-track-editor";
+import { openTrackAutomixEditor } from "./modal-track-automix";
 import { openDuplicateReview } from "./modal-duplicates";
 import { pathLinkHtml } from "./path-links";
 import { WindowedList } from "./windowed";
@@ -1927,6 +1928,7 @@ export function openTrackMenu(
     items.push({ label: "Add to playlist", action: () => openAddToPlaylist(addAnchor(row), trackIds) });
     if (!many) {
       items.push({ label: "Edit metadata", action: () => openTrackEditor(trackIds[0]) });
+      items.push({ label: "Automix override", action: () => openTrackAutomixEditor(trackIds[0]) });
       items.push({
         label: "Edit audio & lyrics",
         action: () => import("./page-song-editor").then(({ openSongEditor }) => openSongEditor(trackIds[0])),

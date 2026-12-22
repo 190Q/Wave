@@ -355,6 +355,53 @@
         </form>
       </dialog>
 
+      <dialog class="track-editor-dialog track-automix-dialog" id="track-automix-dialog" aria-labelledby="track-automix-title">
+        <form id="track-automix-form">
+          <h2 id="track-automix-title">Automix override</h2>
+          <p class="track-editor-hint">Changes apply only to this song.</p>
+          <fieldset class="track-editor-automix track-automix-controls">
+            <legend>Song override</legend>
+            <div class="track-automix-switch-row">
+              <div class="track-automix-switch-text">
+                <span class="settings-label">Use global and profile settings</span>
+                <span class="settings-hint">Remove this song's override and inherit Automix settings.</span>
+              </div>
+              <button class="switch is-on" type="button" role="switch" aria-checked="true" data-automix-inherit aria-label="Use global and profile settings">
+                <span class="switch-knob"></span>
+              </button>
+            </div>
+            <div class="track-automix-switch-row">
+              <div class="track-automix-switch-text">
+                <span class="settings-label">Allow transitions</span>
+                <span class="settings-hint">Turn Automix transitions on or off for this song.</span>
+              </div>
+              <button class="switch is-on" type="button" role="switch" aria-checked="true" data-automix-enabled aria-label="Allow transitions">
+                <span class="switch-knob"></span>
+              </button>
+            </div>
+            <div class="track-editor-automix-fields">
+              <label><span>Transition type</span>
+                <button class="selector-trigger track-automix-selector-trigger" type="button" data-automix-selector="transitionType" data-value="" aria-label="Transition type" aria-expanded="false">
+                  <span class="selector-label">Use global</span><span class="sort-chevron" aria-hidden="true"></span>
+                </button>
+              </label>
+              <label><span>Fade-in length</span><input name="fadeInMs" type="number" min="0" max="12000" step="1" placeholder="Use global" /></label>
+              <label><span>Fade-out length</span><input name="fadeOutMs" type="number" min="0" max="12000" step="1" placeholder="Use global" /></label>
+              <label><span>Fade curve</span>
+                <button class="selector-trigger track-automix-selector-trigger" type="button" data-automix-selector="curve" data-value="" aria-label="Fade curve" aria-expanded="false">
+                  <span class="selector-label">Use global</span><span class="sort-chevron" aria-hidden="true"></span>
+                </button>
+              </label>
+            </div>
+          </fieldset>
+          <p class="track-editor-error" id="track-automix-error" role="alert" hidden></p>
+          <div class="confirm-actions">
+            <button class="pill" id="track-automix-cancel" type="button">Cancel</button>
+            <button class="pill pill-strong" id="track-automix-save" type="submit">Save override</button>
+          </div>
+        </form>
+      </dialog>
+
       <div class="eq-modal" id="eq-modal" hidden>
         <div class="eq-panel" id="eq-panel" role="dialog" aria-modal="true" aria-labelledby="eq-title">
           <header class="eq-head">
@@ -450,33 +497,8 @@
               <label>Track <input name="trackNo" type="number" min="1" max="65535" step="1" inputmode="numeric" /></label>
               <label>Disc <input name="discNo" type="number" min="1" max="65535" step="1" inputmode="numeric" /></label>
             </div>
+            <p class="track-editor-path" id="track-editor-path" hidden></p>
           </div>
-          <fieldset class="track-editor-automix">
-            <legend>Automix override</legend>
-            <label class="track-editor-inherit"><input name="automixInherit" type="checkbox" /> Use global and profile settings</label>
-            <div class="track-editor-automix-fields">
-              <label><span>Allow transitions</span><input name="automixEnabled" type="checkbox" checked /></label>
-              <label><span>Transition type</span>
-                <select name="automixTransitionType">
-                  <option value="">Use global</option>
-                  <option value="remove-silence-crossfade">Remove silence, then crossfade</option>
-                  <option value="remove-silence">Remove silence only</option>
-                  <option value="crossfade">Crossfade</option>
-                  <option value="fade-then-cut">Fade out, then cut</option>
-                </select>
-              </label>
-              <label><span>Fade-in length</span><input name="automixFadeInMs" type="number" min="0" max="12000" step="1" placeholder="Use global" /></label>
-              <label><span>Fade-out length</span><input name="automixFadeOutMs" type="number" min="0" max="12000" step="1" placeholder="Use global" /></label>
-              <label><span>Fade curve</span>
-                <select name="automixCurve">
-                  <option value="">Use global</option>
-                  <option value="equal-power">Equal power</option>
-                  <option value="smoothstep">Smooth</option>
-                  <option value="linear">Linear</option>
-                </select>
-              </label>
-            </div>
-          </fieldset>
           <p class="track-editor-error" id="track-editor-error" role="alert" hidden></p>
           <div class="confirm-actions">
             <button class="pill" id="track-editor-cancel" type="button">Cancel</button>

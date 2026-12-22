@@ -372,6 +372,19 @@ test("shortcut settings use every real action and keybind, including ungrouped a
   assert.match(shortcutResultsHtml("not a shortcut", "player"), /Try the All filter/);
 });
 
+test("settings pages progress from everyday controls to specialist options", () => {
+  const { body } = setup();
+  mountSettings();
+  openSettings();
+  const pages = [...body.innerHTML.matchAll(/data-settings-page="([^"]+)"/g)]
+    .map((match) => match[1]);
+  assert.deepEqual(pages, [
+    "profiles", "playback", "appearance", "window", "mini-player", "library",
+    "audiobooks", "swell", "shortcuts", "action-slots", "search", "automix",
+    "developer", "updates",
+  ]);
+});
+
 test("Automix transition and profile dropdowns use the shared selector and save choices", async () => {
   const { body, context } = setup();
   context.state.settings.automix = {

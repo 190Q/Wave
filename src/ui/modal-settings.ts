@@ -224,16 +224,16 @@ const SHUFFLE_OPTIONS: { value: ShuffleMode; label: string; description: string 
 const CATEGORIES = [
   { id: "profiles", label: "Profiles", hint: "Switch and manage profiles", icon: "profile" },
   { id: "playback", label: "Playback", hint: "Sound and now playing", icon: "play" },
-  { id: "automix", label: "Automix", hint: "Track fading and transitions", icon: "repeat" },
-  { id: "audiobooks", label: "Audiobooks", hint: "Identification and playback", icon: "library" },
   { id: "appearance", label: "Appearance", hint: "Theme, fonts and motion", icon: "theme" },
   { id: "window", label: "Window", hint: "Size and position", icon: "maximise", desktopOnly: true },
   { id: "mini-player", label: "Mini player", hint: "Controls and background", icon: "play", desktopOnly: true },
   { id: "library", label: "Library", hint: "Folder and playlists", icon: "folder" },
+  { id: "audiobooks", label: "Audiobooks", hint: "Identification and playback", icon: "library" },
   { id: "swell", label: "Wave Swell", hint: "Listening record", icon: "swell" },
-  { id: "search", label: "Search", hint: "Matching algorithm", icon: "search" },
-  { id: "action-slots", label: "Action slots", hint: "Assign shortcut actions", icon: "grip", desktopOnly: true },
   { id: "shortcuts", label: "Shortcuts", hint: "Keyboard and mouse", icon: "eq", desktopOnly: true },
+  { id: "action-slots", label: "Action slots", hint: "Assign shortcut actions", icon: "grip", desktopOnly: true },
+  { id: "search", label: "Search", hint: "Matching algorithm", icon: "search" },
+  { id: "automix", label: "Automix", hint: "Track fading and transitions", icon: "repeat" },
   { id: "developer", label: "Developer", hint: "API and diagnostics", icon: "settings" },
   { id: "updates", label: "Updates", hint: "Version and update checks", icon: "repeat" },
 ] as const;
@@ -741,28 +741,29 @@ export function mountSettings(): void {
     })
       .find((selector) => selector !== null);
     const state = getState();
-    body.innerHTML = [
-      categoryHtml("profiles", category, profilesHtml(profileBusy, profileError, profileRenaming)),
-      categoryHtml("playback", category, playbackHtml(draft, android || isAndroidPlatform)
+    const categoryContent: Record<Category, () => string> = {
+      profiles: () => categoryHtml("profiles", category, profilesHtml(profileBusy, profileError, profileRenaming)),
+      playback: () => categoryHtml("playback", category, playbackHtml(draft, android || isAndroidPlatform)
         + nowPlayingHtml(draft, android || isAndroidPlatform)),
-      categoryHtml("automix", category, automixHtml(draft.automix, mobile, usesNativePlayback())),
-      categoryHtml("audiobooks", category, audiobooksHtml(draft)),
-      categoryHtml("appearance", category, appearanceHtml(draft, importedFontName(), archiveFonts, archiveFontIndex, fontBusy, fontError)),
-      android ? "" : categoryHtml("window", category, windowHtml(draft)),
-      miniAvailable ? categoryHtml("mini-player", category, miniPlayerHtml(draft)) : "",
-      categoryHtml("library", category, libraryHtml(state, draft, selectedExport()?.id ?? "")),
-      categoryHtml("swell", category, analyticsHtml(draft, listeningStats, listeningSwell)),
-      categoryHtml("search", category, searchHtml(draft)),
-      android ? "" : categoryHtml("action-slots", category, section("Action slots", actionSlotsHtml(draft, state.windowSlots, openSlot, clearedSlots !== null))),
-      android ? "" : categoryHtml("shortcuts", category, section("Keyboard and mouse", `
+      appearance: () => categoryHtml("appearance", category, appearanceHtml(draft, importedFontName(), archiveFonts, archiveFontIndex, fontBusy, fontError)),
+      window: () => categoryHtml("window", category, windowHtml(draft)),
+      "mini-player": () => categoryHtml("mini-player", category, miniPlayerHtml(draft)),
+      library: () => categoryHtml("library", category, libraryHtml(state, draft, selectedExport()?.id ?? "")),
+      audiobooks: () => categoryHtml("audiobooks", category, audiobooksHtml(draft)),
+      swell: () => categoryHtml("swell", category, analyticsHtml(draft, listeningStats, listeningSwell)),
+      shortcuts: () => categoryHtml("shortcuts", category, section("Keyboard and mouse", `
         <div class="shortcut-tools">
           <input class="shortcut-search" type="search" data-shortcut-search placeholder="Search shortcuts" aria-label="Search shortcuts" autocomplete="off" spellcheck="false" value="${escapeHtml(shortcutQuery)}">
           ${segmentedHtml("Filter shortcuts", "shortcut-filter", shortcutFilter, [...SHORTCUT_FILTERS])}
         </div>
         <div class="shortcut-results" aria-live="polite">${shortcutResultsHtml(shortcutQuery, shortcutFilter)}</div>`)),
-      categoryHtml("developer", category, developerHtml(draft, diagnosticView())),
-      categoryHtml("updates", category, updatesHtml(state, draft)),
-    ].join("");
+      "action-slots": () => categoryHtml("action-slots", category, section("Action slots", actionSlotsHtml(draft, state.windowSlots, openSlot, clearedSlots !== null))),
+      search: () => categoryHtml("search", category, searchHtml(draft)),
+      automix: () => categoryHtml("automix", category, automixHtml(draft.automix, mobile, usesNativePlayback())),
+      developer: () => categoryHtml("developer", category, developerHtml(draft, diagnosticView())),
+      updates: () => categoryHtml("updates", category, updatesHtml(state, draft)),
+    };
+    body.innerHTML = availableCategories.map(({ id }) => categoryContent[id]()).join("");
     fillIcons(body);
     if (hovered) {
       const button = body.querySelector<HTMLElement>(`[data-toggle="${hovered}"]`);

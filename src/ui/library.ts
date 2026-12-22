@@ -4,6 +4,7 @@ import { mediaTypeOf } from "../lib/audiobook-identification";
 import { COLLECTION_FILTERS, filterCollections, isCollectionVisible, isPinned, isUnknownCollection, playlistGenres, visibleCollections } from "../lib/collections";
 import { device, isTouch } from "../lib/device";
 import { escapeHtml, formatDuration, formatTotalDuration, plural, songCount } from "../lib/format";
+import { SKELETON_PREVIEW } from "../lib/loading-preview";
 import { bounce } from "../lib/motion";
 import {
   collectionById,
@@ -161,6 +162,7 @@ export function mountLibrary(): void {
 
   /** The collections the list is showing, in the order they are drawn. */
   let shownCollections: Collection[] = [];
+  let loadingEntryCount = 0;
   /** 1 while the pinned Wave Swell entry sits above the collections. */
   let entryOffset = 0;
   /** The songs the detail pane is showing, in the order they are drawn. */
@@ -941,6 +943,11 @@ export function mountLibrary(): void {
     const state = getState();
     if (deferRender && state.libraryOpen) return;
     deferRender = false;
+    const loading = SKELETON_PREVIEW || !state.ready;
+    if (loading) {
+      const rootPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      loadingEntryCount = Math.max(1, Math.min(16, Math.ceil(list.clientHeight / (3.55 * rootPx))));
+    }
 
     if (!state.settings.showAutomaticCollections && state.filter !== "all" && state.filter !== "playlists") {
       setFilter("all");
@@ -1035,14 +1042,14 @@ export function mountLibrary(): void {
       shownIds = [];
 
       // Coming back from a pane leaves the rows that are already drawn alone.
-      const key = listKey(state, creating, renaming);
+      const key = loading ? `loading\u0000${loadingEntryCount}` : listKey(state, creating, renaming);
       if (
         key !== listPainted ||
         state.collections !== listFrom ||
         state.tracksById !== listTracks ||
         state.playCounts !== listPlays
       ) {
-        const collections = filterCollections(
+        const collections = loading ? [] : filterCollections(
           visibleCollections(state.collections, state.settings.showAutomaticCollections),
           state.filter,
           state.query,
@@ -1051,15 +1058,19 @@ export function mountLibrary(): void {
           { tracksById: state.tracksById, plays: state.playCounts },
         );
         listPainted = key;
-        listCount = plural(collections.length, "collection");
+        listCount = loading ? "" : plural(collections.length, "collection");
         listFrom = state.collections;
         listTracks = state.tracksById;
         listPlays = state.playCounts;
         shownCollections = collections;
 
-        // The editors are a different height from the rows, and there is only
-        // ever one of them, so the list is drawn whole while one is up.
-        if (creating || renaming || collections.length === 0) {
+        if (loading) {
+          entryOffset = 0;
+          entryWindow.clear();
+          listRows.innerHTML = loadingEntriesHtml(loadingEntryCount);
+        } else if (creating || renaming || collections.length === 0) {
+          // The editors are a different height from the rows, and there is only
+          // ever one of them, so the list is drawn whole while one is up.
           entryOffset = 0;
           entryWindow.clear();
           listRows.innerHTML = renderList(state, collections, creating, renaming, activeId);
@@ -1074,10 +1085,12 @@ export function mountLibrary(): void {
               : entryRowHtml(state, collections[index - entryOffset], activeId),
           );
         }
-        restoreEntry();
+        if (!loading) restoreEntry();
       }
       count.textContent = listCount;
-      folders.innerHTML = renderLibrary(state);
+      folders.innerHTML = loading
+        ? `<div class="library-loading-footer" aria-hidden="true"><span class="skeleton-shape"></span></div>`
+        : renderLibrary(state);
       list.scrollTop = listScroll;
       if (!wasOpen && shownCollections.length > 0 && !creating && !renaming) {
         entryWindow.refresh();
@@ -1119,7 +1132,12 @@ export function mountLibrary(): void {
   });
   player.onProgress((positionMs) => syncChapterHighlight(positionMs));
   if (typeof ResizeObserver !== "undefined") {
-    new ResizeObserver(() => syncChapterHighlight(player.positionMs, false, true)).observe(listPane);
+    const observer = new ResizeObserver(() => {
+      if ((SKELETON_PREVIEW || !getState().ready) && getState().libraryOpen && openCollectionId === null) render();
+      syncChapterHighlight(player.positionMs, false, true);
+    });
+    observer.observe(listPane);
+    observer.observe(list);
   }
   window.addEventListener("wave-mini-player-restored", () => {
     syncChapterHighlight(player.positionMs, false, true);
@@ -1313,6 +1331,18 @@ function renderList(
   }
 
   return rows.join("");
+}
+
+function loadingEntriesHtml(count: number): string {
+  return Array.from({ length: count }, () => `
+    <div class="entry loading-entry" aria-hidden="true">
+      <span class="loading-entry-cover skeleton-shape"></span>
+      <span class="entry-text">
+        <span class="loading-entry-title skeleton-shape"></span>
+        <span class="loading-entry-subtitle skeleton-shape"></span>
+      </span>
+      <span class="loading-entry-action skeleton-shape"></span>
+    </div>`).join("");
 }
 
 function renderDetail(

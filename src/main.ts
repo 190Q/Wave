@@ -26,6 +26,7 @@ import {
   toggleQueue,
   whenArtworkReady,
 } from "./lib/state";
+import { SKELETON_PREVIEW } from "./lib/loading-preview";
 import { stepLater } from "./lib/steps";
 import { runSlotAction } from "./ui/actions";
 import { mountBookmarks } from "./ui/modal-bookmarks";
@@ -60,6 +61,12 @@ const NOTICE_TIMEOUT_MS = 6000;
 
 function mount(switchingProfile: boolean): void {
   initDevice();
+  const root = document.documentElement;
+  const syncSkeletonLoading = (): void => {
+    root.classList.toggle("is-skeleton-loading", SKELETON_PREVIEW || !getState().ready);
+  };
+  syncSkeletonLoading();
+  subscribe(syncSkeletonLoading);
   mountAndroidKeyboard();
   void mountDiagnostics();
   mountActivity();
@@ -140,6 +147,11 @@ function mountStatus(): void {
   let dismissedStanding: string | null = null;
 
   const render = (): void => {
+    if (SKELETON_PREVIEW) {
+      status.textContent = "";
+      status.hidden = true;
+      return;
+    }
     const { analysing, folderImport, notice, ready, scanning, tracks } = getState();
 
     standing = folderImport !== null ? "folderImport"

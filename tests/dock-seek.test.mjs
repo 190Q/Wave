@@ -25,8 +25,8 @@ const mocks = {
     export const chaptersFor = () => globalThis.__dockTest.chapters ?? [];
     export const audiobookModesAllowed = (track) => track?.mediaType !== "audiobook" || !!globalThis.__dockTest.state.settings.audiobookShowShuffleRepeat;
     export const subscribe = () => {};
-    export const setVolume = () => {};
-    export const stepVolume = () => {};
+    export const setVolume = (value) => globalThis.__dockTest.volumeChanges.push(value);
+    export const stepVolume = (value) => globalThis.__dockTest.volumeSteps.push(value);
     export const toggleLikeTrack = (id) => globalThis.__dockTest.likedTracks.push(id);
     export const toggleQueue = () => {};
   `,
@@ -42,6 +42,8 @@ const context = {
   seekPositions: [],
   toggles: 0,
   opens: 0,
+  volumeChanges: [],
+  volumeSteps: [],
   track: { id: "track" },
   bounces: [],
   likedTracks: [],
@@ -51,7 +53,7 @@ const context = {
   playing: false,
   travel: 0,
   reduceMotion: true,
-  state: { lyrics: [{}], likes: new Set(), queueOpen: false, settings: { audiobookRewindEnabled: false, audiobookProgressPercentage: false, audiobookPercentageOnElapsed: false } },
+  state: { ready: true, lyrics: [{}], likes: new Set(), queueOpen: false, settings: { audiobookRewindEnabled: false, audiobookProgressPercentage: false, audiobookPercentageOnElapsed: false } },
   player: {
     snapshot: () => ({
       positionMs: context.position, durationMs: context.duration, playing: context.playing, shuffle: false,
@@ -116,7 +118,15 @@ class FakeElement {
   setAttribute(name, value) { this.attributes.set(name, value); }
   removeAttribute(name) { this.attributes.delete(name); }
   focus() { document.activeElement = this; }
-  toggleAttribute() {}
+  toggleAttribute(name, force) {
+    if (force) {
+      this.attributes.set(name, "");
+      this[name] = true;
+    } else {
+      this.attributes.delete(name);
+      this[name] = false;
+    }
+  }
   append() {}
   replaceChildren() {}
 }
@@ -130,6 +140,8 @@ function setup(kind = "android") {
   context.seekPositions.length = 0;
   context.toggles = 0;
   context.opens = 0;
+  context.volumeChanges.length = 0;
+  context.volumeSteps.length = 0;
   context.track = { id: "track" };
   context.bounces.length = 0;
   context.likedTracks.length = 0;
@@ -144,12 +156,14 @@ function setup(kind = "android") {
   context.state.settings.audiobookPercentageOnElapsed = false;
   context.state.settings.audiobookChapterProgress = false;
   context.state.settings.audiobookShowShuffleRepeat = false;
+  context.state.ready = true;
   context.chapters = [];
   context.state.lyrics = [{}];
   context.focused = true;
 
   const ids = [
-    "dock", "time-now", "time-now-phone", "time-total", "like", "shuffle", "seek-back", "prev", "play", "next",
+    "dock", "time-now", "time-now-phone", "time-now-skeleton", "time-total", "time-total-skeleton",
+    "like", "shuffle", "seek-back", "prev", "play", "next",
     "seek-forward", "repeat", "queue-toggle", "volume-bars", "dock-position", "dock-grab",
     "lyrics-panel", "lyrics-grab", "carousel",
   ];
@@ -160,11 +174,13 @@ function setup(kind = "android") {
   elements["lyrics-panel"].clientHeight = 500;
 
   const controls = new FakeElement({ rect: { top: 120 } });
+  const inner = new FakeElement();
   const fill = new FakeElement();
   const edge = new FakeElement();
   controls.contains = (element) => ["like", "shuffle", "seek-back", "prev", "play", "next", "seek-forward", "repeat", "queue-toggle"]
     .some((id) => elements[id] === element);
-  elements.dock.querySelector = (selector) => selector === ".dock-row" ? controls
+  elements.dock.querySelector = (selector) => selector === ".dock-inner" ? inner
+    : selector === ".dock-row" ? controls
     : selector === ".dock-fill" ? fill
     : selector === ".dock-edge" ? edge : null;
   const stage = new FakeElement();
@@ -218,11 +234,58 @@ const vite = await createServer({
     },
   }],
 });
+
 after(() => vite.close());
-const { mountDock, toggleCurrentLike } = await vite.ssrLoadModule("/src/ui/dock.ts");
+const { mountDock, stepVolumeFromKey, toggleCurrentLike } = await vite.ssrLoadModule("/src/ui/dock.ts");
 const { createSheetVisibility } = await vite.ssrLoadModule("/src/ui/sheet-visibility.ts");
 
 const progressTransform = (fraction) => `translateX(calc(${fraction * 100}% - 100%))`;
+
+test("loading keeps controls visible but disables transport, seeking, and volume", () => {
+  const { elements, fill, windowEvents } = setup("desktop");
+  context.state.ready = false;
+  mountDock();
+
+  assert.equal(elements.dock.classList.contains("is-loading"), true);
+  assert.equal(elements["dock-position"].textContent, "");
+  assert.equal(elements.play.disabled, true);
+  assert.equal(elements.prev.disabled, true);
+  assert.equal(elements.next.disabled, true);
+  assert.equal(elements.like.disabled, true);
+  assert.equal(elements["queue-toggle"].disabled, true);
+  assert.equal(elements.volume.disabled, true);
+  assert.equal(elements["time-now"].disabled, true);
+  assert.equal(elements["time-now"].textContent, "");
+  assert.equal(elements["time-total"].textContent, "");
+  assert.equal(elements["time-now-skeleton"].hidden, false);
+  assert.equal(elements["time-total-skeleton"].hidden, false);
+  assert.equal(fill.style.transform, progressTransform(0));
+
+  elements.play.dispatch("click");
+  elements.like.dispatch("click");
+  elements["time-now"].dispatch("click");
+  elements.volume.value = "20";
+  elements.volume.dispatch("input");
+  elements.volume.dispatch("change");
+  elements.volume.dispatch("keydown", { key: "ArrowUp", preventDefault() {} });
+  stepVolumeFromKey(1);
+  elements.dock.dispatch("pointerdown", pointer(elements.dock, 300, 100));
+  windowEvents.dispatch("pointerup");
+  assert.equal(context.toggles, 0);
+  assert.deepEqual(context.likedTracks, []);
+  assert.equal(context.opens, 0);
+  assert.deepEqual(context.volumeChanges, []);
+  assert.deepEqual(context.volumeSteps, []);
+  assert.deepEqual(context.seeks, []);
+  assert.equal(elements.dock.classList.contains("is-scrubbing"), false);
+
+  context.state.ready = true;
+  context.change();
+  assert.equal(elements["time-now-skeleton"].hidden, true);
+  assert.equal(elements["time-total-skeleton"].hidden, true);
+  assert.equal(elements["time-now"].textContent, "0:10");
+  assert.equal(elements["time-total"].textContent, "2:00");
+});
 
 test("audiobooks replace shuffle and repeat with ten-second seek controls", () => {
   for (const kind of ["desktop", "android", "linuxPhone"]) {
@@ -601,6 +664,47 @@ test("playback and seek previews update only the progress elements", () => {
   windowEvents.dispatch("pointercancel");
   assert.equal(fill.style.transform, progressTransform(10000 / 120000));
   assert.equal(elements.dock.properties.has("--progress"), false);
+});
+
+test("loading keeps the normal progress fill empty and shows skeleton timing placeholders", async () => {
+  const css = parse(await readFile(new URL("../src/styles/dock.css", import.meta.url), "utf8"));
+  const loadingFill = css.nodes.find((node) => node.type === "rule" &&
+    node.selectors.includes(".dock.is-loading .dock-fill"));
+  const hiddenEdge = css.nodes.find((node) => node.type === "rule" &&
+    node.selectors.includes(".dock.is-loading .dock-edge"));
+  const timeSkeleton = css.nodes.find((node) => node.type === "rule" &&
+    node.selectors.includes(".dock.is-loading .time-skeleton:not([hidden])"));
+
+  assert.equal(loadingFill, undefined);
+  assert.equal(timeSkeleton.nodes.find((node) => node.prop === "display")?.value, "block");
+  assert.equal(hiddenEdge.nodes.find((node) => node.prop === "display")?.value, "none");
+  assert.equal(css.nodes.some((node) => node.type === "rule" &&
+    node.selectors.includes(".dock.is-loading .dock-inner > .seek-row")), false);
+  assert.equal(css.nodes.some((node) => node.type === "rule" &&
+    node.selectors.includes(".dock.is-loading .dock-inner > .dock-row")), false);
+  assert.equal(css.nodes.some((node) => node.type === "rule" &&
+    node.selectors.some((selector) => selector.includes("dock-skeleton"))), false);
+
+  const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /class="time-skeleton skeleton-shape" id="time-now-skeleton"/);
+  assert.match(html, /class="time-skeleton skeleton-shape" id="time-total-skeleton"/);
+});
+
+test("loading uses a neutral cursor, including on the mini-player title", async () => {
+  const css = parse(await readFile(new URL("../src/styles/dock.css", import.meta.url), "utf8"));
+  const dock = css.nodes.find((node) => node.type === "rule" &&
+    node.selectors.includes(".dock.is-loading"));
+  const title = css.nodes.find((node) => node.type === "rule" &&
+    node.selectors.includes(".dock.is-loading .dock-title:active"));
+  const volume = css.nodes.find((node) => node.type === "rule" &&
+    node.selectors.includes(".dock.is-loading .volume-input"));
+
+  assert.equal(dock.nodes.find((node) => node.prop === "cursor")?.value, "default");
+  assert.equal(title.nodes.find((node) => node.prop === "cursor")?.value, "default");
+  assert.equal(volume.nodes.find((node) => node.prop === "cursor")?.value, "default");
+  assert.equal(volume.nodes.find((node) => node.prop === "pointer-events")?.value, "none");
+  assert.equal(css.nodes.some((node) => node.type === "rule" &&
+    node.selectors.some((selector) => selector.includes("dock-skeleton"))), false);
 });
 
 test("reduced motion disables both progress transitions", async () => {

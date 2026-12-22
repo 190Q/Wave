@@ -1,4 +1,5 @@
 import { createVelocitySampler, springStep } from "../lib/drag-motion";
+import { SKELETON_PREVIEW } from "../lib/loading-preview";
 import { reduceMotionActive, subscribeMotion } from "../lib/motion";
 import { currentTrack, getState, player, subscribe } from "../lib/state";
 import type { SheetVisibility } from "./sheet-visibility";
@@ -76,7 +77,8 @@ export function mountLyricsSheet(visibility?: SheetVisibility): LyricsSheet | nu
   const room = (): number => height;
   const measureRoom = (): void => { height = panel.clientHeight; };
 
-  const hasLyrics = (): boolean => getState().lyrics.length > 0;
+  const hasLyrics = (): boolean => getState().lyrics.length > 0 ||
+    ((SKELETON_PREVIEW || getState().lyricsLoading) && currentTrack() !== null);
 
   const paint = (): void => {
     visibility?.update(travel, height);
@@ -387,7 +389,7 @@ export function mountLyricsSheet(visibility?: SheetVisibility): LyricsSheet | nu
       owns = false;
       interrupted = false;
       settleTo(false);
-    } else if (!hasLyrics() && !open && owns) {
+    } else if (getState().lyrics.length === 0 && !open && owns) {
       owns = false;
       interrupted = false;
       settleTo(false);

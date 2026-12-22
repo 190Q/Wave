@@ -66,7 +66,7 @@ const {
   whenArtworkReady,
 } = await vite.ssrLoadModule("/src/lib/state.ts");
 const { setDevice } = await vite.ssrLoadModule("/src/lib/device.ts");
-const { mosaicHtml } = await vite.ssrLoadModule("/src/ui/artwork.ts");
+const { loadingCoverStyle, mosaicHtml } = await vite.ssrLoadModule("/src/ui/artwork.ts");
 
 function tracks(prefix, count) {
   const ids = Array.from({ length: count }, (_, index) => `${prefix}-${index}`);
@@ -346,6 +346,15 @@ test("phone collection mosaics wait for their composed covers", () => {
   const html = mosaicHtml(order, getState().tracksById);
   assert.match(html, /data-cover="mosaic-0\|mosaic-1\|mosaic-2\|mosaic-3"/);
   assert.deepEqual(started, []);
+});
+
+test("loading cover colour is available without revealing artwork", () => {
+  const track = { id: "loading-cover", artworkPath: "loading-cover" };
+  getState().colours.set(track.id, "#aaccee");
+  const style = loadingCoverStyle(track);
+
+  assert.match(style, /background-color: #556677;/);
+  assert.doesNotMatch(style, /url\(/);
 });
 
 test("old phone artwork URLs are revoked and can be reloaded", async () => {

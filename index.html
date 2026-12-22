@@ -186,12 +186,16 @@
             <span class="time">
               <button class="time-button" id="time-now" type="button" aria-label="Elapsed time 0:00. Jump to time" aria-haspopup="dialog" title="Jump to time (G)">0:00</button>
               <span class="time-phone" id="time-now-phone">0:00</span>
+              <span class="time-skeleton skeleton-shape" id="time-now-skeleton" aria-hidden="true" hidden></span>
             </span>
             <p class="dock-title" id="dock-title" aria-hidden="true">
               <span class="dock-title-text" id="dock-title-text"></span>
               <span class="dock-title-artist" id="dock-title-artist"></span>
             </p>
-            <span class="time" id="time-total">0:00</span>
+            <span class="time">
+              <span id="time-total">0:00</span>
+              <span class="time-skeleton skeleton-shape" id="time-total-skeleton" aria-hidden="true" hidden></span>
+            </span>
           </div>
 
           <div class="dock-row">

@@ -93,6 +93,7 @@ test("swiping status messages clears notices and hides ongoing progress until it
       clearTimeout: (id) => timers.delete(id),
     },
     NOTICE_TIMEOUT_MS: 6000,
+    SKELETON_PREVIEW: false,
     getState: () => state,
     subscribe: (callback) => { render = callback; },
     setNotice: (notice) => { state.notice = notice; render(); },

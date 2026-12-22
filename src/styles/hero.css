@@ -40,6 +40,55 @@
   display: none;
 }
 
+.hero.is-loading .now-cover {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.08);
+  border-color: rgb(255 255 255 / 0.08);
+  box-shadow: none;
+}
+
+.hero.is-loading .now-part {
+  display: none;
+}
+
+.hero-skeleton {
+  display: none;
+  width: min(36rem, 100%);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.85rem;
+}
+
+.hero.is-loading .hero-skeleton {
+  display: flex;
+}
+
+.hero-skeleton .skeleton-shape {
+  height: 0.9rem;
+  border-radius: 1rem;
+}
+
+.hero-skeleton-source {
+  width: 8rem;
+}
+
+.hero-skeleton .hero-skeleton-title {
+  width: min(29rem, 94%);
+  height: clamp(2.25rem, 5vw, 4.5rem);
+}
+
+.hero-skeleton .hero-skeleton-artist {
+  width: min(17rem, 66%);
+  height: 1.25rem;
+}
+
+.hero-skeleton .hero-skeleton-meta {
+  width: min(12rem, 48%);
+  height: 0.75rem;
+}
+
 .now {
   min-width: 0;
 }
@@ -128,6 +177,44 @@
 .lyrics-page {
   position: absolute;
   inset: 0;
+}
+
+.lyrics-skeleton {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: none;
+  align-content: center;
+  justify-items: start;
+  gap: 1.4rem;
+}
+
+.lyrics.is-loading .lyrics-skeleton {
+  display: grid;
+}
+
+.lyrics.is-loading .lyrics-page {
+  visibility: hidden;
+}
+
+.lyrics-skeleton .skeleton-shape {
+  display: block;
+  width: 76%;
+  height: 1rem;
+  border-radius: 1rem;
+}
+
+.lyrics-skeleton .skeleton-shape:nth-child(2),
+.lyrics-skeleton .skeleton-shape:nth-child(4) {
+  width: 92%;
+}
+
+.lyrics-skeleton .skeleton-shape:nth-child(3) {
+  width: 64%;
+}
+
+.lyrics-skeleton .skeleton-shape:nth-child(5) {
+  width: 82%;
 }
 
 .lyrics-track {

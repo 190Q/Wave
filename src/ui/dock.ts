@@ -3,6 +3,7 @@ import { mediaTypeOf } from "../lib/analytics";
 import { audiobookRewindMs } from "../lib/audiobook";
 import { device, insets, isTouch } from "../lib/device";
 import { formatDuration } from "../lib/format";
+import { SKELETON_PREVIEW } from "../lib/loading-preview";
 import { bounce, reduceMotionActive } from "../lib/motion";
 import { MAX_VOLUME, MIN_VOLUME, SEEK_STEP_MS } from "../lib/player";
 import {
@@ -30,13 +31,17 @@ const REWIND_ANIMATION_MS = 550;
 const TRACK_RESET_MS = 300;
 
 let markVolumeStep: (() => void) | null = null;
-    
+
+const isLoading = (): boolean => SKELETON_PREVIEW || !getState().ready;
+
 export function stepVolumeFromKey(direction: number): void {
+  if (isLoading()) return;
   markVolumeStep?.();
   stepVolume(direction);
 }
 
 export function toggleCurrentLike(): void {
+  if (isLoading()) return;
   const track = currentTrack();
   if (track) {
     bounce(element("like"));
@@ -63,19 +68,22 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
   const queueToggle = element<HTMLButtonElement>("queue-toggle");
   const volume = element<HTMLInputElement>("volume");
   const volumeBars = element("volume-bars");
+  const timeNowSkeleton = element<HTMLSpanElement>("time-now-skeleton");
+  const timeTotalSkeleton = element<HTMLSpanElement>("time-total-skeleton");
   const position = element("dock-position");
   const grab = element<HTMLButtonElement>("dock-grab");
 
   if (
     !dock || !controls || !fill || !edge || !timeNow || !timePhone || !timeTotal || !like || !shuffle || !seekBack ||
-    !previous || !play || !next || !seekForward || !repeat || !queueToggle || !volume || !volumeBars || !position
+    !previous || !play || !next || !seekForward || !repeat || !queueToggle || !volume || !volumeBars ||
+    !timeNowSkeleton || !timeTotalSkeleton || !position
   ) {
     return;
   }
 
   mountTouch();
   timeNow.addEventListener("click", () => {
-    if (device() === "desktop") openSeekTime();
+    if (!isLoading() && device() === "desktop") openSeekTime();
   });
   const sheet: LyricsSheet | null = device() !== "desktop" ? mountLyricsSheet(visibility) : null;
 
@@ -92,6 +100,13 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
 
   const setProgress = (fraction: number): void => {
     fill.style.transform = `translateX(calc(${fraction * 100}% - 100%))`;
+  };
+
+  const clearTime = (): void => {
+    timeNow.textContent = "";
+    timeNow.setAttribute("aria-label", "Playback time loading");
+    timePhone.textContent = "";
+    timeTotal.textContent = "";
   };
 
   const stopReset = (): void => {
@@ -182,7 +197,7 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
   });
 
   dock.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) {
+    if (isLoading() || event.button !== 0) {
       return;
     }
     suppressControlClick = false;
@@ -238,6 +253,16 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
     if (!pressing) {
       return;
     }
+    if (isLoading()) {
+      pressing = false;
+      scrubbing = false;
+      dock.classList.remove("is-scrubbing");
+      if (pressedId !== null && dock.hasPointerCapture(pressedId)) {
+        dock.releasePointerCapture(pressedId);
+      }
+      pressedId = null;
+      return;
+    }
     if (!sheet) {
       if (scrubbing) {
         previewSeek(fractionAt(event.clientX));
@@ -278,7 +303,7 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
     }
     scrubbing = false;
     dock.classList.remove("is-scrubbing");
-    if (commit && sought) {
+    if (commit && sought && !isLoading()) {
       player.seekFraction(scrubFraction);
     }
     paintProgress(player.snapshot().positionMs, player.snapshot().durationMs);
@@ -294,14 +319,14 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
     stopPress(event, false);
   });
 
-  play.addEventListener("click", () => player.toggle());
-  previous.addEventListener("click", () => player.previous());
-  next.addEventListener("click", () => player.next());
-  shuffle.addEventListener("click", () => player.setShuffle(!player.snapshot().shuffle));
-  repeat.addEventListener("click", () => player.cycleRepeat());
-  seekBack.addEventListener("click", () => player.seek(player.snapshot().positionMs - SEEK_STEP_MS));
-  seekForward.addEventListener("click", () => player.seek(player.snapshot().positionMs + SEEK_STEP_MS));
-  queueToggle.addEventListener("click", () => toggleQueue());
+  play.addEventListener("click", () => { if (!isLoading()) player.toggle(); });
+  previous.addEventListener("click", () => { if (!isLoading()) player.previous(); });
+  next.addEventListener("click", () => { if (!isLoading()) player.next(); });
+  shuffle.addEventListener("click", () => { if (!isLoading()) player.setShuffle(!player.snapshot().shuffle); });
+  repeat.addEventListener("click", () => { if (!isLoading()) player.cycleRepeat(); });
+  seekBack.addEventListener("click", () => { if (!isLoading()) player.seek(player.snapshot().positionMs - SEEK_STEP_MS); });
+  seekForward.addEventListener("click", () => { if (!isLoading()) player.seek(player.snapshot().positionMs + SEEK_STEP_MS); });
+  queueToggle.addEventListener("click", () => { if (!isLoading()) toggleQueue(); });
 
   const barCount = 10;
   const bars = Array.from({ length: barCount }, (_, index) => {
@@ -340,15 +365,18 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
   let draggingVolume = false;
 
   const commitVolume = (): void => {
+    if (isLoading()) return;
     draggingVolume = false;
     setVolume(Number(volume.value));
   };
 
   volume.addEventListener("pointerdown", () => {
+    if (isLoading()) return;
     draggingVolume = true;
   });
 
   volume.addEventListener("input", () => {
+    if (isLoading()) return;
     draggingVolume = true;
     paintVolume(Number(volume.value));
   });
@@ -356,7 +384,7 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
   volume.addEventListener("change", commitVolume);
 
   volume.addEventListener("pointerup", () => {
-    if (draggingVolume) {
+    if (draggingVolume && !isLoading()) {
       commitVolume();
     }
   });
@@ -371,6 +399,7 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
 
   // The slider's own arrows step by one, so the shortcut takes them over.
   volume.addEventListener("keydown", (event) => {
+    if (isLoading()) return;
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
       stepVolumeFromKey(event.key === "ArrowUp" ? 1 : -1);
@@ -378,6 +407,7 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
   });
 
   like.addEventListener("click", () => {
+    if (isLoading()) return;
     const track = currentTrack();
     if (track && mediaTypeOf(track, getState().settings) === "audiobook") {
       bounce(like);
@@ -388,6 +418,11 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
   });
 
   const paintProgress = (positionMs: number, durationMs: number): void => {
+    if (isLoading()) {
+      setProgress(0);
+      clearTime();
+      return;
+    }
     if ((visibility && !visibility.visible("stack")) ||
         (!catchingUp && document.documentElement.classList.contains("is-theming")) || scrubbing) {
       return;
@@ -439,6 +474,24 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
   play.replaceChildren(swap);
 
   const renderTransport = (): void => {
+    const loading = isLoading();
+    dock.classList.toggle("is-loading", loading);
+    timeNowSkeleton.hidden = !loading;
+    timeTotalSkeleton.hidden = !loading;
+    if (loading) {
+      clearTime();
+      setProgress(0);
+      position.textContent = "";
+      timeNow.disabled = true;
+      volume.disabled = true;
+      for (const control of [like, previous, play, next, shuffle, repeat, seekBack, seekForward, queueToggle]) {
+        control.disabled = true;
+      }
+      if (grab) {
+        grab.hidden = true;
+        grab.disabled = true;
+      }
+    }
     if (visibility && !visibility.visible("stack")) return;
     const snapshot = player.snapshot();
     const track = currentTrack();
@@ -450,11 +503,14 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
     seekForward.hidden = modesAllowed;
     showPercentage = !!track && getState().settings.audiobookProgressPercentage && mediaTypeOf(track, getState().settings) === "audiobook";
     percentageOnElapsed = getState().settings.audiobookPercentageOnElapsed;
-    timeNow.disabled = idle;
+    timeNow.disabled = idle || loading;
 
     // The handle only leads somewhere while the song has lyrics to show.
     if (grab) {
-      grab.hidden = getState().lyrics.length === 0;
+      const lyricState = getState();
+      grab.hidden = loading || (lyricState.lyrics.length === 0 &&
+        !(SKELETON_PREVIEW || (lyricState.lyricsLoading && track !== null)));
+      grab.disabled = loading;
     }
 
     if (snapshot.playing !== lastPlaying) {
@@ -484,23 +540,23 @@ export function mountDock(visibility?: SheetVisibility, miniPlayer?: MiniPlayer)
 
     queueToggle.classList.toggle("is-on", getState().queueOpen);
 
-    volume.disabled = idle;
+    volume.disabled = idle || loading;
     if (!draggingVolume) {
       volume.value = String(snapshot.volume);
       paintVolume(snapshot.volume);
     }
 
-    position.textContent = track
+    position.textContent = track && !loading
       ? `${snapshot.cursor + 1} / ${snapshot.order.length}`
       : "";
 
-    for (const control of [previous, play, next, shuffle, repeat]) {
-      control.toggleAttribute("disabled", idle);
+    for (const control of [like, previous, play, next, shuffle, repeat, seekBack, seekForward, queueToggle]) {
+      control.toggleAttribute("disabled", idle || loading);
     }
-    shuffle.disabled = idle || !modesAllowed;
-    repeat.disabled = idle || !modesAllowed;
-    seekBack.disabled = idle || modesAllowed;
-    seekForward.disabled = idle || modesAllowed;
+    shuffle.disabled = idle || loading || !modesAllowed;
+    repeat.disabled = idle || loading || !modesAllowed;
+    seekBack.disabled = idle || loading || modesAllowed;
+    seekForward.disabled = idle || loading || modesAllowed;
 
     if (scrubbing) setTime(paintedPosition, snapshot.durationMs);
     else paintProgress(snapshot.positionMs, snapshot.durationMs);

@@ -30,6 +30,9 @@
 
   --text: #ececf1;
   --muted: #a3a3b0;
+  --skeleton-shimmer-background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.11), transparent);
+  --skeleton-shimmer-duration: 1.6s;
+  --skeleton-shimmer-easing: ease-in-out;
   --raise: rgb(255 255 255 / 0.08);
   --raise-strong: rgb(255 255 255 / 0.16);
   --surface: #1c1c22;
@@ -39,6 +42,7 @@
   --card-size: 12rem;
   --card-height: 15rem;
   --carousel-space: 19rem;
+  --card-spacing: 6.5rem;
   --control: 2.5rem;
   --control-large: 2.85rem;
   --control-glyph: 1.25rem;

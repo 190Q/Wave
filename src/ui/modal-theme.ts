@@ -30,7 +30,6 @@ const DIALOG_MS = 220;
 let openThemePanel: ((onClose?: () => void, anchor?: HTMLElement) => void) | null = null;
 let appliedAccent = "";
 let appliedStage = "";
-let stageTimer: number | null = null;
 /** Distinguishes manual picks from adaptive colour changes. */
 let wipePending = false;
 
@@ -65,7 +64,6 @@ export function applyAccent(colour: string): void {
   };
 
   const commit = (): void => {
-    stageTimer = null;
     appliedStage = colour;
 
     if (!wipe) {
@@ -77,18 +75,7 @@ export function applyAccent(colour: string): void {
     void themeWipe(apply).then(() => root.classList.remove("is-theming"));
   };
 
-  if (stageTimer !== null) {
-    window.clearTimeout(stageTimer);
-    stageTimer = null;
-  }
-
-  if (appliedStage === "" || manual || reduceMotionActive()) {
-    commit();
-    return;
-  }
-
-  paintAccent();
-  stageTimer = window.setTimeout(commit, 160);
+  commit();
 }
 
 export function mountTheme(): void {

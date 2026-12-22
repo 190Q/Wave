@@ -28,6 +28,13 @@ chromium`, then run `npm run test:ui`. The checks cover desktop and portrait
 phone views and popups. To use an existing Chromium browser instead, set
 `WAVE_TEST_BROWSER` to its executable path.
 
+## Loading previews
+
+Loading skeleton previews are off by default. To enable them for development,
+add `VITE_SKELETON_PREVIEW=true` to the repository-root `.env.local` and
+restart the dev app. Remove the line or set it to `false` to turn previews off
+again. This flag has no effect on production builds.
+
 The WebKit phone release test requires Docker. On Windows and macOS, it starts
 Docker Desktop automatically when using its local Docker context. Docker
 Desktop 4.37 or newer is required for automatic startup. To keep the dashboard

@@ -2,6 +2,7 @@ import { device } from "../lib/device";
 import { createVelocitySampler, springStep } from "../lib/drag-motion";
 import { activeLyricIndex } from "../lib/lrc";
 import { escapeHtml } from "../lib/format";
+import { SKELETON_PREVIEW } from "../lib/loading-preview";
 import { reduceMotionActive, subscribeMotion } from "../lib/motion";
 import type { PlayerSnapshot } from "../lib/player";
 import type { Collection } from "../types";
@@ -15,7 +16,7 @@ import {
   toggleLibrary,
 } from "../lib/state";
 import type { LyricLine } from "../types";
-import { plainCoverStyle } from "./artwork";
+import { loadingCoverStyle, plainCoverStyle } from "./artwork";
 import { openLibraryCollection } from "./library";
 import type { SheetVisibility } from "./sheet-visibility";
 
@@ -55,6 +56,27 @@ export function mountHero(visibility?: SheetVisibility): void {
   if (!hero || !cover || !source || !title || !artist || !meta || !panel || !lyricPage || !lyricTrack) {
     return;
   }
+
+  const lyricsSkeleton = document.createElement("div");
+  lyricsSkeleton.className = "lyrics-skeleton";
+  lyricsSkeleton.setAttribute("aria-hidden", "true");
+  lyricsSkeleton.innerHTML = `
+    <span class="skeleton-shape"></span>
+    <span class="skeleton-shape"></span>
+    <span class="skeleton-shape"></span>
+    <span class="skeleton-shape"></span>
+    <span class="skeleton-shape"></span>`;
+  panel.append(lyricsSkeleton);
+
+  const skeleton = document.createElement("div");
+  skeleton.className = "hero-skeleton";
+  skeleton.setAttribute("aria-hidden", "true");
+  skeleton.innerHTML = `
+    <span class="skeleton-shape hero-skeleton-source"></span>
+    <span class="skeleton-shape hero-skeleton-title"></span>
+    <span class="skeleton-shape hero-skeleton-artist"></span>
+    <span class="skeleton-shape hero-skeleton-meta"></span>`;
+  title.after(skeleton);
 
   hero.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
@@ -746,10 +768,12 @@ export function mountHero(visibility?: SheetVisibility): void {
   const renderLyrics = (): void => {
     const { lyrics, lyricsLoading } = getState();
     const available = lyrics.length > 0;
-    const lines = available ? lyrics : phone && !lyricsLoading ? NO_LYRICS : null;
+    const loading = SKELETON_PREVIEW || lyricsLoading;
+    const lines = available ? lyrics : phone && !loading ? NO_LYRICS : null;
 
-    panel.hidden = !phone && !available;
-    hero.classList.toggle("has-lyrics", available);
+    panel.classList.toggle("is-loading", loading);
+    panel.hidden = !phone && !available && !loading;
+    hero.classList.toggle("has-lyrics", available || loading);
 
     if (!lines) {
       if (renderedLyrics !== null) {
@@ -787,25 +811,33 @@ export function mountHero(visibility?: SheetVisibility): void {
     const snapshot = player.snapshot();
     const { sourceName } = snapshot;
     const state = getState();
+    const lyricsLoading = SKELETON_PREVIEW || state.lyricsLoading || !state.ready;
+    panel.classList.toggle("is-loading", lyricsLoading);
+    panel.hidden = !phone && state.lyrics.length === 0 && !lyricsLoading;
+    hero.classList.toggle("has-lyrics", state.lyrics.length > 0 || lyricsLoading);
     const sourceCollection = snapshot.sourceId
       ? state.collections.find((collection) => collection.id === snapshot.sourceId)
       : undefined;
     const sourceCollectionId = sourceCollection?.id ?? "";
     const { tracks } = state;
 
+    const loading = SKELETON_PREVIEW || !state.ready;
+    hero.classList.toggle("is-loading", loading);
+    cover.classList.toggle("skeleton-shape", loading);
+
     if (!track) {
       hero.classList.add("is-empty");
       cover.removeAttribute("style");
-      source.textContent = tracks.length === 0 ? "No library yet" : "Nothing playing";
+      source.textContent = !loading ? tracks.length === 0 ? "No library yet" : "Nothing playing" : "";
       delete source.dataset.collection;
-      title.textContent = tracks.length === 0 ? "Import a folder to begin" : "Pick something to play";
+      title.textContent = !loading ? tracks.length === 0 ? "Import a folder to begin" : "Pick something to play" : "";
       delete title.dataset.trackId;
       artist.textContent = "";
       delete artist.dataset.collection;
       meta.textContent = "";
       delete meta.dataset.signature;
-      panel.hidden = true;
-      hero.classList.remove("has-lyrics");
+      panel.hidden = !phone && !lyricsLoading;
+      hero.classList.toggle("has-lyrics", lyricsLoading);
       clearLines();
       stopSlides();
       pendingDirection = 0;
@@ -815,14 +847,14 @@ export function mountHero(visibility?: SheetVisibility): void {
     }
 
     hero.classList.remove("is-empty");
-    const coverStyle = plainCoverStyle(track, "now");
+    const coverBackground = loading ? loadingCoverStyle(track) : plainCoverStyle(track, "now");
     const sourceText = sourceName ? `Playing from ${sourceName}` : "";
     const artistText = track.artist ?? "Unknown artist";
     const artistCollection = metadataCollection(track.id, "artist", track.artist ?? "");
     const album = track.album?.trim() ?? "";
     const albumCollection = album ? metadataCollection(track.id, "album", album) : undefined;
     const metaSignature = JSON.stringify([album, track.year, albumCollection?.id ?? ""]);
-    if (cover.getAttribute("style") !== coverStyle) cover.setAttribute("style", coverStyle);
+    if (cover.getAttribute("style") !== coverBackground) cover.setAttribute("style", coverBackground);
     if (source.textContent !== sourceText || source.dataset.collection !== sourceCollectionId) {
       source.innerHTML = sourceCollection
         ? `Playing from ${collectionLinkHtml(sourceName, sourceCollection)}`
@@ -864,8 +896,13 @@ export function mountHero(visibility?: SheetVisibility): void {
       lastNavigation = { sourceId: snapshot.sourceId, cursor: snapshot.cursor, travel: snapshot.travel };
     }
 
-    if (!phone) fitText();
-    if (!visibility || visibility.visible("lyrics") || getState().lyrics !== renderedLyrics) {
+    if (loading) {
+      panel.hidden = !phone && !lyricsLoading;
+      hero.classList.toggle("has-lyrics", lyricsLoading);
+    } else if (!phone) {
+      fitText();
+    }
+    if (!loading && (!visibility || visibility.visible("lyrics") || getState().lyrics !== renderedLyrics || lyricsLoading)) {
       renderLyrics();
     }
   };

@@ -51,6 +51,122 @@
   clip-path: polygon(-50vw -110vh, 60vw -110vh, 60vw 2rem, calc(-50vw - 24vh) 2rem);
 }
 
+.queue-skeleton {
+  --queue-skeleton-drop: 13.75rem;
+  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: calc(0rem - var(--queue-skeleton-drop));
+  width: 100vw;
+  height: calc(var(--card-height) + var(--queue-skeleton-drop));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.queue-open .carousel.is-loading .queue-skeleton {
+  display: block;
+}
+
+.queue-skeleton-cards {
+  position: absolute;
+  inset: 0;
+}
+
+.carousel.is-loading .carousel-live {
+  visibility: hidden;
+}
+
+.queue-skeleton-card {
+  position: absolute;
+  left: 50%;
+  bottom: var(--queue-skeleton-drop);
+  width: var(--card-size);
+  height: var(--card-height);
+  padding: 0.875rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 0.45rem;
+  border: 0.0625rem solid rgb(255 255 255 / 0.12);
+  border-radius: 0.75rem;
+  background: transparent;
+  box-shadow: 0 1rem 2rem rgb(0 0 0 / 0.35);
+  overflow: hidden;
+  transform-origin: 50% 100%;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%;
+  mask-repeat: no-repeat;
+  mask-size: 100% 100%;
+}
+
+.queue-skeleton-cover {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: transparent;
+}
+
+.queue-skeleton-title,
+.queue-skeleton-artist {
+  position: relative;
+  z-index: 2;
+  display: block;
+  height: 0.8rem;
+  border-radius: 1rem;
+  background: rgb(255 255 255 / 0.42);
+}
+
+.queue-skeleton-title {
+  width: 82%;
+}
+
+.queue-skeleton-artist {
+  width: 56%;
+  height: 0.6rem;
+  background: rgb(255 255 255 / 0.3);
+}
+
+.queue-skeleton-glow {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 100%;
+  height: calc(var(--card-height) + var(--card-height));
+  margin-top: calc(0rem - var(--card-height));
+  z-index: 1;
+  --skeleton-shimmer-from: translate(var(--wash-from-x), var(--wash-from-y)) rotate(var(--wash-angle)) scale(var(--wash-scale));
+  --skeleton-shimmer-to: translate(var(--wash-to-x), var(--wash-to-y)) rotate(var(--wash-angle)) scale(var(--wash-scale));
+  pointer-events: none;
+}
+
+.queue-skeleton-glow::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: var(--skeleton-shimmer-background);
+  transform-origin: center;
+  animation: skeleton-shimmer var(--skeleton-shimmer-duration) var(--skeleton-shimmer-easing) infinite;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .queue-skeleton {
+  left: 0;
+  width: 100%;
+  height: calc(var(--card-height) + var(--queue-skeleton-drop));
+  transform: none;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .carousel.is-loading .queue-skeleton {
+  display: block;
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .queue-skeleton-card {
+  left: 50%;
+}
+
+.lyrics.is-loading {
+  cursor: default;
+}
+
 .card {
   position: absolute;
   left: calc(var(--card-size) / -2);

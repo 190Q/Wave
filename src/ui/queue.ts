@@ -1,5 +1,6 @@
 import { device } from "../lib/device";
 import { escapeHtml } from "../lib/format";
+import { SKELETON_PREVIEW } from "../lib/loading-preview";
 import {
   artworkReady,
   artworkUrlFor,
@@ -54,6 +55,144 @@ const ARTWORK_WAIT_MS = 2000;
  */
 const HERO_MIN_REM = 8.5;
 
+type Point = { x: number; y: number };
+type Matrix2D = { a: number; b: number; c: number; d: number; e: number; f: number };
+type SkeletonCardGeometry = {
+  card: HTMLElement;
+  width: number;
+  height: number;
+  zIndex: number;
+  quad: Point[];
+  toLocal: (point: Point) => Point;
+};
+
+function cardMatrix(transform: string): Matrix2D {
+  if (!transform || transform === "none") {
+    return { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+  }
+  if (typeof DOMMatrixReadOnly !== "undefined") {
+    const matrix = new DOMMatrixReadOnly(transform);
+    return { a: matrix.a, b: matrix.b, c: matrix.c, d: matrix.d, e: matrix.e, f: matrix.f };
+  }
+  const match = transform.match(/^matrix\(([^)]+)\)$/);
+  const values = match?.[1].split(",").map(Number);
+  return values?.length === 6
+    ? { a: values[0], b: values[1], c: values[2], d: values[3], e: values[4], f: values[5] }
+    : { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+}
+
+function skeletonCardGeometry(
+  card: HTMLElement,
+  transform: string,
+  rect: DOMRect,
+): SkeletonCardGeometry {
+  const width = card.offsetWidth || rect.width;
+  const height = card.offsetHeight || rect.height;
+  const originX = width / 2;
+  const originY = height;
+  const matrix = cardMatrix(transform);
+  const corners = [
+    { x: 0, y: 0 },
+    { x: width, y: 0 },
+    { x: width, y: height },
+    { x: 0, y: height },
+  ];
+  const transformed = corners.map((point) => ({
+    x: matrix.a * (point.x - originX) + matrix.c * (point.y - originY) + matrix.e,
+    y: matrix.b * (point.x - originX) + matrix.d * (point.y - originY) + matrix.f,
+  }));
+  const baseX = rect.left - Math.min(...transformed.map((point) => point.x));
+  const baseY = rect.top - Math.min(...transformed.map((point) => point.y));
+  const determinant = matrix.a * matrix.d - matrix.b * matrix.c;
+  const toLocal = (point: Point): Point => {
+    const x = point.x - baseX - matrix.e;
+    const y = point.y - baseY - matrix.f;
+    return {
+      x: originX + (matrix.d * x - matrix.c * y) / determinant,
+      y: originY + (-matrix.b * x + matrix.a * y) / determinant,
+    };
+  };
+
+  return {
+    card,
+    width,
+    height,
+    zIndex: Number(card.style.zIndex) || 0,
+    quad: transformed.map((point) => ({ x: baseX + point.x, y: baseY + point.y })),
+    toLocal,
+  };
+}
+
+function polygonArea(polygon: Point[]): number {
+  return polygon.reduce((area, point, index) => {
+    const next = polygon[(index + 1) % polygon.length];
+    return area + point.x * next.y - next.x * point.y;
+  }, 0) / 2;
+}
+
+function intersectPolygons(subject: Point[], clip: Point[]): Point[] {
+  let output = subject;
+  const direction = Math.sign(polygonArea(clip));
+  if (direction === 0) return [];
+
+  for (let index = 0; index < clip.length && output.length > 0; index += 1) {
+    const start = clip[index];
+    const end = clip[(index + 1) % clip.length];
+    const edgeX = end.x - start.x;
+    const edgeY = end.y - start.y;
+    const input = output;
+    output = [];
+    let previous = input[input.length - 1];
+    let previousDistance = direction * (edgeX * (previous.y - start.y) - edgeY * (previous.x - start.x));
+
+    for (const current of input) {
+      const currentDistance = direction * (edgeX * (current.y - start.y) - edgeY * (current.x - start.x));
+      const previousInside = previousDistance >= -0.01;
+      const currentInside = currentDistance >= -0.01;
+      if (previousInside !== currentInside) {
+        const ratio = previousDistance / (previousDistance - currentDistance);
+        output.push({
+          x: previous.x + ratio * (current.x - previous.x),
+          y: previous.y + ratio * (current.y - previous.y),
+        });
+      }
+      if (currentInside) output.push(current);
+      previous = current;
+      previousDistance = currentDistance;
+    }
+  }
+
+  return output.length >= 3 && Math.abs(polygonArea(output)) > 0.5 ? output : [];
+}
+
+function applySkeletonOcclusion(cards: SkeletonCardGeometry[]): void {
+  for (const card of cards) {
+    const occlusions = cards
+      .filter((other) => other !== card && other.zIndex > card.zIndex)
+      .map((other) => intersectPolygons(card.quad, other.quad))
+      .filter((polygon) => polygon.length > 0)
+      .map((polygon) => polygon.map(card.toLocal));
+
+    if (occlusions.length === 0) {
+      card.card.style.setProperty("mask-image", "");
+      card.card.style.setProperty("-webkit-mask-image", "");
+      continue;
+    }
+
+    const paths = occlusions.map((polygon) => {
+      const [first, ...rest] = polygon;
+      return `<path fill="black" d="M${first.x.toFixed(2)} ${first.y.toFixed(2)}` +
+        `${rest.map((point) => `L${point.x.toFixed(2)} ${point.y.toFixed(2)}`).join("")}Z"/>`;
+    }).join("");
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${card.width}" height="${card.height}" viewBox="0 0 ${card.width} ${card.height}">` +
+      `<mask id="visible" maskUnits="userSpaceOnUse"><rect width="100%" height="100%" fill="white"/>${paths}</mask>` +
+      `<rect width="100%" height="100%" fill="white" mask="url(#visible)"/></svg>`;
+    const image = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+    card.card.style.setProperty("mask-image", image);
+    card.card.style.setProperty("-webkit-mask-image", image);
+  }
+}
+
 export function mountQueue(visibility?: SheetVisibility): void {
   const carousel = element("carousel");
   const stage = document.querySelector<HTMLElement>(".stage");
@@ -73,7 +212,28 @@ export function mountQueue(visibility?: SheetVisibility): void {
   const wash = document.createElement("div");
   wash.className = "carousel-wash";
 
-  carousel.append(live, wash);
+  const skeleton = document.createElement("div");
+  skeleton.className = "queue-skeleton";
+  skeleton.setAttribute("aria-hidden", "true");
+  const skeletonCards = document.createElement("div");
+  skeletonCards.className = "queue-skeleton-cards";
+  for (let offset = -VISIBLE_RANGE; offset <= VISIBLE_RANGE; offset += 1) {
+    const card = document.createElement("div");
+    card.className = `queue-skeleton-card${offset < 0 ? " is-past" : ""}`;
+    card.dataset.slot = String(offset);
+    card.innerHTML = `
+      <span class="queue-skeleton-cover"></span>
+      <span class="queue-skeleton-title"></span>
+      <span class="queue-skeleton-artist"></span>`;
+    const glow = document.createElement("span");
+    glow.className = "queue-skeleton-glow";
+    glow.setAttribute("aria-hidden", "true");
+    card.appendChild(glow);
+    skeletonCards.appendChild(card);
+  }
+  skeleton.appendChild(skeletonCards);
+
+  carousel.append(live, wash, skeleton);
 
   let washFrame: number | null = null;
   let washAnimations: Animation[] = [];
@@ -111,6 +271,72 @@ export function mountQueue(visibility?: SheetVisibility): void {
   const rootStyles = getComputedStyle(document.documentElement);
   const remPx = parseFloat(rootStyles.fontSize) || 16;
   const spacingRem = parseFloat(rootStyles.getPropertyValue("--card-spacing")) || SPACING_REM;
+  for (const card of Array.from(skeletonCards.children) as HTMLElement[]) {
+    const offset = Number(card.dataset.slot);
+    const distance = Math.abs(offset);
+    const rank = offset <= 0 ? -offset * 2 : (offset - 1) * 2 + 1;
+    card.style.zIndex = String(100 - rank);
+    const horizontal = offset < 0
+      ? `calc(-50% - ${Math.abs(offset * spacingRem)}rem)`
+      : `calc(-50% + ${offset * spacingRem}rem)`;
+    card.style.transform = `translateX(${horizontal}) ` +
+      `translateY(${(distance * distance * ARC_DROP_REM).toFixed(3)}rem) ` +
+      `rotate(${offset * ARC_ANGLE_DEG}deg) ` +
+      `scale(${1 - Math.min(distance, VISIBLE_RANGE) * 0.04})`;
+  }
+  let washSignature = "";
+  const updateSkeletonWash = (): void => {
+    const display = skeleton.style.display;
+    const visibility = skeleton.style.visibility;
+    skeleton.style.display = "block";
+    skeleton.style.visibility = "hidden";
+    try {
+      const width = skeleton.clientWidth;
+      const height = skeleton.clientHeight;
+      if (width <= 0 || height <= 0) return;
+
+      const measured = Array.from(skeletonCards.children as HTMLCollectionOf<HTMLElement>).map((card) => {
+        const style = getComputedStyle(card);
+        return { card, transform: style.transform, rect: card.getBoundingClientRect() };
+      });
+      const left = Math.min(...measured.map(({ rect }) => rect.left));
+      const right = Math.max(...measured.map(({ rect }) => rect.right));
+      const signature = `${width}x${height}|${measured.map(({ transform, rect }) =>
+        `${rect.left},${rect.right},${rect.top},${rect.bottom}:${transform}`).join("|")}`;
+      if (signature === washSignature) return;
+      washSignature = signature;
+      applySkeletonOcclusion(measured.map(({ card, transform, rect }) =>
+        skeletonCardGeometry(card, transform, rect)));
+      const bandWidth = Math.max(...measured.map(({ card }) => card.offsetWidth));
+      const fromX = left - bandWidth;
+      const toX = right + bandWidth;
+
+      for (const { card, transform, rect } of measured) {
+        let angle = 0;
+        let scale = 1;
+        if (transform && typeof DOMMatrixReadOnly !== "undefined") {
+          const matrix = new DOMMatrixReadOnly(transform);
+          angle = Math.atan2(matrix.b, matrix.a);
+          scale = Math.hypot(matrix.a, matrix.b);
+        }
+        if (scale < 0.001) scale = 1;
+        const cosine = Math.cos(angle);
+        const sine = Math.sin(angle);
+        const centerX = (rect.left + rect.right) / 2;
+        const glow = card.querySelector<HTMLElement>(".queue-skeleton-glow");
+        if (!glow) continue;
+        glow.style.setProperty("--wash-from-x", `${(cosine * (fromX - centerX)) / scale}px`);
+        glow.style.setProperty("--wash-from-y", `${(-sine * (fromX - centerX)) / scale}px`);
+        glow.style.setProperty("--wash-to-x", `${(cosine * (toX - centerX)) / scale}px`);
+        glow.style.setProperty("--wash-to-y", `${(-sine * (toX - centerX)) / scale}px`);
+        glow.style.setProperty("--wash-angle", `${-angle}rad`);
+        glow.style.setProperty("--wash-scale", String(1 / scale));
+      }
+    } finally {
+      skeleton.style.display = display;
+      skeleton.style.visibility = visibility;
+    }
+  };
   const android = device() === "android";
   let dragging = false;
   let dragPointerId: number | null = null;
@@ -1010,6 +1236,9 @@ export function mountQueue(visibility?: SheetVisibility): void {
     const snapshot = queueSnapshot();
     const looping = snapshot.repeat !== "off" && audiobookModesAllowed(currentTrack());
     const total = snapshot.order.length;
+    const state = getState();
+    const loading = SKELETON_PREVIEW || (!state.ready && total === 0);
+    carousel.classList.toggle("is-loading", loading);
 
     if (device() !== "desktop") {
       prioritizeNearbyArtwork(snapshot.order, snapshot.cursor, looping);
@@ -1031,6 +1260,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
     const signature = cachedSignature;
 
     stage.classList.toggle("queue-open", queueShown(isCramped()));
+    if (loading) updateSkeletonWash();
 
     const now = performance.now();
     if (snapshot.cursor !== lastCursor) {
@@ -1222,7 +1452,10 @@ export function mountQueue(visibility?: SheetVisibility): void {
   };
 
   if (typeof ResizeObserver !== "undefined") {
-    const observer = new ResizeObserver(fitCarousel);
+    const observer = new ResizeObserver(() => {
+      fitCarousel();
+      if (carousel.classList.contains("is-loading")) updateSkeletonWash();
+    });
     observer.observe(stage);
     if (dock) observer.observe(dock);
     if (titlebar) observer.observe(titlebar);

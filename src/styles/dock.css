@@ -12,6 +12,20 @@
   user-select: none;
 }
 
+.dock.is-loading .dock-edge {
+  display: none;
+}
+
+.dock.is-loading {
+  cursor: default;
+}
+
+.dock.is-loading .dock-title,
+.dock.is-loading .dock-title:active {
+  cursor: default;
+  visibility: hidden;
+}
+
 .dock-grab {
   display: none;
 }
@@ -75,6 +89,7 @@
 }
 
 .time {
+  position: relative;
   flex: 1 1 0;
   font-size: 0.72rem;
   color: var(--muted);
@@ -84,6 +99,35 @@
 
 .time:last-child {
   text-align: right;
+}
+
+.time-skeleton {
+  display: none;
+  position: absolute;
+  top: 50%;
+  width: 2.5rem;
+  height: 0.65rem;
+  border-radius: 1rem;
+  transform: translateY(-50%);
+}
+
+.dock.is-loading .time-button,
+.dock.is-loading .time-phone,
+.dock.is-loading #time-total {
+  visibility: hidden;
+}
+
+.dock.is-loading .time-skeleton:not([hidden]) {
+  display: block;
+  position: absolute;
+}
+
+.dock.is-loading .seek-row > .time:first-child .time-skeleton {
+  left: 0;
+}
+
+.dock.is-loading #time-total-skeleton {
+  right: 0;
 }
 
 .time-button {
@@ -362,6 +406,11 @@
   appearance: none;
 }
 
+.dock.is-loading .volume-input {
+  cursor: default;
+  pointer-events: none;
+}
+
 .volume .volume-input::-webkit-slider-thumb {
   appearance: none;
   width: 0.0625rem;
@@ -382,4 +431,5 @@
   .dock-side {
     display: none;
   }
+
 }

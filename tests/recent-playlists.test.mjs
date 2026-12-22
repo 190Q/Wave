@@ -107,6 +107,7 @@ function setup(kind) {
     opened: [],
     played: [],
     state: {
+      ready: true,
       collections,
       recents: ["first", "second"],
       tracksById: new Map(),

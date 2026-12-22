@@ -78,6 +78,47 @@
   white-space: nowrap;
 }
 
+.crate-skeleton {
+  flex: none;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 10rem;
+  padding: 0.4rem 0.9rem 0.4rem 0.4rem;
+  border: 0.0625rem solid transparent;
+  border-radius: 0.75rem;
+  background: var(--raise);
+}
+
+.crate-skeleton-cover {
+  width: var(--thumb);
+  height: var(--thumb);
+  border-radius: 0.5rem;
+}
+
+.crate-skeleton-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.crate-skeleton-name,
+.crate-skeleton-sub {
+  display: block;
+  height: 0.65rem;
+  border-radius: 1rem;
+}
+
+.crate-skeleton-name {
+  width: 6rem;
+}
+
+.crate-skeleton-sub {
+  width: 4rem;
+  height: 0.5rem;
+}
+
 .topbar .pill {
   display: inline-grid;
   grid-template-columns: auto 1fr;

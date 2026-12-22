@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
+
+const { parse } = createRequire(import.meta.resolve("vite"))("postcss");
 
 const context = {
   kind: "android",
@@ -127,7 +131,7 @@ after(() => vite.close());
 class FakeElement {
   constructor() {
     this.dataset = {};
-    this.style = {};
+    this.style = { setProperty(name, value) { this[name] = value; } };
     this.children = [];
     this.classes = new Set();
     this.classList = {
@@ -144,6 +148,7 @@ class FakeElement {
     this.parts = new Map();
     this.offsetWidth = 100;
     this.offsetHeight = 100;
+    this.clientWidth = 400;
     this.clientHeight = 800;
     this.listeners = new Map();
     this.capturedPointers = new Set();
@@ -180,6 +185,8 @@ class FakeElement {
     this.append(...elements);
   }
   querySelector(selector) {
+    const child = this.children.find((element) => element.className === selector.slice(1));
+    if (child) return child;
     if (!this.parts.has(selector)) this.parts.set(selector, new FakeElement());
     return this.parts.get(selector);
   }
@@ -272,11 +279,13 @@ function setup(kind = "android", observeSize = false, visibility, idleUnloaded =
       : null,
     querySelector: (selector) => selector === ".stage" ? stage : null,
     createElement: () => new FakeElement(),
+    createElementNS: () => new FakeElement(),
   };
   globalThis.getComputedStyle = () => ({
     fontSize: "16px",
     marginTop: "0px",
     marginBottom: "0px",
+    transform: "none",
     getPropertyValue: (name) => name === "--card-spacing" ? "9" : "14",
   });
   globalThis.ResizeObserver = observeSize ? class {
@@ -303,6 +312,84 @@ function runFrame(frames, time = performance.now()) {
   context.animationNow = time;
   callback(time);
 }
+
+test("the queue skeleton mirrors all visible slots with one shared wash", () => {
+  const { carousel } = setup("desktop");
+  const skeleton = carousel.children[2];
+  const cards = skeleton.children[0].children;
+
+  assert.equal(cards.length, 11);
+  assert.deepEqual(Array.from(cards, (card) => card.dataset.slot),
+    ["-5", "-4", "-3", "-2", "-1", "0", "1", "2", "3", "4", "5"]);
+  assert.match(cards[0].style.transform, /translateY\(13\.750rem\)/);
+  assert.ok(Array.from(cards).every((card) => card.children[0]?.className === "queue-skeleton-glow"));
+});
+
+test("loading queue covers use the shared shimmer with screen-aligned endpoints", () => {
+  const { carousel } = setup("desktop");
+  context.snapshot = snapshot("loading", 0);
+  context.change();
+
+  const glows = Array.from(carousel.children[2].children[0].children, (card) => card.children[0]);
+  assert.ok(glows.every((glow) => glow.style["--wash-angle"] === "0rad"));
+  assert.ok(glows.every((glow) => glow.style["--wash-from-x"] === "-300px"));
+  assert.ok(glows.every((glow) => glow.style["--wash-to-x"] === "300px"));
+});
+
+test("transparent queue cards mask the portions hidden by higher cards", () => {
+  const { carousel } = setup("desktop");
+  context.snapshot = snapshot("loading", 0);
+  context.change();
+
+  const cards = Array.from(carousel.children[2].children[0].children);
+  const current = cards.find((card) => card.dataset.slot === "0");
+  const rear = cards.find((card) => card.dataset.slot === "-1");
+  assert.equal(current.style["mask-image"], "");
+  assert.match(rear.style["mask-image"], /^url\("data:image\/svg\+xml,/);
+});
+
+test("all skeleton glows share the shimmer and one loading gate", async () => {
+  const shared = parse(await readFile(new URL("../src/styles/shared.css", import.meta.url), "utf8"));
+  const queue = parse(await readFile(new URL("../src/styles/queue.css", import.meta.url), "utf8"));
+  const shape = shared.nodes.find((node) => node.type === "rule" && node.selectors.includes(".skeleton-shape::after"));
+  const glow = queue.nodes.find((node) => node.type === "rule" && node.selectors.includes(".queue-skeleton-glow::after"));
+  const lifecycle = shared.nodes.find((node) => node.type === "rule" &&
+    node.selectors.includes(":root:not(.is-skeleton-loading) .skeleton-shape::after") &&
+    node.selectors.includes(":root:not(.is-skeleton-loading) .queue-skeleton-glow::after"));
+  const value = (rule, property) => rule.nodes.find((node) => node.prop === property)?.value;
+
+  assert.equal(value(shape, "background"), value(glow, "background"));
+  assert.equal(value(shape, "animation"), value(glow, "animation"));
+  assert.equal(value(lifecycle, "animation-play-state"), "paused");
+  assert.equal(value(lifecycle, "visibility"), "hidden");
+});
+
+test("queue covers are transparent while placeholder lines stay legible", async () => {
+  const css = parse(await readFile(new URL("../src/styles/queue.css", import.meta.url), "utf8"));
+  const surface = css.nodes.find((node) => node.type === "rule" && node.selectors.includes(".queue-skeleton-cover"));
+  const title = css.nodes.find((node) => node.type === "rule" &&
+    node.selectors.includes(".queue-skeleton-title") && node.selectors.includes(".queue-skeleton-artist"));
+  const value = (rule, property) => rule.nodes.find((node) => node.prop === property)?.value;
+
+  assert.equal(value(surface, "background"), "transparent");
+  assert.equal(value(title, "background"), "rgb(255 255 255 / 0.42)");
+});
+
+test("desktop queue cards stay anchored to the carousel instead of shifting up", async () => {
+  const css = parse(await readFile(new URL("../src/styles/queue.css", import.meta.url), "utf8"));
+  const live = css.nodes.find((node) => node.type === "rule" && node.selectors.includes(".carousel-live"));
+  const value = (property) => live.nodes.find((node) => node.prop === property)?.value;
+
+  assert.equal(value("width"), "0");
+  assert.equal(value("height"), "0");
+  assert.equal(value("margin-top"), undefined);
+});
+
+test("loading lyrics do not show a grab cursor", async () => {
+  const css = parse(await readFile(new URL("../src/styles/queue.css", import.meta.url), "utf8"));
+  const rule = css.nodes.find((node) => node.type === "rule" && node.selectors.includes(".lyrics.is-loading"));
+  assert.equal(rule.nodes.find((node) => node.prop === "cursor")?.value, "default");
+});
 
 test("the current audiobook has one queue card regardless of its chapters", () => {
   const { carousel, live } = setup("desktop");

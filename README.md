@@ -298,6 +298,11 @@ edits and deletions affect your actual music. Shared development also uses the
 installed profile selection; initialise a new profile in the installed app
 before switching to it in shared mode.
 
+Loading previews are off by default. To enable skeleton previews during
+development, add `VITE_SKELETON_PREVIEW=true` to the repository-root
+`.env.local` and restart the dev app. Remove that line or set it to `false` to
+disable the preview.
+
 ```sh
 npm run build       # Type-check and build the frontend
 npm test            # Run the Node.js and Linux playback tests

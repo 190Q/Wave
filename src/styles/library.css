@@ -144,6 +144,58 @@
   min-height: 3.4rem;
 }
 
+.loading-entry {
+  pointer-events: none;
+}
+
+.loading-entry-cover {
+  flex: none;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 0.4rem;
+}
+
+.loading-entry .entry-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.loading-entry-title,
+.loading-entry-subtitle,
+.loading-entry-action {
+  display: block;
+  height: 0.75rem;
+  border-radius: 1rem;
+}
+
+.loading-entry-title {
+  width: min(13rem, 80%);
+}
+
+.loading-entry-subtitle {
+  width: min(8rem, 56%);
+  height: 0.6rem;
+}
+
+.loading-entry-action {
+  flex: none;
+  width: 1.2rem;
+  height: 1.2rem;
+  border-radius: 50%;
+}
+
+.library-loading-footer {
+  padding: 0.55rem 0;
+}
+
+.library-loading-footer .skeleton-shape {
+  display: block;
+  width: 7rem;
+  height: 0.75rem;
+  border-radius: 1rem;
+}
+
 /* The stand-in for the rows a windowed list is not drawing. */
 .window-gap {
   flex: none;

@@ -1,4 +1,4 @@
-import { cardGradient, colourFromId } from "../lib/colour";
+import { cardGradient, colourFromId, darken } from "../lib/colour";
 import { isUnknownCollection } from "../lib/collections";
 import { isAndroidPlatform } from "../lib/device";
 import { escapeHtml } from "../lib/format";
@@ -21,6 +21,11 @@ export function plainCoverStyle(track: Track, tier: ArtworkTier = "background"):
     return `background-color: ${colour}; background-image: ${cardGradient(colour)};`;
   }
   return `background-color: ${colour}; background-image: ${cssUrl(url)};`;
+}
+
+export function loadingCoverStyle(track: Track): string {
+  const colour = darken(colourFor(track), 0.5);
+  return `background-color: ${colour}; background-image: ${cardGradient(colour)};`;
 }
 
 export function collectionCoverHtml(

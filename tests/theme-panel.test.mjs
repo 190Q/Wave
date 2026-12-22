@@ -17,11 +17,13 @@ const mocks = {
   "../lib/state": `
     const context = () => globalThis.__themeTest;
     export const ADAPTIVE_THEME = "adaptive";
-    export const adaptiveColour = () => "#abcdef";
+    export const adaptiveColour = () => context().adaptive ?? "#abcdef";
     export const getState = () => context().state;
-    export const themeColour = () => context().state.settings.theme;
+    export const themeColour = () => context().state.settings.theme === ADAPTIVE_THEME
+      ? adaptiveColour()
+      : context().state.settings.theme;
     export const subscribe = (listener) => { context().notify = listener; };
-    export const player = { onChange() {} };
+    export const player = { onChange(callback) { context().playerChange = callback; } };
     export const setTheme = async (theme) => {
       context().state.settings.theme = theme;
       if (theme !== ADAPTIVE_THEME) {
@@ -141,6 +143,18 @@ test("the theme shortcut opens the picker at any window height", () => {
     openTheme();
     assert.equal(dialog.open, true);
   }
+});
+
+test("adaptive stage colour updates immediately when the current track changes", () => {
+  const { context } = setup("desktop", 800);
+  context.state.settings.theme = "adaptive";
+  mountTheme();
+  assert.equal(document.documentElement.style.values["--stage-background"], "#abcdef");
+
+  context.adaptive = "#fedcba";
+  context.playerChange({}, "track");
+  assert.equal(document.documentElement.style.values["--stage-background"], "#fedcba");
+  assert.equal(context.wipes, 0);
 });
 
 for (const device of ["android", "linuxPhone"]) {

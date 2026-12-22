@@ -62,6 +62,7 @@ const mocks = {
   "./modal-navigation": "export const animateNavigation = () => {}, onHorizontalSwipe = () => {};",
   "./modal-track-editor": "export const openTrackEditor = () => {};",
   "./modal-duplicates": "export const openDuplicateReview = () => { globalThis.__librarySelectionTest.duplicateChecks += 1; };",
+  "./path-links": 'export const pathLinkHtml = () => "";',
   "./popup-seek-time": "export const openSeekTime = () => {};",
   "./page-song-editor": "export const openSongEditor = (id) => globalThis.__librarySelectionTest.edited.push(id);",
 };
@@ -149,11 +150,12 @@ globalThis.document = {
   addEventListener() {},
   getElementById: (id) => context.elements[id] ?? null,
 };
+globalThis.getComputedStyle = () => ({ fontSize: "16px" });
 globalThis.window = { addEventListener() {} };
 
 const { mountLibrary } = await vite.ssrLoadModule("/src/ui/library.ts");
 
-function setup({ touch = false, kind = "playlist", pending = false, open = true, extraCollections = [] } = {}) {
+function setup({ touch = false, kind = "playlist", pending = false, open = true, ready = true, extraCollections = [] } = {}) {
   const tracks = ["one", "two", "three"].map((id) => ({
     id, path: `${id}.flac`, title: id, artist: null, durationMs: 1000,
   }));
@@ -183,7 +185,7 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
   context.player = { currentId: null, positionMs: 0, sourceId: null, playing: false };
   context.bookmarkPicks = [];
   context.state = {
-    libraryOpen: true, filter: "playlists", query: "", sort: "name",
+    ready, libraryOpen: true, filter: "playlists", query: "", sort: "name",
     settings: { searchAlgorithm: "substring", showAutomaticCollections: true, audiobookExtensions: ["m4b"] },
     tracks, tracksById: new Map(tracks.map((track) => [track.id, track])),
     pendingById: new Map(pending ? [["waiting", { id: "waiting", title: "Waiting", artists: ["Artist"] }]] : []),
@@ -221,6 +223,19 @@ test("the library footer opens duplicate review", () => {
   assert.match(folders.innerHTML, /data-check-duplicates/);
   folders.dispatch("click", new FakeElement({ checkDuplicates: "" }));
   assert.equal(context.duplicateChecks, 1);
+});
+
+test("the library shows loading rows sized to the available panel height", () => {
+  setup({ open: false, ready: false });
+  const rows = context.elements["library-rows"];
+  assert.match(rows.innerHTML, /class="entry loading-entry"/);
+  assert.doesNotMatch(rows.innerHTML, /Import a folder|No collection matches/);
+
+  const initialCount = (rows.innerHTML.match(/loading-entry"/g) ?? []).length;
+  context.elements.library.clientHeight = 120;
+  context.render();
+  const resizedCount = (rows.innerHTML.match(/loading-entry"/g) ?? []).length;
+  assert.ok(resizedCount < initialCount);
 });
 
 test("listening time shows the listen count for all media", async () => {

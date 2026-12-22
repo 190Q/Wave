@@ -1,3 +1,47 @@
+.skeleton-shape {
+  position: relative;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.09);
+}
+
+.skeleton-shape::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: var(--skeleton-shimmer-background);
+  transform: var(--skeleton-shimmer-from, translateX(-100%));
+  animation: skeleton-shimmer var(--skeleton-shimmer-duration) var(--skeleton-shimmer-easing) infinite;
+}
+
+@keyframes skeleton-shimmer {
+  from {
+    transform: var(--skeleton-shimmer-from, translateX(-100%));
+  }
+  to {
+    transform: var(--skeleton-shimmer-to, translateX(100%));
+  }
+}
+
+:root:not(.is-skeleton-loading) .skeleton-shape::after,
+:root:not(.is-skeleton-loading) .queue-skeleton-glow::after {
+  animation-play-state: paused;
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shape::after,
+  .queue-skeleton-glow::after {
+    animation: none;
+    visibility: hidden;
+  }
+}
+
+:root.is-reduced-motion .skeleton-shape::after,
+:root.is-reduced-motion .queue-skeleton-glow::after {
+  animation: none;
+  visibility: hidden;
+}
+
 .pill {
   display: inline-flex;
   align-items: center;

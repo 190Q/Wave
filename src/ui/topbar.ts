@@ -1,6 +1,7 @@
 import { isCollectionVisible } from "../lib/collections";
 import { device } from "../lib/device";
 import { escapeHtml } from "../lib/format";
+import { SKELETON_PREVIEW } from "../lib/loading-preview";
 import { getState, playCollection, player, subscribe, toggleLibrary } from "../lib/state";
 import type { Collection } from "../types";
 import { collectionCoverHtml } from "./artwork";
@@ -111,6 +112,14 @@ export function mountTopbar(): void {
   let renderedCrates = "";
   let cratesFrom: Collection[] | null = null;
   let cratesById: Map<string, Collection> | null = null;
+  const loadingCrates = Array.from({ length: 3 }, () => `
+    <div class="crate-skeleton" aria-hidden="true">
+      <span class="skeleton-shape crate-skeleton-cover"></span>
+      <span class="crate-skeleton-text">
+        <span class="skeleton-shape crate-skeleton-name"></span>
+        <span class="skeleton-shape crate-skeleton-sub"></span>
+      </span>
+    </div>`).join("");
 
   /** A lookup of the collections, built once per set rather than per crate. */
   const collectionLookup = (collections: Collection[]): Map<string, Collection> => {
@@ -123,40 +132,48 @@ export function mountTopbar(): void {
 
   const render = (): void => {
     const state = getState();
+    const loading = SKELETON_PREVIEW || !state.ready;
+    recents.classList.toggle("is-loading", loading);
 
     if (desktop) {
-      const lookup = collectionLookup(state.collections);
-
-      const playback = player.snapshot();
-      const crates = state.recents
-        .map((id) => lookup.get(id))
-        .filter((collection): collection is Collection => collection !== undefined &&
-          isCollectionVisible(collection, state.settings.showAutomaticCollections))
-        .map(
-          (collection) => `
-          <div class="crate" data-collection="${escapeHtml(collection.id)}">
-            <span class="crate-cover">
-              ${collectionCoverHtml(collection, state.tracksById)}
-              ${collection.trackIds.length > 0
-                ? coverPlayHtml(collection, playback.playing && playback.sourceId === collection.id)
-                : ""}
-            </span>
-            <span class="crate-text">
-              <span class="crate-name">${escapeHtml(collection.name)}</span>
-              <span class="crate-sub">${escapeHtml(collection.subtitle)}</span>
-            </span>
-          </div>`,
-        )
-        .join("");
-
-      if (crates !== renderedCrates) {
-        renderedCrates = crates;
-        recents.innerHTML = crates;
-        fillIcons(recents);
-        hydrateCovers(recents);
-        fitCrates();
+      if (loading) {
+        if (renderedCrates !== loadingCrates) {
+          renderedCrates = loadingCrates;
+          recents.innerHTML = loadingCrates;
+        }
       } else {
-        syncCoverPlay(recents, playback.sourceId, playback.playing);
+        const lookup = collectionLookup(state.collections);
+        const playback = player.snapshot();
+        const crates = state.recents
+          .map((id) => lookup.get(id))
+          .filter((collection): collection is Collection => collection !== undefined &&
+            isCollectionVisible(collection, state.settings.showAutomaticCollections))
+          .map(
+            (collection) => `
+            <div class="crate" data-collection="${escapeHtml(collection.id)}">
+              <span class="crate-cover">
+                ${collectionCoverHtml(collection, state.tracksById)}
+                ${collection.trackIds.length > 0
+                  ? coverPlayHtml(collection, playback.playing && playback.sourceId === collection.id)
+                  : ""}
+              </span>
+              <span class="crate-text">
+                <span class="crate-name">${escapeHtml(collection.name)}</span>
+                <span class="crate-sub">${escapeHtml(collection.subtitle)}</span>
+              </span>
+            </div>`,
+          )
+          .join("");
+
+        if (crates !== renderedCrates) {
+          renderedCrates = crates;
+          recents.innerHTML = crates;
+          fillIcons(recents);
+          hydrateCovers(recents);
+          fitCrates();
+        } else {
+          syncCoverPlay(recents, playback.sourceId, playback.playing);
+        }
       }
     }
 

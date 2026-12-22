@@ -447,6 +447,32 @@
               <label>Disc <input name="discNo" type="number" min="1" max="65535" step="1" inputmode="numeric" /></label>
             </div>
           </div>
+          <fieldset class="track-editor-automix">
+            <legend>Automix override</legend>
+            <label class="track-editor-inherit"><input name="automixInherit" type="checkbox" /> Use global and profile settings</label>
+            <div class="track-editor-automix-fields">
+              <label><span>Allow transitions</span><input name="automixEnabled" type="checkbox" checked /></label>
+              <label><span>Transition type</span>
+                <select name="automixTransitionType">
+                  <option value="">Use global</option>
+                  <option value="remove-silence-crossfade">Remove silence, then crossfade</option>
+                  <option value="remove-silence">Remove silence only</option>
+                  <option value="crossfade">Crossfade</option>
+                  <option value="fade-then-cut">Fade out, then cut</option>
+                </select>
+              </label>
+              <label><span>Fade-in length</span><input name="automixFadeInMs" type="number" min="0" max="12000" step="1" placeholder="Use global" /></label>
+              <label><span>Fade-out length</span><input name="automixFadeOutMs" type="number" min="0" max="12000" step="1" placeholder="Use global" /></label>
+              <label><span>Fade curve</span>
+                <select name="automixCurve">
+                  <option value="">Use global</option>
+                  <option value="equal-power">Equal power</option>
+                  <option value="smoothstep">Smooth</option>
+                  <option value="linear">Linear</option>
+                </select>
+              </label>
+            </div>
+          </fieldset>
           <p class="track-editor-error" id="track-editor-error" role="alert" hidden></p>
           <div class="confirm-actions">
             <button class="pill" id="track-editor-cancel" type="button">Cancel</button>

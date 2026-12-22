@@ -31,7 +31,8 @@ const mocks = {
       onProgress: (callback) => { context().progress = callback; },
     };
   `,
-  "./artwork": 'export const plainCoverStyle = () => "";',
+  "./library": 'export const openLibraryCollection = () => {};',
+  "./artwork": 'export const loadingCoverStyle = () => ""; export const plainCoverStyle = () => "";',
 };
 
 const vite = await createServer({
@@ -80,6 +81,7 @@ class Element {
     this.offsetHeight = 48;
     this.captures = new Set();
     this.attributes = new Map();
+    this.dataset = {};
     this.lines = [];
   }
   addEventListener(type, callback) {
@@ -126,6 +128,7 @@ class Element {
     return clone;
   }
   append(child) { child.parent = this; }
+  after(child) { child.parent = this.parent; }
   remove() { this.removed = true; }
   animate(keyframes, options) {
     const animation = { keyframes, options, element: this, cancelled: false, cancel() { this.cancelled = true; } };
@@ -150,7 +153,7 @@ function setup(t, heights = [], device = "android", visibility) {
     measurements: 0,
     navigation: { sourceId: "all", order: ["track", "second", "third"], cursor: 0, travel: 0, repeat: "off" },
     track: { id: "track", title: "Song", artist: "Artist", album: null, year: null },
-    state: { lyrics, lyricsLoading: false, tracks: [{}], libraryOpen: false },
+    state: { ready: true, lyrics, lyricsLoading: false, tracks: [{}], collections: [], libraryOpen: false },
   };
   context.step = (direction) => {
     context.steps.push(direction);
@@ -174,6 +177,7 @@ function setup(t, heights = [], device = "android", visibility) {
     documentElement: root,
     getElementById: (id) => elements[id] ?? null,
     querySelector: () => null,
+    createElement: () => new Element(),
     createRange: () => ({
       selectNodeContents() {},
       getClientRects: () => {

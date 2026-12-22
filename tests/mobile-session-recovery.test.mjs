@@ -194,6 +194,10 @@ async function boot(saved, resumeOnLaunch = true, settings = {}, playlists = [])
     session: clone(saved),
   };
   await app.init();
+  if (cachedTracks === null) {
+    app.reconcileAfterStartup();
+    while (app.getState().scanning) await tick();
+  }
   return app;
 }
 

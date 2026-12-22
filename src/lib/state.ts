@@ -2649,6 +2649,14 @@ async function applyScan(
     if (snapshot.playing && snapshot.currentId === player.currentId) {
       player.play();
     }
+  } else if (pendingPlayback && !player.currentId) {
+    const currentId = pendingPlayback.order[pendingPlayback.cursor];
+    if (currentId && state.tracksById.has(currentId)) {
+      // restore() increments the queue revision before notifying listeners.
+      pendingQueueRevision = player.snapshot().queueRevision + 1;
+      restorePlayback(pendingPlayback);
+      pendingQueueRevision = player.snapshot().queueRevision;
+    }
   }
   if (!pendingPlayback) {
     for (const id of summary.removed) {
@@ -5531,7 +5539,7 @@ function syncEqOrigin(): void {
     return;
   }
   eqApplied = signature;
-  if (rule) {
+  if (rule && state.settings.eqActivePresetId !== rule.presetId) {
     applyEqPreset(rule.presetId, false);
   }
 }

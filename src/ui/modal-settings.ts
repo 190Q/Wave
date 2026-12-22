@@ -182,6 +182,7 @@ type ToggleKey =
   | "miniShowShuffleRepeat"
   | "miniCoverBackground"
   | "normalizeVolume"
+  | "trimTrailingSilence"
   | "analyticsEnabled"
   | "systemMediaControls"
   | "discordPresence"
@@ -1966,6 +1967,12 @@ function playbackHtml(settings: Settings, android: boolean): string {
       "Normalise volume",
       "Level songs to a similar loudness. Long or unknown-length recordings may use an estimate and are not boosted without a measured peak.",
       settings.normalizeVolume,
+    )}
+    ${toggleRow(
+      "trimTrailingSilence",
+      "Trim trailing silence",
+      "Skip a quiet tail of at least one second at the end of music tracks. Detection uses a -50 dBFS threshold and keeps a short tail.",
+      settings.trimTrailingSilence,
     )}
     <div class="settings-row">
       <div class="settings-text">

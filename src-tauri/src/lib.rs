@@ -547,6 +547,7 @@ pub fn run() {
             library::open_track_file,
             library::delete_tracks,
             loudness::analyse_loudness,
+            loudness::trailing_silence_end,
             import::import_folder,
             import::import_picked_files,
             #[cfg(target_os = "android")]

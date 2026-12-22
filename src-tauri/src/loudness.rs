@@ -16,7 +16,7 @@ use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
-use symphonia::core::units::Time;
+use symphonia::core::units::{Time, TimeBase};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::catalog::{Catalog, TrackRow};
@@ -33,6 +33,10 @@ const PLAYBACK_YIELD: Duration = Duration::from_millis(40);
 const LONG_FORM_MS: u64 = 30 * 60 * 1_000;
 const SAMPLE_COUNT: u64 = 12;
 const SAMPLE_SECONDS: u64 = 5;
+const TRAILING_SCAN_MS: u64 = 30_000;
+const TRAILING_THRESHOLD: f32 = 0.003_162_277_7;
+const TRAILING_MIN_MS: u64 = 1_000;
+const TRAILING_KEEP_MS: u64 = 250;
 
 #[cfg(any(target_os = "android", test))]
 #[derive(Default)]
@@ -47,6 +51,107 @@ impl PlaybackActivity {
     fn is_playing(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
+}
+
+fn detect_trailing_silence_end(path: &Path, duration_ms: u64) -> Result<Option<u64>, String> {
+    if duration_ms == 0 {
+        return Ok(None);
+    }
+    let Audio { mut format, mut decoder, track_id, time_base, .. } = open_audio(path)?;
+    let Some(time_base) = time_base.filter(|time_base| time_base.denom > 0) else {
+        return Ok(None);
+    };
+    let start_ms = duration_ms.saturating_sub(TRAILING_SCAN_MS);
+    let seek_time = Time::new(start_ms / 1_000, (start_ms % 1_000) as f64 / 1_000.0);
+    if format.seek(SeekMode::Coarse, SeekTo::Time {
+        time: seek_time,
+        track_id: Some(track_id),
+    }).is_err() {
+        return Ok(None);
+    }
+    decoder.reset();
+
+    let mut buffer: Option<SampleBuffer<f32>> = None;
+    let mut last_audible_ms = None;
+    loop {
+        let packet = match format.next_packet() {
+            Ok(packet) => packet,
+            Err(_) => break,
+        };
+        if packet.track_id() != track_id {
+            continue;
+        }
+        let decoded = match decoder.decode(&packet) {
+            Ok(decoded) => decoded,
+            Err(DecodeError::DecodeError(_)) => continue,
+            Err(_) => break,
+        };
+        let spec = *decoded.spec();
+        let channels = spec.channels.count();
+        if channels == 0 || spec.rate == 0 {
+            break;
+        }
+        if buffer.as_ref().is_none_or(|samples| samples.capacity() < decoded.capacity() * channels) {
+            buffer = Some(SampleBuffer::<f32>::new(decoded.capacity() as u64, spec));
+        }
+        let Some(samples) = buffer.as_mut() else {
+            break;
+        };
+        samples.copy_interleaved_ref(decoded);
+
+        let packet_ms = (u128::from(packet.ts())
+            * u128::from(time_base.numer)
+            * 1_000
+            / u128::from(time_base.denom)) as u64;
+        for (frame, samples) in samples.samples().chunks_exact(channels).enumerate() {
+            let frame_ms = packet_ms.saturating_add(
+                (frame as u64).saturating_mul(1_000) / u64::from(spec.rate),
+            );
+            if frame_ms >= duration_ms {
+                break;
+            }
+            if frame_ms >= start_ms && samples.iter().any(|sample| sample.abs() >= TRAILING_THRESHOLD) {
+                last_audible_ms = Some(frame_ms);
+            }
+        }
+        if packet_ms >= duration_ms {
+            break;
+        }
+    }
+
+    let Some(last_audible_ms) = last_audible_ms else {
+        return Ok(None);
+    };
+    let end_ms = last_audible_ms.saturating_add(TRAILING_KEEP_MS);
+    if duration_ms.saturating_sub(end_ms) < TRAILING_MIN_MS {
+        return Ok(None);
+    }
+    Ok(Some(end_ms))
+}
+
+#[tauri::command]
+pub async fn trailing_silence_end(app: AppHandle, track_id: String) -> Result<Option<u64>, String> {
+    let work = crate::profiles::Work::try_start()?;
+    let root = library::library_root(&app)?;
+    let catalog = app.state::<Catalog>();
+    let row = catalog.track(&track_id)?
+        .filter(|row| !row.missing)
+        .ok_or_else(|| "That song is no longer in the library.".to_string())?;
+    let path = library::audio_file(&root, &row)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
+        let before = crate::identity::stamp_of(&path)?;
+        if before.bytes != row.bytes || before.modified_ms != row.modified_ms {
+            return Err("The song changed since the last scan.".to_string());
+        }
+        let end_ms = detect_trailing_silence_end(&path, row.duration_ms)?;
+        if crate::identity::stamp_of(&path)? != before {
+            return Err("The song changed while its ending was being analysed.".to_string());
+        }
+        Ok(end_ms)
+    })
+    .await
+    .unwrap_or_else(|error| Err(format!("The ending analysis stopped unexpectedly: {error}")))
 }
 
 #[cfg(target_os = "android")]
@@ -185,6 +290,7 @@ struct Audio {
     format: Box<dyn FormatReader>,
     decoder: Box<dyn Decoder>,
     track_id: u32,
+    time_base: Option<TimeBase>,
 }
 
 pub fn measure(path: &Path) -> Result<Measurement, String> {
@@ -222,12 +328,13 @@ fn open_audio(path: &Path) -> Result<Audio, String> {
         .ok_or_else(|| format!("{} has no audio track", path.display()))?;
     let track_id = track.id;
     let params = track.codec_params.clone();
+    let time_base = params.time_base;
 
     let decoder = symphonia::default::get_codecs()
         .make(&params, &DecoderOptions::default())
         .map_err(|e| format!("could not decode {}: {e}", path.display()))?;
 
-    Ok(Audio { bytes, format, decoder, track_id })
+    Ok(Audio { bytes, format, decoder, track_id, time_base })
 }
 
 fn measure_with(path: &Path, mut checkpoint: impl FnMut()) -> Result<Measurement, String> {
@@ -240,7 +347,7 @@ fn measure_with_limit(
     max_seconds: Option<u64>,
     mut checkpoint: impl FnMut(),
 ) -> Result<Option<Measurement>, String> {
-    let Audio { bytes, mut format, mut decoder, track_id } = open_audio(path)?;
+    let Audio { bytes, mut format, mut decoder, track_id, .. } = open_audio(path)?;
     let mut meter: Option<EbuR128> = None;
     let mut buffer: Option<SampleBuffer<f32>> = None;
     let mut frames = 0u64;
@@ -360,7 +467,7 @@ fn estimate_sections(
     distributed: bool,
     checkpoint: &mut impl FnMut(),
 ) -> Result<(f32, u64), SampleError> {
-    let Audio { bytes, mut format, mut decoder, track_id } = open_audio(path).map_err(SampleError::Other)?;
+    let Audio { bytes, mut format, mut decoder, track_id, .. } = open_audio(path).map_err(SampleError::Other)?;
     // MP4 seeking also seeks auxiliary tracks, which may end before the audio.
     let distributed = distributed && duration_ms > 0 && format.tracks().len() == 1;
     let count = if distributed { SAMPLE_COUNT } else { 1 };
@@ -709,16 +816,25 @@ mod tests {
 
     /// A stereo 16-bit WAV holding a sine at `amplitude` for `seconds`.
     fn write_sine(path: &Path, amplitude: f32, seconds: f32) {
+        write_sine_with_tail(path, amplitude, seconds, 0.0);
+    }
+
+    fn write_sine_with_tail(path: &Path, amplitude: f32, seconds: f32, silence_seconds: f32) {
         const RATE: u32 = 44_100;
         const CHANNELS: u16 = 2;
         // An exact eighth of the rate, so the samples land on the sine's peaks.
         const HZ: f32 = RATE as f32 / 8.0;
 
-        let frames = (RATE as f32 * seconds) as usize;
+        let audible_frames = (RATE as f32 * seconds) as usize;
+        let frames = (RATE as f32 * (seconds + silence_seconds)) as usize;
         let mut data = Vec::with_capacity(frames * 4);
         for frame in 0..frames {
             let angle = std::f32::consts::TAU * HZ * frame as f32 / RATE as f32;
-            let value = (amplitude * angle.sin() * f32::from(i16::MAX)) as i16;
+            let value = if frame < audible_frames {
+                (amplitude * angle.sin() * f32::from(i16::MAX)) as i16
+            } else {
+                0
+            };
             for _ in 0..CHANNELS {
                 data.extend_from_slice(&value.to_le_bytes());
             }
@@ -741,6 +857,23 @@ mod tests {
         file.extend_from_slice(&data);
 
         fs::write(path, &file).unwrap();
+    }
+
+    #[test]
+    fn detects_a_long_quiet_tail_but_leaves_short_or_missing_tails_alone() {
+        let dir = scratch("trailing-silence");
+        let quiet_tail = dir.join("quiet-tail.wav");
+        write_sine_with_tail(&quiet_tail, 0.5, 3.0, 2.0);
+        let end = detect_trailing_silence_end(&quiet_tail, 5_000).unwrap().unwrap();
+        assert!((3_240..3_260).contains(&end));
+
+        let short_tail = dir.join("short-tail.wav");
+        write_sine_with_tail(&short_tail, 0.5, 3.0, 0.7);
+        assert_eq!(detect_trailing_silence_end(&short_tail, 3_700).unwrap(), None);
+
+        let no_tail = dir.join("no-tail.wav");
+        write_sine(&no_tail, 0.5, 5.0);
+        assert_eq!(detect_trailing_silence_end(&no_tail, 5_000).unwrap(), None);
     }
 
     fn row(id: &str, bytes: u64, measured: Option<u64>) -> TrackRow {

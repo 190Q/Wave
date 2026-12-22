@@ -530,6 +530,7 @@ const state: AppState = {
     tidalQuality: "max",
     volume: 70,
     normalizeVolume: true,
+    trimTrailingSilence: false,
     recentColours: [],
     resumeOnLaunch: true,
     resumeCollections: true,
@@ -697,6 +698,7 @@ function applySettingsFields(
   syncNativePlaybackSettings();
   applyEqualiser();
   reloadForSampleRateChange(previous);
+  syncTrailingSilenceTrim();
 }
 
 function applyPlaylists(playlists: Playlist[]): void {
@@ -834,6 +836,8 @@ const eq = new EqChain({ latencyHint: "playback" });
 export const eqChain = eq;
 
 let corsRetryTrack: string | null = null;
+const trailingSilenceResults = new Map<string, Promise<number | null>>();
+let activeTrailingSilenceKey: string | null = null;
 
 const audioHandlers = {
   onBeforeLoad: () => {
@@ -1067,9 +1071,13 @@ export const player: Player = new Player(engine, (trackId) => {
       trigger,
       shuffled,
     );
+  }, () => {
+    noteTrackEnded();
+    rememberAudiobookPosition(player.positionMs);
   });
 
 player.onChange(ensureCurrentChapters);
+player.onChange(syncTrailingSilenceTrim);
 subscribe(ensureCurrentChapters);
 
 eq.onRoutingChange(() => {
@@ -1115,6 +1123,33 @@ if (nativeAudio) {
 function trackGain(track: Track): number {
   return state.settings.normalizeVolume && !audiobookBypass(track, state.settings.audiobookIgnoreNormalisation)
     ? gainFor(track) : 1;
+}
+
+function syncTrailingSilenceTrim(): void {
+  const track = currentTrack();
+  if (!state.ready || !state.settings.trimTrailingSilence || !track ||
+      mediaTypeOf(track, state.settings) !== "music") {
+    activeTrailingSilenceKey = null;
+    if (player.currentId) player.setTrimmedEndMs(player.currentId, null);
+    return;
+  }
+
+  const sourceKey = JSON.stringify([track.id, track.path, track.sourceDurationMs ?? track.durationMs]);
+  const currentKey = JSON.stringify([sourceKey, track.audioCuts ?? []]);
+  if (activeTrailingSilenceKey === currentKey) return;
+  activeTrailingSilenceKey = currentKey;
+
+  let result = trailingSilenceResults.get(sourceKey);
+  if (!result) {
+    result = ipc.trailingSilenceEnd(track.id).catch(() => null);
+    trailingSilenceResults.set(sourceKey, result);
+  }
+  void result.then((sourceEnd) => {
+    if (sourceEnd === null || activeTrailingSilenceKey !== currentKey ||
+        player.currentId !== track.id || !state.settings.trimTrailingSilence) return;
+    const editedEnd = editedTime(sourceEnd, track.audioCuts ?? []);
+    player.setTrimmedEndMs(track.id, editedEnd < track.durationMs ? editedEnd : null);
+  });
 }
 
 export function usesNativePlayback(): boolean {
@@ -2368,6 +2403,7 @@ export async function init(): Promise<string | null> {
     if (nativeSnapshot?.live) player.setVolume(state.settings.volume);
     wirePersistence();
     state.ready = true;
+    syncTrailingSilenceTrim();
     seedEqOrigin();
     wireLinuxNativePlayback();
     if (linuxNativeStatus) {
@@ -4614,6 +4650,7 @@ function applyPersisted(next: PersistedState, settings = false, likes = false, p
     if (!volumeUnsaved && next.settings.volume !== player.snapshot().volume) {
       player.setVolume(next.settings.volume);
     }
+    syncTrailingSilenceTrim();
   }
 
   // Replacing these only when they actually moved is what lets the collections

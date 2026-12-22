@@ -73,6 +73,7 @@ export class Player {
 
   /** The track the element is holding, so it is only loaded once. */
   private loadedId: string | null = null;
+  private trimmedEnd: { trackId: string; positionMs: number } | null = null;
 
   /** The position the element last reported, and the moment it did. */
   private reportedMs = 0;
@@ -120,6 +121,7 @@ export class Player {
       trigger: "automatic" | "manual" | "queue",
       shuffled: boolean,
     ) => ResolvedTransition | undefined,
+    private readonly onTrimmedEnd?: () => void,
   ) {
     this.engine = engine;
     this.sourceOf = sourceOf;
@@ -127,6 +129,7 @@ export class Player {
     document.addEventListener("visibilitychange", this.settleLevelIfHidden);
     subscribeActivity(this.settleLevelIfHidden);
     this.engine.onTimeUpdate(() => {
+      if (this.maybeEndAtTrim()) return;
       if (uiActive()) {
         this.maybeStartAutomaticTransition();
         this.emitProgress();
@@ -204,17 +207,34 @@ export class Player {
     return () => this.queueListeners.delete(listener);
   }
 
+  setTrimmedEndMs(trackId: string, positionMs: number | null): void {
+    if (this.currentId !== trackId) return;
+    if (positionMs === null) {
+      if (this.trimmedEnd?.trackId !== trackId) return;
+      this.trimmedEnd = null;
+    } else {
+      const duration = this.engine.durationMs || this.sourceOf(trackId)?.durationMs || positionMs;
+      const end = Math.min(Math.max(positionMs, 0), duration);
+      if (!Number.isFinite(end) || end <= 0 || end >= duration) return;
+      if (this.trimmedEnd?.trackId === trackId && this.trimmedEnd.positionMs === end) return;
+      this.trimmedEnd = { trackId, positionMs: end };
+    }
+    if (this.maybeEndAtTrim()) return;
+    this.emitChange();
+    this.emitProgress();
+  }
+
   get currentId(): string | null {
     return this.order[this.cursor] ?? null;
   }
 
   get currentDurationMs(): number {
     const measured = this.engine.durationMs;
-    if (measured > 0) {
-      return measured;
-    }
     const id = this.currentId;
-    return id ? (this.sourceOf(id)?.durationMs ?? 0) : 0;
+    const duration = measured > 0 ? measured : id ? (this.sourceOf(id)?.durationMs ?? 0) : 0;
+    return this.trimmedEnd?.trackId === id
+      ? Math.min(duration || this.trimmedEnd.positionMs, this.trimmedEnd.positionMs)
+      : duration;
   }
 
   get positionMs(): number {
@@ -738,6 +758,7 @@ export class Player {
     this.automaticTransitionKey = null;
     const previouslyAllowed = this.modesAllowed();
     this.cursor = index;
+    if (this.trimmedEnd?.trackId !== this.currentId) this.trimmedEnd = null;
     if (this.shuffle && previouslyAllowed !== this.modesAllowed()) {
       this.rebuildOrder(this.currentId);
     }
@@ -914,6 +935,16 @@ export class Player {
     this.advance("automatic");
   }
 
+  private maybeEndAtTrim(): boolean {
+    const end = this.trimmedEnd;
+    if (!end || end.trackId !== this.currentId || !this.playing || this.engine.positionMs < end.positionMs) {
+      return false;
+    }
+    this.onTrimmedEnd?.();
+    this.handleEnded();
+    return true;
+  }
+
   private cancelScheduledTransition(restoreLevel: boolean): void {
     if (this.transitionTimer === null) return;
     window.clearTimeout(this.transitionTimer);
@@ -1068,13 +1099,18 @@ export class Player {
     if (reported !== this.reportedMs || !this.playing || !this.engine.isPlaying) {
       this.reportedMs = reported;
       this.reportedAt = now;
-      return reported;
+      return this.trimmedEnd?.trackId === this.currentId
+        ? Math.min(reported, this.trimmedEnd.positionMs)
+        : reported;
     }
 
     const lead = Math.min(now - this.reportedAt, CLOCK_LEAD_MS);
     const position = reported + Math.max(lead, 0);
     const duration = this.currentDurationMs;
-    return duration > 0 ? Math.min(position, duration) : position;
+    const followed = duration > 0 ? Math.min(position, duration) : position;
+    return this.trimmedEnd?.trackId === this.currentId
+      ? Math.min(followed, this.trimmedEnd.positionMs)
+      : followed;
   }
 
   private startClock(): void {
@@ -1096,6 +1132,7 @@ export class Player {
   private readonly stepProgress = (): void => {
     this.progressFrame = null;
     if (!this.playing || !this.currentId || !uiActive()) return;
+    if (this.maybeEndAtTrim()) return;
     this.notifyProgress();
     this.syncProgressClock();
   };

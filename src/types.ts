@@ -255,6 +255,8 @@ export interface Settings {
   volume: number;
   /** Levels every song to the same loudness when it plays. */
   normalizeVolume: boolean;
+  /** Skips a long quiet tail when music reaches its end. */
+  trimTrailingSilence: boolean;
   /** The last few custom accents, most recent first. */
   recentColours: string[];
   /** Restores the queue, cursor and position on the next launch. */

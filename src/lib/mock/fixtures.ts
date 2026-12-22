@@ -102,6 +102,7 @@ function defaultSettings(): Settings {
     tidalQuality: "max",
     volume: 70,
     normalizeVolume: true,
+    trimTrailingSilence: false,
     recentColours: [],
     resumeOnLaunch: true,
     resumeCollections: true,

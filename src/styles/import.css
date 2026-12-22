@@ -336,18 +336,23 @@
 
 .import-bitrate {
   flex: none;
-  min-height: 2.25rem;
 }
 
 .import-quality > .import-hint {
   margin: 0.5rem 0 0;
 }
 
-:is([data-device="android"], [data-device="linuxPhone"]) :is(.import-input, .import-combo) {
+:is([data-device="android"], [data-device="linuxPhone"]) .import-input {
   width: 100%;
   min-height: 2.85rem;
   padding: 0.6rem 1rem;
   border-radius: 0.8rem;
+  background: rgb(0 0 0 / 0.25);
+}
+
+:is([data-device="android"], [data-device="linuxPhone"]) .import-combo {
+  width: 100%;
+  padding: 0.25rem 0.65rem;
   background: rgb(0 0 0 / 0.25);
 }
 
@@ -535,12 +540,12 @@
 .import-combo {
   flex: 1;
   min-width: 0;
-  padding: 0.4rem 0.85rem;
+  padding: 0.25rem 0.65rem;
   font-size: 0.78rem;
   color: var(--text);
   background: var(--raise);
   border: 0.0625rem solid transparent;
-  border-radius: 62rem;
+  border-radius: 0.5rem;
   transition: background 0.2s, border-color 0.2s;
 }
 

@@ -14,6 +14,7 @@ import {
 } from "../lib/diagnostics";
 import { escapeHtml, formatTotalDuration, plural } from "../lib/format";
 import { remainingLabel } from "../lib/progress";
+import { effectiveAutomixSampleRate } from "../lib/automix";
 import { createProfile, currentProfiles, deleteProfile, renameProfile, reorderProfiles, setProfilePicture, subscribeProfiles } from "../lib/profiles";
 import { FONT_OPTIONS, fontCandidates, importFont, importedFontName, subscribeFonts, type FontCandidate } from "../lib/fonts";
 import {
@@ -47,10 +48,18 @@ import {
   switchProfile,
   updateLibrary,
   updateSettings,
+  usesNativePlayback,
   type AppState,
 } from "../lib/state";
 import type {
   AnalyticsStats,
+  AutomixBeatMode,
+  AutomixContextKind,
+  AutomixFadeCurve,
+  AutomixFadeMode,
+  AutomixSampleRate,
+  AutomixSettings,
+  AutomixTransitionType,
   AudiobookMatchMode,
   FontChoice,
   LibraryInfo,
@@ -88,6 +97,64 @@ const PROFILE_HOLD_SLOP = 10;
 const GENERATED_PLAYLIST_SONGS_MIN = 1;
 const GENERATED_PLAYLIST_SONGS_MAX = 100;
 const NAVIGATION_KEY = "wave:settings-navigation";
+const AUTOMIX_NUMBER_BOUNDS: Record<string, [number, number]> = {
+  durationMs: [0, 12000],
+  fadeInMs: [0, 12000],
+  fadeOutMs: [0, 12000],
+  transitionLeadMs: [0, 12000],
+  silenceThresholdDb: [-90, -10],
+  minSilenceMs: [50, 10000],
+  maxLeadingSilenceMs: [0, 30000],
+  maxTrailingSilenceMs: [0, 30000],
+  tempoTolerancePercent: [1, 50],
+  beatConfidencePercent: [0, 100],
+  mixLengthBeats: [1, 64],
+  shortTrackLimitMs: [0, 180000],
+};
+
+const AUTOMIX_TRANSITION_OPTIONS: { value: AutomixTransitionType; label: string }[] = [
+  { value: "remove-silence-crossfade", label: "Remove silence, then crossfade" },
+  { value: "remove-silence", label: "Remove silence only" },
+  { value: "crossfade", label: "Crossfade" },
+  { value: "fade-then-cut", label: "Fade out, then cut" },
+];
+
+const AUTOMIX_FADE_OPTIONS: { value: AutomixFadeMode; label: string }[] = [
+  { value: "none", label: "No fade" },
+  { value: "default", label: "300 ms" },
+  { value: "advanced", label: "Advanced fade" },
+];
+
+const AUTOMIX_CURVE_OPTIONS: { value: AutomixFadeCurve; label: string }[] = [
+  { value: "equal-power", label: "Equal power" },
+  { value: "smoothstep", label: "Smooth" },
+  { value: "linear", label: "Linear" },
+];
+
+const AUTOMIX_BEAT_OPTIONS: { value: AutomixBeatMode; label: string }[] = [
+  { value: "frequent-subtle", label: "Frequent and subtle" },
+  { value: "rare-pronounced", label: "Rarer and more pronounced" },
+  { value: "custom", label: "Custom" },
+  { value: "off", label: "Off" },
+];
+
+const AUTOMIX_CONTEXT_OPTIONS: { value: Exclude<AutomixContextKind, "track">; label: string }[] = [
+  { value: "album", label: "Album" },
+  { value: "artist", label: "Artist" },
+  { value: "genre", label: "Genre" },
+  { value: "playlist", label: "Playlist ID" },
+];
+
+const AUTOMIX_SAMPLE_RATE_OPTIONS: { value: AutomixSampleRate; label: string }[] = [
+  { value: "automatic", label: "Automatic" },
+  { value: "not-converted", label: "Not converted" },
+  { value: "44100", label: "44.1 kHz" },
+  { value: "48000", label: "48 kHz" },
+  { value: "88200", label: "88.2 kHz" },
+  { value: "96000", label: "96 kHz" },
+  { value: "176400", label: "176.4 kHz" },
+  { value: "192000", label: "192 kHz" },
+];
 
 /** The settings that are plain on/off switches. */
 type ToggleKey =
@@ -121,6 +188,15 @@ type ToggleKey =
   | "localApiEnabled"
   | "autoUpdate";
 
+type AutomixToggleKey =
+  | "linkFades"
+  | "automaticNext"
+  | "manualSkip"
+  | "queueJump"
+  | "preserveSameAlbum"
+  | "preserveSameArtist"
+  | "preserveShuffledAlbum";
+
 const MOTION_OPTIONS: { value: ReduceMotionMode; label: string }[] = [
   { value: "system", label: "System" },
   { value: "on", label: "Reduce" },
@@ -147,6 +223,7 @@ const SHUFFLE_OPTIONS: { value: ShuffleMode; label: string; description: string 
 const CATEGORIES = [
   { id: "profiles", label: "Profiles", hint: "Switch and manage profiles", icon: "profile" },
   { id: "playback", label: "Playback", hint: "Sound and now playing", icon: "play" },
+  { id: "automix", label: "Automix", hint: "Track fading and transitions", icon: "repeat" },
   { id: "audiobooks", label: "Audiobooks", hint: "Identification and playback", icon: "library" },
   { id: "appearance", label: "Appearance", hint: "Theme, fonts and motion", icon: "theme" },
   { id: "window", label: "Window", hint: "Size and position", icon: "maximise", desktopOnly: true },
@@ -168,6 +245,18 @@ let openSettingsPanel: (() => void) | null = null;
 /** Opens the settings dialog, the same as pressing its button. */
 export function openSettings(): void {
   openSettingsPanel?.();
+}
+
+function automixSelectorButton(
+  ariaLabel: string,
+  dataAttribute: string,
+  value: string,
+  label: string,
+  extraAttributes = "",
+): string {
+  return `<button class="selector-trigger automix-selector-trigger" type="button" ${dataAttribute} data-value="${escapeHtml(value)}" ${extraAttributes} aria-label="${escapeHtml(ariaLabel)}" aria-expanded="false">
+    <span class="selector-label">${escapeHtml(label)}</span><span class="sort-chevron" aria-hidden="true"></span>
+  </button>`;
 }
 
 async function profilePicture(file: File): Promise<string> {
@@ -345,6 +434,7 @@ export function mountSettings(): void {
   }
 
   const android = device() === "android";
+  const mobile = device() !== "desktop" || isAndroidPlatform;
   const miniAvailable = device() === "desktop" && !isAndroidPlatform;
   const availableCategories = CATEGORIES.filter((item) =>
     item.id === "mini-player" ? miniAvailable : !("desktopOnly" in item) || !android);
@@ -405,12 +495,13 @@ export function mountSettings(): void {
   let archiveFonts: FontCandidate[] = [];
   let archiveFontIndex = 0;
   let exportId = "all";
-  const slotPicker = createSelector(dialog, {
+  const settingsPicker = createSelector(dialog, {
     frame: () => dialog.getBoundingClientRect(),
     className: "slot-selector",
     onClose: () => {
+      const closingSlot = openSlot !== null;
       openSlot = null;
-      if (refreshPending && dialog.open && !dialog.classList.contains("is-closed")) render();
+      if (closingSlot && refreshPending && dialog.open && !dialog.classList.contains("is-closed")) render();
     },
   });
   window.addEventListener("wave-mini-player-restored", () => {
@@ -485,7 +576,7 @@ export function mountSettings(): void {
     if (profileSwitchInProgress()) return;
     exportPicker.close();
     extensionPicker.close();
-    slotPicker.close();
+    settingsPicker.close();
     if (!dialog.open || dialog.classList.contains("is-closed")) {
       return;
     }
@@ -523,12 +614,12 @@ export function mountSettings(): void {
     },
   });
   const setOpenSlot = (index: number | null): void => {
-    slotPicker.close();
+    settingsPicker.close();
     if (index === null) return;
     const trigger = body.querySelector<HTMLElement>(`[data-slot-open="${index}"]`);
     if (!trigger) return;
     openSlot = index;
-    slotPicker.open(trigger, draft.shortcutSlots[index] ?? "", slotChoices(), (action) => {
+    settingsPicker.open(trigger, draft.shortcutSlots[index] ?? "", slotChoices(), (action) => {
       const slots = [...draft.shortcutSlots];
       while (slots.length < SLOT_COUNT) slots.push("");
       slots[index] = action;
@@ -598,7 +689,7 @@ export function mountSettings(): void {
     body.scrollTop = scrollPositions.get(category) ?? 0;
     lastBodyScrollTop = body.scrollTop;
     if (next === "library") void refreshLibraryUpdateStatus();
-    if (device() !== "desktop") {
+    if (device() !== "desktop" || isAndroidPlatform) {
       animateNavigation(body, 1);
       backButton?.focus({ preventScroll: true });
     } else if (changed) {
@@ -627,6 +718,7 @@ export function mountSettings(): void {
   const render = (): void => {
     exportPicker.close();
     extensionPicker.close();
+    settingsPicker.close();
     refreshPending = false;
     const scrollTop = body.scrollTop;
     const hovered = body.querySelector<HTMLElement>(".switch:hover")?.dataset.toggle;
@@ -634,8 +726,16 @@ export function mountSettings(): void {
     const focused = [
       ["toggle", "toggle"], ["motion", "motion"], ["audiobook-match", "audiobookMatch"], ["algorithm", "algorithm"], ["shuffle-mode", "shuffleMode"], ["font", "font"], ["slot-open", "slotOpen"],
       ["slot-clear", "slotClear"], ["slot-capture", "slotCapture"], ["slot-clear-all", "slotClearAll"], ["slot-undo", "slotUndo"], ["shortcut-filter", "shortcutFilter"], ["command", "command"],
+      ["automix-toggle", "automixToggle"], ["automix-select", "automixSelect"], ["automix-number", "automixNumber"],
+      ["automix-fade-mode", "automixFadeMode"],
+      ["automix-profile-select", "automixProfileSelect"], ["automix-profile-number", "automixProfileNumber"],
+      ["automix-profile-name", "automixProfileName"],
     ].map(([attribute, key]) => {
-      const value = active?.closest<HTMLElement>(`[data-${attribute}]`)?.dataset[key];
+      const control = active?.closest<HTMLElement>(`[data-${attribute}]`);
+      const value = control?.dataset[key];
+      if (attribute === "automix-profile-select" && value !== undefined && control?.dataset.profileId) {
+        return `[data-automix-profile-select="${value}"][data-profile-id="${control.dataset.profileId}"]`;
+      }
       return value === undefined ? null : `[data-${attribute}="${value}"]`;
     })
       .find((selector) => selector !== null);
@@ -644,6 +744,7 @@ export function mountSettings(): void {
       categoryHtml("profiles", category, profilesHtml(profileBusy, profileError, profileRenaming)),
       categoryHtml("playback", category, playbackHtml(draft, android || isAndroidPlatform)
         + nowPlayingHtml(draft, android || isAndroidPlatform)),
+      categoryHtml("automix", category, automixHtml(draft.automix, mobile, usesNativePlayback())),
       categoryHtml("audiobooks", category, audiobooksHtml(draft)),
       categoryHtml("appearance", category, appearanceHtml(draft, importedFontName(), archiveFonts, archiveFontIndex, fontBusy, fontError)),
       android ? "" : categoryHtml("window", category, windowHtml(draft)),
@@ -684,7 +785,11 @@ export function mountSettings(): void {
       return;
     }
     const active = document.activeElement as HTMLElement | null;
-    if (active?.dataset.settingNumber || active?.dataset.settingExtensions !== undefined || active?.dataset.fontArchive !== undefined || active?.dataset.shortcutSearch !== undefined || active?.dataset.profileRename !== undefined) {
+    if (active?.dataset.settingNumber || active?.dataset.automixNumber !== undefined ||
+      active?.dataset.automixProfileNumber !== undefined || active?.dataset.automixProfileName !== undefined ||
+      active?.dataset.automixNewProfile !== undefined || active?.dataset.automixRuleValue !== undefined ||
+      active?.dataset.settingExtensions !== undefined || active?.dataset.fontArchive !== undefined ||
+      active?.dataset.shortcutSearch !== undefined || active?.dataset.profileRename !== undefined) {
       refreshPending = true;
       return;
     }
@@ -734,6 +839,66 @@ export function mountSettings(): void {
       }
       syncDraft();
       if (dialog.open && !dialog.classList.contains("is-closed")) refresh();
+    });
+  };
+  const saveAutomix = (change: Partial<AutomixSettings>): void => {
+    const automix = { ...draft.automix, ...change };
+    if (device() !== "desktop") {
+      automix.sampleRate = effectiveAutomixSampleRate(automix, true);
+    }
+    saveChange({ automix });
+  };
+  const openAutomixSelector = (button: HTMLButtonElement): void => {
+    const key = button.dataset.automixSelect;
+    const profileKey = button.dataset.automixProfileSelect;
+    const profileId = button.dataset.profileId;
+    let choices: { value: string; label: string }[] = [];
+    if (key === "transitionType") choices = AUTOMIX_TRANSITION_OPTIONS;
+    else if (key === "curve") choices = AUTOMIX_CURVE_OPTIONS;
+    else if (key === "beatMode") choices = AUTOMIX_BEAT_OPTIONS;
+    else if (key === "sampleRate") choices = AUTOMIX_SAMPLE_RATE_OPTIONS;
+    else if (profileKey && profileId) {
+      choices = [
+        { value: "", label: "Use global" },
+        ...(profileKey === "transitionType" ? AUTOMIX_TRANSITION_OPTIONS : AUTOMIX_CURVE_OPTIONS),
+      ];
+    } else if (button.dataset.automixRuleProfile !== undefined) {
+      choices = draft.automix.profiles.length > 0
+        ? draft.automix.profiles.map((profile) => ({ value: profile.id, label: profile.name }))
+        : [{ value: "", label: "Create a profile first" }];
+    } else if (button.dataset.automixRuleKind !== undefined) {
+      choices = AUTOMIX_CONTEXT_OPTIONS;
+    }
+    if (choices.length === 0) return;
+
+    settingsPicker.open(button, button.dataset.value ?? "", choices, (value) => {
+      const option = choices.find((item) => item.value === value);
+      if (!option) return;
+      button.dataset.value = value;
+      const label = button.querySelector<HTMLElement>(".selector-label");
+      if (label) label.textContent = option.label;
+
+      if (key === "transitionType" && AUTOMIX_TRANSITION_OPTIONS.some((item) => item.value === value)) {
+        saveAutomix({ transitionType: value as AutomixTransitionType });
+      } else if (key === "curve" && AUTOMIX_CURVE_OPTIONS.some((item) => item.value === value)) {
+        saveAutomix({ curve: value as AutomixFadeCurve });
+      } else if (key === "beatMode" && AUTOMIX_BEAT_OPTIONS.some((item) => item.value === value)) {
+        saveAutomix({ beatMode: value as AutomixBeatMode });
+      } else if (key === "sampleRate" && AUTOMIX_SAMPLE_RATE_OPTIONS.some((item) => item.value === value)) {
+        saveAutomix({ sampleRate: value as AutomixSampleRate });
+      } else if (profileKey && profileId) {
+        const profiles = draft.automix.profiles.map((profile) => {
+          if (profile.id !== profileId) return profile;
+          const options = { ...profile.options };
+          if (profileKey === "transitionType") {
+            options.transitionType = (value || undefined) as AutomixTransitionType | undefined;
+          } else if (profileKey === "curve") {
+            options.curve = (value || undefined) as AutomixFadeCurve | undefined;
+          }
+          return { ...profile, options };
+        });
+        saveAutomix({ profiles });
+      }
     });
   };
 
@@ -854,6 +1019,42 @@ export function mountSettings(): void {
   body.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
 
+    const automixSelector = target.closest<HTMLButtonElement>(
+      "[data-automix-select], [data-automix-profile-select], [data-automix-rule-profile], [data-automix-rule-kind]",
+    );
+    if (automixSelector) {
+      openAutomixSelector(automixSelector);
+      return;
+    }
+
+    const automixToggle = target.closest<HTMLElement>("[data-automix-toggle]");
+    if (automixToggle?.dataset.automixToggle) {
+      const key = automixToggle.dataset.automixToggle as AutomixToggleKey;
+      const next = !draft.automix[key];
+      paintSwitch(automixToggle as HTMLButtonElement, next);
+      saveAutomix({ [key]: next } as Partial<AutomixSettings>);
+      return;
+    }
+
+    const removeProfile = target.closest<HTMLElement>("[data-automix-remove-profile]");
+    if (removeProfile?.dataset.automixRemoveProfile) {
+      const id = removeProfile.dataset.automixRemoveProfile;
+      saveAutomix({
+        profiles: draft.automix.profiles.filter((profile) => profile.id !== id),
+        contextRules: draft.automix.contextRules.filter((rule) => rule.profileId !== id),
+      });
+      return;
+    }
+
+    const removeRule = target.closest<HTMLElement>("[data-automix-remove-rule]");
+    if (removeRule?.dataset.automixRemoveRule !== undefined) {
+      const index = Number(removeRule.dataset.automixRemoveRule);
+      if (Number.isInteger(index) && index >= 0 && index < draft.automix.contextRules.length) {
+        saveAutomix({ contextRules: draft.automix.contextRules.filter((_, at) => at !== index) });
+      }
+      return;
+    }
+
     const toggle = target.closest<HTMLElement>("[data-toggle]");
     if (toggle?.dataset.toggle) {
       const key = toggle.dataset.toggle as ToggleKey;
@@ -887,20 +1088,28 @@ export function mountSettings(): void {
       return;
     }
 
-    const segment = target.closest<HTMLElement>("[data-motion], [data-audiobook-match]");
+    const segment = target.closest<HTMLElement>("[data-motion], [data-audiobook-match], [data-automix-fade-mode]");
     if (segment) {
       const motion = segment.dataset.motion as ReduceMotionMode | undefined;
       const audiobookMatch = segment.dataset.audiobookMatch as AudiobookMatchMode | undefined;
-      if ((!motion && !audiobookMatch) || (motion && motion === draft.reduceMotion) ||
-          (audiobookMatch && audiobookMatch === draft.audiobookMatchMode)) return;
+      const fadeMode = segment.dataset.automixFadeMode as AutomixFadeMode | undefined;
+      if (motion && motion === draft.reduceMotion) return;
+      if (audiobookMatch && audiobookMatch === draft.audiobookMatchMode) return;
+      if (fadeMode && (!AUTOMIX_FADE_OPTIONS.some((option) => option.value === fadeMode) ||
+          fadeMode === draft.automix.fadeMode)) return;
+      if (!motion && !audiobookMatch && !fadeMode) return;
       if (segmentTimer !== null) window.clearTimeout(segmentTimer);
       segmentTimer = window.setTimeout(() => {
         segmentTimer = null;
         if (refreshPending && dialog.open && !dialog.classList.contains("is-closed")) refresh();
       }, SEGMENT_CHOICE_MS);
-      paintChoice(segment, ".segmented", motion ? "[data-motion]" : "[data-audiobook-match]");
+      paintChoice(segment, ".segmented", fadeMode ? "[data-automix-fade-mode]" : motion ? "[data-motion]" : "[data-audiobook-match]");
       placeThumb(true);
-      saveChange(motion ? { reduceMotion: motion } : { audiobookMatchMode: audiobookMatch });
+      if (fadeMode) {
+        saveAutomix({ fadeMode, enabled: fadeMode === "advanced" });
+      } else {
+        saveChange(motion ? { reduceMotion: motion } : { audiobookMatchMode: audiobookMatch! });
+      }
       return;
     }
 
@@ -991,7 +1200,42 @@ export function mountSettings(): void {
   });
 
   body.addEventListener("change", (event) => {
-    const input = event.target as HTMLInputElement;
+    const input = event.target as HTMLInputElement | HTMLSelectElement;
+    const profileNumber = input.dataset.automixProfileNumber;
+    if (profileNumber && input.dataset.profileId) {
+      const number = input.value.trim() === "" ? undefined : Number(input.value);
+      const bounded = number === undefined || !Number.isFinite(number)
+        ? undefined
+        : Math.min(Math.max(Math.round(number), 0), 12000);
+      input.value = bounded === undefined ? "" : String(bounded);
+      const profiles = draft.automix.profiles.map((profile) => profile.id === input.dataset.profileId
+        ? { ...profile, options: { ...profile.options, [profileNumber]: bounded } }
+        : profile);
+      saveAutomix({ profiles });
+      return;
+    }
+    const profileName = input.dataset.automixProfileName;
+    if (profileName) {
+      const name = input.value.trim();
+      const profiles = draft.automix.profiles.map((profile) => profile.id === profileName
+        ? { ...profile, name: name || profile.name }
+        : profile);
+      if (!name) input.value = draft.automix.profiles.find((profile) => profile.id === profileName)?.name ?? "";
+      saveAutomix({ profiles });
+      return;
+    }
+    if (input.dataset.automixNumber) {
+      const key = input.dataset.automixNumber;
+      const [min, max] = AUTOMIX_NUMBER_BOUNDS[key] ?? [0, 12000];
+      const current = draft.automix[key as keyof AutomixSettings];
+      const value = input.value.trim() === "" ? current : Number(input.value);
+      const bounded = typeof value === "number" && Number.isFinite(value)
+        ? Math.min(Math.max(Math.round(value), min), max)
+        : current;
+      input.value = String(bounded);
+      saveAutomix({ [key]: bounded } as Partial<AutomixSettings>);
+      return;
+    }
     if (input.dataset.fontArchive !== undefined) {
       archiveFontIndex = Number(input.value);
       return;
@@ -1015,7 +1259,11 @@ export function mountSettings(): void {
   });
   body.addEventListener("focusout", (event) => {
     const input = event.target as HTMLElement;
-    if ((input.dataset.settingNumber || input.dataset.settingExtensions !== undefined || input.dataset.fontArchive !== undefined || input.dataset.shortcutSearch !== undefined) && refreshPending) {
+    if ((input.dataset.settingNumber || input.dataset.automixNumber !== undefined ||
+      input.dataset.automixProfileNumber !== undefined || input.dataset.automixProfileName !== undefined ||
+      input.dataset.automixNewProfile !== undefined || input.dataset.automixRuleValue !== undefined ||
+      input.dataset.settingExtensions !== undefined || input.dataset.fontArchive !== undefined ||
+      input.dataset.shortcutSearch !== undefined) && refreshPending) {
       window.setTimeout(() => {
         if (refreshPending && dialog.open && !dialog.classList.contains("is-closed")) refresh();
       }, 0);
@@ -1052,6 +1300,31 @@ export function mountSettings(): void {
         } catch (error) {
           setNotice(typeof error === "string" ? error : "Could not open the library folder.");
         }
+        return;
+      }
+      case "automix-create-profile": {
+        const input = body.querySelector<HTMLInputElement>("[data-automix-new-profile]");
+        const name = input?.value.trim();
+        if (!name) {
+          input?.focus();
+          return;
+        }
+        const profile = { id: `automix-${crypto.randomUUID()}`, name, options: {} };
+        saveAutomix({ profiles: [...draft.automix.profiles, profile] });
+        return;
+      }
+      case "automix-add-rule": {
+        const profileId = draft.automix.profiles.length === 1
+          ? draft.automix.profiles[0].id
+          : body.querySelector<HTMLButtonElement>("[data-automix-rule-profile]")?.dataset.value;
+        const kind = body.querySelector<HTMLButtonElement>("[data-automix-rule-kind]")?.dataset.value as AutomixContextKind | undefined;
+        const value = body.querySelector<HTMLInputElement>("[data-automix-rule-value]")?.value.trim();
+        if (!profileId || !value || !kind || kind === "track" ||
+            !draft.automix.profiles.some((profile) => profile.id === profileId)) return;
+        const contextRules = draft.automix.contextRules.filter((rule) =>
+          !(rule.kind === kind && rule.value.trim().toLocaleLowerCase() === value.toLocaleLowerCase()),
+        );
+        saveAutomix({ contextRules: [...contextRules, { kind, value, profileId }] });
         return;
       }
       case "export-analytics":
@@ -1512,7 +1785,8 @@ export function mountSettings(): void {
   onHorizontalSwipe(dialog, (direction) => {
     if (direction === "right") backToCategories();
   }, () => device() !== "desktop" && dialog.open && !dialog.classList.contains("is-closed")
-    && showingDetail && !exportPicker.isOpen && !extensionPicker.isOpen && openSlot === null);
+    && showingDetail && !exportPicker.isOpen && !extensionPicker.isOpen && openSlot === null
+    && settingsPicker.owner === null);
 
   listenForBackdropPress(dialog, () => {
     if (device() === "desktop") {
@@ -1568,6 +1842,7 @@ export function mountSettings(): void {
 
   const dismissPicker = (): void => {
     if (document.documentElement.classList.contains("is-mini-player")) return;
+    settingsPicker.close();
     if (openSlot !== null) {
       setOpenSlot(null);
       if (refreshPending) {
@@ -1711,6 +1986,170 @@ function playbackHtml(settings: Settings, android: boolean): string {
         </span>
       </button>`).join("")}</div>`,
   );
+}
+
+function automixHtml(settings: AutomixSettings, mobile: boolean, nativePlayback: boolean): string {
+  const advanced = section(
+    "Advanced transition controls",
+    `<p class="settings-hint">These options apply when Advanced fade is selected.</p>
+    ${automixNumberRow("transitionLeadMs", "Transition lead", "Begin the transition this long before the end, up to 12 seconds.", settings.transitionLeadMs, "ms")}
+    ${automixNumberRow("silenceThresholdDb", "Silence threshold", "Audio below this level is considered quiet, from -90 to -10 dB.", settings.silenceThresholdDb, "dB")}
+    ${automixNumberRow("minSilenceMs", "Minimum quiet section", "Ignore quiet sections shorter than this.", settings.minSilenceMs, "ms")}
+    ${automixNumberRow("maxLeadingSilenceMs", "Maximum silence at the start", "Limit how much leading silence may be removed.", settings.maxLeadingSilenceMs, "ms")}
+    ${automixNumberRow("maxTrailingSilenceMs", "Maximum silence at the end", "Limit how much trailing silence may be removed.", settings.maxTrailingSilenceMs, "ms")}
+    ${automixSelectRow("Beat mixing", "Choose how often beat-matched transitions are preferred.", "beatMode", settings.beatMode, AUTOMIX_BEAT_OPTIONS)}
+    ${automixNumberRow("tempoTolerancePercent", "Tempo difference", "Maximum tempo difference for a beat match.", settings.tempoTolerancePercent, "%")}
+    ${automixNumberRow("beatConfidencePercent", "Minimum beat confidence", "Reject a beat match below this confidence.", settings.beatConfidencePercent, "%")}
+    ${automixNumberRow("mixLengthBeats", "Mix length", "Target overlap length when a beat match is available.", settings.mixLengthBeats, "beats")}`,
+  );
+  const sampleRate = mobile ? "" : automixSelectRow(
+    "Output sample rate",
+    "Desktop Web Audio playback only. Native playback and unsupported rates use the system default.",
+    "sampleRate",
+    settings.sampleRate,
+    AUTOMIX_SAMPLE_RATE_OPTIONS,
+  );
+
+  const routeHint = nativePlayback
+    ? "Current playback is using a native route, so custom transition timing and output sample rate are not applied."
+    : "Custom transition timing and output sample rate apply to Web Audio playback; native playback keeps its platform behaviour.";
+  return section(
+    "Track fading",
+    `<div class="settings-row is-segmented">
+      <div class="settings-text">
+        <span class="settings-label">Fade mode</span>
+        <span class="settings-hint">Choose no fade, the fixed 300 ms fade, or advanced transitions.</span>
+      </div>
+      ${segmentedHtml("Fade mode", "automix-fade-mode", settings.fadeMode, AUTOMIX_FADE_OPTIONS)}
+    </div>
+    <p class="settings-hint automix-notice">${routeHint} Silence detection and beat matching are not implemented yet, so those choices currently use the selected fade.</p>
+    ${automixSelectRow("Transition type", "Choose whether transitions crossfade or fade out before the next song.", "transitionType", settings.transitionType, AUTOMIX_TRANSITION_OPTIONS)}
+    ${automixNumberRow("durationMs", "Crossfade duration", "Linked fade-in and fade-out length, from 0 to 12 seconds.", settings.durationMs, "ms", !settings.linkFades)}
+    ${automixToggle("linkFades", "Link fade-in and fade-out", "Use one duration for both sides of the transition.", settings.linkFades)}
+    ${automixNumberRow("fadeInMs", "Fade-in duration", "Independent incoming fade length.", settings.fadeInMs, "ms", settings.linkFades)}
+    ${automixNumberRow("fadeOutMs", "Fade-out duration", "Independent outgoing fade length.", settings.fadeOutMs, "ms", settings.linkFades)}
+    ${automixSelectRow("Fade curve", "Choose how quickly each side reaches its target level.", "curve", settings.curve, AUTOMIX_CURVE_OPTIONS)}
+    ${automixToggle("automaticNext", "Automatic next", "Transition when playback advances to the next queued song.", settings.automaticNext)}
+    ${automixToggle("manualSkip", "Manual skip", "Apply the transition when skipping forward or backward.", settings.manualSkip)}
+    ${automixToggle("queueJump", "Queue jumps", "Apply the transition when selecting another queued song.", settings.queueJump)}
+    ${automixNumberRow("shortTrackLimitMs", "Short-track limit", "Do not overlap tracks shorter than this. Set to 0 to disable.", settings.shortTrackLimitMs, "ms")}
+    ${automixToggle("preserveSameAlbum", "Keep consecutive album tracks as-is", "Avoid automatic transitions between consecutive tracks from the same album.", settings.preserveSameAlbum)}
+    ${automixToggle("preserveSameArtist", "Keep consecutive artist tracks as-is", "Avoid transitions between consecutive tracks by the same artist.", settings.preserveSameArtist)}
+    ${automixToggle("preserveShuffledAlbum", "Keep shuffled album order as-is", "Avoid transitions while shuffled playback is moving through an album.", settings.preserveShuffledAlbum)}
+    ${sampleRate}`,
+  ) + advanced + section("Transition profiles", automixProfilesHtml(settings));
+}
+
+function automixToggle(key: AutomixToggleKey, label: string, hint: string, on: boolean): string {
+  return `<div class="settings-row">
+    <div class="settings-text"><span class="settings-label">${escapeHtml(label)}</span><span class="settings-hint">${escapeHtml(hint)}</span></div>
+    <button class="switch${on ? " is-on" : ""}" type="button" role="switch" aria-checked="${on}" data-automix-toggle="${key}" aria-label="${escapeHtml(label)}"><span class="switch-knob"></span></button>
+  </div>`;
+}
+
+function automixSelectRow(
+  label: string,
+  hint: string,
+  key: string,
+  selected: string,
+  options: { value: string; label: string }[],
+): string {
+  const selectedLabel = options.find((option) => option.value === selected)?.label ?? "";
+  return `<div class="settings-row automix-select-row">
+    <div class="settings-text"><span class="settings-label">${escapeHtml(label)}</span><span class="settings-hint">${escapeHtml(hint)}</span></div>
+    <button id="automix-${key}" class="selector-trigger automix-selector-trigger" type="button" data-automix-select="${key}" data-value="${escapeHtml(selected)}" aria-label="${escapeHtml(label)}" aria-expanded="false">
+      <span class="selector-label">${escapeHtml(selectedLabel)}</span><span class="sort-chevron" aria-hidden="true"></span>
+    </button>
+  </div>`;
+}
+
+function automixNumberRow(
+  key: string,
+  label: string,
+  hint: string,
+  value: number,
+  unit: string,
+  disabled = false,
+): string {
+  const [min, max] = AUTOMIX_NUMBER_BOUNDS[key] ?? [0, 12000];
+  return `<div class="settings-row">
+    <div class="settings-text"><label class="settings-label" for="automix-${key}">${escapeHtml(label)}</label><span class="settings-hint">${escapeHtml(hint)}</span></div>
+    <div class="settings-number"><input id="automix-${key}" type="number" inputmode="numeric" min="${min}" max="${max}" step="1" value="${value}" data-automix-number="${key}"${disabled ? " disabled" : ""}><span>${escapeHtml(unit)}</span></div>
+  </div>`;
+}
+
+function automixProfilesHtml(settings: AutomixSettings): string {
+  const profiles = settings.profiles.map((profile) => `
+    <div class="settings-row is-stacked automix-profile">
+      <div class="settings-row">
+        <input class="search" type="text" aria-label="Profile name" value="${escapeHtml(profile.name)}" data-automix-profile-name="${escapeHtml(profile.id)}" maxlength="80">
+        <button class="settings-action-button" type="button" data-automix-remove-profile="${escapeHtml(profile.id)}" aria-label="Delete ${escapeHtml(profile.name)}">Delete</button>
+      </div>
+      ${automixProfileSelect(profile.id, "transitionType", "Transition type", profile.options.transitionType ?? "", AUTOMIX_TRANSITION_OPTIONS)}
+      ${automixProfileNumber(profile.id, "fadeInMs", "Fade-in", profile.options.fadeInMs)}
+      ${automixProfileNumber(profile.id, "fadeOutMs", "Fade-out", profile.options.fadeOutMs)}
+      ${automixProfileSelect(profile.id, "curve", "Fade curve", profile.options.curve ?? "", AUTOMIX_CURVE_OPTIONS)}
+    </div>`).join("");
+  const rules = settings.contextRules.map((rule, index) => {
+    const profile = settings.profiles.find((entry) => entry.id === rule.profileId);
+    const kind = AUTOMIX_CONTEXT_OPTIONS.find((option) => option.value === rule.kind)?.label ?? rule.kind;
+    return `<div class="settings-row">
+      <div class="settings-text"><span class="settings-label">${escapeHtml(kind)}: ${escapeHtml(rule.value)}</span><span class="settings-hint">Uses ${escapeHtml(profile?.name ?? "an unavailable profile")}.</span></div>
+      <button class="settings-action-button" type="button" data-automix-remove-rule="${index}" aria-label="Remove ${escapeHtml(kind)} assignment">Remove</button>
+    </div>`;
+  }).join("");
+  const selectedProfile = settings.profiles[0];
+  const profileSelector = settings.profiles.length > 1
+    ? automixSelectorButton(
+      "Profile to assign",
+      "data-automix-rule-profile",
+      selectedProfile.id,
+      selectedProfile.name,
+    )
+    : "";
+  return `<p class="settings-hint automix-profile-hint">Profiles can be assigned to albums, artists, genres or playlists. Track overrides take precedence.</p>
+    ${profiles}
+    <div class="settings-row is-stacked automix-profile-create">
+      <span class="settings-label">Create a profile</span>
+      <div class="import-field automix-create-field"><input class="import-combo" type="text" data-automix-new-profile placeholder="Profile name" aria-label="New transition profile"><button class="settings-action-button" type="button" data-command="automix-create-profile">Add</button></div>
+    </div>
+    <div class="settings-row is-stacked automix-profile-assign">
+      <span class="settings-label">Assign a profile</span>
+      <div class="import-field automix-assign-field">
+        ${profileSelector}
+        ${automixSelectorButton("Context type", "data-automix-rule-kind", "album", "Album")}
+        <input class="import-combo" type="text" data-automix-rule-value placeholder="Name or playlist ID" aria-label="Context name">
+        <button class="settings-action-button" type="button" data-command="automix-add-rule"${settings.profiles.length === 0 ? " disabled" : ""}>Assign</button>
+      </div>
+    </div>
+    ${rules}
+  `;
+}
+
+function automixProfileSelect(
+  id: string,
+  key: "transitionType" | "curve",
+  label: string,
+  selected: string,
+  options: { value: string; label: string }[],
+): string {
+  const choices = [{ value: "", label: "Use global" }, ...options];
+  const selectedLabel = choices.find((option) => option.value === selected)?.label ?? "Use global";
+  return `<div class="settings-row automix-select-row automix-profile-select-row">
+    <span class="settings-label">${escapeHtml(label)}</span>
+    ${automixSelectorButton(
+      label,
+      `data-automix-profile-select="${key}"`,
+      selected,
+      selectedLabel,
+      `data-profile-id="${escapeHtml(id)}"`,
+    )}
+  </div>`;
+}
+
+function automixProfileNumber(id: string, key: "fadeInMs" | "fadeOutMs", label: string, value: number | undefined): string {
+  return `<div class="settings-row"><label class="settings-label" for="automix-profile-${escapeHtml(id)}-${key}">${escapeHtml(label)}</label>
+    <div class="settings-number"><input id="automix-profile-${escapeHtml(id)}-${key}" type="number" min="0" max="12000" step="1" value="${value ?? ""}" placeholder="Global" data-automix-profile-number="${key}" data-profile-id="${escapeHtml(id)}"><span>ms</span></div></div>`;
 }
 
 function nowPlayingHtml(settings: Settings, android: boolean): string {

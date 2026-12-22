@@ -29,7 +29,7 @@ export function createSelector(host: HTMLElement, options: SelectorOptions = {})
 
   let owner: HTMLElement | null = null;
   let choices: SelectorChoice[] = [];
-  let active = 0;
+  let active = -1;
   let choose: ((value: string) => void) | null = null;
   let timer: number | null = null;
 
@@ -118,7 +118,7 @@ export function createSelector(host: HTMLElement, options: SelectorOptions = {})
       timer = null;
     }
     choices = items;
-    active = Math.max(0, items.findIndex((item) => item.value === selected));
+    active = -1;
     choose = onChoose;
     const nodes: HTMLElement[] = [];
     let group: HTMLElement | null = null;
@@ -200,8 +200,10 @@ export function createSelector(host: HTMLElement, options: SelectorOptions = {})
     if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
       event.preventDefault();
       event.stopPropagation();
+      if (choices.length === 0) return;
       if (event.key === "Home") active = 0;
       else if (event.key === "End") active = choices.length - 1;
+      else if (active < 0) active = event.key === "ArrowDown" ? 0 : choices.length - 1;
       else active = (active + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length;
       highlight();
     } else if (event.key === "Enter" || event.key === " ") {

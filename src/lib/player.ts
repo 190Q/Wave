@@ -1,8 +1,9 @@
-import type { AudioCut, MediaType, Playback, RepeatMode, ShuffleMode, Track } from "../types";
+import type { AudioCut, AutomixFadeCurve, MediaType, Playback, RepeatMode, ShuffleMode, Track } from "../types";
 import { subscribeActivity, uiActive } from "./activity";
 import type { AudioEngine } from "./audio";
+import { automixCurve, automixFadeOutCurve, type ResolvedTransition } from "./automix";
 import { isAndroidPlatform } from "./device";
-import { FADE_MS, smoothstep } from "./fade";
+import { FADE_MS } from "./fade";
 import { shuffledOrder, shuffleInPlace } from "./shuffle";
 
 export interface PlayerSnapshot {
@@ -92,9 +93,11 @@ export class Player {
   /** What the element is actually at, `0` to `1`, while the transport fades. */
   private level = 0;
 
-  private fade: { from: number; to: number; startedAt: number; durationMs: number } | null = null;
+  private fade: { from: number; to: number; startedAt: number; durationMs: number; curve: AutomixFadeCurve } | null = null;
   private fadeFrame: number | null = null;
   private progressFrame: number | null = null;
+  private transitionTimer: number | null = null;
+  private automaticTransitionKey: string | null = null;
 
   private readonly changeListeners = new Set<ChangeListener>();
   private readonly progressListeners = new Set<ProgressListener>();
@@ -111,6 +114,12 @@ export class Player {
     private readonly allowPlaybackModes?: (trackId: string) => boolean,
     private readonly shuffleMode: () => ShuffleMode = () => "no-repeats",
     private readonly trackOf: (trackId: string) => Track | undefined = () => undefined,
+    private readonly transitionPolicy?: (
+      fromId: string,
+      toId: string,
+      trigger: "automatic" | "manual" | "queue",
+      shuffled: boolean,
+    ) => ResolvedTransition | undefined,
   ) {
     this.engine = engine;
     this.sourceOf = sourceOf;
@@ -119,6 +128,7 @@ export class Player {
     subscribeActivity(this.settleLevelIfHidden);
     this.engine.onTimeUpdate(() => {
       if (uiActive()) {
+        this.maybeStartAutomaticTransition();
         this.emitProgress();
       }
     });
@@ -344,8 +354,8 @@ export class Player {
 
   playAt(index: number): void {
     if (index < 0 || index >= this.order.length) return;
-    this.moveCursor(index);
-    this.startCurrent();
+    const transition = this.transitionTo(this.order[index], "queue");
+    this.switchTo(index, transition, 0, true);
   }
 
   moveTo(trackId: string): void {
@@ -355,10 +365,8 @@ export class Player {
 
   moveToIndex(index: number): void {
     if (index < 0 || index >= this.order.length) return;
-    this.moveCursor(index);
-    this.loadCurrent(this.playing, 0);
-    this.emitChange();
-    this.emitProgress();
+    const transition = this.transitionTo(this.order[index], "queue");
+    this.switchTo(index, transition, 0, this.playing);
   }
 
   play(): void {
@@ -417,6 +425,7 @@ export class Player {
   }
 
   pause(rewindOnPause = true): void {
+    this.cancelScheduledTransition(true);
     const interrupted = this.resumeAfterInterruption || (this.playing && !this.engine.isPlaying);
     this.resumeAfterInterruption = false;
     if (!this.playing) {
@@ -441,6 +450,7 @@ export class Player {
     if (!this.playing) {
       return;
     }
+    this.cancelScheduledTransition(true);
     this.sampleListening();
     this.playing = false;
     this.resumeAfterInterruption = true;
@@ -491,6 +501,7 @@ export class Player {
   }
 
   finishTransitions(): void {
+    this.cancelScheduledTransition(true);
     this.engine.finishTransitions();
     this.stopFade();
     this.level = this.targetLevel();
@@ -503,7 +514,7 @@ export class Player {
       return;
     }
     if (this.stepChapter?.(1)) return;
-    this.advance();
+    this.advance("manual");
   }
 
   private modesAllowed(): boolean {
@@ -517,15 +528,14 @@ export class Player {
     }
   }
 
-  private advance(): void {
+  private advance(trigger: "automatic" | "manual" = "manual"): void {
     if (this.cursor + 1 < this.order.length) {
-      this.moveCursor(this.cursor + 1);
-      this.travel += 1;
-      this.startCurrent();
+      const index = this.cursor + 1;
+      const transition = this.transitionTo(this.order[index], trigger);
+      this.switchTo(index, transition, 1, true);
     } else if (this.repeat === "all" && this.modesAllowed()) {
-      this.moveCursor(0);
-      this.travel += 1;
-      this.startCurrent();
+      const transition = this.transitionTo(this.order[0], trigger);
+      this.switchTo(0, transition, 1, true);
     }
   }
 
@@ -535,17 +545,18 @@ export class Player {
     }
     if (this.stepChapter?.(-1)) return;
     if (this.cursor > 0) {
-      this.moveCursor(this.cursor - 1);
-      this.travel -= 1;
-      this.startCurrent();
+      const index = this.cursor - 1;
+      const transition = this.transitionTo(this.order[index], "manual");
+      this.switchTo(index, transition, -1, true);
     } else if (this.repeat === "all" && this.modesAllowed()) {
-      this.moveCursor(this.order.length - 1);
-      this.travel -= 1;
-      this.startCurrent();
+      const index = this.order.length - 1;
+      const transition = this.transitionTo(this.order[index], "manual");
+      this.switchTo(index, transition, -1, true);
     }
   }
 
   seek(positionMs: number): void {
+    this.cancelScheduledTransition(true);
     this.pauseRewindPosition = null;
     if (!this.playing && this.engine.isPlaying) this.engine.pause();
     this.sampleListening();
@@ -620,6 +631,7 @@ export class Player {
     if (this.order.includes(trackId)) {
       return;
     }
+    this.cancelScheduledTransition(true);
     this.order.push(trackId);
     if (!this.sourceOrder.includes(trackId)) this.sourceOrder.push(trackId);
     this.orderRevision += 1;
@@ -631,6 +643,7 @@ export class Player {
     if (this.order.includes(trackId)) {
       return;
     }
+    this.cancelScheduledTransition(true);
     this.order.splice(this.cursor + 1, 0, trackId);
     if (!this.sourceOrder.includes(trackId)) this.sourceOrder.push(trackId);
     this.orderRevision += 1;
@@ -641,6 +654,7 @@ export class Player {
     if (!this.order.includes(trackId) && !this.sourceOrder.includes(trackId)) {
       return;
     }
+    this.cancelScheduledTransition(true);
     const previouslyAllowed = this.modesAllowed();
     const wasCurrent = this.currentId === trackId;
     if (wasCurrent) {
@@ -669,7 +683,7 @@ export class Player {
   /** The track ran out: move on, or stop at the end of the queue. */
   handleEnded(): void {
     if (this.cursor + 1 < this.order.length || (this.repeat === "all" && this.modesAllowed())) {
-      this.advance();
+      this.advance("automatic");
     } else {
       this.finish();
     }
@@ -685,6 +699,7 @@ export class Player {
       return;
     }
 
+    this.cancelScheduledTransition(true);
     const position = this.engine.positionMs;
     this.sampleListening();
     this.resumeAfterInterruption = false;
@@ -707,6 +722,7 @@ export class Player {
 
   /** The current track could not be played. */
   handleError(): void {
+    this.cancelScheduledTransition(false);
     this.sampleListening();
     this.stopFade();
     this.playing = false;
@@ -719,6 +735,7 @@ export class Player {
   }
 
   private moveCursor(index: number): void {
+    this.automaticTransitionKey = null;
     const previouslyAllowed = this.modesAllowed();
     this.cursor = index;
     if (this.shuffle && previouslyAllowed !== this.modesAllowed()) {
@@ -738,7 +755,9 @@ export class Player {
     this.orderRevision += 1;
   }
 
-  private loadCurrent(autoplay: boolean, positionMs = 0): void {
+  private loadCurrent(autoplay: boolean, positionMs = 0, transition?: ResolvedTransition): void {
+    this.cancelScheduledTransition(false);
+    this.automaticTransitionKey = null;
     this.sampleListening();
     this.pauseRewindPosition = null;
     const id = this.currentId;
@@ -768,26 +787,85 @@ export class Player {
 
     this.loadedId = id;
     this.pendingNativeState = autoplay;
+    const transitionFadeOutMs = transition?.mode === "none" ? 0
+      : transition?.enabled ? transition.fadeOutMs : FADE_MS;
+    const transitionCurve = transition?.enabled ? transition.curve : "smoothstep";
     this.engine.load(source.path, {
       autoplay, positionMs, audioCuts: source.audioCuts,
       sourceDurationMs: source.sourceDurationMs, audioCutError: source.audioCutError,
       mediaType: source.mediaType, queueCursor: this.cursor,
+      ...(transition ? { fadeOutMs: transitionFadeOutMs, fadeCurve: transitionCurve } : {}),
     });
     this.resetListeningClock();
 
     if (autoplay) {
       this.startClock();
-      this.startFade(this.targetLevel());
+      this.startFade(
+        this.targetLevel(),
+        transition?.mode === "none" ? 0 : transition?.enabled ? transition.fadeInMs : FADE_MS,
+        transitionCurve,
+      );
     }
   }
 
   /** Starts the current track from its head, keeping the playing state. */
-  private startCurrent(): void {
+  private startCurrent(transition?: ResolvedTransition): void {
     this.playing = true;
     this.pendingNativeState = true;
-    this.loadCurrent(true);
+    this.loadCurrent(true, 0, transition);
     this.emitChange();
     this.emitProgress();
+  }
+
+  private switchTo(index: number, transition: ResolvedTransition | undefined, travel: number, autoplay: boolean): void {
+    this.sampleFadeLevel();
+    const fromId = this.currentId;
+    const toId = this.order[index];
+    const remainingMs = Math.max(0, this.currentDurationMs - this.positionMs);
+    const fadeOutMs = transition ? Math.min(transition.fadeOutMs, remainingMs) : 0;
+    if (
+      autoplay && this.playing && this.engine.isPlaying && this.level > 0 &&
+      transition?.enabled && transition.type === "fade-then-cut" && fadeOutMs > 0 &&
+      fromId && fromId !== toId
+    ) {
+      this.cancelScheduledTransition(true);
+      const fromCursor = this.cursor;
+      const revision = this.orderRevision;
+      this.startFade(0, fadeOutMs, transition.curve);
+      let timer: number;
+      timer = window.setTimeout(() => {
+        if (this.transitionTimer !== timer) return;
+        this.transitionTimer = null;
+        const stillCurrent = this.currentId === fromId && this.cursor === fromCursor &&
+          this.orderRevision === revision && this.order[index] === toId && this.playing;
+        if (!stillCurrent) {
+          this.automaticTransitionKey = null;
+          if (this.currentId === fromId && this.playing) this.startFade(this.targetLevel());
+          return;
+        }
+
+        this.automaticTransitionKey = null;
+        this.stopFade();
+        this.level = 0;
+        this.applyLevel();
+        this.moveCursor(index);
+        this.travel += travel;
+        this.startCurrent(transition);
+      }, fadeOutMs);
+      this.transitionTimer = timer;
+      return;
+    }
+
+    this.cancelScheduledTransition(true);
+    this.moveCursor(index);
+    this.travel += travel;
+    if (autoplay) {
+      this.startCurrent(transition);
+    } else {
+      this.loadCurrent(false, 0, transition);
+      this.emitChange();
+      this.emitProgress();
+    }
   }
 
   private finish(): void {
@@ -805,6 +883,47 @@ export class Player {
   private atEnd(): boolean {
     const duration = this.currentDurationMs;
     return duration > 0 && this.engine.positionMs >= duration - END_SLACK_MS;
+  }
+
+  private transitionTo(
+    toId: string,
+    trigger: "automatic" | "manual" | "queue",
+  ): ResolvedTransition | undefined {
+    const fromId = this.currentId;
+    return fromId && fromId !== toId
+      ? this.transitionPolicy?.(fromId, toId, trigger, this.shuffle)
+      : undefined;
+  }
+
+  private maybeStartAutomaticTransition(): void {
+    const fromId = this.currentId;
+    if (!this.playing || !fromId || this.transitionTimer !== null) return;
+    const toId = this.cursor + 1 < this.order.length
+      ? this.order[this.cursor + 1]
+      : this.repeat === "all" && this.modesAllowed() ? this.order[0] : undefined;
+    if (!toId) return;
+    const transition = this.transitionTo(toId, "automatic");
+    if (!transition?.enabled) return;
+    const duration = this.currentDurationMs;
+    const fadeLead = transition.type === "fade-then-cut"
+      ? transition.fadeOutMs : Math.max(transition.fadeInMs, transition.fadeOutMs);
+    if (duration <= 0 || duration - this.positionMs > Math.max(fadeLead, transition.leadMs)) return;
+    const key = `${fromId}:${toId}:${this.orderRevision}`;
+    if (this.automaticTransitionKey === key) return;
+    this.automaticTransitionKey = key;
+    this.advance("automatic");
+  }
+
+  private cancelScheduledTransition(restoreLevel: boolean): void {
+    if (this.transitionTimer === null) return;
+    window.clearTimeout(this.transitionTimer);
+    this.transitionTimer = null;
+    this.automaticTransitionKey = null;
+    if (restoreLevel) {
+      this.stopFade();
+      this.level = this.targetLevel();
+      this.applyLevel();
+    }
   }
 
   /** The level the element settles at: silent while manually paused or muted. */
@@ -842,9 +961,9 @@ export class Player {
   }
 
   /** Moves the level to its target over a moment, rather than in one step. */
-  private startFade(to: number): void {
+  private startFade(to: number, durationMs = FADE_MS, curve: AutomixFadeCurve = "smoothstep"): void {
     const from = this.level;
-    if (from === to || !uiActive()) {
+    if (from === to || durationMs <= 0 || !uiActive()) {
       this.stopFade();
       this.level = to;
       this.applyLevel();
@@ -856,7 +975,8 @@ export class Player {
       from,
       to,
       startedAt: performance.now(),
-      durationMs: FADE_MS,
+      durationMs,
+      curve,
     };
     if (this.fadeFrame === null) {
       this.fadeFrame = requestAnimationFrame(this.stepFade);
@@ -871,7 +991,7 @@ export class Player {
     }
 
     const progress = Math.min((now - fade.startedAt) / fade.durationMs, 1);
-    this.level = fade.from + (fade.to - fade.from) * smoothstep(progress);
+    this.level = this.fadeLevel(fade, progress);
     this.applyLevel();
 
     if (progress < 1) {
@@ -883,6 +1003,21 @@ export class Player {
     this.settleFade();
   };
 
+  private sampleFadeLevel(): void {
+    const fade = this.fade;
+    if (!fade) return;
+    const progress = Math.max(0, Math.min((performance.now() - fade.startedAt) / fade.durationMs, 1));
+    this.level = this.fadeLevel(fade, progress);
+    this.applyLevel();
+    if (progress >= 1) this.stopFade();
+  }
+
+  private fadeLevel(fade: NonNullable<Player["fade"]>, progress: number): number {
+    return fade.to < fade.from
+      ? fade.to + (fade.from - fade.to) * automixFadeOutCurve(progress, fade.curve)
+      : fade.from + (fade.to - fade.from) * automixCurve(progress, fade.curve);
+  }
+
   /** The page went away, so a fade that is still running is finished here. */
   private readonly settleLevelIfHidden = (): void => {
     if (uiActive()) {
@@ -893,6 +1028,7 @@ export class Player {
       this.syncProgressClock();
       return;
     }
+    this.cancelScheduledTransition(true);
     this.syncProgressClock();
     this.sampleListening();
     const to = this.fade?.to ?? this.targetLevel();

@@ -52,6 +52,68 @@
   gap: 0.65rem;
 }
 
+.track-editor-automix {
+  display: grid;
+  gap: 0.7rem;
+  min-width: 0;
+  margin: 1rem 0 0;
+  padding: 0.8rem;
+  border: 0.0625rem solid rgb(255 255 255 / 0.12);
+  border-radius: 0.7rem;
+}
+
+.track-editor-automix legend {
+  padding: 0 0.35rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.track-editor-inherit {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+}
+
+.track-editor-automix-fields {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.track-editor-automix-fields label {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.track-editor-automix-fields input:not([type="checkbox"]),
+.track-editor-automix-fields select {
+  width: 100%;
+  min-width: 0;
+  padding: 0.55rem 0.65rem;
+  border: 0.0625rem solid rgb(255 255 255 / 0.12);
+  border-radius: 0.5rem;
+  background: var(--raise);
+  color: var(--text);
+  font: inherit;
+}
+
+.track-editor-automix-fields input[type="checkbox"],
+.track-editor-inherit input {
+  accent-color: var(--accent);
+}
+
+.track-editor-automix-fields :disabled {
+  opacity: 0.45;
+}
+
 [data-touch="true"] .track-editor-fields input {
+  font-size: 1rem;
+}
+
+[data-touch="true"] .track-editor-automix-fields input:not([type="checkbox"]),
+[data-touch="true"] .track-editor-automix-fields select {
   font-size: 1rem;
 }

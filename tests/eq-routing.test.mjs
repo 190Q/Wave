@@ -44,7 +44,11 @@ class FakeContext {
   analysers = [];
   onstatechange = null;
 
-  constructor(options) { this.options = options; FakeContext.instances.push(this); }
+  constructor(options) {
+    this.options = options;
+    if (options?.sampleRate) this.sampleRate = options.sampleRate;
+    FakeContext.instances.push(this);
+  }
   createGain() { const gain = new FakeNode(); this.gains.push(gain); return gain; }
   createDynamicsCompressor() { const node = new FakeNode(); this.limiters.push(node); return node; }
   createAnalyser() { const node = new FakeNode(); this.analysers.push(node); return node; }
@@ -99,6 +103,44 @@ test("the equalizer leaves the audio context defaults unchanged without options"
   const eq = new EqChain();
   eq.apply(settings());
   assert.equal(FakeContext.instances.at(-1).options, undefined);
+});
+
+test("a fixed Automix sample rate routes desktop playback without enabling the equalizer", async () => {
+  const eq = new EqChain({ latencyHint: "playback" });
+  const first = { crossOrigin: "anonymous", paused: false };
+  eq.attach(first);
+  eq.apply({ ...settings(false), automix: { sampleRate: "96000" } });
+  const context = FakeContext.instances.at(-1);
+  assert.deepEqual(context.options, { latencyHint: "playback", sampleRate: 96000 });
+  assert.equal(eq.canBypass, false);
+  assert.equal(eq.live, false);
+  context.finishResume();
+  await Promise.resolve();
+  assert.deepEqual(context.sources, [first]);
+
+  eq.detach(first);
+  eq.apply({ ...settings(false), automix: { sampleRate: "44100" } });
+  const replacement = FakeContext.instances.at(-1);
+  assert.notEqual(replacement, context);
+  assert.equal(context.state, "closed");
+  assert.deepEqual(replacement.options, { latencyHint: "playback", sampleRate: 44100 });
+
+  const second = { crossOrigin: "anonymous", paused: false };
+  eq.attach(second);
+  replacement.finishResume();
+  await Promise.resolve();
+  assert.deepEqual(replacement.sources, [second]);
+  assert.equal(eq.live, false);
+});
+
+test("Automatic and Not converted leave sample-rate routing to the system", () => {
+  for (const sampleRate of ["automatic", "not-converted"]) {
+    const before = FakeContext.instances.length;
+    const eq = new EqChain();
+    eq.apply({ ...settings(false), automix: { sampleRate } });
+    assert.equal(eq.canBypass, true);
+    assert.equal(FakeContext.instances.length, before);
+  }
 });
 
 test("disabling or blocking EQ keeps a unity path without filters or limiter", async () => {

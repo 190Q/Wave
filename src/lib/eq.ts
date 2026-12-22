@@ -77,6 +77,7 @@ export class EqChain {
   private settings: Settings | null = null;
   private blocked: EqBlocked = null;
   private preampDbValue = 0;
+  private requestedSampleRate: number | null = null;
 
   /** The shape the chain is currently wired in, so it is only rebuilt when it moves. */
   private wiring = "";
@@ -114,8 +115,12 @@ export class EqChain {
     return this.blocked === null && this.settings?.eqEnabled === true;
   }
 
+  private get shouldRoute(): boolean {
+    return this.blocked === null && (this.enabled || this.requestedSampleRate !== null);
+  }
+
   get canBypass(): boolean {
-    return !this.enabled;
+    return !this.shouldRoute;
   }
 
   hasSource(element: HTMLAudioElement): boolean {
@@ -183,7 +188,7 @@ export class EqChain {
   /** Wakes the context, which a browser may have started suspended. */
   resume(): void {
     const context = this.context;
-    if (!context || (!this.enabled && this.canBypass && this.sources.size === 0 && this.directInputs === 0)) {
+    if (!context || (!this.shouldRoute && this.sources.size === 0 && this.directInputs === 0)) {
       return;
     }
     if (context.state === "running") {
@@ -265,7 +270,7 @@ export class EqChain {
     element.addEventListener?.("ended", this.pauseIfIdle);
     this.route(element);
     this.notifyStatus();
-    if (this.enabled && this.context?.state !== "running") {
+    if (this.shouldRoute && this.context?.state !== "running") {
       this.resume();
     }
   }
@@ -317,7 +322,18 @@ export class EqChain {
     this.settings = settings;
     this.curveDirty = true;
 
-    if (!this.enabled) {
+    const sampleRate = Number(settings.automix?.sampleRate);
+    const nextSampleRate = Number.isFinite(sampleRate) && sampleRate >= 8000 && sampleRate <= 384000
+      ? sampleRate : null;
+    if (nextSampleRate !== this.requestedSampleRate) {
+      this.requestedSampleRate = nextSampleRate;
+      if (this.context) {
+        this.sources.clear();
+        this.close();
+      }
+    }
+
+    if (!this.shouldRoute) {
       if (this.context) {
         this.rebuild();
         this.applyPreamp();
@@ -419,7 +435,10 @@ export class EqChain {
 
     let context: AudioContext;
     try {
-      context = new constructor(this.contextOptions);
+      const options = this.requestedSampleRate === null
+        ? this.contextOptions
+        : { ...this.contextOptions, sampleRate: this.requestedSampleRate };
+      context = new constructor(options);
     } catch {
       this.blocked = "unsupported";
       return false;
@@ -481,7 +500,7 @@ export class EqChain {
 
   /** Builds a source node for an element, once, and feeds it into the chain. */
   private route(element: HTMLAudioElement): void {
-    if (!this.enabled || !this.start()) {
+    if (!this.shouldRoute || !this.start()) {
       return;
     }
     if (this.sources.has(element)) {

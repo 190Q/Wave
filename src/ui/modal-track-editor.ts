@@ -1,6 +1,6 @@
 import { device, isTouch } from "../lib/device";
-import { editTrack, getState } from "../lib/state";
-import type { TrackMetadata } from "../types";
+import { editTrack, getState, updateSettings } from "../lib/state";
+import type { AutomixFadeCurve, AutomixTrackOverride, AutomixTransitionType, TrackMetadata } from "../types";
 import { claimOverlay, listenForBackdropPress, releaseOverlay } from "./overlay-coordinator";
 
 const DIALOG_MS = 220;
@@ -23,6 +23,15 @@ export function mountTrackEditor(): void {
 
   const field = (name: keyof TrackMetadata): HTMLInputElement =>
     form.elements.namedItem(name) as HTMLInputElement;
+  const automixField = <T extends HTMLInputElement | HTMLSelectElement>(name: string): T =>
+    form.elements.namedItem(name) as T;
+  const automixControls = form.querySelector<HTMLElement>(".track-editor-automix-fields");
+  const syncAutomixControls = (): void => {
+    const inherited = automixField<HTMLInputElement>("automixInherit").checked;
+    for (const control of automixControls?.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select") ?? []) {
+      control.disabled = inherited;
+    }
+  };
   let currentId: string | null = null;
   let saving = false;
   let closeTimer: number | null = null;
@@ -55,6 +64,16 @@ export function mountTrackEditor(): void {
     for (const name of ["title", "artist", "album", "albumArtist", "genre", "year", "trackNo", "discNo"] as const) {
       field(name).value = String(track[name] ?? "");
     }
+    const override = getState().settings.automix.trackOverrides[trackId];
+    automixField<HTMLInputElement>("automixInherit").checked = !override;
+    automixField<HTMLInputElement>("automixEnabled").checked = override?.enabled ?? true;
+    automixField<HTMLSelectElement>("automixTransitionType").value = override?.options.transitionType ?? "";
+    automixField<HTMLInputElement>("automixFadeInMs").value = override?.options.fadeInMs === undefined
+      ? "" : String(override.options.fadeInMs);
+    automixField<HTMLInputElement>("automixFadeOutMs").value = override?.options.fadeOutMs === undefined
+      ? "" : String(override.options.fadeOutMs);
+    automixField<HTMLSelectElement>("automixCurve").value = override?.options.curve ?? "";
+    syncAutomixControls();
     field("title").setCustomValidity("");
     error.hidden = true;
     error.textContent = "";
@@ -112,12 +131,37 @@ export function mountTrackEditor(): void {
       trackNo: number("trackNo"),
       discNo: number("discNo"),
     };
+    const inheritAutomix = automixField<HTMLInputElement>("automixInherit").checked;
+    const options: AutomixTrackOverride["options"] = {};
+    const transitionType = automixField<HTMLSelectElement>("automixTransitionType").value;
+    const curve = automixField<HTMLSelectElement>("automixCurve").value;
+    const fadeInMs = automixField<HTMLInputElement>("automixFadeInMs").value;
+    const fadeOutMs = automixField<HTMLInputElement>("automixFadeOutMs").value;
+    if (transitionType) options.transitionType = transitionType as AutomixTransitionType;
+    if (curve) options.curve = curve as AutomixFadeCurve;
+    if (fadeInMs !== "") options.fadeInMs = Number(fadeInMs);
+    if (fadeOutMs !== "") options.fadeOutMs = Number(fadeOutMs);
     saving = true;
     save.disabled = true;
     cancel.disabled = true;
     error.hidden = true;
     void editTrack(currentId, metadata)
-      .then(close)
+      .then(async () => {
+        const automix = getState().settings.automix;
+        const trackOverrides = { ...automix.trackOverrides };
+        if (inheritAutomix) {
+          delete trackOverrides[currentId!];
+        } else {
+          trackOverrides[currentId!] = {
+            enabled: automixField<HTMLInputElement>("automixEnabled").checked,
+            options,
+          };
+        }
+        if (!(await updateSettings({ automix: { ...automix, trackOverrides } }))) {
+          throw new Error("Song details were saved, but the Automix override could not be saved.");
+        }
+        close();
+      })
       .catch((reason: unknown) => {
         error.textContent = reason instanceof Error ? reason.message : String(reason);
         error.hidden = false;
@@ -130,4 +174,5 @@ export function mountTrackEditor(): void {
   });
 
   field("title").addEventListener("input", () => field("title").setCustomValidity(""));
+  automixField<HTMLInputElement>("automixInherit").addEventListener("change", syncAutomixControls);
 }

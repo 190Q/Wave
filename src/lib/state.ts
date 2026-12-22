@@ -69,6 +69,8 @@ import { AudioEngine, trackAudioPath } from "./audio";
 import { mountAudioWatchdog } from "./audio-watchdog";
 import { audiobookRewindMs, chapterIndex, playbackChapters, type PlaybackChapter } from "./audiobook";
 import { mediaTypeOf } from "./audiobook-identification";
+import { DEFAULT_AUTOMIX_SETTINGS, effectiveAutomixSampleRate, transitionFor as resolveTransition } from "./automix";
+import type { ResolvedTransition } from "./automix";
 import type { EqProfile } from "./autoeq";
 import { COLLECTION_FILTERS, audiobookCollectionId, buildCollections, findCollection, isUnknownCollection, sortAlbumTracks } from "./collections";
 import { FALLBACK_COLOUR, colourFromId, isUsableAccent } from "./colour";
@@ -579,6 +581,13 @@ const state: AppState = {
     eqPresets: [],
     eqActivePresetId: null,
     eqContextRules: [],
+    automix: {
+      ...DEFAULT_AUTOMIX_SETTINGS,
+      sampleRate: effectiveAutomixSampleRate(DEFAULT_AUTOMIX_SETTINGS, device() !== "desktop" || isAndroidPlatform),
+      profiles: [],
+      contextRules: [],
+      trackOverrides: {},
+    },
   },
   filter: "all",
   query: "",
@@ -678,11 +687,16 @@ function applySettingsFields(
     }
   }
   const previous = state.settings;
-  state.settings = { ...state.settings, ...patch };
+  state.settings = {
+    ...state.settings,
+    ...patch,
+    automix: { ...DEFAULT_AUTOMIX_SETTINGS, ...state.settings.automix, ...patch.automix },
+  };
   syncAudiobookIdentification(previous);
   if (previous.shuffleMode !== state.settings.shuffleMode) player.refreshShuffle();
   syncNativePlaybackSettings();
   applyEqualiser();
+  reloadForSampleRateChange(previous);
 }
 
 function applyPlaylists(playlists: Playlist[]): void {
@@ -970,6 +984,14 @@ function applyEqualiser(): void {
   nativeAudio.send({ type: "equaliser", settings });
 }
 
+function reloadForSampleRateChange(previous: Settings): void {
+  if (previous.automix.sampleRate === state.settings.automix.sampleRate ||
+      nativeAudio || linuxNativeAudio?.active || linuxNativeAudio?.pending || !state.ready) {
+    return;
+  }
+  player.reloadCurrent();
+}
+
 let audioStreamBase: string | null = null;
 
 const metadataCleanup = new Map<string, string>();
@@ -1015,7 +1037,7 @@ function handleCorsRefused(): void {
   player.reloadCurrent();
 }
 
-export const player = new Player(engine, (trackId) => {
+export const player: Player = new Player(engine, (trackId) => {
   const track = state.tracksById.get(trackId);
   return track
     ? {
@@ -1032,7 +1054,20 @@ export const player = new Player(engine, (trackId) => {
   if (nativeAudio?.usesNativePlayer || linuxNativeAudio?.active || linuxNativeAudio?.pending) return 0;
   return audiobookRewindMs(state.tracksById.get(trackId), state.settings);
 }, (direction) => stepAudiobookChapter(direction), (trackId) => audiobookModesAllowed(state.tracksById.get(trackId)),
-  () => state.settings.shuffleMode ?? "no-repeats", (trackId) => state.tracksById.get(trackId));
+  () => state.settings.shuffleMode ?? "no-repeats", (trackId) => state.tracksById.get(trackId),
+  (fromId, toId, trigger, shuffled): ResolvedTransition | undefined => {
+    if (nativeAudio?.usesNativePlayer || linuxNativeAudio?.active || linuxNativeAudio?.pending) {
+      return undefined;
+    }
+    const playlistId = player.snapshot().sourceId;
+    return resolveTransition(
+      state.settings.automix,
+      { track: state.tracksById.get(fromId), playlistId },
+      { track: state.tracksById.get(toId), playlistId },
+      trigger,
+      shuffled,
+    );
+  });
 
 player.onChange(ensureCurrentChapters);
 subscribe(ensureCurrentChapters);
@@ -4552,11 +4587,24 @@ export async function ensureLyrics(track: Track | undefined): Promise<void> {
 }
 
 function applyPersisted(next: PersistedState, settings = false, likes = false, playlists = false, bookmarks = false): void {
+  let previousSettings: Settings | null = null;
   if (settings && next.settings) {
     confirmedSettings = next.settings;
     const previous = state.settings;
+    previousSettings = previous;
     state.settings = {
       ...next.settings,
+      automix: {
+        ...DEFAULT_AUTOMIX_SETTINGS,
+        ...next.settings.automix,
+        sampleRate: effectiveAutomixSampleRate({
+          ...DEFAULT_AUTOMIX_SETTINGS,
+          ...next.settings.automix,
+        }, device() !== "desktop" || isAndroidPlatform),
+        profiles: next.settings.automix?.profiles ?? [],
+        contextRules: next.settings.automix?.contextRules ?? [],
+        trackOverrides: next.settings.automix?.trackOverrides ?? {},
+      },
       ...eqUnsaved,
       ...(volumeUnsaved ? { volume: player.snapshot().volume } : {}),
     };
@@ -4589,6 +4637,7 @@ function applyPersisted(next: PersistedState, settings = false, likes = false, p
   applyColours(next.artworkColours ?? {});
   refreshCollections();
   applyEqualiser();
+  if (previousSettings) reloadForSampleRateChange(previousSettings);
 }
 
 /** True when two sets of likes hold the same songs. */

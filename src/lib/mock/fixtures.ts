@@ -8,6 +8,7 @@ import type {
   Track,
   WindowGeometry,
 } from "../../types";
+import { DEFAULT_AUTOMIX_SETTINGS } from "../automix";
 import { hashText } from "./hash";
 
 /** The folder the fixture pretends to have been scanned from. */
@@ -152,6 +153,12 @@ function defaultSettings(): Settings {
     eqPresets: [],
     eqActivePresetId: null,
     eqContextRules: [],
+    automix: {
+      ...DEFAULT_AUTOMIX_SETTINGS,
+      profiles: [],
+      contextRules: [],
+      trackOverrides: {},
+    },
   };
 }
 

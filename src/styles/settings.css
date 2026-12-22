@@ -279,6 +279,60 @@
   background: var(--surface);
 }
 
+.settings-category[data-settings-page="automix"] {
+  container-type: inline-size;
+}
+
+.settings-category[data-settings-page="automix"] .settings-row.is-segmented {
+  row-gap: 0.25rem;
+}
+
+.automix-notice {
+  margin: 0 0 0.5rem;
+}
+
+.automix-profile-hint {
+  margin-bottom: 0.5rem;
+}
+
+.automix-profile > .settings-row {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.automix-create-field .settings-action-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  height: 1.75rem;
+  padding: 0 0.6rem;
+}
+
+.automix-select-row {
+  align-items: flex-start;
+  row-gap: 0.25rem;
+}
+
+.automix-select-row .settings-text {
+  min-width: min(100%, 16rem);
+}
+
+.automix-selector-trigger {
+  flex: 0 1 17rem;
+  width: 100%;
+}
+
+.automix-assign-field {
+  flex-wrap: wrap;
+}
+
+.automix-assign-field .automix-selector-trigger,
+.automix-assign-field .import-combo {
+  flex: 1 1 12rem;
+}
+
 .settings-font-error {
   margin-top: 0.5rem;
   color: var(--danger);
@@ -314,7 +368,6 @@
 
 .slot-trigger {
   flex: 1;
-  min-height: 2.1rem;
 }
 
 .slot-row:not(.is-set) .selector-label {
@@ -551,7 +604,6 @@
   }
 }
 
-:is([data-touch="true"], [data-device="linuxPhone"]) .slot-trigger,
 :is([data-touch="true"], [data-device="linuxPhone"]) .slot-clear,
 :is([data-touch="true"], [data-device="linuxPhone"]) .slot-action,
 :is([data-touch="true"], [data-device="linuxPhone"]) .slot-selector .selector-option,
@@ -623,4 +675,21 @@
   font-size: 0.75rem;
   color: var(--danger);
   overflow-wrap: anywhere;
+}
+
+@container (max-width: 38rem) {
+  .automix-select-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .automix-select-row .settings-text,
+  .automix-select-row .automix-selector-trigger {
+    flex: none;
+    width: 100%;
+  }
+
+  .automix-assign-field > * {
+    flex: 1 1 100%;
+  }
 }

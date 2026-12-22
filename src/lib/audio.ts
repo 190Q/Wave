@@ -1,7 +1,8 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 
-import type { AudioCut, MediaType } from "../types";
+import type { AudioCut, AutomixFadeCurve, MediaType } from "../types";
 import { subscribeActivity, uiActive } from "./activity";
+import { automixFadeOutCurve } from "./automix";
 import { FADE_MS, smoothstep } from "./fade";
 import { editedTime, sourceTime, validateCuts } from "./song-edit";
 
@@ -35,6 +36,8 @@ export interface LoadOptions {
   audioCutError?: string | null;
   mediaType?: MediaType;
   queueCursor?: number;
+  fadeOutMs?: number;
+  fadeCurve?: AutomixFadeCurve;
 }
 
 export interface CutPreviewHandlers {
@@ -370,7 +373,7 @@ export class AudioEngine {
     this.loadedPath = path;
     this.loadedCuts = audioCuts.map((cut) => ({ ...cut }));
     this.loadedSourceDurationMs = sourceDurationMs;
-    this.swap();
+    this.swap(options.fadeOutMs ?? FADE_MS, options.fadeCurve ?? "smoothstep");
     this.elementLoaded = false;
     this.elementPlayed = false;
     this.waitingAt = null;
@@ -594,9 +597,9 @@ export class AudioEngine {
   }
 
   /** Takes a silent element, handing an audible one over to the cross-fade. */
-  private swap(): void {
+  private swap(fadeOutMs = FADE_MS, fadeCurve: AutomixFadeCurve = "smoothstep"): void {
     if (!this.el.paused || this.previews.get(this.el)?.preview.playing || this.handlers.shouldReplace?.(this.el)) {
-      this.retire(this.el);
+      this.retire(this.el, fadeOutMs, fadeCurve);
       this.el = this.create();
       return;
     }
@@ -607,19 +610,19 @@ export class AudioEngine {
   }
 
   /** Fades an element out, then lets go of the file behind it. */
-  private retire(el: HTMLAudioElement): void {
+  private retire(el: HTMLAudioElement, durationMs = FADE_MS, fadeCurve: AutomixFadeCurve = "smoothstep"): void {
     this.forget(el);
 
     const from = el.volume;
-    if ((el.paused && !this.previews.get(el)?.preview.playing) || from <= 0 || !uiActive()) {
+    if ((el.paused && !this.previews.get(el)?.preview.playing) || from <= 0 || durationMs <= 0 || !uiActive()) {
       this.release(el);
       return;
     }
 
     const startedAt = performance.now();
     const step = (now: number): void => {
-      const progress = Math.min((now - startedAt) / FADE_MS, 1);
-      el.volume = from * (1 - smoothstep(progress));
+      const progress = Math.min((now - startedAt) / durationMs, 1);
+      el.volume = from * automixFadeOutCurve(progress, fadeCurve);
       this.previews.get(el)?.preview.syncVolume();
 
       if (progress < 1) {

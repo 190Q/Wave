@@ -65,6 +65,7 @@ const mocks = {
   "../lib/state": `
     const context = () => globalThis.__settingsTest;
     export const getState = () => context().state;
+    export const usesNativePlayback = () => false;
     export const subscribe = (listener) => { context().notify = listener; };
     export const updateSettings = async (patch) => {
       context().saved.push(patch);
@@ -100,6 +101,7 @@ const mocks = {
     });
   `,
   "./modal-bookmarks": "export const openBookmarks = () => {};",
+  "./modal-duplicates": "export const openDuplicateReview = () => {};",
   "./collection-picker": `
     export const mountCollectionPicker = () => ({ close() {}, isOpen: false });
   `,
@@ -130,9 +132,10 @@ const mocks = {
           owner = trigger;
           trigger.setAttribute("aria-expanded", "true");
           const context = globalThis.__settingsTest;
-          context.body.picker = { choices };
+          context.body.picker = { choices, trigger };
           context.placements.push({ anchor: trigger });
           context.chooseSlot = (value) => { close(); choose(value); };
+          context.chooseAutomix = (value) => { close(); trigger.focus(); choose(value); };
         },
         close,
         get owner() { return owner; },
@@ -141,6 +144,7 @@ const mocks = {
   `,
   "./overlay-coordinator": `export * from "/src/ui/overlay-coordinator.ts";`,
   "./modal-update": "export const openUpdate = () => { globalThis.__settingsTest.updateOpens += 1; };",
+  "./path-links": "export const pathLinkHtml = () => \"\";",
 };
 
 const vite = await createServer({
@@ -199,14 +203,22 @@ class Element extends Events {
   appendChild(child) { return child; }
   getBoundingClientRect() { return { left: 50, top: 50, right: 350, bottom: 400, width: 300, height: 350 }; }
   closest(selector) {
+    if (selector === "[data-automix-select], [data-automix-profile-select], [data-automix-rule-profile], [data-automix-rule-kind]" &&
+        [this.dataset.automixSelect, this.dataset.automixProfileSelect,
+          this.dataset.automixRuleProfile, this.dataset.automixRuleKind].some((value) => value !== undefined)) return this;
     if (selector === "[data-toggle]" && this.dataset.toggle !== undefined) return this;
     if (selector === "[data-shuffle-mode]" && this.dataset.shuffleMode !== undefined) return this;
-    if (selector === "[data-motion], [data-audiobook-match]" && (this.dataset.motion || this.dataset.audiobookMatch)) return this;
+    if (selector === "[data-motion], [data-audiobook-match], [data-automix-fade-mode]" &&
+        (this.dataset.motion || this.dataset.audiobookMatch || this.dataset.automixFadeMode)) return this;
     if (selector === ".segmented") return this.group ?? null;
     if (selector === "[data-slot-open]" && this.dataset.slotOpen !== undefined) return this;
     if (selector === "[data-slot-set]" && this.dataset.slotSet !== undefined) return this;
     if (selector === "[data-command]" && this.dataset.command !== undefined) return this;
     if (selector === ".slot-row") return this.row ?? null;
+    return null;
+  }
+  querySelector(selector) {
+    if (selector === ".selector-label") return this.selectorLabel ?? null;
     return null;
   }
   focus() { document.activeElement = this; }
@@ -217,6 +229,9 @@ class Body extends Element {
   renders = 0;
   slots = [];
   picker = null;
+  automixRuleProfile = null;
+  automixRuleKind = null;
+  automixRuleValue = null;
   set innerHTML(html) {
     this.html = html;
     this.renders += 1;
@@ -240,10 +255,21 @@ class Body extends Element {
         };
         return trigger;
       });
+    const profileId = /data-automix-rule-profile data-value="([^"]*)"/.exec(html)?.[1];
+    this.automixRuleProfile = profileId === undefined ? null : new Element();
+    if (this.automixRuleProfile) this.automixRuleProfile.dataset.value = profileId;
+    const ruleKind = /data-automix-rule-kind data-value="([^"]*)"/.exec(html)?.[1];
+    this.automixRuleKind = ruleKind === undefined ? null : new Element();
+    if (this.automixRuleKind) this.automixRuleKind.dataset.value = ruleKind;
+    this.automixRuleValue = html.includes("data-automix-rule-value") ? new Element() : null;
+    if (this.automixRuleValue) this.automixRuleValue.dataset.automixRuleValue = "";
   }
   get innerHTML() { return this.html; }
   querySelector(selector) {
     if (selector === ".slot-row .slot-picker") return this.picker;
+    if (selector === "[data-automix-rule-profile]") return this.automixRuleProfile;
+    if (selector === "[data-automix-rule-kind]") return this.automixRuleKind;
+    if (selector === "[data-automix-rule-value]") return this.automixRuleValue;
     if (selector === '[data-toggle="audiobookPercentageOnElapsed"]') return this.placement;
     const slot = /^\[data-slot-open="(\d+)"\]$/.exec(selector);
     return slot ? this.slots[Number(slot[1])] ?? null : null;
@@ -303,6 +329,7 @@ function setup(device = "desktop", androidPlatform = false) {
     state: {
       settings: {
         shortcutSlots: [], reduceMotion: "system", searchAlgorithm: "substring",
+        automix: { ...DEFAULT_AUTOMIX_SETTINGS, profiles: [], contextRules: [], trackOverrides: {} },
         showTitlebar: null, analyticsEnabled: true, localApiEnabled: false, backgroundPlayback: true, stopPlaybackOnClose: true,
         miniShowShuffleRepeat: false, miniCoverBackground: true,
         showAutomaticCollections: true, audiobooksInAutomaticCollections: false, generatedPlaylistSongs: 50,
@@ -324,6 +351,7 @@ function setup(device = "desktop", androidPlatform = false) {
 }
 
 globalThis.navigator ??= { userAgent: "" };
+const { DEFAULT_AUTOMIX_SETTINGS } = await vite.ssrLoadModule("/src/lib/automix.ts");
 const { mountSettings, openSettings } = await vite.ssrLoadModule("/src/ui/modal-settings.ts");
 const { slotChoices, shortcutResultsHtml } = await vite.ssrLoadModule("/src/ui/shortcuts-settings.ts");
 const { KEYBIND_GROUPS, SLOT_ACTIONS } = await vite.ssrLoadModule("/src/lib/keybinds.ts");
@@ -342,6 +370,94 @@ test("shortcut settings use every real action and keybind, including ungrouped a
   assert.match(shortcutResultsHtml("scroll", "mouse"), /Zoom the timeline/);
   assert.match(shortcutResultsHtml("scroll", "editor"), /Scroll the timeline sideways/);
   assert.match(shortcutResultsHtml("not a shortcut", "player"), /Try the All filter/);
+});
+
+test("Automix transition and profile dropdowns use the shared selector and save choices", async () => {
+  const { body, context } = setup();
+  context.state.settings.automix = {
+    ...DEFAULT_AUTOMIX_SETTINGS,
+    profiles: [
+      { id: "profile-1", name: "Night mix", options: {} },
+      { id: "profile-2", name: "Day mix", options: {} },
+    ],
+    contextRules: [],
+    trackOverrides: {},
+  };
+  mountSettings();
+  openSettings();
+  assert.match(body.innerHTML, /data-settings-page="automix"/);
+  assert.match(body.innerHTML, /Advanced transition controls/);
+  assert.match(body.innerHTML, /<section class="settings-section">\s*<h3 class="settings-title">Transition profiles<\/h3>\s*<p class="settings-hint automix-profile-hint">/);
+  assert.match(body.innerHTML, /class="import-field automix-create-field"/);
+  assert.doesNotMatch(body.innerHTML, /<details|<summary/);
+  const playbackStart = body.innerHTML.indexOf('data-settings-page="playback"');
+  const automixStart = body.innerHTML.indexOf('data-settings-page="automix"');
+  assert.doesNotMatch(body.innerHTML.slice(playbackStart, automixStart), /Fade mode|data-automix-select/);
+  assert.match(body.innerHTML, /class="selector-trigger automix-selector-trigger"[^>]*data-automix-select="transitionType"/);
+  assert.match(body.innerHTML, /data-automix-fade-mode="none"/);
+  assert.match(body.innerHTML, /data-automix-fade-mode="default"/);
+  assert.match(body.innerHTML, /data-automix-fade-mode="advanced"/);
+  assert.match(body.innerHTML, /data-automix-profile-select="transitionType"/);
+  assert.match(body.innerHTML, /data-automix-rule-profile/);
+  assert.doesNotMatch(body.innerHTML, /<select[^>]*data-automix/);
+
+  const fadeMode = new Element();
+  fadeMode.dataset.automixFadeMode = "none";
+  fadeMode.group = { querySelectorAll: () => [fadeMode] };
+  body.dispatch("click", { target: fadeMode });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(context.saved.at(-1).automix.fadeMode, "none");
+  assert.equal(context.saved.at(-1).automix.enabled, false);
+
+  const ruleProfile = new Element();
+  ruleProfile.dataset.automixRuleProfile = "";
+  ruleProfile.dataset.value = "profile-1";
+  ruleProfile.selectorLabel = new Element();
+  body.dispatch("click", { target: ruleProfile });
+  assert.deepEqual(body.picker.choices.map((choice) => choice.value), ["profile-1", "profile-2"]);
+  context.chooseAutomix("profile-2");
+  assert.equal(ruleProfile.dataset.value, "profile-2");
+
+  const transition = new Element();
+  transition.dataset.automixSelect = "transitionType";
+  transition.dataset.value = "crossfade";
+  transition.selectorLabel = new Element();
+  body.dispatch("click", { target: transition });
+  assert.ok(body.picker.choices.some((choice) => choice.value === "fade-then-cut"));
+  context.chooseAutomix("fade-then-cut");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(context.saved.at(-1).automix.transitionType, "fade-then-cut");
+  assert.equal(transition.dataset.value, "fade-then-cut");
+
+  const profileOverride = new Element();
+  profileOverride.dataset.automixProfileSelect = "curve";
+  profileOverride.dataset.profileId = "profile-1";
+  profileOverride.dataset.value = "";
+  profileOverride.selectorLabel = new Element();
+  body.dispatch("click", { target: profileOverride });
+  context.chooseAutomix("linear");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(context.saved.at(-1).automix.profiles[0].options.curve, "linear");
+});
+
+test("a single transition profile is assigned without showing a profile selector", async () => {
+  const { body, context } = setup();
+  context.state.settings.automix = {
+    ...DEFAULT_AUTOMIX_SETTINGS,
+    profiles: [{ id: "profile-1", name: "Night mix", options: {} }],
+    contextRules: [],
+    trackOverrides: {},
+  };
+  mountSettings();
+  openSettings();
+  assert.doesNotMatch(body.innerHTML, /data-automix-rule-profile/);
+  body.querySelector("[data-automix-rule-value]").value = "Night Drive";
+  const addRule = new Element();
+  addRule.dataset.command = "automix-add-rule";
+  body.dispatch("click", { target: addRule });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(context.saved.at(-1).automix.contextRules[0].profileId, "profile-1");
+  assert.equal(context.saved.at(-1).automix.contextRules[0].value, "Night Drive");
 });
 
 test("library updates explain the version, progress and unresolved sources", async () => {

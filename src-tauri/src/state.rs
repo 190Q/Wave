@@ -37,6 +37,10 @@ fn is_hyprland_environment(signature: Option<&str>, desktop: Option<&str>, sessi
         })
 }
 
+fn legacy_automix_fade_mode() -> String {
+    "legacy".to_string()
+}
+
 fn sanitise_settings(settings: &mut Settings) {
     if !matches!(settings.shuffle_mode.as_str(),
         "no-repeats" | "true-random" | "true-random-all" | "artist-mix" | "album-order" | "genre-order" | "artist-order")
@@ -58,6 +62,135 @@ fn sanitise_settings(settings: &mut Settings) {
         }))
         .filter(|value| seen.insert(value.clone()))
         .collect();
+    sanitise_automix(&mut settings.automix);
+}
+
+fn sanitise_automix(settings: &mut AutomixSettings) {
+    if settings.fade_mode == "legacy" {
+        settings.fade_mode = if settings.enabled { "advanced" } else { "default" }.to_string();
+    }
+    if !matches!(settings.fade_mode.as_str(), "none" | "default" | "advanced") {
+        settings.fade_mode = "default".to_string();
+    }
+    settings.enabled = settings.fade_mode == "advanced";
+    sanitise_transition_options(
+        &mut settings.transition_type,
+        &mut settings.fade_in_ms,
+        &mut settings.fade_out_ms,
+        &mut settings.curve,
+        &mut settings.silence_threshold_db,
+        &mut settings.min_silence_ms,
+        &mut settings.max_leading_silence_ms,
+        &mut settings.max_trailing_silence_ms,
+        &mut settings.beat_mode,
+        &mut settings.tempo_tolerance_percent,
+        &mut settings.beat_confidence_percent,
+        &mut settings.mix_length_beats,
+    );
+    settings.duration_ms = settings.duration_ms.clamp(0, 12_000);
+    settings.transition_lead_ms = settings.transition_lead_ms.clamp(0, 12_000);
+    settings.short_track_limit_ms = settings.short_track_limit_ms.clamp(0, 180_000);
+    if !matches!(settings.sample_rate.as_str(),
+        "automatic" | "not-converted" | "44100" | "48000" | "88200" | "96000" | "176400" | "192000")
+    {
+        settings.sample_rate = "automatic".to_string();
+    }
+    settings.profiles.truncate(50);
+    for profile in &mut settings.profiles {
+        profile.id = profile.id.trim().chars().take(80).collect();
+        profile.name = profile.name.trim().chars().take(80).collect();
+        sanitise_profile_options(&mut profile.options);
+    }
+    settings.profiles.retain(|profile| !profile.id.is_empty() && !profile.name.is_empty());
+    let profile_ids: HashSet<String> = settings.profiles.iter().map(|profile| profile.id.clone()).collect();
+    settings.context_rules.truncate(200);
+    for rule in &mut settings.context_rules {
+        rule.value = rule.value.trim().chars().take(160).collect();
+    }
+    settings.context_rules.retain(|rule| {
+        matches!(rule.kind.as_str(), "album" | "artist" | "playlist" | "genre")
+            && !rule.value.is_empty()
+            && profile_ids.contains(&rule.profile_id)
+    });
+    settings.track_overrides.retain(|id, _| !id.trim().is_empty());
+    for override_settings in settings.track_overrides.values_mut() {
+        sanitise_profile_options(&mut override_settings.options);
+    }
+}
+
+fn sanitise_transition_options(
+    transition_type: &mut String,
+    fade_in_ms: &mut u32,
+    fade_out_ms: &mut u32,
+    curve: &mut String,
+    silence_threshold_db: &mut i32,
+    min_silence_ms: &mut u32,
+    max_leading_silence_ms: &mut u32,
+    max_trailing_silence_ms: &mut u32,
+    beat_mode: &mut String,
+    tempo_tolerance_percent: &mut u8,
+    beat_confidence_percent: &mut u8,
+    mix_length_beats: &mut u8,
+) {
+    if !matches!(transition_type.as_str(), "remove-silence" | "remove-silence-crossfade" | "crossfade" | "fade-then-cut") {
+        *transition_type = "remove-silence-crossfade".to_string();
+    }
+    *fade_in_ms = (*fade_in_ms).clamp(0, 12_000);
+    *fade_out_ms = (*fade_out_ms).clamp(0, 12_000);
+    if !matches!(curve.as_str(), "linear" | "smoothstep" | "equal-power") {
+        *curve = "equal-power".to_string();
+    }
+    *silence_threshold_db = (*silence_threshold_db).clamp(-90, -10);
+    *min_silence_ms = (*min_silence_ms).clamp(50, 10_000);
+    *max_leading_silence_ms = (*max_leading_silence_ms).clamp(0, 30_000);
+    *max_trailing_silence_ms = (*max_trailing_silence_ms).clamp(0, 30_000);
+    if !matches!(beat_mode.as_str(), "off" | "frequent-subtle" | "rare-pronounced" | "custom") {
+        *beat_mode = "frequent-subtle".to_string();
+    }
+    *tempo_tolerance_percent = (*tempo_tolerance_percent).clamp(1, 50);
+    *beat_confidence_percent = (*beat_confidence_percent).min(100);
+    *mix_length_beats = (*mix_length_beats).clamp(1, 64);
+}
+
+fn sanitise_profile_options(options: &mut AutomixProfileOptions) {
+    if options.transition_type.as_ref().is_some_and(|value| {
+        !matches!(value.as_str(), "remove-silence" | "remove-silence-crossfade" | "crossfade" | "fade-then-cut")
+    }) {
+        options.transition_type = None;
+    }
+    for value in [&mut options.fade_in_ms, &mut options.fade_out_ms] {
+        if let Some(ms) = value {
+            *ms = (*ms).clamp(0, 12_000);
+        }
+    }
+    if options.curve.as_ref().is_some_and(|value| !matches!(value.as_str(), "linear" | "smoothstep" | "equal-power")) {
+        options.curve = None;
+    }
+    if let Some(value) = options.silence_threshold_db.as_mut() {
+        *value = (*value).clamp(-90, -10);
+    }
+    if let Some(value) = options.min_silence_ms.as_mut() {
+        *value = (*value).clamp(50, 10_000);
+    }
+    for value in [&mut options.max_leading_silence_ms, &mut options.max_trailing_silence_ms] {
+        if let Some(ms) = value {
+            *ms = (*ms).clamp(0, 30_000);
+        }
+    }
+    if options.beat_mode.as_ref().is_some_and(|value| {
+        !matches!(value.as_str(), "off" | "frequent-subtle" | "rare-pronounced" | "custom")
+    }) {
+        options.beat_mode = None;
+    }
+    if let Some(value) = options.tempo_tolerance_percent.as_mut() {
+        *value = (*value).clamp(1, 50);
+    }
+    if let Some(value) = options.beat_confidence_percent.as_mut() {
+        *value = (*value).min(100);
+    }
+    if let Some(value) = options.mix_length_beats.as_mut() {
+        *value = (*value).clamp(1, 64);
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -175,6 +308,115 @@ impl Default for EqContextRule {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+pub struct AutomixSettings {
+    #[serde(default = "legacy_automix_fade_mode")]
+    pub fade_mode: String,
+    pub enabled: bool,
+    pub transition_type: String,
+    pub duration_ms: u32,
+    pub fade_in_ms: u32,
+    pub fade_out_ms: u32,
+    pub link_fades: bool,
+    pub transition_lead_ms: u32,
+    pub curve: String,
+    pub silence_threshold_db: i32,
+    pub min_silence_ms: u32,
+    pub max_leading_silence_ms: u32,
+    pub max_trailing_silence_ms: u32,
+    pub beat_mode: String,
+    pub tempo_tolerance_percent: u8,
+    pub beat_confidence_percent: u8,
+    pub mix_length_beats: u8,
+    pub automatic_next: bool,
+    pub manual_skip: bool,
+    pub queue_jump: bool,
+    pub short_track_limit_ms: u32,
+    pub preserve_same_album: bool,
+    pub preserve_same_artist: bool,
+    pub preserve_shuffled_album: bool,
+    pub sample_rate: String,
+    pub profiles: Vec<AutomixProfile>,
+    pub context_rules: Vec<AutomixContextRule>,
+    pub track_overrides: HashMap<String, AutomixTrackOverride>,
+}
+
+impl Default for AutomixSettings {
+    fn default() -> Self {
+        Self {
+            fade_mode: "default".to_string(),
+            enabled: false,
+            transition_type: "remove-silence-crossfade".to_string(),
+            duration_ms: 6_000,
+            fade_in_ms: 6_000,
+            fade_out_ms: 6_000,
+            link_fades: true,
+            transition_lead_ms: 0,
+            curve: "equal-power".to_string(),
+            silence_threshold_db: -48,
+            min_silence_ms: 500,
+            max_leading_silence_ms: 3_000,
+            max_trailing_silence_ms: 5_000,
+            beat_mode: "frequent-subtle".to_string(),
+            tempo_tolerance_percent: 10,
+            beat_confidence_percent: 70,
+            mix_length_beats: 8,
+            automatic_next: true,
+            manual_skip: true,
+            queue_jump: true,
+            short_track_limit_ms: 30_000,
+            preserve_same_album: true,
+            preserve_same_artist: false,
+            preserve_shuffled_album: true,
+            sample_rate: "automatic".to_string(),
+            profiles: Vec::new(),
+            context_rules: Vec::new(),
+            track_overrides: HashMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AutomixProfileOptions {
+    pub transition_type: Option<String>,
+    pub fade_in_ms: Option<u32>,
+    pub fade_out_ms: Option<u32>,
+    pub curve: Option<String>,
+    pub silence_threshold_db: Option<i32>,
+    pub min_silence_ms: Option<u32>,
+    pub max_leading_silence_ms: Option<u32>,
+    pub max_trailing_silence_ms: Option<u32>,
+    pub beat_mode: Option<String>,
+    pub tempo_tolerance_percent: Option<u8>,
+    pub beat_confidence_percent: Option<u8>,
+    pub mix_length_beats: Option<u8>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AutomixProfile {
+    pub id: String,
+    pub name: String,
+    pub options: AutomixProfileOptions,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AutomixContextRule {
+    pub kind: String,
+    pub value: String,
+    pub profile_id: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AutomixTrackOverride {
+    pub enabled: Option<bool>,
+    pub options: AutomixProfileOptions,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub theme: String,
     pub tidal_quality: String,
@@ -246,6 +488,7 @@ pub struct Settings {
     pub eq_active_preset_id: Option<String>,
     /// Album, artist, playlist or genre -> preset id.
     pub eq_context_rules: Vec<EqContextRule>,
+    pub automix: AutomixSettings,
 }
 
 impl Default for Settings {
@@ -308,6 +551,7 @@ impl Default for Settings {
             eq_presets: Vec::new(),
             eq_active_preset_id: None,
             eq_context_rules: Vec::new(),
+            automix: AutomixSettings::default(),
         }
     }
 }
@@ -1902,6 +2146,34 @@ mod tests {
         }
         let unknown = merge_settings(&old, patch(serde_json::json!({ "shuffleMode": "unknown" }))).unwrap();
         assert_eq!(unknown.shuffle_mode, "no-repeats");
+    }
+
+    #[test]
+    fn automix_fade_modes_default_migrate_and_round_trip() {
+        let defaults: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(defaults.automix.fade_mode, "default");
+        assert!(!defaults.automix.enabled);
+
+        for (enabled, expected) in [(true, "advanced"), (false, "default")] {
+            let mut legacy: Settings = serde_json::from_value(serde_json::json!({
+                "automix": { "enabled": enabled }
+            })).unwrap();
+            assert_eq!(legacy.automix.fade_mode, "legacy");
+            sanitise_settings(&mut legacy);
+            assert_eq!(legacy.automix.fade_mode, expected);
+            assert_eq!(legacy.automix.enabled, enabled);
+        }
+
+        for (mode, enabled) in [("none", false), ("default", false), ("advanced", true)] {
+            let changed = merge_settings(&defaults, patch(serde_json::json!({
+                "automix": { "fadeMode": mode }
+            }))).unwrap();
+            assert_eq!(changed.automix.fade_mode, mode);
+            assert_eq!(changed.automix.enabled, enabled);
+            let restored: Settings = serde_json::from_value(serde_json::to_value(changed).unwrap()).unwrap();
+            assert_eq!(restored.automix.fade_mode, mode);
+            assert_eq!(restored.automix.enabled, enabled);
+        }
     }
 
     #[test]

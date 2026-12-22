@@ -182,6 +182,64 @@ export type TidalQuality = "low96" | "low320" | "high" | "max";
 
 export type ShuffleMode = "no-repeats" | "true-random" | "true-random-all" | "artist-mix" | "album-order" | "genre-order" | "artist-order";
 
+export type AutomixTransitionType = "remove-silence" | "remove-silence-crossfade" | "crossfade" | "fade-then-cut";
+export type AutomixFadeMode = "none" | "default" | "advanced";
+export type AutomixFadeCurve = "linear" | "smoothstep" | "equal-power";
+export type AutomixBeatMode = "off" | "frequent-subtle" | "rare-pronounced" | "custom";
+export type AutomixSampleRate = "automatic" | "not-converted" | "44100" | "48000" | "88200" | "96000" | "176400" | "192000";
+export type AutomixContextKind = "track" | "album" | "artist" | "playlist" | "genre";
+
+export interface AutomixOptions {
+  transitionType: AutomixTransitionType;
+  fadeInMs: number;
+  fadeOutMs: number;
+  curve: AutomixFadeCurve;
+  silenceThresholdDb: number;
+  minSilenceMs: number;
+  maxLeadingSilenceMs: number;
+  maxTrailingSilenceMs: number;
+  beatMode: AutomixBeatMode;
+  tempoTolerancePercent: number;
+  beatConfidencePercent: number;
+  mixLengthBeats: number;
+}
+
+export interface AutomixProfile {
+  id: string;
+  name: string;
+  options: Partial<AutomixOptions>;
+}
+
+export interface AutomixContextRule {
+  kind: Exclude<AutomixContextKind, "track">;
+  value: string;
+  profileId: string;
+}
+
+export interface AutomixTrackOverride {
+  enabled?: boolean;
+  options: Partial<AutomixOptions>;
+}
+
+export interface AutomixSettings extends AutomixOptions {
+  fadeMode: AutomixFadeMode;
+  enabled: boolean;
+  durationMs: number;
+  linkFades: boolean;
+  transitionLeadMs: number;
+  automaticNext: boolean;
+  manualSkip: boolean;
+  queueJump: boolean;
+  shortTrackLimitMs: number;
+  preserveSameAlbum: boolean;
+  preserveSameArtist: boolean;
+  preserveShuffledAlbum: boolean;
+  sampleRate: AutomixSampleRate;
+  profiles: AutomixProfile[];
+  contextRules: AutomixContextRule[];
+  trackOverrides: Record<string, AutomixTrackOverride>;
+}
+
 /** A curve that is picked automatically for one album, artist, playlist or genre. */
 export interface EqContextRule {
   kind: EqContextKind;
@@ -272,6 +330,8 @@ export interface Settings {
   eqActivePresetId: string | null;
   /** Album, artist, playlist or genre -> preset id. */
   eqContextRules: EqContextRule[];
+  /** Per-profile song transition behaviour. */
+  automix: AutomixSettings;
 }
 
 /** What the system's own controls and Discord are told about the song playing. */

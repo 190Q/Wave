@@ -598,14 +598,11 @@ export class AudioEngine {
 
   /** Takes a silent element, handing an audible one over to the cross-fade. */
   private swap(fadeOutMs = FADE_MS, fadeCurve: AutomixFadeCurve = "smoothstep"): void {
-    if (!this.el.paused || this.previews.get(this.el)?.preview.playing || this.handlers.shouldReplace?.(this.el)) {
+    if (!this.el.paused || this.previews.has(this.el) || this.handlers.shouldReplace?.(this.el)) {
       this.retire(this.el, fadeOutMs, fadeCurve);
       this.el = this.create();
       return;
     }
-    const hadPreview = this.previews.has(this.el);
-    this.releasePreview(this.el);
-    if (hadPreview) this.handlers.onElement?.(this.el, "created");
     this.el.volume = 0;
   }
 

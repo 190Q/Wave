@@ -175,7 +175,7 @@ test("a pending seek remains visible before its metadata event applies the posit
   assert.deepEqual(positions, [42000, 42000]);
 });
 
-test("cut playback restores element routing and retires a playing preview", async (t) => {
+test("cut playback replaces preview elements and restores audio routing", async (t) => {
   environment(t);
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) });
@@ -202,8 +202,9 @@ test("cut playback restores element routing and retires a playing preview", asyn
   const pausedElement = engine.element;
   assert.equal(attached.has(pausedElement), false);
   engine.load("http://127.0.0.1:1234/plain");
-  assert.equal(engine.element, pausedElement);
-  assert.equal(attached.has(pausedElement), true);
+  assert.notEqual(engine.element, pausedElement);
+  assert.equal(attached.has(pausedElement), false);
+  assert.equal(attached.has(engine.element), true);
 
   engine.load("http://127.0.0.1:1234/cut", { audioCuts: cuts, autoplay: true });
   await new Promise((resolve) => setImmediate(resolve));
@@ -214,4 +215,43 @@ test("cut playback restores element routing and retires a playing preview", asyn
   assert.notEqual(engine.element, playingElement);
   assert.equal(attached.has(engine.element), true);
   assert.equal(releases, 2);
+});
+
+test("a naturally ended cut track hands off to the next track on a fresh element", async (t) => {
+  environment(t);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) });
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const nodes = [];
+  const context = {
+    currentTime: 0,
+    destination: {},
+    createGain: () => ({ gain: { value: 1 }, connect() {}, disconnect() {} }),
+    createBufferSource: () => {
+      const node = { connect() {}, disconnect() {}, start() {}, stop() {}, onended: null };
+      nodes.push(node);
+      return node;
+    },
+    decodeAudioData: async () => ({ duration: 2 }),
+    resume: async () => {},
+  };
+  let engine;
+  engine = new AudioEngine({
+    onCutOutput: () => ({ context, input: context.destination, release() {} }),
+    onEnded: () => engine.load("http://127.0.0.1:1234/next", { autoplay: true }),
+  });
+
+  engine.load("http://127.0.0.1:1234/cut", {
+    audioCuts: [{ startMs: 500, endMs: 1000 }],
+    autoplay: true,
+  });
+  const cutElement = engine.element;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(nodes.length, 2);
+  nodes.at(-1).onended();
+
+  assert.notEqual(engine.element, cutElement);
+  assert.equal(engine.element.src, "http://127.0.0.1:1234/next");
+  assert.equal(engine.isPlaying, true);
 });

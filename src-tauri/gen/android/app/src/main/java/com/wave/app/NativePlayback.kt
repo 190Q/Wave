@@ -26,8 +26,21 @@ import com.wave.app.eq.WaveEqBand
 import com.wave.app.eq.WaveEqKind
 import com.wave.app.eq.WaveEqSettings
 import java.io.File
+import kotlin.math.PI
+import kotlin.math.cos
 import org.json.JSONArray
 import org.json.JSONObject
+
+internal fun transitionFadeOutGain(progress: Double, curve: String): Float {
+  val t = progress.coerceIn(0.0, 1.0)
+  val gain = when (curve) {
+    "linear" -> 1.0 - t
+    "smoothstep" -> 1.0 - t * t * (3.0 - 2.0 * t)
+    "equal-power" -> cos(t * PI / 2.0)
+    else -> 1.0 - t
+  }
+  return gain.toFloat()
+}
 
 @OptIn(UnstableApi::class)
 internal fun audioMediaItems(uri: Uri, timeline: AudioCutTimeline): List<MediaItem> =
@@ -57,6 +70,8 @@ internal fun randomOrderUntilCovered(
 
 @OptIn(UnstableApi::class)
 internal object NativePlayback {
+  private data class TransitionFadeRequest(val outgoing: ExoPlayer, val durationMs: Long, val curve: String)
+
   private const val PREFERENCES = "wave-native-playback"
   private const val STATE = "state"
   private const val POSITION = "position"
@@ -74,8 +89,11 @@ internal object NativePlayback {
   private var changingProfile = false
   private var profileSwitching = false
   private var player: ExoPlayer? = null
-  private val equaliser = WaveEqAudioProcessor()
-  private val headphoneBoost = WaveEqAudioProcessor()
+  private var transitionOutgoing: ExoPlayer? = null
+  private var transitionFade: Runnable? = null
+  private var transitionFadeRequest: TransitionFadeRequest? = null
+  private var equaliser = WaveEqAudioProcessor()
+  private var headphoneBoost = WaveEqAudioProcessor()
   private var equaliserSettings = WaveEqSettings()
   private var ignoreAudiobookEq = false
   private var appliedEqualiserSettings: WaveEqSettings? = null
@@ -130,6 +148,7 @@ internal object NativePlayback {
 
   private fun failInvalidCuts(error: IllegalArgumentException) {
     Log.w("Wave", "the audio cuts are invalid", error)
+    finishTransition()
     pendingPlay = false
     pendingSystemPlay = false
     loading = true
@@ -418,9 +437,21 @@ internal object NativePlayback {
     }
   }
 
-  fun load(context: Context, filePath: String, startMs: Long, autoplay: Boolean, metadata: JSONObject? = null) {
+  fun load(
+    context: Context,
+    filePath: String,
+    startMs: Long,
+    autoplay: Boolean,
+    metadata: JSONObject? = null,
+    overlapFadeOutMs: Long? = null,
+    fadeCurve: String = "smoothstep",
+  ) {
     initialise(context)
+    finishTransition()
     val startPlaying = autoplay && (backgroundEnabled || uiVisible)
+    val outgoing = if (startPlaying && overlapFadeOutMs != null && overlapFadeOutMs > 0) {
+      player?.takeIf { it.playWhenReady && it.currentMediaItem != null && it.playerError == null }
+    } else null
     pendingPlay = startPlaying
     pendingSystemPlay = false
     val content = filePath.startsWith("content://")
@@ -448,7 +479,6 @@ internal object NativePlayback {
         if (metadata?.has(field) == true) it.put(field, metadata.opt(field))
       }
     }
-    applyEqualiser(if (metadata?.has("mediaType") == true && !metadata.isNull("mediaType")) metadata else track)
     val nextTimeline = try {
       if (metadata?.has("audioCutError") == true && !metadata.isNull("audioCutError")) {
         throw IllegalArgumentException("The cut record is unavailable")
@@ -458,8 +488,24 @@ internal object NativePlayback {
       failInvalidCuts(error)
       return
     }
+    val activeOutgoing = outgoing.takeIf { nextTimeline == null }
+    if (activeOutgoing != null) {
+      equaliser = WaveEqAudioProcessor()
+      headphoneBoost = WaveEqAudioProcessor()
+      appliedEqualiserSettings = null
+      headphoneBoostActive = false
+    }
+    applyEqualiser(if (metadata?.has("mediaType") == true && !metadata.isNull("mediaType")) metadata else track)
     timeline = nextTimeline
-    val playback = ensurePlayer()
+    val playback = if (activeOutgoing == null) {
+      ensurePlayer()
+    } else {
+      newPlayer(manageAudioFocus = false).also {
+        transitionOutgoing = activeOutgoing
+        player = it
+        it.volume = 0f
+      }
+    }
     loading = true
     if (nextTimeline == null) {
       playback.setMediaItem(MediaItem.fromUri(uri), position)
@@ -473,6 +519,9 @@ internal object NativePlayback {
     publish()
     persist()
     if (startPlaying) play(context)
+    if (activeOutgoing != null) {
+      startTransitionFade(activeOutgoing, overlapFadeOutMs ?: 0, fadeCurve)
+    }
   }
 
   fun play(context: Context, system: Boolean = false) {
@@ -504,6 +553,7 @@ internal object NativePlayback {
   }
 
   fun pause(rewind: Boolean = true) {
+    finishTransition()
     val wasPlaying = pendingPlay || player?.let {
       it.playWhenReady && it.playbackState != Player.STATE_ENDED
     } == true
@@ -519,6 +569,7 @@ internal object NativePlayback {
   }
 
   fun seek(value: Long) {
+    finishTransition()
     position = value.coerceAtLeast(0)
     val current = player
     val cutTimeline = timeline
@@ -537,6 +588,7 @@ internal object NativePlayback {
   }
 
   fun clear() {
+    finishTransition()
     handler.removeCallbacks(checkpoint)
     pendingPlay = false
     pendingSystemPlay = false
@@ -593,6 +645,7 @@ internal object NativePlayback {
     } else File(path).isFile
 
   fun release() {
+    finishTransition()
     handler.removeCallbacks(checkpoint)
     pendingPlay = false
     pendingSystemPlay = false
@@ -669,8 +722,60 @@ internal object NativePlayback {
     headphoneBoost.setSettings(headphoneBoostSettings(active))
   }
 
+  private fun startTransitionFade(outgoing: ExoPlayer, durationMs: Long, curve: String) {
+    if (player?.isPlaying != true) {
+      transitionFadeRequest = TransitionFadeRequest(outgoing, durationMs, curve)
+      return
+    }
+    runTransitionFade(outgoing, durationMs, curve)
+  }
+
+  private fun startPendingTransitionFade() {
+    val request = transitionFadeRequest ?: return
+    if (player?.isPlaying != true) return
+    transitionFadeRequest = null
+    runTransitionFade(request.outgoing, request.durationMs, request.curve)
+  }
+
+  private fun runTransitionFade(outgoing: ExoPlayer, durationMs: Long, curve: String) {
+    val startVolume = outgoing.volume
+    val startedAt = android.os.SystemClock.elapsedRealtime()
+    val duration = durationMs.coerceIn(1, 12_000)
+    val fade = object : Runnable {
+      override fun run() {
+        if (transitionOutgoing !== outgoing) return
+        val progress = (android.os.SystemClock.elapsedRealtime() - startedAt).toDouble() / duration
+        outgoing.volume = startVolume * transitionFadeOutGain(progress, curve)
+        if (progress >= 1.0) {
+          finishTransition()
+        } else {
+          handler.postDelayed(this, 16)
+        }
+      }
+    }
+    transitionFade = fade
+    handler.post(fade)
+  }
+
+  fun finishTransition() {
+    val outgoing = transitionOutgoing ?: return
+    transitionFade?.let(handler::removeCallbacks)
+    transitionFade = null
+    transitionFadeRequest = null
+    transitionOutgoing = null
+    outgoing.volume = 0f
+    outgoing.stop()
+    outgoing.clearMediaItems()
+    outgoing.release()
+    player?.setAudioAttributes(mediaAudioAttributes(), true)
+  }
+
   private fun ensurePlayer(): ExoPlayer {
     player?.let { return it }
+    return newPlayer().also { player = it }
+  }
+
+  private fun newPlayer(manageAudioFocus: Boolean = true): ExoPlayer {
     val app = context!!
     val generation = ++audioTrackGeneration
     val renderers = object : DefaultRenderersFactory(app) {
@@ -690,10 +795,7 @@ internal object NativePlayback {
           .build()
     }
     val playback = ExoPlayer.Builder(app, renderers).build()
-    playback.setAudioAttributes(
-      AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
-      true
-    )
+    playback.setAudioAttributes(mediaAudioAttributes(), manageAudioFocus)
     playback.setHandleAudioBecomingNoisy(true)
     playback.volume = volume
     playback.addAnalyticsListener(object : AnalyticsListener {
@@ -703,14 +805,32 @@ internal object NativePlayback {
     })
     playback.addListener(object : Player.Listener {
       override fun onPlayerError(error: PlaybackException) {
+        if (this@NativePlayback.player !== playback) return
+        finishTransition()
         Log.w("Wave", "native playback failed", error)
         listener?.invoke(JSONObject().put("type", "error"))
       }
 
-      override fun onEvents(player: Player, events: Player.Events) {
+      override fun onEvents(eventPlayer: Player, events: Player.Events) {
         if (loading) return
+        if (this@NativePlayback.player !== playback) {
+          if (this@NativePlayback.transitionOutgoing === playback) {
+            val incoming = this@NativePlayback.player ?: return
+            val interrupted = playback.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE ||
+              !playback.playWhenReady
+            if (interrupted && incoming.playWhenReady) {
+              incoming.pause()
+              publish()
+            } else if (playback.isPlaying && !incoming.playWhenReady) {
+              incoming.play()
+              publish()
+            }
+          }
+          return
+        }
+        startPendingTransitionFade()
         if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) &&
-          player.playbackState == Player.STATE_ENDED && player.playWhenReady) {
+          eventPlayer.playbackState == Player.STATE_ENDED && eventPlayer.playWhenReady) {
           listener?.invoke(JSONObject().put("type", "ended"))
           step(1, finished = true)
         } else {
@@ -718,9 +838,11 @@ internal object NativePlayback {
         }
       }
     })
-    player = playback
     return playback
   }
+
+  private fun mediaAudioAttributes(): AudioAttributes =
+    AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
 
   private fun step(direction: Int, finished: Boolean = false) {
     val playback = saved.optJSONObject("playback") ?: return

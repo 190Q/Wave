@@ -1060,7 +1060,7 @@ export const player: Player = new Player(engine, (trackId) => {
 }, (direction) => stepAudiobookChapter(direction), (trackId) => audiobookModesAllowed(state.tracksById.get(trackId)),
   () => state.settings.shuffleMode ?? "no-repeats", (trackId) => state.tracksById.get(trackId),
   (fromId, toId, trigger, shuffled): ResolvedTransition | undefined => {
-    if (nativeAudio?.usesNativePlayer || linuxNativeAudio?.active || linuxNativeAudio?.pending) {
+    if (linuxNativeAudio?.active || linuxNativeAudio?.pending) {
       return undefined;
     }
     const playlistId = player.snapshot().sourceId;

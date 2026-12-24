@@ -214,6 +214,7 @@ export class AndroidAudioEngine extends AudioEngine {
 
   override load(path: string, options: LoadOptions = {}): void {
     this.cancelCutStart();
+    const hadCutPath = this.cutPath !== null;
     this.nativeLoadedCuts = options.audioCuts?.map((cut) => ({ ...cut })) ?? [];
     this.nativeLoadedSourceDurationMs = options.sourceDurationMs;
     this.tracksByPath.set(path, {
@@ -269,27 +270,16 @@ export class AndroidAudioEngine extends AudioEngine {
       this.cutPath = null;
       this.cutSourcePath = null;
     }
-    if (this.nativeNeedsQueue && this.nativeQueue) {
-      const queue = this.nativeQueue as {
-        tracks?: { id: string; path: string }[];
-        playback?: { order?: string[]; cursor?: number; positionMs?: number };
-      };
-      const id = queue.tracks?.find((track) => track.path === path)?.id;
-      const savedCursor = queue.playback?.cursor;
-      const cursor = id === undefined ? -1 : savedCursor !== undefined && queue.playback?.order?.[savedCursor] === id
-        ? savedCursor : queue.playback?.order?.indexOf(id) ?? -1;
-      this.send(cursor < 0 ? this.nativeQueue : {
-        ...this.nativeQueue,
-        playback: { ...queue.playback, cursor, positionMs: options.positionMs ?? 0 },
-      });
-    }
+    const overlap = !hadCutPath && options.autoplay === true && options.overlap === true &&
+      (options.fadeOutMs ?? 0) > 0 && this.pending === null && this.current?.playing === true;
+    this.syncNativeQueue(path, options.positionMs ?? 0);
     this.nativeHandlers.onBeforeLoad?.();
-    if (options.autoplay) this.send({ type: "volume", volume: 0 });
+    if (options.autoplay && !overlap) this.send({ type: "volume", volume: 0 });
     const positionMs = Math.round(Math.max(0, options.positionMs ?? 0));
     const commandId = ++this.commandId;
     this.pending = { id: commandId, path, positionMs, durationMs: 0, playing: options.autoplay ?? false, at: performance.now() };
     this.send({
-      type: "load",
+      type: overlap ? "transition" : "load",
       path,
       positionMs,
       autoplay: options.autoplay ?? false,
@@ -298,6 +288,8 @@ export class AndroidAudioEngine extends AudioEngine {
       audioCutError: options.audioCutError,
       mediaType: options.mediaType,
       queueCursor: options.queueCursor,
+      fadeOutMs: options.fadeOutMs,
+      fadeCurve: options.fadeCurve,
       commandId,
     });
     for (const listener of this.nativeReleaseListeners) listener();
@@ -409,7 +401,10 @@ export class AndroidAudioEngine extends AudioEngine {
     if (this.current || this.pending) this.send({ type: "volume", volume: Math.min(Math.max(level, 0), 1) });
   }
 
-  override finishTransitions(): void { this.cutEngine?.finishTransitions(); }
+  override finishTransitions(): void {
+    this.cutEngine?.finishTransitions();
+    if (this.cutPath === null) this.send({ type: "finishTransition" });
+  }
   override enableCors(): void { this.cutEngine?.enableCors(); }
   override disableCors(): void { this.cutEngine?.disableCors(); }
   override bypass(): void { this.cutEngine?.bypass(); }
@@ -427,5 +422,21 @@ export class AndroidAudioEngine extends AudioEngine {
     if (!this.cutStart) return;
     window.clearTimeout(this.cutStart.timeout);
     this.cutStart = null;
+  }
+
+  private syncNativeQueue(path: string, positionMs: number): void {
+    if (!this.nativeNeedsQueue || !this.nativeQueue) return;
+    const queue = this.nativeQueue as {
+      tracks?: { id: string; path: string }[];
+      playback?: { order?: string[]; cursor?: number; positionMs?: number };
+    };
+    const id = queue.tracks?.find((track) => track.path === path)?.id;
+    const savedCursor = queue.playback?.cursor;
+    const cursor = id === undefined ? -1 : savedCursor !== undefined && queue.playback?.order?.[savedCursor] === id
+      ? savedCursor : queue.playback?.order?.indexOf(id) ?? -1;
+    this.send(cursor < 0 ? this.nativeQueue : {
+      ...this.nativeQueue,
+      playback: { ...queue.playback, cursor, positionMs },
+    });
   }
 }

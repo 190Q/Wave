@@ -815,7 +815,11 @@ export class Player {
       autoplay, positionMs, audioCuts: source.audioCuts,
       sourceDurationMs: source.sourceDurationMs, audioCutError: source.audioCutError,
       mediaType: source.mediaType, queueCursor: this.cursor,
-      ...(transition ? { fadeOutMs: transitionFadeOutMs, fadeCurve: transitionCurve } : {}),
+      ...(transition ? {
+        overlap: transition.enabled && transition.type !== "fade-then-cut",
+        fadeOutMs: transitionFadeOutMs,
+        fadeCurve: transitionCurve,
+      } : {}),
     });
     this.resetListeningClock();
 

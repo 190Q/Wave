@@ -123,10 +123,10 @@ test("player passes each fade mode's durations to track changes", () => {
     finishTransitions() {}
   }
 
-  for (const [config, expectedFadeOutMs] of [
-    [settings({ fadeMode: "none", enabled: false }), 0],
-    [settings({ fadeMode: "default", enabled: false }), 300],
-    [settings({ linkFades: false, fadeInMs: 900, fadeOutMs: 1200, shortTrackLimitMs: 0 }), 1200],
+  for (const [config, expectedFadeOutMs, expectedOverlap] of [
+    [settings({ fadeMode: "none", enabled: false }), 0, false],
+    [settings({ fadeMode: "default", enabled: false }), 300, true],
+    [settings({ linkFades: false, fadeInMs: 900, fadeOutMs: 1200, shortTrackLimitMs: 0 }), 1200, true],
   ]) {
     const engine = new FakeEngine();
     const player = new Player(
@@ -144,6 +144,7 @@ test("player passes each fade mode's durations to track changes", () => {
     player.next();
     assert.equal(player.currentId, "incoming");
     assert.equal(engine.loads.at(-1).options.fadeOutMs, expectedFadeOutMs);
+    assert.equal(engine.loads.at(-1).options.overlap, expectedOverlap);
   }
 });
 

@@ -36,6 +36,7 @@ export interface LoadOptions {
   audioCutError?: string | null;
   mediaType?: MediaType;
   queueCursor?: number;
+  overlap?: boolean;
   fadeOutMs?: number;
   fadeCurve?: AutomixFadeCurve;
 }

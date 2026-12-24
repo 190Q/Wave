@@ -251,6 +251,19 @@ class NativePlaybackConnectionService : Service() {
           NativePlayback.load(this, json.getString("path"), json.optLong("positionMs"), json.optBoolean("autoplay"), json)
           acknowledge(message, json)
         }
+        "transition" -> {
+          NativePlayback.load(
+            this,
+            json.getString("path"),
+            json.optLong("positionMs"),
+            json.optBoolean("autoplay"),
+            json,
+            json.optLong("fadeOutMs").coerceIn(0, 12_000),
+            json.optString("fadeCurve", "smoothstep"),
+          )
+          acknowledge(message, json)
+        }
+        "finishTransition" -> NativePlayback.finishTransition()
         "play" -> NativePlayback.play(this)
         "pause" -> NativePlayback.pause(json.optBoolean("rewind", true))
         "seek" -> {

@@ -2019,8 +2019,10 @@ function automixHtml(settings: AutomixSettings, mobile: boolean, nativePlayback:
   );
 
   const routeHint = nativePlayback
-    ? "Current playback is using a native route, so custom transition timing and output sample rate are not applied."
-    : "Custom transition timing and output sample rate apply to Web Audio playback; native playback keeps its platform behaviour.";
+    ? device() === "android"
+      ? "Android uses the system output rate and applies the selected fade timing to native crossfades."
+      : "Current playback is using a native route, so custom transition timing and output sample rate are not applied."
+    : "Custom transition timing and output sample rate apply to Web Audio playback. Android applies the selected fade during native crossfades.";
   return section(
     "Track fading",
     `<div class="settings-row is-segmented">

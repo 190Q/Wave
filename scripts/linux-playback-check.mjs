@@ -12,7 +12,7 @@ const script = `
     --exclude=src-tauri/target --exclude=src-tauri/tools --exclude=src-tauri/gen \
     src-tauri .cargo tests/fixtures
   tar -C /work -xf /tmp/wave-source.tar
-  TAURI_CONFIG="$(cat src-tauri/tauri.slim.conf.json)" \
+  TAURI_CONFIG='{"bundle":{"resources":[]}}' \
     cargo --config 'profile.dev.package."*".opt-level=0' test --manifest-path src-tauri/Cargo.toml --locked --lib linux_playback::
 `;
 

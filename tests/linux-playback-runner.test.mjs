@@ -51,6 +51,7 @@ test("Linux playback checks run the CI Rust suite in Docker", async () => {
   assert.deepEqual(calls.map((call) => call.args[0]), ["build", "run"]);
   assert.ok(calls[1].args.includes("type=bind,source=/wave test,target=/source,readonly"));
   assert.ok(calls[1].args.some((arg) => arg.includes("source=wave-linux-playback-") && arg.endsWith(",target=/cache")));
+  assert.ok(calls[1].args.at(-1).includes(`TAURI_CONFIG='{"bundle":{"resources":[]}}'`));
   assert.match(calls[1].args.at(-1), /cargo --config .* test --manifest-path src-tauri\/Cargo\.toml --locked --lib linux_playback::/);
 });
 

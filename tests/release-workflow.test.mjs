@@ -11,6 +11,7 @@ const musl = readFileSync(new URL("../scripts/musl-build.sh", import.meta.url), 
 const cargo = readFileSync(new URL("../src-tauri/Cargo.toml", import.meta.url), "utf8");
 const phoneConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.phone.conf.json", import.meta.url), "utf8"));
 const androidConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.android.conf.json", import.meta.url), "utf8"));
+const windowsConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.windows.conf.json", import.meta.url), "utf8"));
 const linuxConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.linux.conf.json", import.meta.url), "utf8"));
 const slimConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.slim.conf.json", import.meta.url), "utf8"));
 
@@ -111,7 +112,15 @@ test("Linux RPMs use fast compression and retain the full and slim package conte
   for (const tool of ["yt-dlp", "ffmpeg", "ffprobe", "deno"]) {
     assert.equal(linuxConfig.bundle.resources[`tools/${tool}`], `tools/${tool}`);
   }
-  assert.deepEqual(slimConfig.bundle.resources, ["third-party-licenses/spotapi.txt"]);
+  for (const provider of ["tools/bgutil/", "tools/yt-dlp-plugins/"]) {
+    assert.equal(linuxConfig.bundle.resources[provider], provider);
+    assert.equal(windowsConfig.bundle.resources[provider], provider);
+  }
+  assert.deepEqual(slimConfig.bundle.resources, [
+    "third-party-licenses/spotapi.txt",
+    "tools/bgutil/",
+    "tools/yt-dlp-plugins/",
+  ]);
   assert.deepEqual(phoneConfig.bundle.resources, ["third-party-licenses/spotapi.txt"]);
   assert.deepEqual(androidConfig.bundle.resources, ["third-party-licenses/spotapi.txt"]);
   assert.match(workflow, /name: Verify Linux RPM packages[\s\S]*rpm --checksig "\$full" "\$slim"/);

@@ -124,10 +124,47 @@ pub struct Tools {
     pub yt_dlp: YtDlp,
     pub ffmpeg: Option<PathBuf>,
     pub deno: Option<PathBuf>,
+    #[cfg(desktop)]
+    pub pot_provider: Option<Arc<crate::pot_provider::Provider>>,
     pub cookies: Option<PathBuf>,
     pub browser: Option<String>,
     /// Where every yt-dlp run is written, when an import asked for a log.
     pub log: Option<Arc<Log>>,
+}
+
+#[cfg(desktop)]
+fn provider_args(tools: &Tools) -> Vec<String> {
+    let Some(provider) = &tools.pot_provider else {
+        return Vec::new();
+    };
+    let Ok(base_url) = provider.base_url() else {
+        return Vec::new();
+    };
+    pot_provider_args(provider.plugin_dir(), &base_url)
+}
+
+fn pot_provider_args(plugin_dir: &Path, base_url: &str) -> Vec<String> {
+    vec![
+        "--plugin-dirs".to_string(),
+        "default".to_string(),
+        "--plugin-dirs".to_string(),
+        plugin_dir.to_string_lossy().into_owned(),
+        "--extractor-args".to_string(),
+        format!("youtubepot-bgutilhttp:base_url={base_url}"),
+    ]
+}
+
+#[cfg(desktop)]
+fn has_pot_provider(tools: &Tools) -> bool {
+    tools
+        .pot_provider
+        .as_ref()
+        .is_some_and(|provider| provider.base_url().is_ok())
+}
+
+#[cfg(not(desktop))]
+fn has_pot_provider(_tools: &Tools) -> bool {
+    false
 }
 
 pub(crate) fn uses_tidal(source: &str) -> bool {
@@ -171,11 +208,17 @@ pub fn resolve_tools(env: &Env, bundled: Option<&Path>) -> Result<Tools, String>
     let yt_dlp = find_yt_dlp(env.yt_dlp.as_ref(), bundled).ok_or_else(|| {
         "yt-dlp was not found. Install it, or set YTDLP_PATH in the config .env.".to_string()
     })?;
+    let ffmpeg = tool_path(env.ffmpeg.as_ref(), "ffmpeg", bundled);
+    let deno = tool_path(env.deno.as_ref(), "deno", bundled);
+    #[cfg(desktop)]
+    let pot_provider = crate::pot_provider::from_bundle(bundled, deno.as_deref());
 
     Ok(Tools {
         yt_dlp,
-        ffmpeg: tool_path(env.ffmpeg.as_ref(), "ffmpeg", bundled),
-        deno: tool_path(env.deno.as_ref(), "deno", bundled),
+        ffmpeg,
+        deno,
+        #[cfg(desktop)]
+        pot_provider,
         // A cookies path that is not there is ignored, like the tool overrides.
         cookies: env
             .cookies
@@ -244,18 +287,53 @@ fn js_args(tools: &Tools) -> Vec<String> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Player {
+    Mweb,
     Anonymous,
     Default,
     Alternate,
     Authenticated,
 }
 
+fn player_fallbacks(with_provider: bool) -> &'static [Player] {
+    const WITH_PROVIDER: &[Player] = &[
+        Player::Mweb,
+        Player::Anonymous,
+        Player::Default,
+        Player::Alternate,
+        Player::Authenticated,
+    ];
+    const WITHOUT_PROVIDER: &[Player] = &[
+        Player::Anonymous,
+        Player::Default,
+        Player::Alternate,
+        Player::Authenticated,
+    ];
+
+    if with_provider {
+        WITH_PROVIDER
+    } else {
+        WITHOUT_PROVIDER
+    }
+}
+
 fn player_args(player: Player) -> [&'static str; 2] {
     match player {
+        Player::Mweb => ["--extractor-args", "youtube:player_client=mweb"],
         Player::Anonymous => ["--extractor-args", "youtube:player_client=android,ios,web_safari"],
         Player::Alternate => ["--extractor-args", "youtube:player_client=visionos,android_vr,web_embedded"],
         Player::Default | Player::Authenticated => ["--extractor-args", "youtube:player_client=default"],
     }
+}
+
+fn args_for_player(tools: &Tools, player: Player) -> Vec<String> {
+    let mut args = player_args(player)
+        .into_iter()
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    if player == Player::Mweb {
+        args.extend(provider_args(tools));
+    }
+    args
 }
 
 fn has_cookies(tools: &Tools) -> bool {
@@ -428,10 +506,36 @@ pub(crate) fn fetch_all_routed(
     tidal: impl Fn(usize) -> bool + Sync,
     keep: impl FnMut(Fetched),
 ) {
+    #[cfg(target_os = "android")]
     in_parallel(jobs.len(), |position| {
         let job = &jobs[position];
         Fetched { key: job.key, file: routed(app, job, tidal(job.key)) }
     }, keep);
+
+    #[cfg(not(target_os = "android"))]
+    {
+        let tidal_jobs: Vec<bool> = jobs.iter().map(|job| tidal(job.key)).collect();
+        let youtube_tools = if tidal_jobs.iter().any(|is_tidal| !is_tidal) {
+            let bundled = crate::tools::bundled_dir(app);
+            Some(resolve_tools(&crate::source::read_env(app), bundled.as_deref()))
+        } else {
+            None
+        };
+
+        in_parallel(jobs.len(), |position| {
+            let job = &jobs[position];
+            let file = if tidal_jobs[position] {
+                routed(app, job, true)
+            } else {
+                match &youtube_tools {
+                    Some(Ok(tools)) => download(tools, job.meta, &job.dir, job.cover.as_deref()),
+                    Some(Err(error)) => Err(error.clone()),
+                    None => Err("yt-dlp tools were not resolved.".to_string()),
+                }
+            };
+            Fetched { key: job.key, file }
+        }, keep);
+    }
 }
 
 fn fetch(tools: &Tools, meta: &TrackMeta, out_dir: &Path, target: &Path) -> Result<(Downloaded, Option<u64>), String> {
@@ -688,15 +792,28 @@ fn search_results(
 fn retry_with_clients<T>(
     tools: &Tools,
     checkpoint: impl Fn() -> Result<(), String>,
+    attempt: impl FnMut(Player) -> Result<T, String>,
+) -> Result<T, String> {
+    let with_provider = has_pot_provider(tools);
+    retry_with_players(tools, player_fallbacks(with_provider), checkpoint, attempt)
+}
+
+fn retry_with_players<T>(
+    tools: &Tools,
+    players: &[Player],
+    checkpoint: impl Fn() -> Result<(), String>,
     mut attempt: impl FnMut(Player) -> Result<T, String>,
 ) -> Result<T, String> {
-    let mut result = attempt(Player::Anonymous);
-    for player in [Player::Default, Player::Alternate, Player::Authenticated] {
+    let mut players = players.iter();
+    let mut previous = *players.next().unwrap();
+    let mut result = attempt(previous);
+    for player in players {
         match &result {
-            Err(error) if retryable_player_error(error)
-                && (player != Player::Authenticated || has_cookies(tools)) => {
+            Err(error) if (previous == Player::Mweb || retryable_player_error(error))
+                && (*player != Player::Authenticated || has_cookies(tools)) => {
                 checkpoint()?;
-                result = attempt(player);
+                result = attempt(*player);
+                previous = *player;
             }
             _ => break,
         }
@@ -978,7 +1095,7 @@ fn lookup_command(tools: &Tools, candidate: &Candidate, player: Player) -> Comma
         .arg("--skip-download")
         .arg("--ignore-no-formats-error")
         .arg("--no-warnings")
-        .args(player_args(player))
+        .args(args_for_player(tools, player))
         .arg("--print")
         .arg(FIELDS)
         .arg(candidate.target());
@@ -1523,7 +1640,7 @@ fn pull_with_clients(tools: &Tools, candidate: &Candidate, target: &Path, player
         .arg("5")
         .arg("--concurrent-fragments")
         .arg(fragments.to_string());
-    command.args(player_args(player));
+    command.args(args_for_player(tools, player));
     if player != Player::Anonymous {
         command.arg("--format").arg("bestaudio/best");
     }
@@ -1677,7 +1794,7 @@ fn friendly(reason: &str, _tools: &Tools) -> String {
         return "A temporary download fragment went missing. Try downloading this song again.".to_string();
     }
     if format_unavailable(reason) {
-        return "YouTube did not provide a usable audio format. Try again later, or update Wave and any configured yt-dlp and Deno tools.".to_string();
+        return "YouTube did not provide a usable audio format. This can be a temporary bot check or an unavailable format; Wave retries with an automatic PO-token provider when available. Try again later, or update Wave and any configured yt-dlp and Deno tools.".to_string();
     }
     let lower = reason.to_ascii_lowercase();
     if lower.contains("http error 429") || lower.contains("too many requests") {
@@ -1691,10 +1808,35 @@ fn friendly(reason: &str, _tools: &Tools) -> String {
     if lower.contains("video unavailable") {
         return "This YouTube video is unavailable or restricted. Try again later.".to_string();
     }
+    if bot_check(reason) {
+        return "YouTube rejected this request as automated. Wave retries with an automatic PO-token provider when available, but YouTube may still restrict this network or IP. Wait and try again; routine cookie refreshes are not required.".to_string();
+    }
+    if account_access_required(reason) {
+        return "This YouTube video requires an account with access, for example because it is age-restricted, private or members-only. If your account can view it, set YTDLP_COOKIES_FROM_BROWSER or YTDLP_COOKIES in Wave's config .env.".to_string();
+    }
     if sign_in_required(reason) {
-        return "yt-dlp needs YouTube cookies for this request. The video may still play in your browser. Set YTDLP_COOKIES_FROM_BROWSER or YTDLP_COOKIES in Wave's config .env, then try again.".to_string();
+        return "YouTube requires an account for this video. If your account can view it, set YTDLP_COOKIES_FROM_BROWSER or YTDLP_COOKIES in Wave's config .env.".to_string();
     }
     reason.to_string()
+}
+
+fn bot_check(reason: &str) -> bool {
+    let reason = reason.to_ascii_lowercase();
+    reason.contains("not a bot")
+        || reason.contains("automated requests")
+        || reason.contains("unusual traffic")
+}
+
+fn account_access_required(reason: &str) -> bool {
+    let reason = reason.to_ascii_lowercase();
+    reason.contains("confirm your age")
+        || reason.contains("age-restricted")
+        || reason.contains("age restricted")
+        || reason.contains("private video")
+        || reason.contains("private playlist")
+        || reason.contains("members-only")
+        || reason.contains("members only")
+        || reason.contains("account required")
 }
 
 fn sign_in_required(reason: &str) -> bool {
@@ -2705,6 +2847,8 @@ mod tests {
             yt_dlp: YtDlp::Exe(PathBuf::from("yt-dlp")),
             ffmpeg: None,
             deno: None,
+            #[cfg(desktop)]
+            pot_provider: None,
             cookies: cookies.map(PathBuf::from),
             browser: browser.map(str::to_string),
             log: None,
@@ -2741,19 +2885,19 @@ mod tests {
 
     #[test]
     fn says_what_to_do_about_a_sign_in_wall() {
-        for wall in [
-            "ERROR: [youtube] XhFzKhTFY3I: Sign in to confirm your age. Use --cookies-from-browser",
-            "ERROR: [youtube] GsHZBisKwxg: Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies for the authentication",
-        ] {
-            for tools in [tools(None, None), tools(None, Some("firefox"))] {
-                let advice = friendly(wall, &tools);
-                assert!(advice.contains("may still play in your browser"), "{advice}");
-                assert!(advice.contains("YTDLP_COOKIES_FROM_BROWSER"), "{advice}");
-                assert!(advice.contains("YTDLP_COOKIES"), "{advice}");
-                assert!(!advice.contains("blocked access"), "{advice}");
-            }
+        let bot_check = "ERROR: [youtube] GsHZBisKwxg: Sign in to confirm you're not a bot. Use --cookies-from-browser";
+        for tools in [tools(None, None), tools(None, Some("firefox"))] {
+            let advice = friendly(bot_check, &tools);
+            assert!(advice.contains("automatic PO-token provider"), "{advice}");
+            assert!(advice.contains("routine cookie refreshes are not required"), "{advice}");
+            assert!(!advice.contains("YTDLP_COOKIES"), "{advice}");
         }
 
+        let age_restricted = "ERROR: [youtube] XhFzKhTFY3I: Sign in to confirm your age.";
+        let advice = friendly(age_restricted, &tools(None, None));
+        assert!(advice.contains("age-restricted"), "{advice}");
+        assert!(advice.contains("YTDLP_COOKIES_FROM_BROWSER"), "{advice}");
+        assert!(advice.contains("YTDLP_COOKIES"), "{advice}");
         assert_eq!(friendly("ERROR: unknown failure", &tools(None, None)), "ERROR: unknown failure");
     }
 
@@ -2768,7 +2912,52 @@ mod tests {
             }
         }
         assert_eq!(player_args(Player::Anonymous)[1], "youtube:player_client=android,ios,web_safari");
+        assert_eq!(player_args(Player::Mweb)[1], "youtube:player_client=mweb");
         assert_eq!(player_args(Player::Default)[1], "youtube:player_client=default");
+    }
+
+    #[test]
+    fn selects_mweb_only_with_a_provider_and_keeps_default_plugins() {
+        assert_eq!(
+            player_fallbacks(false),
+            [Player::Anonymous, Player::Default, Player::Alternate, Player::Authenticated]
+        );
+        assert_eq!(
+            player_fallbacks(true),
+            [Player::Mweb, Player::Anonymous, Player::Default, Player::Alternate, Player::Authenticated]
+        );
+        assert_eq!(
+            pot_provider_args(Path::new("tools/yt-dlp-plugins"), "http://127.0.0.1:49152"),
+            [
+                "--plugin-dirs",
+                "default",
+                "--plugin-dirs",
+                "tools/yt-dlp-plugins",
+                "--extractor-args",
+                "youtubepot-bgutilhttp:base_url=http://127.0.0.1:49152",
+            ]
+        );
+    }
+
+    #[test]
+    fn falls_back_to_legacy_clients_when_mweb_is_not_supported() {
+        let mut tried = Vec::new();
+        let result = retry_with_players(
+            &tools(None, None),
+            player_fallbacks(true),
+            || Ok(()),
+            |player| {
+                tried.push(player);
+                if player == Player::Mweb {
+                    Err("unsupported extractor argument".to_string())
+                } else {
+                    Ok("audio")
+                }
+            },
+        );
+
+        assert_eq!(result.unwrap(), "audio");
+        assert_eq!(tried, [Player::Mweb, Player::Anonymous]);
     }
 
     #[test]

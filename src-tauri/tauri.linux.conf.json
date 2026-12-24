@@ -6,7 +6,9 @@
       "tools/yt-dlp": "tools/yt-dlp",
       "tools/ffmpeg": "tools/ffmpeg",
       "tools/ffprobe": "tools/ffprobe",
-      "tools/deno": "tools/deno"
+      "tools/deno": "tools/deno",
+      "tools/bgutil/": "tools/bgutil/",
+      "tools/yt-dlp-plugins/": "tools/yt-dlp-plugins/"
     },
     "linux": {
       "deb": {

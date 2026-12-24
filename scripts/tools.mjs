@@ -6,8 +6,7 @@
 //                          [--yt-dlp <tag>] [--ffmpeg <tag>] [--deno <tag>]
 //
 // Wave downloads through yt-dlp, which needs ffmpeg to make an mp3 and Deno to
-// solve YouTube's player challenges. All three ship with the app, so a fresh
-// install can download without anything being set up by hand first.
+// solve YouTube's player challenges and run the PO-token provider.
 //
 // Nothing here is committed. The files land in src-tauri/tools, which the
 // bundle takes as resources, and are fetched again for every release. That is
@@ -17,22 +16,26 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  cpSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateRawSync } from "node:zlib";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT_DIR = join(root, "src-tauri", "tools");
 const MANIFEST = join(OUT_DIR, "versions.json");
+const POT_REPO = "Brainicism/bgutil-ytdlp-pot-provider";
+const POT_PLUGIN = "bgutil-ytdlp-pot-provider.zip";
 
 /**
  * Where each tool comes from, and what to keep once it is unpacked.
@@ -145,14 +148,16 @@ Options
   --yt-dlp <tag>           Pin a yt-dlp release, instead of the latest
   --ffmpeg <tag>           Pin an FFmpeg-Builds release
   --deno <tag>             Pin a Deno release
+  --pot-provider <tag>     Pin a BgUtils PO-token provider release
+  --providers-only         Fetch Deno and the PO-token provider, not download tools
   -h, --help               Show this message
 
 The files land in src-tauri/tools and are what the bundle ships. They are not
-committed, so the first build on a machine downloads about 250 MB.
+committed, so the first build downloads the tools and provider dependencies.
 `.trim();
 
 function parse(argv) {
-  const options = { platform: null, arch: null, force: false, tags: {} };
+  const options = { platform: null, arch: null, force: false, providersOnly: false, tags: {} };
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -180,6 +185,12 @@ function parse(argv) {
         break;
       case "--deno":
         options.tags.deno = value("--deno");
+        break;
+      case "--pot-provider":
+        options.tags["pot-provider"] = value("--pot-provider");
+        break;
+      case "--providers-only":
+        options.providersOnly = true;
         break;
       case "-h":
       case "--help":
@@ -318,6 +329,7 @@ function zipDirectory(zip) {
 function unzip(archive, dest) {
   const zip = readFileSync(archive);
   const directory = zipDirectory(zip);
+  const root = resolve(dest);
   let at = directory.offset;
 
   for (let index = 0; index < directory.count; index += 1) {
@@ -336,8 +348,11 @@ function unzip(archive, dest) {
     const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
     const raw = zip.subarray(start, start + size);
 
-    const target = join(dest, name);
-    if (!target.startsWith(dest)) fail(`${archive} holds ${name}, which escapes the archive`);
+    const target = resolve(root, name);
+    const fromRoot = relative(root, target);
+    if (fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
+      fail(`${archive} holds ${name}, which escapes the archive`);
+    }
 
     if (name.endsWith("/")) {
       mkdirSync(target, { recursive: true });
@@ -352,6 +367,19 @@ function unzip(archive, dest) {
 
     at += 46 + nameLength + extraLength + commentLength;
   }
+}
+
+/** The first file with this name under an extracted archive. */
+function findFile(root, name) {
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const path = join(root, entry.name);
+    if (entry.isFile() && entry.name === name) return path;
+    if (entry.isDirectory()) {
+      const found = findFile(path, name);
+      if (found) return found;
+    }
+  }
+  return null;
 }
 
 /** Unpacks an archive: a zip is read here, and a tar.xz goes through tar. */
@@ -425,6 +453,114 @@ async function fetchTool(source, platform, arch, options, manifest) {
   }
 }
 
+async function fetchPotProvider(platform, arch, options, manifest) {
+  const bucket = `${platform}-${arch}`;
+  const known = manifest[bucket]?.["pot-provider"];
+  const pluginDir = join(OUT_DIR, "yt-dlp-plugins");
+  const pluginPath = join(pluginDir, POT_PLUGIN);
+  const providerDir = join(OUT_DIR, "bgutil");
+  const serverDir = join(providerDir, "server");
+  const pluginHash = existsSync(pluginPath)
+    ? createHash("sha256").update(readFileSync(pluginPath)).digest("hex")
+    : null;
+  const cachedVersion = existsSync(join(providerDir, "VERSION"))
+    ? readFileSync(join(providerDir, "VERSION"), "utf8").trim()
+    : null;
+  const present = existsSync(pluginPath)
+    && existsSync(join(serverDir, "src", "main.ts"))
+    && existsSync(join(serverDir, "node_modules"))
+    && cachedVersion === known?.tag
+    && known?.plugin_sha256 === pluginHash;
+
+  const pinnedTag = options.tags["pot-provider"];
+  if (present && known && !options.force && (!pinnedTag || known.tag === pinnedTag)) {
+    say(`  PO-token provider already there (${known.tag})`);
+    return;
+  }
+
+  const release = await fetchRelease(POT_REPO, options.tags["pot-provider"]);
+  const pluginAsset = release.assets.find((candidate) => candidate.name === POT_PLUGIN);
+  if (!pluginAsset) fail(`${POT_REPO} ${release.tag_name} has no ${POT_PLUGIN}`);
+
+  const deno = join(OUT_DIR, platform === "win" ? "deno.exe" : "deno");
+  if (!existsSync(deno)) fail(`Deno was not prepared for ${platform} ${arch}`);
+
+  const work = mkdtempSync(join(tmpdir(), "wave-pot-provider-"));
+  try {
+    const pluginDownload = join(work, POT_PLUGIN);
+    const sourceDownload = join(work, "source.zip");
+    const pluginExtracted = join(work, "plugin");
+    const extracted = join(work, "source");
+    await fetchTo(pluginAsset.browser_download_url, pluginDownload);
+    await fetchTo(
+      `https://api.github.com/repos/${POT_REPO}/zipball/${release.tag_name}`,
+      sourceDownload,
+    );
+
+    const pluginHash = createHash("sha256").update(readFileSync(pluginDownload)).digest("hex");
+    if (pluginAsset.digest) {
+      const published = pluginAsset.digest.match(/^sha256:([0-9a-f]{64})$/i)?.[1]?.toLowerCase();
+      if (!published || published !== pluginHash) fail(`${POT_PLUGIN} does not match its release digest`);
+    } else {
+      warn(`${release.tag_name} publishes no SHA256 digest for ${POT_PLUGIN}`);
+    }
+    const sourceHash = createHash("sha256").update(readFileSync(sourceDownload)).digest("hex");
+
+    unpack(pluginDownload, pluginExtracted);
+    unpack(sourceDownload, extracted);
+    const pluginVersionFile = findFile(pluginExtracted, "getpot_bgutil.py");
+    if (!pluginVersionFile) fail(`${release.tag_name} plugin archive has no provider version`);
+    const pluginVersion = readFileSync(pluginVersionFile, "utf8")
+      .match(/^__version__\s*=\s*['"]([^'"]+)['"]/m)?.[1];
+    const repository = readdirSync(extracted)
+      .map((name) => join(extracted, name))
+      .find((path) => existsSync(join(path, "server", "deno.json")));
+    if (!repository) fail(`${release.tag_name} source archive has no Deno server`);
+    const serverVersionFile = join(repository, "server", "src", "utils.ts");
+    if (!existsSync(serverVersionFile)) fail(`${release.tag_name} source archive has no server version`);
+    const serverVersion = readFileSync(serverVersionFile, "utf8")
+      .match(/export const VERSION\s*=\s*["']([^"']+)["']/)?.[1];
+    if (!pluginVersion || pluginVersion !== serverVersion || serverVersion !== release.tag_name) {
+      fail(`${release.tag_name} plugin and server versions do not match`);
+    }
+    const license = join(repository, "LICENSE");
+    if (!existsSync(license)) fail(`${release.tag_name} source archive has no LICENSE`);
+
+    const stagedServer = join(work, "staged", "server");
+    cpSync(join(repository, "server"), stagedServer, { recursive: true });
+    try {
+      execFileSync(deno, ["install", "--allow-scripts=npm:canvas", "--frozen"], {
+        cwd: stagedServer,
+        stdio: "inherit",
+      });
+    } catch {
+      fail(`Deno could not install the ${release.tag_name} PO-token provider dependencies`);
+    }
+    if (!existsSync(join(stagedServer, "node_modules"))) {
+      fail(`Deno did not install the ${release.tag_name} PO-token provider dependencies`);
+    }
+
+    rmSync(providerDir, { recursive: true, force: true });
+    mkdirSync(providerDir, { recursive: true });
+    cpSync(stagedServer, serverDir, { recursive: true, dereference: true });
+    copyFileSync(license, join(providerDir, "LICENSE"));
+    writeFileSync(join(providerDir, "VERSION"), `${serverVersion}\n`);
+    mkdirSync(pluginDir, { recursive: true });
+    copyFileSync(pluginDownload, pluginPath);
+
+    manifest[bucket] = manifest[bucket] ?? {};
+    manifest[bucket]["pot-provider"] = {
+      tag: release.tag_name,
+      plugin: POT_PLUGIN,
+      plugin_sha256: pluginHash,
+      source_sha256: sourceHash,
+    };
+    say(`  PO-token provider ${release.tag_name}  (${POT_PLUGIN})`);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   const options = parse(process.argv.slice(2));
   const platform = options.platform ?? hostPlatform();
@@ -436,10 +572,12 @@ async function main() {
     ? JSON.parse(readFileSync(MANIFEST, "utf8"))
     : {};
 
-  say(`Fetching the download tools for ${platform} ${arch}`);
-  for (const source of SOURCES) {
+  say(`Fetching ${options.providersOnly ? "PO-token resources" : "download tools and PO-token resources"} for ${platform} ${arch}`);
+  const sources = options.providersOnly ? SOURCES.filter((source) => source.key === "deno") : SOURCES;
+  for (const source of sources) {
     await fetchTool(source, platform, arch, options, manifest);
   }
+  await fetchPotProvider(platform, arch, options, manifest);
 
   writeFileSync(MANIFEST, `${JSON.stringify(manifest, null, 2)}\n`);
   say(`\nIn ${OUT_DIR}`);

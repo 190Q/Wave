@@ -45,6 +45,8 @@ mod playlists;
 mod presence;
 mod progress;
 mod profiles;
+#[cfg(desktop)]
+mod pot_provider;
 mod recommend;
 #[cfg(any(target_os = "linux", test))]
 mod screen;

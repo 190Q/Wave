@@ -205,10 +205,12 @@ own configuration files, including any cookies or proxy settings in them.
 
 ## Optional YouTube cookies (desktop)
 
-Wave tries YouTube without signing in first. Cookies are optional and are only
-used as a fallback; they may help with content that requires an account, but
-cannot guarantee a download. Android does not support authenticated YouTube
-downloads.
+Wave uses an automatic PO-token provider for routine YouTube downloads, so
+cookie exports are not the routine fix for bot-check errors. Cookies are
+optional and are only used as a fallback for content that requires an account,
+such as age-restricted, private or members-only videos. They cannot guarantee
+a download or remove every network/IP restriction. Android does not support
+authenticated YouTube downloads.
 
 To let Wave read cookies from a signed-in Firefox browser:
 
@@ -237,7 +239,8 @@ cookies. Use Firefox or export a cookie file instead:
    or import. An existing cookie file takes precedence if both settings exist.
 
 Cookie files contain account access: keep them private and never share or
-commit them. Refresh the export if it expires. Using an account with yt-dlp
+commit them. Refresh the export only if account-protected content stops
+working because the signed-in session expired. Using an account with yt-dlp
 can lead to YouTube restricting or banning the account.
 
 ## Tidal setup

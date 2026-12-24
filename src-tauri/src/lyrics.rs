@@ -1,16 +1,20 @@
 use std::fs;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tauri::State;
 
 use crate::catalog::{Catalog, TrackRow};
 use crate::library;
 
-pub(crate) fn read_track(root: &Path, row: &TrackRow, limit: u64) -> Result<Option<String>, String> {
-    let path = row.lyrics_path.as_deref().map(|path| root.join(path))
+pub(crate) fn track_path(root: &Path, row: &TrackRow) -> Option<PathBuf> {
+    row.lyrics_path.as_deref().map(|path| root.join(path))
         .filter(|path| path.is_file())
-        .or_else(|| library::lyrics_in(&library::track_dir(root, &row.id)));
+        .or_else(|| library::lyrics_in(&library::track_dir(root, &row.id)))
+}
+
+pub(crate) fn read_track(root: &Path, row: &TrackRow, limit: u64) -> Result<Option<String>, String> {
+    let path = track_path(root, row);
     let Some(path) = path else { return Ok(None) };
     let file = fs::File::open(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
     let mut bytes = Vec::new();
@@ -59,17 +63,7 @@ pub(crate) fn restore(catalog: &Catalog, id: &str, text: Option<&str>) -> Result
 pub fn load_lyrics(catalog: State<'_, Catalog>, track_id: String) -> Option<String> {
     let row = catalog.track(&track_id).ok().flatten()?;
     let root = catalog.root();
-
-    let path = row
-        .lyrics_path
-        .as_deref()
-        .map(|relative| root.join(relative))
-        .filter(|path| path.is_file())
-        // Lyrics dropped in beside the audio by hand.
-        .or_else(|| {
-            let beside = library::lyrics_path(&root, &track_id);
-            beside.is_file().then_some(beside)
-        })?;
+    let path = track_path(&root, &row)?;
 
     fs::read_to_string(path)
         .ok()

@@ -979,7 +979,7 @@
   display: none;
 }
 
-:is([data-device="android"], [data-device="linuxPhone"]) .song-editor-lyric-actions.is-compact :is(#song-editor-add-line, #song-editor-sort-lines, #song-editor-import-lyrics) {
+:is([data-device="android"], [data-device="linuxPhone"]) .song-editor-lyric-actions.is-compact :is(#song-editor-add-line, #song-editor-sort-lines, #song-editor-import-lyrics, #song-editor-remove-lyrics) {
   width: 2.75rem;
   padding: 0;
 }

@@ -91,6 +91,7 @@ export function createSongEditor(): HTMLElement {
                 <button class="pill" id="song-editor-sort-lines" type="button" aria-label="Sort by time" title="Sort timed lines by their timestamps"><span class="btn-icon" data-icon="editor-sort"></span><span class="song-editor-action-label">Sort by time</span></button>
                 <button class="pill song-editor-timing-toggle" id="song-editor-timing-toggle" type="button" data-shift-from aria-haspopup="dialog" aria-expanded="false" aria-controls="song-editor-timing-controls"><span class="btn-icon" data-icon="editor-clock"></span>Timing</button>
                 <button class="pill" id="song-editor-import-lyrics" type="button" aria-label="Import lyrics" title="Import lyrics"><span class="btn-icon" data-icon="import"></span><span class="song-editor-action-label">Import lyrics</span></button>
+                <button class="pill" id="song-editor-remove-lyrics" type="button" aria-label="Remove lyrics" title="Remove all lyrics"><span class="btn-icon" data-icon="editor-trash"></span><span class="song-editor-action-label">Remove lyrics</span></button>
               </div>
             </div>
             <div class="song-editor-lines" id="song-editor-lines">

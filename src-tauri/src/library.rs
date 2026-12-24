@@ -938,20 +938,30 @@ pub(crate) fn replace_cover(
 }
 
 pub(crate) fn lyrics_in(dir: &Path) -> Option<PathBuf> {
-    fs::read_dir(dir).ok()?.flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            if !path.is_file() || !has_extension(path, LYRICS_EXTENSIONS) {
-                return false;
-            }
-            let stem = file_stem_lower(path);
-            stem == "lyrics" || stem.strip_prefix("lyrics-").is_some_and(|version| {
-                version.split_once('-').is_some_and(|(stamp, id)| {
-                    stamp.len() == 20 && stamp.bytes().all(|byte| byte.is_ascii_digit()) && identity::is_id(id)
-                })
-            })
-        })
+    lyrics_files_in(dir).ok()?
+        .into_iter()
         .max_by_key(|path| file_stem_lower(path))
+}
+
+pub(crate) fn lyrics_files_in(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let entries = fs::read_dir(dir).map_err(|e| format!("could not read {}: {e}", dir.display()))?;
+    let mut found = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|e| format!("could not read {}: {e}", dir.display()))?.path();
+        if !path.is_file() || !has_extension(&path, LYRICS_EXTENSIONS) {
+            continue;
+        }
+        let stem = file_stem_lower(&path);
+        let recognised = stem == "lyrics" || stem.strip_prefix("lyrics-").is_some_and(|version| {
+            version.split_once('-').is_some_and(|(stamp, id)| {
+                stamp.len() == 20 && stamp.bytes().all(|byte| byte.is_ascii_digit()) && identity::is_id(id)
+            })
+        });
+        if recognised {
+            found.push(path);
+        }
+    }
+    Ok(found)
 }
 
 fn write_cover(dir: &Path, data: &[u8], extension: &str) -> Option<PathBuf> {

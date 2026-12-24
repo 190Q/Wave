@@ -25,6 +25,7 @@ import { createSongEditor } from "./page-song-editor-markup";
 
 interface EditorSnapshot {
   lyrics: EditorLyrics;
+  lyricsRemoved: boolean;
   cuts: EditorCut[];
   stagedAudio: string | null;
   sourceDuration: number;
@@ -117,6 +118,7 @@ function mountSongEditor(): void {
   const previewLines = byId("preview-lines");
   const followButton = byId<HTMLButtonElement>("follow");
   const lyricFile = byId<HTMLInputElement>("lyrics-file");
+  const removeLyrics = byId<HTMLButtonElement>("remove-lyrics");
   const shiftFromBack = byId<HTMLButtonElement>("shift-from-back");
   const shiftFromForward = byId<HTMLButtonElement>("shift-from-forward");
   const shiftFromBackLarge = byId<HTMLButtonElement>("shift-from-back-large");
@@ -133,6 +135,7 @@ function mountSongEditor(): void {
 
   let track: Track | null = null;
   let originalLyrics: string | null = null;
+  let lyricsRemoved = false;
   let initialLyrics = "";
   let initialCuts = "";
   let lyrics: EditorLyrics = { metadata: [], lines: [] };
@@ -268,7 +271,7 @@ function mountSongEditor(): void {
     : Number.isFinite(audio?.currentTime) ? audio.currentTime * 1000 : 0);
   const playing = (): boolean => preview ? preview.playing : !!audio && !audio.paused;
   const snapshot = (): EditorSnapshot => ({
-    lyrics, cuts, stagedAudio, sourceDuration, source: source.textContent ?? "",
+    lyrics, lyricsRemoved, cuts, stagedAudio, sourceDuration, source: source.textContent ?? "",
   });
   const lyricContent = (): EditableLyrics => ({
     metadata: lyrics.metadata, lines: lyrics.lines.map(({ timeMs, text }) => ({ timeMs, text })),
@@ -276,15 +279,18 @@ function mountSongEditor(): void {
   const numberLyrics = (value: EditableLyrics): EditorLyrics => ({
     ...value, lines: value.lines.map((line) => ({ ...line, id: lyricSerial++ })),
   });
-  const lyricsChanged = (): boolean => JSON.stringify(lyricContent()) !== initialLyrics;
+  const lyricsChanged = (): boolean => lyricsRemoved || JSON.stringify(lyricContent()) !== initialLyrics;
   const dirty = (): boolean => lyricsChanged() || JSON.stringify(cuts) !== initialCuts || stagedAudio !== null
     || lines.querySelector("input:invalid") !== null;
+  const hasLyrics = (): boolean => lyrics.lines.length > 0 || lyrics.metadata.length > 0
+    || cuts.some((cut) => cut.removedLyrics.length > 0) || (!lyricsRemoved && !!originalLyrics?.trim());
   const updateShiftFrom = (): void => {
     shiftFromBack.disabled = shiftFromForward.disabled = shiftFromBackLarge.disabled = shiftFromForwardLarge.disabled =
       busy || !loaded || !previewReady || selectedLine === null;
   };
   const updateSave = (): void => {
     save.disabled = busy || !loaded || !previewReady || !dirty();
+    removeLyrics.disabled = busy || !loaded || !hasLyrics();
     undo.disabled = busy || !loaded || !previewReady || !history?.canUndo;
     redo.disabled = busy || !loaded || !previewReady || !history?.canRedo;
     body.inert = busy || !loaded || !previewReady;
@@ -844,6 +850,7 @@ function mountSongEditor(): void {
     if (preview) preview.pause();
     else audio.pause();
     lyrics = value.lyrics;
+    lyricsRemoved = value.lyricsRemoved;
     cuts = value.cuts;
     stagedAudio = value.stagedAudio;
     sourceDuration = value.sourceDuration;
@@ -933,6 +940,7 @@ function mountSongEditor(): void {
     lyrics = { metadata: [], lines: [] };
     initialLyrics = JSON.stringify(lyricContent());
     originalLyrics = null;
+    lyricsRemoved = false;
     cuts = [];
     initialCuts = JSON.stringify(cuts);
     stagedAudio = null;
@@ -1724,6 +1732,16 @@ function mountSongEditor(): void {
   });
   byId("import-audio-phone").addEventListener("click", () => byId<HTMLButtonElement>("import-audio").click());
   byId("import-lyrics").addEventListener("click", () => lyricFile.click());
+  removeLyrics.addEventListener("click", () => {
+    if (busy || !loaded || !hasLyrics() || !canRepaintLines()) return;
+    lyrics = { metadata: [], lines: [] };
+    cuts = cuts.map((cut) => ({ ...cut, removedLyrics: [] }));
+    lyricsRemoved = true;
+    selectedLine = null;
+    record();
+    paintLines();
+    paintTimeline();
+  });
   lyricFile.addEventListener("change", () => {
     const file = lyricFile.files?.[0];
     if (!file || busy) return;
@@ -1892,7 +1910,9 @@ function mountSongEditor(): void {
     const invalid = lines.querySelector<HTMLInputElement>("input:invalid");
     if (invalid) { setTab("lyrics"); invalid.reportValidity(); return; }
     const song = track;
-    const raw = lyricsChanged() ? writeEditableLyrics(lyrics) : null;
+    const raw = lyricsChanged()
+      ? lyrics.lines.length || lyrics.metadata.length ? writeEditableLyrics(lyrics) : ""
+      : null;
     const editorCuts: EditorCutRecord = {
       version: 1, sourceHash: "", cuts, savedLyricIds: lyrics.lines.map((line) => line.id), lyricsSnapshot: null,
     };

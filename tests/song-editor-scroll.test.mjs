@@ -2135,4 +2135,43 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     assert.equal(state.saves.length, 1);
     assert.equal(modal.hidden, true);
   });
+
+  await t.test("removing lyrics clears cut-hidden lines and can be undone", async () => {
+    const state = globalThis.__songEditorTest;
+    state.savedCuts = null;
+    state.lyrics = "[00:01.000]Before\n[00:03.000]Hidden\n[00:08.000]After\n";
+    openSongEditor(track.id);
+    await settle();
+    element("cut-audio-lyrics").dispatch("click");
+    element("cut-start").value = "00:02.000";
+    element("cut-end").value = "00:04.000";
+    element("add-cut").dispatch("click");
+    await settle();
+
+    const entries = () => {
+      const html = element("lines-content").innerHTML;
+      const times = [...html.matchAll(/data-lyric-time="\d+"[^>]*value="([^"]*)"/g)].map((match) => match[1]);
+      const texts = [...html.matchAll(/data-lyric-text="\d+"[^>]*value="([^"]*)"/g)].map((match) => match[1]);
+      return times.map((time, index) => [time, texts[index]]);
+    };
+    assert.deepEqual(entries(), [["00:01.000", "Before"], ["00:06.000", "After"]]);
+    assert.equal(element("remove-lyrics").disabled, false);
+    element("remove-lyrics").dispatch("click");
+    assert.deepEqual(entries(), []);
+    assert.equal(element("save").disabled, false);
+
+    element("undo").dispatch("click");
+    assert.deepEqual(entries(), [["00:01.000", "Before"], ["00:06.000", "After"]]);
+    element("redo").dispatch("click");
+    assert.deepEqual(entries(), []);
+    element("save").dispatch("click");
+    await settle();
+
+    const saved = state.saves.pop();
+    assert.equal(saved[3], "");
+    assert.deepEqual(saved[6].savedLyricIds, []);
+    assert.deepEqual(saved[6].cuts[0].removedLyrics, []);
+    assert.equal(state.savedCuts.lyricsSnapshot, null);
+    assert.equal(modal.hidden, true);
+  });
 });

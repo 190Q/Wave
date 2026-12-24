@@ -145,6 +145,14 @@ test("the editor offers both cut modes and describes their effects", async () =>
   assert.match(editor, /Lyrics keep their times from the start/);
 });
 
+test("the editor offers a separate action for removing all lyrics", async () => {
+  const markup = await readFile(new URL("../src/ui/page-song-editor-markup.ts", import.meta.url), "utf8");
+  const editor = await readFile(new URL("../src/ui/page-song-editor.ts", import.meta.url), "utf8");
+  assert.match(markup, /id="song-editor-remove-lyrics"[^>]*>.*Remove lyrics/);
+  assert.match(editor, /cuts = cuts\.map\(\(cut\) => \(\{ \.\.\.cut, removedLyrics: \[\] \}\)\)/);
+  assert.match(editor, /lyricsRemoved = true/);
+});
+
 test("audio editor shortcuts share the settings reference", async () => {
   const { KEYBIND_GROUPS } = await vite.ssrLoadModule("/src/lib/keybinds.ts");
   const groups = KEYBIND_GROUPS.filter((entry) => entry.title.startsWith("Audio & lyrics editor"));

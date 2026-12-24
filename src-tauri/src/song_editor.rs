@@ -225,6 +225,33 @@ mod tests {
     }
 
     #[test]
+    fn removing_lyrics_uses_the_shared_fallback_and_deletes_every_recognised_sidecar() {
+        let (root, catalog, row) = song();
+        let dir = library::track_dir(&root, &row.id);
+        let current = library::lyrics_path(&root, &row.id);
+        fs::write(&current, "[00:01.000]Old lyrics\n").unwrap();
+        let previous = dir.join(format!("lyrics-{:020}-{}.lrc", 1, identity::new_id()));
+        fs::write(&previous, "[00:02.000]Older lyrics\n").unwrap();
+        let lyrics_row = row.clone();
+        catalog.upsert_track(&lyrics_row).unwrap();
+        let expected = current_lyrics(&root, &lyrics_row).unwrap();
+        assert_eq!(crate::lyrics::track_path(&root, &lyrics_row), Some(previous.clone()));
+
+        let saved = save_edit(
+            &root, &catalog, &row.id, &root.join(&row.rel_path).to_string_lossy(), Some(&expected),
+            Some(" \n"), None, &[], None,
+        ).unwrap();
+
+        assert!(saved.lyrics_path.is_none());
+        assert!(current_lyrics(&root, &saved).is_none());
+        assert!(library::lyrics_files_in(&dir).unwrap().is_empty());
+        assert!(!current.exists());
+        assert!(!previous.exists());
+        drop(catalog);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn stages_and_backs_up_provider_backed_audio() {
         let (root, catalog, row) = song();
         let original = root.join(&row.rel_path);
@@ -514,9 +541,7 @@ fn load_cuts(root: &Path, row: &TrackRow) -> Result<LoadedEditorCuts, String> {
 }
 
 fn current_lyrics(root: &Path, row: &TrackRow) -> Option<String> {
-    let path = row.lyrics_path.as_deref().map(|path| root.join(path))
-        .filter(|path| path.is_file())
-        .or_else(|| library::lyrics_in(&library::track_dir(root, &row.id)))?;
+    let path = crate::lyrics::track_path(root, row)?;
     fs::read_to_string(path).ok().filter(|text| !text.trim().is_empty())
 }
 
@@ -618,6 +643,8 @@ fn save_edit(
     }
     let dir = library::track_dir(root, track_id);
     let mut created = Vec::new();
+    let mut stashed_lyrics = Vec::new();
+    let remove_lyrics = lyrics.is_some_and(|text| text.trim().is_empty());
     let result = (|| {
         let mut row = previous.clone();
         if audio_changed {
@@ -642,10 +669,14 @@ fn save_edit(
             copy_audio(&original, &backup).map_err(|e| format!("Could not back up the original audio: {e}"))?;
         }
         if let Some(lyrics) = lyrics {
-            let target = dir.join(format!("lyrics-{:020}-{}.lrc", identity::now_ms().max(0), identity::new_id()));
-            created.push(target.clone());
-            fs::write(&target, lyrics).map_err(|e| format!("Could not save the lyrics: {e}"))?;
-            row.lyrics_path = library::relative(root, &target);
+            if lyrics.trim().is_empty() {
+                row.lyrics_path = None;
+            } else {
+                let target = dir.join(format!("lyrics-{:020}-{}.lrc", identity::now_ms().max(0), identity::new_id()));
+                created.push(target.clone());
+                fs::write(&target, lyrics).map_err(|e| format!("Could not save the lyrics: {e}"))?;
+                row.lyrics_path = library::relative(root, &target);
+            }
         }
         if identity::stamp_of(&original)? != stamp {
             return Err("The song changed while it was being edited. Try again.".to_string());
@@ -658,6 +689,13 @@ fn save_edit(
             record.audio_cuts(row.duration_ms)?;
         }
         let update = if update_cuts { Some(record.as_ref()) } else { None };
+        if remove_lyrics {
+            for path in library::lyrics_files_in(&dir)? {
+                let staged = dir.join(format!(".song-editor-lyrics-{}", identity::new_id()));
+                fs::rename(&path, &staged).map_err(|e| format!("Could not remove the lyrics: {e}"))?;
+                stashed_lyrics.push((path, staged));
+            }
+        }
         catalog.save_song_edit(&row, audio_changed, update)?;
         if update_cuts {
             row.editor_cuts = record.clone();
@@ -668,8 +706,16 @@ fn save_edit(
         for path in created {
             let _ = fs::remove_file(path);
         }
-    } else if audio_changed && library::is_audio_link(Path::new(&previous.rel_path)) {
-        let _ = fs::remove_file(root.join(&previous.rel_path));
+        for (path, staged) in stashed_lyrics.into_iter().rev() {
+            let _ = fs::rename(staged, path);
+        }
+    } else {
+        for (_, staged) in stashed_lyrics {
+            let _ = fs::remove_file(staged);
+        }
+        if audio_changed && library::is_audio_link(Path::new(&previous.rel_path)) {
+            let _ = fs::remove_file(root.join(&previous.rel_path));
+        }
     }
     result
 }

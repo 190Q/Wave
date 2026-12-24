@@ -125,7 +125,7 @@ function toolsFixture(t, providerVersions = {}, pluginEntries = null) {
     const originalExecFileSync = childProcess.execFileSync;
     childProcess.execFileSync = function(command, args, options) {
       if (String(command).toLowerCase().includes("npm") && args?.[0] === "ci") {
-        require("node:fs").writeFileSync(process.env.MOCK_INSTALL_LOG, JSON.stringify({ command, args, shell: options.shell }));
+        require("node:fs").writeFileSync(process.env.MOCK_INSTALL_LOG, JSON.stringify({ command, args, shell: Boolean(options.shell) }));
         require("node:fs").mkdirSync(require("node:path").join(options.cwd, "node_modules", "canvas"), { recursive: true });
         return Buffer.alloc(0);
       }

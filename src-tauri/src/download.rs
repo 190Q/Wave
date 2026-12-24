@@ -330,6 +330,7 @@ fn args_for_player(tools: &Tools, player: Player) -> Vec<String> {
         .into_iter()
         .map(str::to_string)
         .collect::<Vec<_>>();
+    #[cfg(desktop)]
     if player == Player::Mweb {
         args.extend(provider_args(tools));
     }

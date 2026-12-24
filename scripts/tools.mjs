@@ -36,6 +36,7 @@ const OUT_DIR = join(root, "src-tauri", "tools");
 const MANIFEST = join(OUT_DIR, "versions.json");
 const POT_REPO = "Brainicism/bgutil-ytdlp-pot-provider";
 const POT_PLUGIN = "bgutil-ytdlp-pot-provider.zip";
+const POT_DEPENDENCY_LAYOUT = "npm-ci-production-v1";
 
 /**
  * Where each tool comes from, and what to keep once it is unpacked.
@@ -469,6 +470,7 @@ async function fetchPotProvider(platform, arch, options, manifest) {
   const present = existsSync(pluginPath)
     && existsSync(join(serverDir, "src", "main.ts"))
     && existsSync(join(serverDir, "node_modules"))
+    && known?.dependency_layout === POT_DEPENDENCY_LAYOUT
     && cachedVersion === known?.tag
     && known?.plugin_sha256 === pluginHash;
 
@@ -529,15 +531,18 @@ async function fetchPotProvider(platform, arch, options, manifest) {
     const stagedServer = join(work, "staged", "server");
     cpSync(join(repository, "server"), stagedServer, { recursive: true });
     try {
-      execFileSync(deno, ["install", "--allow-scripts=npm:canvas", "--frozen"], {
+      const windowsHost = process.platform === "win32";
+      const npm = windowsHost ? "npm.cmd" : "npm";
+      execFileSync(npm, ["ci", "--omit=dev", "--no-audit", "--no-fund"], {
         cwd: stagedServer,
         stdio: "inherit",
+        ...(windowsHost ? { shell: true } : {}),
       });
     } catch {
-      fail(`Deno could not install the ${release.tag_name} PO-token provider dependencies`);
+      fail(`npm could not install the ${release.tag_name} PO-token provider dependencies`);
     }
     if (!existsSync(join(stagedServer, "node_modules"))) {
-      fail(`Deno did not install the ${release.tag_name} PO-token provider dependencies`);
+      fail(`npm did not install the ${release.tag_name} PO-token provider dependencies`);
     }
 
     rmSync(providerDir, { recursive: true, force: true });
@@ -554,6 +559,7 @@ async function fetchPotProvider(platform, arch, options, manifest) {
       plugin: POT_PLUGIN,
       plugin_sha256: pluginHash,
       source_sha256: sourceHash,
+      dependency_layout: POT_DEPENDENCY_LAYOUT,
     };
     say(`  PO-token provider ${release.tag_name}  (${POT_PLUGIN})`);
   } finally {

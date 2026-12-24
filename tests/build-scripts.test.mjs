@@ -76,6 +76,7 @@ function toolsFixture(t, providerVersions = {}, pluginEntries = null) {
     ["bgutil-test/LICENSE", "GNU GENERAL PUBLIC LICENSE"],
   ]);
   const mock = join(root, "fetch.cjs");
+  const installLog = join(root, "provider-install.json");
   writeFileSync(mock, `
     const { createHash } = require("node:crypto");
     const payload = Buffer.from("downloaded yt-dlp");
@@ -123,20 +124,25 @@ function toolsFixture(t, providerVersions = {}, pluginEntries = null) {
     const childProcess = require("node:child_process");
     const originalExecFileSync = childProcess.execFileSync;
     childProcess.execFileSync = function(command, args, options) {
-      if (String(command).toLowerCase().includes("deno") && args?.[0] === "install") {
-        require("node:fs").mkdirSync(require("node:path").join(options.cwd, "node_modules"), { recursive: true });
+      if (String(command).toLowerCase().includes("npm") && args?.[0] === "ci") {
+        require("node:fs").writeFileSync(process.env.MOCK_INSTALL_LOG, JSON.stringify({ command, args, shell: options.shell }));
+        require("node:fs").mkdirSync(require("node:path").join(options.cwd, "node_modules", "canvas"), { recursive: true });
         return Buffer.alloc(0);
       }
       return originalExecFileSync.call(this, command, args, options);
     };
     require("node:module").syncBuiltinESMExports();
   `);
-  const env = { ...process.env, NODE_OPTIONS: `--require "${mock.replaceAll("\\", "/")}"` };
+  const env = {
+    ...process.env,
+    NODE_OPTIONS: `--require "${mock.replaceAll("\\", "/")}"`,
+    MOCK_INSTALL_LOG: installLog,
+  };
   delete env.GITHUB_TOKEN;
   const run = (args = [], extraEnv = {}) => spawnSync(process.execPath, [
     join(root, "scripts", "tools.mjs"), "--platform", "linux", "--arch", "arm64", ...args,
   ], { cwd: root, env: { ...env, ...extraEnv }, encoding: "utf8" });
-  return { out, run };
+  return { out, installLog, run };
 }
 
 function zipFixture(entries) {
@@ -181,7 +187,7 @@ function zipFixture(entries) {
 }
 
 test("download tools are verified, recorded and reused without downloading again", (t) => {
-  const { out, run } = toolsFixture(t);
+  const { out, installLog, run } = toolsFixture(t);
   const first = run();
   assert.equal(first.status, 0, first.stderr);
   assert.equal(readFileSync(join(out, "yt-dlp"), "utf8"), "downloaded yt-dlp");
@@ -190,13 +196,27 @@ test("download tools are verified, recorded and reused without downloading again
   assert.equal(manifest["linux-arm64"]["yt-dlp"].asset, "yt-dlp_linux_aarch64");
   assert.equal(manifest["linux-arm64"]["pot-provider"].tag, "test-pot");
   assert.match(manifest["linux-arm64"]["pot-provider"].plugin_sha256, /^[a-f0-9]{64}$/);
+  assert.equal(manifest["linux-arm64"]["pot-provider"].dependency_layout, "npm-ci-production-v1");
   assert.equal(readFileSync(join(out, "bgutil", "server", "src", "main.ts"), "utf8"), "export {};");
   assert.equal(readFileSync(join(out, "bgutil", "VERSION"), "utf8"), "test-pot\n");
+  assert.equal(existsSync(join(out, "bgutil", "server", "node_modules", "canvas")), true);
+  assert.equal(existsSync(join(out, "bgutil", "server", "node_modules", "swc-node")), false);
   assert.equal(existsSync(join(out, "yt-dlp-plugins", "bgutil-ytdlp-pot-provider.zip")), true);
+  const install = JSON.parse(readFileSync(installLog, "utf8"));
+  assert.deepEqual(install.args, ["ci", "--omit=dev", "--no-audit", "--no-fund"]);
+  assert.equal(install.command, process.platform === "win32" ? "npm.cmd" : "npm");
+  assert.equal(install.shell, process.platform === "win32");
   const cached = run([], { MOCK_MISSING_ASSET: "1" });
   assert.equal(cached.status, 0, cached.stderr);
   assert.match(cached.stdout, /yt-dlp\s+already there/);
   assert.match(cached.stdout, /PO-token provider already there \(test-pot\)/);
+
+  delete manifest["linux-arm64"]["pot-provider"].dependency_layout;
+  writeFileSync(join(out, "versions.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  const rebuilt = run([], { MOCK_MISSING_ASSET: "1" });
+  assert.equal(rebuilt.status, 0, rebuilt.stderr);
+  assert.doesNotMatch(rebuilt.stdout, /PO-token provider already there/);
+  assert.equal(JSON.parse(readFileSync(installLog, "utf8")).args[0], "ci");
 });
 
 test("download tools reject missing assets and incorrect checksums", (t) => {

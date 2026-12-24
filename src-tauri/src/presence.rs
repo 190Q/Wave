@@ -125,6 +125,16 @@ enum SystemMessage {
 #[cfg(desktop)]
 enum DiscordMessage {
     Show(Option<NowPlaying>),
+    CoverResolved {
+        song: NowPlaying,
+        url: Option<String>,
+    },
+    Stop,
+}
+
+#[cfg(desktop)]
+enum CoverMessage {
+    Lookup(NowPlaying),
     Stop,
 }
 
@@ -619,6 +629,9 @@ struct Discord {
     client_id: String,
     client: Option<DiscordIpcClient>,
     song: Option<NowPlaying>,
+    cover_url: Option<String>,
+    cover_lookup_started: bool,
+    cover_lookup_pending: bool,
     /// The moment the timestamps are counted from, and where the song was then.
     anchor: Option<Anchor>,
     shown: Option<Shown>,
@@ -652,6 +665,9 @@ impl Discord {
             client_id,
             client: None,
             song: None,
+            cover_url: None,
+            cover_lookup_started: false,
+            cover_lookup_pending: false,
             anchor: None,
             shown: None,
         }
@@ -659,15 +675,26 @@ impl Discord {
 
     /// Takes in the song the front end just reported, and moves the anchor
     /// when the song, the transport or the position calls for it.
-    fn show(&mut self, song: Option<NowPlaying>) {
+    fn show(&mut self, song: Option<NowPlaying>) -> bool {
         // A song with no title is nothing Discord can show.
         let song = song.filter(|song| !song.title.is_empty());
 
+        let track_changed = match (self.song.as_ref(), song.as_ref()) {
+            (Some(last), Some(next)) => !same_track(last, next),
+            (None, None) => false,
+            _ => true,
+        };
         let changed = match (self.song.as_ref(), song.as_ref()) {
             (Some(last), Some(next)) => !same_track(last, next) || last.playing != next.playing,
             (None, None) => false,
             _ => true,
         };
+
+        if track_changed {
+            self.cover_url = None;
+            self.cover_lookup_started = false;
+            self.cover_lookup_pending = false;
+        }
 
         let moved = match (self.anchor, song.as_ref()) {
             (Some(anchor), Some(next)) => changed || jumped(&anchor, next),
@@ -683,10 +710,35 @@ impl Discord {
         }
 
         self.song = song;
+        track_changed
     }
 
     fn current(&self) -> Option<NowPlaying> {
         self.song.clone().filter(|song| song.playing)
+    }
+
+    fn cover_lookup(&mut self) -> Option<NowPlaying> {
+        let song = self.current()?;
+        if self.cover_lookup_started {
+            return None;
+        }
+        self.cover_lookup_started = true;
+        self.cover_lookup_pending = true;
+        Some(song)
+    }
+
+    fn cover_resolved(&mut self, song: &NowPlaying, url: Option<String>) {
+        let Some(current) = self.song.as_ref() else {
+            return;
+        };
+        if !same_track(current, song) {
+            return;
+        }
+        self.cover_lookup_pending = false;
+        if let Some(url) = url {
+            self.cover_url = Some(url);
+            self.shown = None;
+        }
     }
 
     /// Writes the activity the current state calls for, connecting first if it
@@ -694,6 +746,9 @@ impl Discord {
     /// starts over rather than talking into a pipe that is no longer there.
     fn push(&mut self) {
         let song = self.current();
+        if song.is_some() && self.cover_lookup_pending {
+            return;
+        }
 
         if self.client.is_none() {
             // Nothing to say yet, so there is no reason to open the pipe.
@@ -732,7 +787,10 @@ impl Discord {
         let Some(client) = self.client.as_mut() else {
             return;
         };
-        if client.set_activity(activity(&song, stamps)).is_ok() {
+        if client
+            .set_activity(activity(&song, stamps, self.cover_url.as_deref()))
+            .is_ok()
+        {
             self.shown = Some(wanted);
         } else {
             self.client = None;
@@ -795,8 +853,12 @@ fn stamps(anchor: Option<&Anchor>, song: &NowPlaying) -> (i64, i64) {
 
 /// The card Discord shows: the song, the artist, and the progress bar.
 #[cfg(desktop)]
-fn activity(song: &NowPlaying, stamps: (i64, i64)) -> Activity<'_> {
-    let mut assets = Assets::new().large_image(DISCORD_ARTWORK);
+fn activity<'a>(
+    song: &'a NowPlaying,
+    stamps: (i64, i64),
+    cover_url: Option<&'a str>,
+) -> Activity<'a> {
+    let mut assets = Assets::new().large_image(cover_url.unwrap_or(DISCORD_ARTWORK));
     if let Some(album) = text(&song.album) {
         assets = assets.large_text(album);
     }
@@ -820,7 +882,10 @@ fn activity(song: &NowPlaying, stamps: (i64, i64)) -> Activity<'_> {
 #[cfg(desktop)]
 fn start_discord(client_id: Option<String>) -> Sender<DiscordMessage> {
     let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || run_discord(client_id, receiver));
+    let (cover_sender, cover_receiver) = mpsc::channel();
+    let result_sender = sender.clone();
+    thread::spawn(move || run_cover_lookup(cover_receiver, result_sender));
+    thread::spawn(move || run_discord(client_id, receiver, cover_sender));
     sender
 }
 
@@ -834,7 +899,50 @@ fn latest_discord_message(receiver: &Receiver<DiscordMessage>, mut message: Disc
 }
 
 #[cfg(desktop)]
-fn run_discord(client_id: Option<String>, receiver: Receiver<DiscordMessage>) {
+fn latest_cover_message(
+    receiver: &Receiver<CoverMessage>,
+    mut message: CoverMessage,
+) -> CoverMessage {
+    if matches!(message, CoverMessage::Stop) {
+        return message;
+    }
+    loop {
+        match receiver.try_recv() {
+            Ok(CoverMessage::Stop) => return CoverMessage::Stop,
+            Ok(next) => message = next,
+            Err(_) => return message,
+        }
+    }
+}
+
+#[cfg(desktop)]
+fn run_cover_lookup(receiver: Receiver<CoverMessage>, sender: Sender<DiscordMessage>) {
+    loop {
+        let Ok(message) = receiver
+            .recv()
+            .map(|message| latest_cover_message(&receiver, message))
+        else {
+            return;
+        };
+        let CoverMessage::Lookup(song) = message else {
+            return;
+        };
+        let url = crate::cover_fetch::discord_cover_url(&song.artist, &song.title, &song.album);
+        if sender
+            .send(DiscordMessage::CoverResolved { song, url })
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
+#[cfg(desktop)]
+fn run_discord(
+    client_id: Option<String>,
+    receiver: Receiver<DiscordMessage>,
+    cover_sender: Sender<CoverMessage>,
+) {
     let Some(client_id) = client_id else {
         eprintln!(
             "Discord presence is switched on, but no application id is set. Put \
@@ -852,14 +960,27 @@ fn run_discord(client_id: Option<String>, receiver: Receiver<DiscordMessage>) {
             IDLE
         };
 
-        match receiver.recv_timeout(wait).map(|message| latest_discord_message(&receiver, message)) {
-            Ok(DiscordMessage::Show(song)) => discord.show(song),
+        match receiver
+            .recv_timeout(wait)
+            .map(|message| latest_discord_message(&receiver, message))
+        {
+            Ok(DiscordMessage::Show(song)) => {
+                discord.show(song);
+                if let Some(song) = discord.cover_lookup() {
+                    let _ = cover_sender.send(CoverMessage::Lookup(song));
+                }
+            }
+            Ok(DiscordMessage::CoverResolved { song, url }) => {
+                discord.cover_resolved(&song, url);
+            }
             Ok(DiscordMessage::Stop) => {
+                let _ = cover_sender.send(CoverMessage::Stop);
                 discord.stop();
                 return;
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
+                let _ = cover_sender.send(CoverMessage::Stop);
                 discord.stop();
                 return;
             }
@@ -935,15 +1056,58 @@ mod tests {
 
     #[cfg(desktop)]
     #[test]
-    fn discord_activity_uses_the_wave_logo() {
+    fn discord_activity_uses_the_wave_logo_when_no_cover_was_found() {
         let song = song("Alison", 0, true);
-        let activity = serde_json::to_value(activity(&song, (100, 200))).unwrap();
+        let activity = serde_json::to_value(activity(&song, (100, 200), None)).unwrap();
         assert_eq!(activity["type"], 2);
         assert_eq!(activity["status_display_type"], 2);
         assert_eq!(activity["details"], "Alison");
         assert_eq!(activity["state"], "Slowdive");
         assert_eq!(activity["timestamps"], serde_json::json!({ "start": 100, "end": 200 }));
         assert_eq!(activity["assets"]["large_image"], "wave");
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn discord_activity_uses_a_resolved_cover_url() {
+        let song = song("Alison", 0, true);
+        let activity = serde_json::to_value(activity(
+            &song,
+            (100, 200),
+            Some("https://covers.example/alison.jpg"),
+        ))
+        .unwrap();
+
+        assert_eq!(
+            activity["assets"]["large_image"],
+            "https://covers.example/alison.jpg"
+        );
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn discord_waits_for_cover_sources_before_using_the_wave_asset() {
+        let song = song("Alison", 0, true);
+        let mut discord = Discord::new("id".to_string());
+        discord.show(Some(song.clone()));
+        assert_eq!(
+            discord
+                .cover_lookup()
+                .as_ref()
+                .map(|song| song.title.as_str()),
+            Some("Alison")
+        );
+
+        discord.push();
+
+        assert!(discord.client.is_none());
+        assert!(discord.shown.is_none());
+        assert!(discord.cover_lookup_pending);
+
+        discord.cover_resolved(&song, None);
+
+        assert!(!discord.cover_lookup_pending);
+        assert!(discord.cover_url.is_none());
     }
 
     #[cfg(desktop)]
@@ -988,6 +1152,23 @@ mod tests {
         discord.push();
         assert!(discord.client.is_none());
         assert!(discord.shown.is_none());
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_stale_cover_result_cannot_replace_the_current_song_artwork() {
+        let first = song("Alison", 0, true);
+        let next = song("When The Sun Hits", 0, true);
+        let mut discord = Discord::new("id".to_string());
+        discord.show(Some(first.clone()));
+        discord.show(Some(next));
+
+        discord.cover_resolved(
+            &first,
+            Some("https://covers.example/alison.jpg".to_string()),
+        );
+
+        assert!(discord.cover_url.is_none());
     }
 
     #[cfg(desktop)]

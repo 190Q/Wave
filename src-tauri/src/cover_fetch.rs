@@ -1,6 +1,9 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use lofty::config::WriteOptions;
 use lofty::picture::{MimeType, Picture, PictureType};
@@ -10,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::catalog::Catalog;
-use crate::import_source::fold;
-use crate::library::{self, library_root, track_label, Track};
+use crate::import_source::{fold, track_key};
+use crate::library::{self, Track, library_root, track_label};
 use crate::progress::{Output, Reporter};
 use crate::source::client;
 
@@ -258,6 +261,228 @@ fn song_cover(
     None
 }
 
+fn first_catalog_cover(mut lookup: impl FnMut(Source) -> Option<String>) -> Option<String> {
+    [Source::Itunes, Source::Deezer]
+        .into_iter()
+        .find_map(|source| lookup(source))
+}
+
+fn resolve_discord_cover(
+    mut lookup: impl FnMut(Source) -> Option<String>,
+    archive: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    first_catalog_cover(|source| lookup(source)).or_else(archive)
+}
+
+/// Finds public artwork for Discord, keeping the slower community archive last.
+pub(crate) fn discord_cover_url(artist: &str, title: &str, album: &str) -> Option<String> {
+    let artist = artist.trim();
+    let title = title.trim();
+    let album = album.trim();
+    if artist.is_empty() || title.is_empty() {
+        return None;
+    }
+
+    let key = track_key(title, artist, album);
+    let cache = DISCORD_COVER_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    {
+        let now = Instant::now();
+        let mut cache = cache.lock().unwrap_or_else(|error| error.into_inner());
+        cache.retain(|_, cover| cover.expires_at > now);
+        if let Some(cover) = cache.get(&key) {
+            return cover.url.clone();
+        }
+    }
+
+    let cover = resolve_discord_cover(
+        |source| {
+            presence_song_cover(source, artist, title, album)
+                .ok()
+                .flatten()
+                .and_then(|url| public_cover_url(&url))
+        },
+        || musicbrainz_cover(artist, album).and_then(|url| public_cover_url(&url)),
+    );
+
+    let ttl = if cover.is_some() {
+        DISCORD_COVER_CACHE_TTL
+    } else {
+        DISCORD_COVER_MISS_TTL
+    };
+    let mut cache = cache.lock().unwrap_or_else(|error| error.into_inner());
+    if cache.len() >= DISCORD_COVER_CACHE_LIMIT {
+        if let Some(oldest) = cache.keys().next().cloned() {
+            cache.remove(&oldest);
+        }
+    }
+    cache.insert(
+        key,
+        CachedCover {
+            expires_at: Instant::now() + ttl,
+            url: cover.clone(),
+        },
+    );
+    cover
+}
+
+fn presence_song_cover(
+    source: Source,
+    artist: &str,
+    title: &str,
+    album: &str,
+) -> Result<Option<String>, String> {
+    let same_track = |found_title: &str, found_artist: &str| {
+        fold(found_title) == fold(title) && same_artist(found_artist, artist)
+    };
+
+    match source {
+        Source::Itunes => {
+            let hits =
+                itunes_hits_with_timeout(&format!("{artist} {title}"), Some(COVER_LOOKUP_TIMEOUT))?;
+            let hits: Vec<_> = hits
+                .iter()
+                .filter(|hit| same_track(&hit.track, &hit.artist))
+                .collect();
+            Ok(matching(&hits, |hit| hit.album.clone(), album).and_then(|hit| hit.cover()))
+        }
+        Source::Deezer => {
+            let hits: Vec<DeezerTrack> = deezer_hits_with_timeout(
+                "https://api.deezer.com/search",
+                &format!("{artist} {title}"),
+                Some(COVER_LOOKUP_TIMEOUT),
+            )?;
+            let hits: Vec<_> = hits
+                .iter()
+                .filter(|hit| same_track(&hit.title, &hit.artist.name))
+                .collect();
+            Ok(matching(&hits, |hit| hit.album.title.clone(), album)
+                .and_then(|hit| hit.album.cover()))
+        }
+    }
+}
+
+fn same_artist(found: &str, wanted: &str) -> bool {
+    let found = fold(found);
+    wanted
+        .split([',', ';'])
+        .map(fold)
+        .any(|credit| !credit.is_empty() && credit == found)
+}
+
+fn public_cover_url(url: &str) -> Option<String> {
+    if url.len() > 300 {
+        return None;
+    }
+    let parsed = reqwest::Url::parse(url).ok()?;
+    (parsed.scheme() == "https"
+        && parsed.host_str().is_some()
+        && parsed.username().is_empty()
+        && parsed.password().is_none())
+    .then(|| url.to_string())
+}
+
+fn musicbrainz_cover(artist: &str, album: &str) -> Option<String> {
+    if album.is_empty() {
+        return None;
+    }
+
+    wait_for_musicbrainz();
+    let query = format!(
+        "artist:{} AND releasegroup:{}",
+        musicbrainz_term(artist),
+        musicbrainz_term(album)
+    );
+    let response = crate::source::client()
+        .get("https://musicbrainz.org/ws/2/release-group/")
+        .query(&[
+            ("query", query),
+            ("fmt", "json".to_string()),
+            ("limit", "5".to_string()),
+        ])
+        .header(
+            reqwest::header::USER_AGENT,
+            format!(
+                "Wave/{} (https://github.com/190Q/Wave)",
+                env!("CARGO_PKG_VERSION")
+            ),
+        )
+        .timeout(COVER_LOOKUP_TIMEOUT)
+        .send()
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let body = response.text().ok()?;
+    let reply: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let groups = reply["release-groups"].as_array()?;
+    let group = groups
+        .iter()
+        .find(|group| release_group_matches(group, artist, album))?;
+    let id = group["id"].as_str().filter(|id| valid_musicbrainz_id(id))?;
+
+    let url = format!("https://coverartarchive.org/release-group/{id}/front-500");
+    let response = crate::source::client()
+        .head(&url)
+        .timeout(COVER_LOOKUP_TIMEOUT)
+        .send()
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    Some(response.url().to_string())
+}
+
+fn wait_for_musicbrainz() {
+    let mut last = MUSICBRAINZ_LAST_LOOKUP
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(previous) = *last {
+        let remaining = Duration::from_secs(1).saturating_sub(previous.elapsed());
+        if !remaining.is_zero() {
+            std::thread::sleep(remaining);
+        }
+    }
+    *last = Some(Instant::now());
+}
+
+fn musicbrainz_term(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn release_group_matches(group: &serde_json::Value, artist: &str, album: &str) -> bool {
+    let title = group["title"].as_str().unwrap_or_default();
+    if !same_album(title, album) {
+        return false;
+    }
+
+    let wanted = artist
+        .split([',', ';'])
+        .map(fold)
+        .find(|credit| !credit.is_empty())
+        .unwrap_or_default();
+    group["artist-credit"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|credit| {
+            credit["artist"]["name"]
+                .as_str()
+                .or_else(|| credit["name"].as_str())
+        })
+        .any(|credit| fold(credit) == wanted)
+}
+
+fn valid_musicbrainz_id(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
 pub fn look_up(artist: &str, title: &str, album: &str) -> Option<Vec<u8>> {
     let artist = artist.trim();
     let title = title.trim();
@@ -485,6 +710,18 @@ pub(crate) fn is_png(bytes: &[u8]) -> bool {
 
 /// The free image sources, in the order they are tried.
 const SOURCES: [Source; 2] = [Source::Itunes, Source::Deezer];
+const COVER_LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
+const DISCORD_COVER_CACHE_TTL: Duration = Duration::from_secs(86_400);
+const DISCORD_COVER_MISS_TTL: Duration = Duration::from_secs(900);
+const DISCORD_COVER_CACHE_LIMIT: usize = 512;
+
+static DISCORD_COVER_CACHE: OnceLock<Mutex<HashMap<String, CachedCover>>> = OnceLock::new();
+static MUSICBRAINZ_LAST_LOOKUP: Mutex<Option<Instant>> = Mutex::new(None);
+
+struct CachedCover {
+    expires_at: Instant,
+    url: Option<String>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Source {
@@ -632,7 +869,14 @@ struct DeezerReply<T> {
 }
 
 fn itunes_hits(term: &str) -> Result<Vec<ItunesHit>, String> {
-    let response = send(
+    itunes_hits_with_timeout(term, None)
+}
+
+fn itunes_hits_with_timeout(
+    term: &str,
+    timeout: Option<Duration>,
+) -> Result<Vec<ItunesHit>, String> {
+    let response = send_with_timeout(
         "https://itunes.apple.com/search",
         &[
             ("term", term.to_string()),
@@ -640,6 +884,7 @@ fn itunes_hits(term: &str) -> Result<Vec<ItunesHit>, String> {
             ("entity", "song".to_string()),
             ("limit", "10".to_string()),
         ],
+        timeout,
     )?;
     let body = body_of(response)?;
     let reply: ItunesReply =
@@ -652,10 +897,19 @@ fn deezer_hits<T: serde::de::DeserializeOwned + Default>(
     url: &str,
     query: &str,
 ) -> Result<Vec<T>, String> {
+    deezer_hits_with_timeout(url, query, None)
+}
+
+fn deezer_hits_with_timeout<T: serde::de::DeserializeOwned + Default>(
+    url: &str,
+    query: &str,
+    timeout: Option<Duration>,
+) -> Result<Vec<T>, String> {
     // Deezer ignores `artist:` and `track:` qualifiers, so this is a plain query.
-    let response = send(
+    let response = send_with_timeout(
         url,
         &[("q", query.to_string()), ("limit", "10".to_string())],
+        timeout,
     )?;
     let body = body_of(response)?;
     let reply: DeezerReply<T> =
@@ -697,11 +951,20 @@ fn deezer_album(artist: &str, album: &str) -> Result<Option<String>, String> {
 }
 
 fn send(url: &str, params: &[(&str, String)]) -> Result<reqwest::blocking::Response, String> {
-    client()
-        .get(url)
-        .query(params)
-        .send()
-        .map_err(|e| format!("could not be reached: {e}"))
+    send_with_timeout(url, params, None)
+}
+
+fn send_with_timeout(
+    url: &str,
+    params: &[(&str, String)],
+    timeout: Option<Duration>,
+) -> Result<reqwest::blocking::Response, String> {
+    let request = client().get(url).query(params);
+    let response = match timeout {
+        Some(timeout) => request.timeout(timeout).send(),
+        None => request.send(),
+    };
+    response.map_err(|e| format!("could not be reached: {e}"))
 }
 
 fn body_of(response: reqwest::blocking::Response) -> Result<String, String> {
@@ -767,6 +1030,64 @@ pub async fn fetch_covers(app: AppHandle, track_ids: Vec<String>) -> Result<Cove
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discord_cover_sources_use_catalogues_first_and_archive_last() {
+        let mut attempted = Vec::new();
+        let mut archive_called = false;
+        let found = resolve_discord_cover(
+            |source| {
+                attempted.push(source);
+                (source == Source::Itunes).then(|| "https://itunes.example/cover.jpg".to_string())
+            },
+            || {
+                archive_called = true;
+                Some("https://archive.example/cover.jpg".to_string())
+            },
+        );
+
+        assert_eq!(found.as_deref(), Some("https://itunes.example/cover.jpg"));
+        assert_eq!(attempted, [Source::Itunes]);
+        assert!(!archive_called);
+
+        attempted.clear();
+        let found = resolve_discord_cover(
+            |source| {
+                attempted.push(source);
+                None
+            },
+            || Some("https://archive.example/cover.jpg".to_string()),
+        );
+
+        assert_eq!(found.as_deref(), Some("https://archive.example/cover.jpg"));
+        assert_eq!(attempted, [Source::Itunes, Source::Deezer]);
+    }
+
+    #[test]
+    fn cover_urls_must_be_public_https_urls_within_discord_limits() {
+        assert_eq!(
+            public_cover_url("https://images.example/cover.jpg").as_deref(),
+            Some("https://images.example/cover.jpg")
+        );
+        assert!(public_cover_url("http://images.example/cover.jpg").is_none());
+        assert!(public_cover_url("file:///C:/cover.jpg").is_none());
+        assert!(public_cover_url(&format!("https://images.example/{}", "x".repeat(300))).is_none());
+    }
+
+    #[test]
+    fn musicbrainz_fallback_requires_matching_album_and_artist() {
+        let group = serde_json::json!({
+            "title": "Souvlaki",
+            "artist-credit": [
+                { "name": "Slowdive", "artist": { "name": "Slowdive" } }
+            ]
+        });
+        assert!(release_group_matches(&group, "Slowdive", "Souvlaki"));
+        assert!(!release_group_matches(&group, "Another Artist", "Souvlaki"));
+        assert!(!release_group_matches(&group, "Slowdive", "Another Album"));
+        assert!(valid_musicbrainz_id("76df3287-6cda-33eb-8e9a-044b5e15ffdd"));
+        assert!(!valid_musicbrainz_id("not-an-id"));
+    }
 
     #[test]
     fn fetched_tags_refresh_hash_and_do_not_replace_a_new_cover() {

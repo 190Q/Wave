@@ -1692,7 +1692,7 @@ fn friendly(reason: &str, _tools: &Tools) -> String {
         return "This YouTube video is unavailable or restricted. Try again later.".to_string();
     }
     if sign_in_required(reason) {
-        return "YouTube blocked access to this video. Try again later or use another network.".to_string();
+        return "yt-dlp needs YouTube cookies for this request. The video may still play in your browser. Set YTDLP_COOKIES_FROM_BROWSER or YTDLP_COOKIES in Wave's config .env, then try again.".to_string();
     }
     reason.to_string()
 }
@@ -2747,8 +2747,10 @@ mod tests {
         ] {
             for tools in [tools(None, None), tools(None, Some("firefox"))] {
                 let advice = friendly(wall, &tools);
-                assert!(advice.contains("blocked access"), "{advice}");
-                assert!(!advice.contains("sign-in"), "{advice}");
+                assert!(advice.contains("may still play in your browser"), "{advice}");
+                assert!(advice.contains("YTDLP_COOKIES_FROM_BROWSER"), "{advice}");
+                assert!(advice.contains("YTDLP_COOKIES"), "{advice}");
+                assert!(!advice.contains("blocked access"), "{advice}");
             }
         }
 

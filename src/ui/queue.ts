@@ -20,6 +20,7 @@ import {
 } from "../lib/state";
 import { reduceMotionActive, subscribeMotion } from "../lib/motion";
 import { stepLater } from "../lib/steps";
+import { luminance, withAlpha } from "../lib/colour";
 import { coverStyle } from "./artwork";
 import { openTrackMenu } from "./library";
 import type { SheetVisibility } from "./sheet-visibility";
@@ -48,6 +49,11 @@ const SPRING_TRANSITION =
 const LEAVE_MS = 320;
 const WASH_MS = 700;
 const ARTWORK_WAIT_MS = 2000;
+
+/** White border unless the cover is already near white. */
+function cardHighlight(colour: string): string {
+  return withAlpha(luminance(colour) > 0.72 ? "#000000" : "#ffffff", 0.55);
+}
 
 /**
  * Room the hero must keep: its smallest cover plus the column gap, matching the
@@ -481,7 +487,9 @@ export function mountQueue(visibility?: SheetVisibility): void {
     card.dataset.index = String(index);
     card.dataset.trackId = track.id;
     card.dataset.artwork = reveal ? artworkUrlFor(track, tier) ?? "" : "";
-    card.dataset.colour = colourFor(track);
+    const colour = colourFor(track);
+    card.dataset.colour = colour;
+    card.style.setProperty("--card-highlight", cardHighlight(colour));
     card.innerHTML = `
       <div class="card-body" style="${coverStyle(track, tier, reveal)}">
         <div class="card-text">
@@ -988,6 +996,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
       }
       card.dataset.artwork = signature;
       card.dataset.colour = colour;
+      card.style.setProperty("--card-highlight", cardHighlight(colour));
 
       const body = card.querySelector<HTMLElement>(".card-body");
       if (!body) {

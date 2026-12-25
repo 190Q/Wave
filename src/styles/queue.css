@@ -202,7 +202,7 @@
   box-shadow: 0 1rem 2rem rgb(0 0 0 / 0.6);
   border: 0.0625rem solid rgb(255 255 255 / 0.12);
   overflow: hidden;
-  transition: transform 0.42s var(--ease);
+  transition: transform 0.42s var(--ease), border-color 0.2s ease;
 }
 
 .card-text {
@@ -231,8 +231,9 @@
   filter: brightness(0.45) saturate(0.7);
 }
 
-.card.is-current .card-body {
-  border-color: rgb(255 255 255 / 0.55);
+.card.is-current .card-body,
+.card:hover .card-body {
+  border-color: var(--card-highlight, rgb(255 255 255 / 0.55));
 }
 
 .card.is-entering .card-body,

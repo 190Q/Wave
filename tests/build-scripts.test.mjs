@@ -125,8 +125,16 @@ function toolsFixture(t, providerVersions = {}, pluginEntries = null) {
     const originalExecFileSync = childProcess.execFileSync;
     childProcess.execFileSync = function(command, args, options) {
       if (String(command).toLowerCase().includes("npm") && args?.[0] === "ci") {
-        require("node:fs").writeFileSync(process.env.MOCK_INSTALL_LOG, JSON.stringify({ command, args, shell: Boolean(options.shell) }));
-        require("node:fs").mkdirSync(require("node:path").join(options.cwd, "node_modules", "canvas"), { recursive: true });
+        const fs = require("node:fs");
+        const path = require("node:path");
+        fs.writeFileSync(process.env.MOCK_INSTALL_LOG, JSON.stringify({ command, args, shell: Boolean(options.shell) }));
+        fs.mkdirSync(path.join(options.cwd, "node_modules", "canvas"), { recursive: true });
+        const bin = path.join(options.cwd, "node_modules", ".bin");
+        fs.mkdirSync(bin, { recursive: true });
+        fs.writeFileSync(path.join(bin, "tldts"), "shim");
+        const nestedBin = path.join(options.cwd, "node_modules", "jsdom", "node_modules", ".bin");
+        fs.mkdirSync(nestedBin, { recursive: true });
+        fs.writeFileSync(path.join(nestedBin, "escodegen"), "shim");
         return Buffer.alloc(0);
       }
       return originalExecFileSync.call(this, command, args, options);
@@ -196,11 +204,13 @@ test("download tools are verified, recorded and reused without downloading again
   assert.equal(manifest["linux-arm64"]["yt-dlp"].asset, "yt-dlp_linux_aarch64");
   assert.equal(manifest["linux-arm64"]["pot-provider"].tag, "test-pot");
   assert.match(manifest["linux-arm64"]["pot-provider"].plugin_sha256, /^[a-f0-9]{64}$/);
-  assert.equal(manifest["linux-arm64"]["pot-provider"].dependency_layout, "npm-ci-production-v1");
+  assert.equal(manifest["linux-arm64"]["pot-provider"].dependency_layout, "npm-ci-production-v2");
   assert.equal(readFileSync(join(out, "bgutil", "server", "src", "main.ts"), "utf8"), "export {};");
   assert.equal(readFileSync(join(out, "bgutil", "VERSION"), "utf8"), "test-pot\n");
   assert.equal(existsSync(join(out, "bgutil", "server", "node_modules", "canvas")), true);
   assert.equal(existsSync(join(out, "bgutil", "server", "node_modules", "swc-node")), false);
+  assert.equal(existsSync(join(out, "bgutil", "server", "node_modules", ".bin")), false);
+  assert.equal(existsSync(join(out, "bgutil", "server", "node_modules", "jsdom", "node_modules", ".bin")), false);
   assert.equal(existsSync(join(out, "yt-dlp-plugins", "bgutil-ytdlp-pot-provider.zip")), true);
   const install = JSON.parse(readFileSync(installLog, "utf8"));
   assert.deepEqual(install.args, ["ci", "--omit=dev", "--no-audit", "--no-fund"]);

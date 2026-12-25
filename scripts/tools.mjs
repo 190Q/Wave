@@ -36,7 +36,7 @@ const OUT_DIR = join(root, "src-tauri", "tools");
 const MANIFEST = join(OUT_DIR, "versions.json");
 const POT_REPO = "Brainicism/bgutil-ytdlp-pot-provider";
 const POT_PLUGIN = "bgutil-ytdlp-pot-provider.zip";
-const POT_DEPENDENCY_LAYOUT = "npm-ci-production-v1";
+const POT_DEPENDENCY_LAYOUT = "npm-ci-production-v2";
 
 /**
  * Where each tool comes from, and what to keep once it is unpacked.
@@ -370,6 +370,21 @@ function unzip(archive, dest) {
   }
 }
 
+/** Drops npm CLI shims; Tauri cannot bundle their broken Linux links. */
+function stripPackageBins(root) {
+  const stack = [root];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === ".bin") rmSync(path, { recursive: true, force: true });
+        else stack.push(path);
+      }
+    }
+  }
+}
+
 /** The first file with this name under an extracted archive. */
 function findFile(root, name) {
   for (const entry of readdirSync(root, { withFileTypes: true })) {
@@ -544,6 +559,7 @@ async function fetchPotProvider(platform, arch, options, manifest) {
     if (!existsSync(join(stagedServer, "node_modules"))) {
       fail(`npm did not install the ${release.tag_name} PO-token provider dependencies`);
     }
+    stripPackageBins(join(stagedServer, "node_modules"));
 
     rmSync(providerDir, { recursive: true, force: true });
     mkdirSync(providerDir, { recursive: true });

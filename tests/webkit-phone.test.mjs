@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ensureDockerImage, ensureDockerRunning } from "../scripts/docker.mjs";
+import { defaultWebkitTestPlatform, ensureDockerImage, ensureDockerRunning } from "../scripts/docker.mjs";
+
+test("WebKit checks default to the host architecture", () => {
+  assert.equal(defaultWebkitTestPlatform("arm64"), "linux/arm64");
+  assert.equal(defaultWebkitTestPlatform("x64"), "linux/amd64");
+});
 
 test("WebKit checks reuse a running Docker engine", async () => {
   const calls = [];

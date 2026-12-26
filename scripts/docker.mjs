@@ -1,6 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 
+export function defaultWebkitTestPlatform(arch = process.arch) {
+  return arch === "arm64" ? "linux/arm64" : "linux/amd64";
+}
+
 export async function ensureDockerRunning({ run = spawnSync, platform = process.platform, env = process.env } = {}) {
   const options = { encoding: "utf8", timeout: 15_000, windowsHide: true, env };
   const version = () => run("docker", ["version", "--format", "{{.Server.Version}}"], options);

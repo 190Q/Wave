@@ -552,6 +552,25 @@ test("audiobook context menus offer chapter selection only when enabled", () => 
   assert.equal(context.menu.items.some(({ label }) => label === "Manage bookmarks"), false);
 });
 
+test("audiobook playlist actions follow the automatic collection setting", () => {
+  const { list, pane, rows } = setup({ kind: "generated" });
+  const track = context.state.tracksById.get("one");
+  track.path = "book.m4b";
+  context.state.settings.audiobookExtensions = ["m4b"];
+  context.state.collectionsRevision += 1;
+  context.render();
+  assert.doesNotMatch(pane.innerHTML, /data-track-add="one"/);
+  rightClick(list, rows[0]);
+  assert.equal(context.menu.items.some(({ label }) => label === "Add to playlist"), false);
+
+  context.state.settings.audiobooksInAutomaticCollections = true;
+  context.state.collectionsRevision += 1;
+  context.render();
+  assert.match(pane.innerHTML, /data-track-add="one"/);
+  rightClick(list, rows[0]);
+  assert.equal(context.menu.items.some(({ label }) => label === "Add to playlist"), true);
+});
+
 test("desktop song selection never adds a toolbar and keeps the context menu", async () => {
   const { list, pane, rows } = setup();
   assert.doesNotMatch(pane.innerHTML, /selection-bar|data-select=/);

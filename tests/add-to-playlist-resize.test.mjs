@@ -100,6 +100,10 @@ function setup(touch) {
   context.touch = touch;
   context.created = [];
   context.released = null;
+  context.state = {
+    playlists: [], tracksById: new Map(), libraryOpen: true,
+    settings: { searchAlgorithm: "substring" },
+  };
   const documentEvents = new Events();
   const windowEvents = new Events();
   const viewport = new Events();
@@ -167,4 +171,29 @@ test("desktop popup still closes on window resize", () => {
   assert.equal(panel.removed, true);
   assert.equal(context.released, panel.list);
   closeAddToPlaylist();
+});
+
+test("a mixed selection omits audiobooks excluded from automatic collections", () => {
+  const { panel, anchor } = setup(true);
+  context.state.tracksById = new Map([
+    ["song", { id: "song", path: "song.flac", durationMs: 1000 }],
+    ["book", { id: "book", path: "book.m4b", durationMs: 1000 }],
+  ]);
+  context.state.settings = {
+    searchAlgorithm: "substring",
+    audiobookMatchMode: "all",
+    audiobookIdentifyByGenre: false,
+    audiobookIdentifyByLength: false,
+    audiobookExtensions: ["m4b"],
+    audiobookMinMinutes: 120,
+    audiobooksInAutomaticCollections: false,
+  };
+
+  openAddToPlaylist(anchor, ["song", "book"]);
+  const newPlaylist = new Element();
+  newPlaylist.closestMatch = true;
+  panel.create.dispatch("click", { target: newPlaylist });
+  panel.create.input.value = "Music";
+  panel.create.dispatch("keydown", { target: panel.create.input, key: "Enter" });
+  assert.deepEqual(context.created, [{ name: "Music", ids: ["song"] }]);
 });

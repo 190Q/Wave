@@ -1,4 +1,5 @@
 import { insets, isTouch } from "../lib/device";
+import { mediaTypeOf } from "../lib/audiobook-identification";
 import { escapeHtml, songCount } from "../lib/format";
 import { scoreItems } from "../lib/search";
 import {
@@ -48,6 +49,17 @@ function playlistsSignature(playlists: Playlist[]): string {
 
 export function openAddToPlaylist(anchor: HTMLElement, trackIds: string[]): void {
   if (trackIds.length === 0) {
+    return;
+  }
+
+  const state = getState();
+  trackIds = trackIds.filter((id) => {
+    const track = state.tracksById.get(id);
+    return !track || state.settings.audiobooksInAutomaticCollections ||
+      mediaTypeOf(track, state.settings) !== "audiobook";
+  });
+  if (trackIds.length === 0) {
+    closeAddToPlaylist();
     return;
   }
 

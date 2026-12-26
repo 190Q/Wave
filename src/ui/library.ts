@@ -1421,6 +1421,8 @@ function renderDetail(
 /** One library song's row. */
 function trackRowHtml(state: AppState, track: Track, index: number, reorderable: boolean): string {
   const liked = state.likes.has(track.id);
+  const canAddToPlaylist = state.settings.audiobooksInAutomaticCollections ||
+    mediaTypeOf(track, state.settings) !== "audiobook";
   return `
     <li class="track-row${reorderable ? " is-reorderable" : ""}"${reorderable ? ' draggable="true"' : ""} data-track-index="${index}" data-track="${escapeHtml(track.id)}">
       ${reorderable ? `<span class="track-grip" aria-hidden="true"><span class="btn-icon" data-icon="grip"></span></span>` : `<span class="track-grip"></span>`}
@@ -1431,9 +1433,9 @@ function trackRowHtml(state: AppState, track: Track, index: number, reorderable:
       <span class="track-title">${escapeHtml(track.title)}</span>
       <span class="track-artist">${escapeHtml(track.artist ?? "")}</span>
       <span class="track-time">${formatDuration(track.durationMs)}</span>
-      <button class="track-add" type="button" data-track-add="${escapeHtml(track.id)}" aria-label="Add ${escapeHtml(track.title)} to a playlist">
+      ${canAddToPlaylist ? `<button class="track-add" type="button" data-track-add="${escapeHtml(track.id)}" aria-label="Add ${escapeHtml(track.title)} to a playlist">
         <span class="btn-icon" data-icon="add"></span>
-      </button>
+      </button>` : ""}
     </li>`;
 }
 
@@ -1885,6 +1887,11 @@ export function openTrackMenu(
 
   const everyHeld = trackIds.every((id) => state.tracksById.has(id));
   const everyPending = trackIds.every((id) => state.pendingById.has(id));
+  const playlistTrackIds = trackIds.filter((id) => {
+    const track = state.tracksById.get(id);
+    return track !== undefined && (state.settings.audiobooksInAutomaticCollections ||
+      mediaTypeOf(track, state.settings) !== "audiobook");
+  });
   const everyQueueable = trackIds.length > 0 && everyHeld && trackIds.every((id) => {
     const track = state.tracksById.get(id);
     return track !== undefined && mediaTypeOf(track, state.settings) !== "audiobook";
@@ -1937,7 +1944,9 @@ export function openTrackMenu(
         void setTracksLiked(trackIds, !allLiked);
       },
     });
-    items.push({ label: "Add to playlist", action: () => openAddToPlaylist(addAnchor(row), trackIds) });
+    if (playlistTrackIds.length > 0) {
+      items.push({ label: "Add to playlist", action: () => openAddToPlaylist(addAnchor(row), playlistTrackIds) });
+    }
     if (everyQueueable && tracksToQueue.length > 0 && (queue.currentId !== null || queue.order.length > 0)) {
       items.push({
         label: tracksToQueue.length > 1 ? `Add ${plural(tracksToQueue.length, "song")} to queue` : "Add to queue",

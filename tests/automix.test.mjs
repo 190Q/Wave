@@ -85,7 +85,7 @@ test("fade modes choose no fade, fixed 300 ms fades, or advanced transition rule
   assert.equal(advanced.fadeOutMs, 1200);
 });
 
-test("player passes each fade mode's durations to track changes", () => {
+test("player applies Automix transitions only during active track changes", () => {
   const frames = new Map();
   let frameId = 0;
   globalThis.document = { hidden: false, addEventListener() {} };
@@ -145,7 +145,48 @@ test("player passes each fade mode's durations to track changes", () => {
     assert.equal(player.currentId, "incoming");
     assert.equal(engine.loads.at(-1).options.fadeOutMs, expectedFadeOutMs);
     assert.equal(engine.loads.at(-1).options.overlap, expectedOverlap);
+    if (config.fadeMode === "advanced") {
+      const [fadeFrameId, fadeFrame] = [...frames.entries()][0];
+      frames.delete(fadeFrameId);
+      fadeFrame(performance.now() + 150);
+      assert.ok(engine.volume > 0.1);
+      assert.ok(engine.volume < 0.15);
+    }
+    frames.clear();
   }
+
+  frames.clear();
+  const config = settings({
+    linkFades: false,
+    fadeInMs: 900,
+    fadeOutMs: 1200,
+    shortTrackLimitMs: 0,
+  });
+  const engine = new FakeEngine();
+  const player = new Player(
+    engine,
+    (id) => ({ path: id, durationMs: engine.durationMs, gain: 1 }),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    (id) => track(id),
+    (fromId, toId, trigger) => transitionFor(
+      config,
+      { track: track(fromId) },
+      { track: track(toId) },
+      trigger,
+      false,
+    ),
+  );
+  player.setQueue("queue", "Queue", ["outgoing", "incoming"], "outgoing", false);
+  player.playTrack("incoming");
+  const [fadeFrameId, fadeFrame] = [...frames.entries()][0];
+  frames.delete(fadeFrameId);
+  fadeFrame(performance.now() + 150);
+  assert.ok(engine.volume > 0.2);
+  assert.ok(engine.volume < 0.28);
 });
 
 test("track overrides take precedence over matching profiles and global settings", () => {

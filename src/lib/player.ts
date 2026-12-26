@@ -853,17 +853,20 @@ export class Player {
     this.sampleFadeLevel();
     const fromId = this.currentId;
     const toId = this.order[index];
+    const activeTransition = autoplay && this.playing && this.engine.isPlaying && fromId !== toId
+      ? transition
+      : undefined;
     const remainingMs = Math.max(0, this.currentDurationMs - this.positionMs);
-    const fadeOutMs = transition ? Math.min(transition.fadeOutMs, remainingMs) : 0;
+    const fadeOutMs = activeTransition ? Math.min(activeTransition.fadeOutMs, remainingMs) : 0;
     if (
-      autoplay && this.playing && this.engine.isPlaying && this.level > 0 &&
-      transition?.enabled && transition.type === "fade-then-cut" && fadeOutMs > 0 &&
+      activeTransition?.enabled && this.level > 0 &&
+      activeTransition.type === "fade-then-cut" && fadeOutMs > 0 &&
       fromId && fromId !== toId
     ) {
       this.cancelScheduledTransition(true);
       const fromCursor = this.cursor;
       const revision = this.orderRevision;
-      this.startFade(0, fadeOutMs, transition.curve);
+      this.startFade(0, fadeOutMs, activeTransition.curve);
       let timer: number;
       timer = window.setTimeout(() => {
         if (this.transitionTimer !== timer) return;
@@ -882,7 +885,7 @@ export class Player {
         this.applyLevel();
         this.moveCursor(index);
         this.travel += travel;
-        this.startCurrent(transition);
+        this.startCurrent(activeTransition);
       }, fadeOutMs);
       this.transitionTimer = timer;
       return;
@@ -892,9 +895,9 @@ export class Player {
     this.moveCursor(index);
     this.travel += travel;
     if (autoplay) {
-      this.startCurrent(transition);
+      this.startCurrent(activeTransition);
     } else {
-      this.loadCurrent(false, 0, transition);
+      this.loadCurrent(false, 0, activeTransition);
       this.emitChange();
       this.emitProgress();
     }

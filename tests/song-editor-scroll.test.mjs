@@ -533,10 +533,12 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     });
 
     viewport.scrollLeft = 400;
-    press("Home");
+    press("g");
+    press("h");
     assert.equal(audio.currentTime, 0);
     assert.equal(visualScroll(), 0);
-    press("End");
+    press("g");
+    press("l");
     assert.equal(audio.currentTime, 120);
     const width = parseFloat(element("timeline-inner").style.width);
     const scrollLeft = visualScroll();
@@ -546,7 +548,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
 
     audio.currentTime = 60;
     viewport.scrollLeft = 500;
-    press("ArrowRight");
+    press("l");
     assert.equal(audio.currentTime, 61);
     assert.ok(visualScroll() <= 610 && visualScroll() + viewport.clientWidth >= 610);
 
@@ -567,25 +569,25 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     openSongEditor(track.id);
     await settle();
     viewport.scrollLeft = 0;
-    press("End");
+    press("g");
+    press("l");
     assert.equal(element("position").textContent, "01:00.000");
     state.deferMetadata = false;
     state.audio.finishMetadata();
     await settle();
-    press("End");
+    press("g");
+    press("l");
     assert.equal(state.audio.currentTime, 120);
     assert.ok(visualScroll() > 0);
   });
 
-  await t.test("Vim shortcuts navigate and edit without interrupting text fields", async () => {
+  await t.test("Normal mode handles navigation, group shifts and line commands", async () => {
     const state = globalThis.__songEditorTest;
     state.savedCuts = null;
     state.lyrics = "[00:01.000]First\n[00:02.000]Second\n[00:03.000]Third";
     openSongEditor(track.id);
     await settle();
-    element("tab-lyrics").dispatch("click");
     const audio = state.audio;
-    const lines = element("lines");
     const press = (key, options = {}) => {
       let prevented = false;
       windowEvents.dispatch("keydown", {
@@ -595,102 +597,386 @@ test("song editor timeline navigation and lyric selection", async (t) => {
       return prevented;
     };
     const selected = () => element("lyric-track").innerHTML
-      .match(/song-editor-chip is-selected(?: is-active)?"\s+data-chip="(\d+)"/)?.[1] ?? null;
-    const times = () => [...element("lines-content").innerHTML.matchAll(/data-lyric-time="\d+"[^>]*value="([^"]*)"/g)]
+      .match(/song-editor-chip is-selected(?: is-active)?\"\s+data-chip=\"(\d+)\"/)?.[1] ?? null;
+    const times = () => [...element("lines-content").innerHTML.matchAll(/data-lyric-time=\"\d+\"[^>]*value=\"([^\"]*)\"/g)]
+      .map((match) => match[1]);
+    const texts = () => [...element("lines-content").innerHTML.matchAll(/data-lyric-text=\"\d+\"[^>]*value=\"([^\"]*)\"/g)]
       .map((match) => match[1]);
 
-    audio.currentTime = 10;
+    state.audio.currentTime = 10;
     assert.equal(press("h"), true);
     assert.equal(audio.currentTime, 9);
-    assert.equal(press("l"), true);
+    press("l");
     assert.equal(audio.currentTime, 10);
-    press("H", { shiftKey: true });
+    press("h", { shiftKey: true });
     assert.equal(audio.currentTime, 9.8);
-    press("L", { shiftKey: true });
+    press("l", { shiftKey: true });
     assert.equal(audio.currentTime, 10);
-
-    element("cut-start").value = "00:04.000";
-    element("cut-end").value = "00:06.000";
-    element("cut-end").dispatch("input");
-    press("h", { altKey: true });
-    press("L", { altKey: true, shiftKey: true });
-    assert.equal(element("cut-start").value, "00:03.900");
-    assert.equal(element("cut-end").value, "00:06.100");
+    press("n");
+    assert.equal(audio.currentTime, 0);
+    press("m");
+    assert.equal(audio.currentTime, 10);
 
     audio.currentTime = 0;
     audio.dispatch("timeupdate");
-    press("j");
-    assert.equal(selected(), "0");
-    press("j");
-    assert.equal(selected(), "1");
     press("k");
     assert.equal(selected(), "0");
-    press("G", { shiftKey: true });
-    assert.equal(selected(), "2");
+    press("j");
+    flushTimers(400);
+    assert.equal(selected(), "1");
     press("g");
-    press("g", { repeat: true });
-    assert.equal(selected(), "2");
     press("g");
     assert.equal(selected(), "0");
     press("G", { shiftKey: true });
+    assert.equal(selected(), "2");
+    audio.currentTime = 2.5;
+    audio.dispatch("timeupdate");
+    press("g");
+    press("p");
+    assert.equal(selected(), "1");
     press("g");
     press("h");
+    assert.equal(audio.currentTime, 0);
     press("g");
-    assert.equal(selected(), "2");
-    press("g");
-    assert.equal(selected(), "0");
+    press("l");
+    assert.equal(audio.currentTime, 120);
 
-    press("]");
-    assert.deepEqual(times(), ["00:01.100", "00:02.000", "00:03.000"]);
+    press("g");
+    press("g");
+    press("j");
+    flushTimers(400);
+    press("g");
+    press(",", { code: "Comma" });
+    assert.deepEqual(times(), ["00:01.000", "00:01.900", "00:02.900"]);
+    press(",", { code: "Comma" });
+    press(".", { code: "Period", shiftKey: true });
+    assert.deepEqual(times(), ["00:01.000", "00:02.800", "00:03.800"]);
+    press("h");
+    press(".");
+    assert.deepEqual(times(), ["00:01.000", "00:02.900", "00:03.800"]);
+    press("u");
+    assert.deepEqual(times(), ["00:01.000", "00:02.800", "00:03.800"]);
+    press("u");
+    assert.deepEqual(times(), ["00:01.000", "00:01.800", "00:02.800"]);
+    press("U", { shiftKey: true });
+    assert.deepEqual(times(), ["00:01.000", "00:02.800", "00:03.800"]);
+    press(" ", { code: "Space" });
+    press(",", { code: "Comma" });
+    assert.deepEqual(times(), ["00:00.900", "00:02.700", "00:03.700"]);
+    press(",", { code: "Comma", shiftKey: true });
+    assert.deepEqual(times(), ["00:00.000", "00:01.700", "00:02.700"]);
+
+    press("g");
+    press("g");
+    press("j");
+    flushTimers(400);
+    audio.currentTime = 10;
+    press("f");
+    assert.equal(times()[1], "00:10.000");
+    assert.equal(selected(), "2");
+    press("F", { shiftKey: true });
+    assert.equal(times()[2], "00:10.000");
+    assert.equal(selected(), "2");
+    press("P", { shiftKey: true });
+    assert.equal(audio.currentTime, 9.5);
+
+    audio.currentTime = 1.5;
+    press("O", { shiftKey: true });
+    assert.deepEqual(texts(), ["First", "Second", "", "Third"]);
+    press("o");
+    assert.deepEqual(texts(), ["First", "Second", "", "", "Third"]);
+    press("d");
+    press("t");
+    assert.equal(times()[3], "");
+    press("d");
+    press("d");
+    assert.equal(texts().length, 4);
+    press("c");
+    assert.equal(texts()[3], "");
+    press("u");
+    assert.equal(texts()[3], "Third");
+    press("U", { shiftKey: true });
+    assert.equal(texts()[3], "");
+
+    element("save").dispatch("click");
+    await settle();
+    assert.equal(modal.hidden, true);
+  });
+
+  await t.test("Range mode follows and cuts the selected range", async () => {
+    const state = globalThis.__songEditorTest;
+    state.savedCuts = null;
+    state.lyrics = "[00:05.000]Inside";
+    openSongEditor(track.id);
+    await settle();
+    const audio = state.audio;
+    const press = (key, options = {}) => {
+      let prevented = false;
+      windowEvents.dispatch("keydown", {
+        target: viewport, key, code: key, stopImmediatePropagation() {},
+        preventDefault() { prevented = true; }, ...options,
+      });
+      return prevented;
+    };
+    const times = () => [...element("lines-content").innerHTML.matchAll(/data-lyric-time=\"\d+\"[^>]*value=\"([^\"]*)\"/g)]
+      .map((match) => match[1]);
+    const texts = () => [...element("lines-content").innerHTML.matchAll(/data-lyric-text=\"\d+\"[^>]*value=\"([^\"]*)\"/g)]
+      .map((match) => match[1]);
+
+    audio.currentTime = 5;
+    press("v");
+    press("l");
+    assert.equal(element("cut-start").value, "00:05.000");
+    assert.equal(element("cut-end").value, "00:06.000");
+    press("v");
+    press("o");
+    press(",", { code: "Comma" });
+    assert.equal(element("cut-start").value, "00:04.900");
+    press("p");
+    assert.equal(audio.currentTime, 4.9);
+    await settle();
+    element("play").dispatch("click");
+    assert.equal(audio.paused, true);
+
+    press("j");
+    press("k");
+    assert.equal(element("selection").hidden, true);
+    press("j");
+    press("w");
+    audio.currentTime = 5;
+    press("v");
+    press("l");
+    press("v");
+    press("j");
+    press("q");
+    assert.equal(element("selection").hidden, false);
+    press("j");
+    press("w");
+    press("Escape");
+    assert.equal(element("selection").hidden, true);
+
+    element("cut-audio-lyrics").dispatch("click");
+    audio.currentTime = 5;
+    press("v");
+    press("l");
+    press("v");
+    press("X", { shiftKey: true });
+    await settle();
+    assert.deepEqual(state.preview.cuts, [{ startMs: 5000, endMs: 6000 }]);
+    assert.deepEqual(times(), []);
+    assert.deepEqual(texts(), []);
+    assert.equal(element("select-mode").classList.contains("is-on"), false);
+
+    press(" ", { code: "Space" });
+    press("r");
+    assert.equal(element("duration").textContent, "02:00.000");
+    assert.deepEqual(times(), ["00:05.000"]);
+    assert.deepEqual(texts(), ["Inside"]);
+    assert.equal(element("save").disabled, true);
+    element("close").dispatch("click");
+    assert.equal(modal.hidden, true);
+  });
+
+  await t.test("Space leader saves in place, opens shortcuts and keeps Timing pointer-only", async () => {
+    const state = globalThis.__songEditorTest;
+    state.savedCuts = null;
+    state.saves = [];
+    state.lyrics = "[00:02.000]Later\n[00:01.000]Earlier";
+    openSongEditor(track.id);
+    await settle();
+    const press = (key, options = {}) => {
+      let prevented = false;
+      windowEvents.dispatch("keydown", {
+        target: viewport, key, code: key, stopImmediatePropagation() {},
+        preventDefault() { prevented = true; }, ...options,
+      });
+      return prevented;
+    };
+    const times = () => [...element("lines-content").innerHTML.matchAll(/data-lyric-time=\"\d+\"[^>]*value=\"([^\"]*)\"/g)]
+      .map((match) => match[1]);
+
+    press(" ", { code: "Space" });
+    press("s");
+    assert.deepEqual(times(), ["00:01.000", "00:02.000"]);
+    press(" ", { code: "Space" });
+    press("c");
+    assert.equal(element("lower").dataset.tab, "cuts");
+    press(" ", { code: "Space" });
+    press("l");
+    assert.equal(element("lower").dataset.tab, "lyrics");
+    press(" ", { code: "Space" });
+    press("w");
+    await settle();
+    assert.equal(modal.hidden, false);
+    assert.equal(element("save").disabled, true);
+    assert.equal(state.saves.length, 1);
+
+    const shortcutsContent = element("shortcuts-content");
+    shortcutsContent.scrollHeight = 480;
+    press(" ", { code: "Space" });
+    press("/", { code: "Slash" });
+    assert.equal(element("shortcuts-backdrop").hidden, false);
+    press("j");
+    assert.equal(shortcutsContent.scrollTop, 48);
+    press("k");
+    assert.equal(shortcutsContent.scrollTop, 0);
+    shortcutsContent.scrollTop = 100;
+    press("g");
+    press("g");
+    assert.equal(shortcutsContent.scrollTop, 0);
+    press("G", { shiftKey: true });
+    assert.equal(shortcutsContent.scrollTop, 480);
+    press("Escape");
+    assert.equal(element("shortcuts-backdrop").hidden, true);
     press("`", { code: "Backquote", shiftKey: true });
     assert.equal(element("shortcuts-backdrop").hidden, false);
-    assert.equal(press("r", { ctrlKey: true }), true);
-    assert.equal(times()[0], "00:01.100");
-    element("shortcuts-close").dispatch("click");
-    press("{", { shiftKey: true });
-    assert.deepEqual(times(), ["00:00.600", "00:02.000", "00:03.000"]);
-    press("K", { shiftKey: true });
-    assert.deepEqual(times(), ["00:01.100", "00:02.000", "00:03.000"]);
-    press("U", { shiftKey: true });
-    assert.equal(times()[0], "");
-    assert.equal(press("u"), true);
-    assert.equal(times()[0], "00:01.100");
-    assert.equal(press("r", { ctrlKey: true }), true);
-    assert.equal(times()[0], "");
-    press("u");
-    press("u");
-    press("u");
-    press("u");
-    assert.equal(times()[0], "00:01.000");
+    press("Escape");
 
-    const input = new HTMLInputElement();
-    input.dataset.lyricText = "0";
-    input.value = "First";
-    input.validity = { valid: true };
-    input.selectionStart = 2;
-    input.closest = (selector) => selector === ".song-editor-lines" ? lines : null;
-    let caret = null;
-    input.focus = () => { document.activeElement = input; };
-    input.setSelectionRange = (start, end) => { caret = [start, end]; };
-    lines.querySelector = (selector) => selector === '[data-lyric-text="0"]' ? input : null;
-    for (const key of ["u", "h", "j", "k", "l", "g", "]"]) {
-      assert.equal(press(key, { target: input }), false);
-    }
-    assert.equal(times()[0], "00:01.000");
-    assert.equal(press("r", { ctrlKey: true, target: input }), true);
-    assert.equal(times()[0], "00:01.100");
-    assert.equal(document.activeElement, input);
-    assert.deepEqual(caret, [2, 2]);
-    assert.equal(press("u", { target: new HTMLTextAreaElement() }), false);
-    assert.equal(press("r", { ctrlKey: true, target: new HTMLTextAreaElement() }), true);
-    assert.equal(times()[0], "00:01.100");
-    assert.equal(press("h", { target: new HTMLSelectElement() }), false);
-    assert.equal(press("j", { target: Object.assign(new Element(), { isContentEditable: true }) }), false);
-    lines.querySelector = () => null;
-    document.activeElement = null;
+    const timingToggle = element("timing-toggle");
+    const timingControls = element("timing-controls");
+    const shiftForward = element("shift-forward");
+    timingControls.contains = (target) => target === shiftForward;
+    timingToggle.click();
+    assert.equal(timingControls.hidden, false);
+    modal.dispatch("pointerdown", { target: shiftForward });
+    shiftForward.dispatch("click");
+    assert.deepEqual(times(), ["00:01.100", "00:02.100"]);
+    modal.dispatch("pointerdown", { target: element("play") });
+    assert.equal(timingControls.hidden, true);
+    press("s");
+    assert.equal(timingControls.hidden, true);
 
-    press("u");
+    press(" ", { code: "Space" });
+    press("w");
+    await settle();
+    assert.equal(state.saves.length, 2);
+    assert.equal(modal.hidden, false);
+    press(" ", { code: "Space" });
+    press("q");
+    assert.equal(modal.hidden, true);
+  });
+
+  await t.test("typing mode navigates lines and saves without losing focus", async () => {
+    const state = globalThis.__songEditorTest;
+    state.savedCuts = null;
+    state.saves = [];
+    state.lyrics = "[00:01.000]First\n[00:02.000]Second\n[00:03.000]Third";
+    openSongEditor(track.id);
+    await settle();
+    const lines = element("lines");
+    const inputs = ["First", "Second", "Third"].map((value, index) => {
+      const input = new HTMLInputElement();
+      input.dataset.lyricText = String(index);
+      input.value = value;
+      input.validity = { valid: true };
+      input.selectionStart = value.length;
+      input.selectionEnd = value.length;
+      input.closest = (selector) => selector === ".song-editor-lines" ? lines : null;
+      input.focus = () => { document.activeElement = input; };
+      input.blur = () => { document.activeElement = null; };
+      input.setSelectionRange = (start, end) => {
+        input.selectionStart = start;
+        input.selectionEnd = end;
+        input.caret = [start, end];
+      };
+      input.setRangeText = (replacement, start, end) => {
+        input.value = input.value.slice(0, start) + replacement + input.value.slice(end);
+        input.selectionStart = input.selectionEnd = start + replacement.length;
+      };
+      input.dispatchEvent = () => {
+        lines.dispatch("input", { target: input });
+        return true;
+      };
+      return input;
+    });
+    lines.querySelector = (selector) => {
+      const match = /^\[data-lyric-text=\"(\d+)\"\]$/.exec(selector);
+      return match ? inputs[Number(match[1])] ?? null : null;
+    };
+    const press = (key, options = {}) => {
+      let prevented = false;
+      windowEvents.dispatch("keydown", {
+        target: viewport, key, code: key, stopImmediatePropagation() {},
+        preventDefault() { prevented = true; }, ...options,
+      });
+      return prevented;
+    };
+
+    press("g");
+    press("g");
+    press("i");
+    assert.equal(document.activeElement, inputs[0]);
+    assert.deepEqual(inputs[0].caret, [0, 0]);
+    press("Escape", { target: inputs[0] });
+    press("a");
+    assert.deepEqual(inputs[0].caret, [5, 5]);
+    press("Enter", { target: inputs[0] });
+    assert.equal(document.activeElement, inputs[1]);
+    assert.deepEqual(inputs[1].caret, [6, 6]);
+    press("Enter", { target: inputs[1], shiftKey: true });
+    assert.equal(document.activeElement, inputs[0]);
+    assert.deepEqual(inputs[0].caret, [5, 5]);
+
+    press("j", { target: inputs[0] });
+    inputs[0].value = "Firstj";
+    inputs[0].selectionStart = inputs[0].selectionEnd = 6;
+    lines.dispatch("input", { target: inputs[0] });
+    press("k", { target: inputs[0] });
+    assert.equal(inputs[0].value, "First");
+    assert.equal(document.activeElement, null);
+
+    press("i");
+    inputs[0].value = "Saved text";
+    inputs[0].selectionStart = inputs[0].selectionEnd = 3;
+    lines.dispatch("input", { target: inputs[0] });
+    assert.equal(press("s", { ctrlKey: true, target: inputs[0] }), true);
+    await settle();
+    assert.equal(modal.hidden, false);
+    assert.equal(state.saves.length, 1);
     assert.equal(element("save").disabled, true);
+    assert.equal(document.activeElement, inputs[0]);
+    assert.deepEqual(inputs[0].caret, [3, 3]);
+    press("Escape", { target: inputs[0] });
+    state.audio.currentTime = 10;
+    press("h");
+    assert.equal(state.audio.currentTime, 9);
+    press(" ", { code: "Space" });
+    press("q");
+    assert.equal(modal.hidden, true);
+  });
+
+  await t.test("semicolon toggles playback and hold enables double speed", async () => {
+    const state = globalThis.__songEditorTest;
+    state.savedCuts = null;
+    state.lyrics = "[00:01.000]Words";
+    openSongEditor(track.id);
+    await settle();
+    const audio = state.audio;
+    const press = () => windowEvents.dispatch("keydown", {
+      target: viewport, key: ";", code: "Semicolon", stopImmediatePropagation() {},
+    });
+    const release = () => windowEvents.dispatch("keyup", {
+      target: viewport, key: ";", code: "Semicolon",
+    });
+
+    press();
+    await settle();
+    assert.equal(audio.paused, false);
+    release();
+    assert.equal(audio.paused, false);
+    press();
+    release();
+    assert.equal(audio.paused, true);
+    press();
+    release();
+    await settle();
+    assert.equal(audio.paused, false);
+    press();
+    flushTimers(300);
+    assert.equal(audio.playbackRate, 2);
+    release();
+    assert.equal(audio.playbackRate, 1);
+    assert.equal(audio.paused, false);
     element("close").dispatch("click");
   });
 
@@ -880,16 +1166,16 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     lyricTrack.innerHTML = html;
   });
 
-  await t.test("holding Space does not repeatedly interrupt preview playback", async () => {
+  await t.test("holding semicolon does not repeatedly interrupt preview playback", async () => {
     const state = globalThis.__songEditorTest;
     openSongEditor(track.id);
     await settle();
     const audio = state.audio;
     assert.equal(audio.preload, "auto");
     const press = (repeat) => windowEvents.dispatch("keydown", {
-      target: viewport, key: " ", code: "Space", repeat,
+      target: viewport, key: ";", code: "Semicolon", repeat,
     });
-    const release = () => windowEvents.dispatch("keyup", { target: viewport, key: " ", code: "Space" });
+    const release = () => windowEvents.dispatch("keyup", { target: viewport, key: ";", code: "Semicolon" });
     press(false);
     assert.equal(audio.paused, false);
     press(true);
@@ -1061,12 +1347,10 @@ test("song editor timeline navigation and lyric selection", async (t) => {
       key: "Escape", preventDefault() { prevented = true; }, stopImmediatePropagation() {},
     });
     assert.equal(prevented, true);
+    assert.equal(dialog.open, false);
+    element("close").dispatch("click");
     assert.equal(dialog.open, true);
     prevented = false;
-    windowEvents.dispatch("keydown", {
-      key: "Escape", preventDefault() { prevented = true; }, stopImmediatePropagation() {},
-    });
-    assert.equal(prevented, false);
     dialog.dispatch("cancel", { preventDefault() { prevented = true; } });
     assert.equal(prevented, true);
     await finishDialog();
@@ -1133,18 +1417,21 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     assert.equal(dialog.open, false);
   });
 
-  await t.test("Space controls the preview after clicking editor buttons", async () => {
+  await t.test("semicolon controls the preview after clicking editor buttons", async () => {
     globalThis.__songEditorTest.lyrics = "[00:01.000]Words";
     openSongEditor(track.id);
     await settle();
     const audio = globalThis.__songEditorTest.audio;
-    const pressSpace = (target, options = {}) => {
+    const pressTransport = (target, options = {}) => {
       let prevented = false;
       windowEvents.dispatch("keydown", {
-        target, key: " ", code: "Space", preventDefault() { prevented = true; }, ...options,
+        target, key: ";", code: "Semicolon", preventDefault() { prevented = true; }, ...options,
       });
       return prevented;
     };
+    const releaseTransport = (target) => windowEvents.dispatch("keyup", {
+      target, key: ";", code: "Semicolon",
+    });
 
     for (const shiftButton of [false, true]) {
       const button = new HTMLButtonElement();
@@ -1154,15 +1441,15 @@ test("song editor timeline navigation and lyric selection", async (t) => {
       button.click();
       assert.equal(clicks, 1);
       assert.equal(audio.paused, true);
-      assert.equal(pressSpace(button), true);
+      assert.equal(pressTransport(button), true);
       assert.equal(audio.paused, false);
       assert.equal(clicks, 1);
-      assert.equal(pressSpace(button, { repeat: true }), true);
+      assert.equal(pressTransport(button, { repeat: true }), true);
       assert.equal(audio.paused, false);
       assert.equal(clicks, 1);
-      windowEvents.dispatch("keyup", { target: button, key: " ", code: "Space" });
-      assert.equal(pressSpace(button), true);
-      windowEvents.dispatch("keyup", { target: button, key: " ", code: "Space" });
+      releaseTransport(button);
+      assert.equal(pressTransport(button), true);
+      releaseTransport(button);
       assert.equal(audio.paused, true);
       assert.equal(clicks, 1);
     }
@@ -1171,7 +1458,7 @@ test("song editor timeline navigation and lyric selection", async (t) => {
       new HTMLInputElement(), new HTMLTextAreaElement(), new HTMLSelectElement(),
       Object.assign(new Element(), { isContentEditable: true }),
     ]) {
-      assert.equal(pressSpace(field), false);
+      assert.equal(pressTransport(field), false);
       assert.equal(audio.paused, true);
     }
     element("close").dispatch("click");
@@ -1225,38 +1512,24 @@ test("song editor timeline navigation and lyric selection", async (t) => {
       target: back, key: "Enter", code: "Enter", shiftKey: true,
       preventDefault() { prevented = true; },
     });
-    assert.equal(prevented, true);
-    assert.deepEqual(times(), ["00:01.000", "00:01.900", "", "00:02.900", "00:00.000"]);
-    windowEvents.dispatch("keydown", { target: forward, key: "Enter", code: "Enter", shiftKey: true });
+    assert.equal(prevented, false);
     assert.deepEqual(times(), ["00:01.000", "00:02.400", "", "00:03.400", "00:00.500"]);
-    windowEvents.dispatch("keydown", { target: back, key: "Enter", code: "Enter", shiftKey: true });
-    assert.deepEqual(times(), ["00:01.000", "00:01.900", "", "00:02.900", "00:00.000"]);
-    windowEvents.dispatch("keydown", { target: back, key: " ", code: "Space", shiftKey: true });
-    assert.equal(globalThis.__songEditorTest.audio.paused, false);
-    assert.deepEqual(times(), ["00:01.000", "00:01.900", "", "00:02.900", "00:00.000"]);
-    windowEvents.dispatch("keydown", { target: back, key: " ", code: "Space", shiftKey: true, repeat: true });
-    assert.equal(globalThis.__songEditorTest.audio.paused, false);
-    assert.deepEqual(times(), ["00:01.000", "00:01.900", "", "00:02.900", "00:00.000"]);
-    windowEvents.dispatch("keyup", { target: back, key: " ", code: "Space" });
-    windowEvents.dispatch("keydown", { target: back, key: " ", code: "Space", shiftKey: true });
-    windowEvents.dispatch("keyup", { target: back, key: " ", code: "Space" });
-    assert.equal(globalThis.__songEditorTest.audio.paused, true);
     forward.dispatch("click");
-    assert.deepEqual(times(), ["00:01.000", "00:02.000", "", "00:03.000", "00:00.100"]);
+    assert.deepEqual(times(), ["00:01.000", "00:02.500", "", "00:03.500", "00:00.600"]);
 
     let reported = false;
     lines.querySelector = (selector) => selector === "input:invalid"
       ? { reportValidity() { reported = true; } } : null;
     back.dispatch("click");
     assert.equal(reported, true);
-    assert.deepEqual(times(), ["00:01.000", "00:02.000", "", "00:03.000", "00:00.100"]);
+    assert.deepEqual(times(), ["00:01.000", "00:02.500", "", "00:03.500", "00:00.600"]);
     lines.querySelector = () => null;
 
     element("undo").dispatch("click");
-    assert.deepEqual(times(), ["00:01.000", "00:01.900", "", "00:02.900", "00:00.000"]);
+    assert.deepEqual(times(), ["00:01.000", "00:02.400", "", "00:03.400", "00:00.500"]);
     assert.equal(back.disabled, true);
     element("redo").dispatch("click");
-    assert.deepEqual(times(), ["00:01.000", "00:02.000", "", "00:03.000", "00:00.100"]);
+    assert.deepEqual(times(), ["00:01.000", "00:02.500", "", "00:03.500", "00:00.600"]);
 
     const chip = new Element();
     chip.dataset.chip = "3";
@@ -1265,16 +1538,16 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     windowEvents.dispatch("pointerup", { pointerId: 1 });
     assert.equal(back.disabled, false);
     back.dispatch("click", { shiftKey: true });
-    assert.deepEqual(times(), ["00:01.000", "00:02.000", "", "00:02.500", "00:00.000"]);
+    assert.deepEqual(times(), ["00:01.000", "00:02.500", "", "00:03.000", "00:00.100"]);
 
     input.dataset.lyricText = "2";
     lines.dispatch("focusin", { target: input });
     forward.dispatch("click");
-    assert.deepEqual(times(), ["00:01.000", "00:02.000", "", "00:02.600", "00:00.100"]);
+    assert.deepEqual(times(), ["00:01.000", "00:02.500", "", "00:03.100", "00:00.200"]);
     input.dataset.lyricText = "4";
     lines.dispatch("focusin", { target: input });
     back.dispatch("click");
-    assert.deepEqual(times(), ["00:01.000", "00:02.000", "", "00:02.600", "00:00.000"]);
+    assert.deepEqual(times(), ["00:01.000", "00:02.500", "", "00:03.100", "00:00.100"]);
 
     modal.dispatch("pointerdown", { target: element("play") });
     assert.equal(back.disabled, true);
@@ -1773,6 +2046,9 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     setRange("00:05.000", "00:07.000");
     modal.dispatch("contextmenu", { target: viewport, clientX: 50, clientY: 70 });
     assert.match(state.menu.innerHTML, /Cut selected audio and lyrics/);
+    document.dispatch("keydown", { key: "Escape" });
+    windowEvents.dispatch("keydown", { target: viewport, key: "j" });
+    windowEvents.dispatch("keydown", { target: viewport, key: "w" });
     windowEvents.dispatch("keydown", {
       target: viewport, key: "x", shiftKey: true, stopImmediatePropagation() {},
     });
@@ -1817,7 +2093,11 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     const file = element("lyrics-file");
     let finishImport;
     file.files = [{ text: () => new Promise((resolve) => { finishImport = resolve; }) }];
+    windowEvents.dispatch("keydown", { target: viewport, key: "j" });
+    windowEvents.dispatch("keydown", { target: viewport, key: "w" });
+    assert.equal(element("select-mode").classList.contains("is-on"), true);
     file.dispatch("change");
+    assert.equal(element("select-mode").classList.contains("is-on"), false);
     const cutsBeforeImport = state.cutUpdates.length;
     element("add-cut").dispatch("click");
     assert.equal(state.cutUpdates.length, cutsBeforeImport);
@@ -1940,13 +2220,12 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     state.wavePeaks = null;
   });
 
-  await t.test("context menu and shortcuts edit selected audio without interrupting typing", async () => {
+  await t.test("context menu cuts remain pointer-accessible without legacy key actions", async () => {
     const state = globalThis.__songEditorTest;
     state.savedCuts = null;
     state.lyrics = "[00:05.000]Words";
     state.cutUpdates = [];
     state.previewLoads = [];
-    state.saves = [];
     viewport.contains = (target) => target === element("wave-track") || target === viewport;
     const openContext = (x = 50, target = element("wave-track")) => {
       let prevented = false;
@@ -1965,174 +2244,71 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     const key = (name, options = {}) => {
       let prevented = false;
       windowEvents.dispatch("keydown", {
-        target: document.activeElement ?? viewport, key: name, code: name.startsWith("Arrow") ? name : "",
-        preventDefault() { prevented = true; }, stopImmediatePropagation() {}, ...options,
+        target: viewport, key: name, code: name, preventDefault() { prevented = true; },
+        stopImmediatePropagation() {}, ...options,
       });
       return prevented;
     };
+    const clientXForTime = (seconds) =>
+      seconds * 1000 / state.preview.durationMs * parseFloat(inner.style.width) - visualScroll();
 
     openSongEditor(track.id);
     await settle();
     let menu = openContext();
-    assert.equal(modal.hidden, false);
     assert.match(menu.innerHTML, /data-index="0" disabled>Cut selected audio/);
     assert.match(menu.innerHTML, /data-index="1" disabled>Undo/);
-    assert.match(menu.innerHTML, /Set cut start here/);
-    assert.doesNotMatch(menu.innerHTML, /Ctrl\+|Shift\+|\(X\)/);
     document.dispatch("keydown", { key: "Escape" });
     assert.equal(menu.removed, true);
     assert.equal(modal.hidden, false);
-    dismissOverlay();
-    assert.equal(modal.hidden, true);
 
-    openSongEditor(track.id);
-    await settle();
-    menu = openContext();
-    let otherDismissed = false;
-    const dismissOther = () => { otherDismissed = true; };
-    claimOverlay(dismissOther);
-    assert.equal(menu.removed, true);
-    assert.equal(modal.hidden, false);
-    dismissOverlay();
-    assert.equal(otherDismissed, true);
-    releaseOverlay(dismissOther);
-    element("close").dispatch("click");
-    openSongEditor(track.id);
-    await settle();
-    viewport.dispatch("pointerdown", { button: 1 });
-    viewport.scrollLeft = 0;
     const lyricsBefore = element("lines-content").innerHTML;
-    state.audio.currentTime = 2;
-    assert.equal(key("i"), true);
-    state.audio.currentTime = 5;
-    assert.equal(key("o"), true);
-    assert.equal(element("cut-start").value, "00:02.000");
-    assert.equal(element("cut-end").value, "00:05.000");
+    element("cut-start").value = "00:02.000";
+    element("cut-start").dispatch("input");
+    element("cut-end").value = "00:05.000";
+    element("cut-end").dispatch("input");
+    assert.equal(element("selection").hidden, false);
+    const beforeKeys = state.previewLoads.length + state.cutUpdates.length;
+    const positionBeforeKeys = state.audio.currentTime;
+    for (const oldKey of ["Delete", "Backspace", "Home", "End", "ArrowLeft", "ArrowRight"]) key(oldKey);
+    key("z", { ctrlKey: true });
+    assert.equal(state.previewLoads.length + state.cutUpdates.length, beforeKeys);
+    assert.equal(state.audio.currentTime, positionBeforeKeys);
     assert.equal(element("selection").hidden, false);
 
     const input = new HTMLInputElement();
     key("x", { target: input });
-    key("Delete", { target: input });
-    key("x", { ctrlKey: true, target: input });
-    key("x", { target: new HTMLTextAreaElement() });
-    key("x", { target: new HTMLSelectElement() });
-    key("x", { target: Object.assign(new Element(), { isContentEditable: true }) });
-    key("x", { repeat: true });
-    assert.equal(state.previewLoads.length + state.cutUpdates.length, 0);
-
+    assert.equal(state.previewLoads.length + state.cutUpdates.length, beforeKeys);
     menu = openContext();
     assert.match(menu.innerHTML, /data-index="0">Cut selected audio/);
-    key("x", { target: input });
-    key("i");
-    assert.equal(state.previewLoads.length + state.cutUpdates.length, 0);
-    flushTimers(0);
-    document.dispatch("pointerdown", { target: viewport });
-    assert.equal(menu.removed, true);
-    assert.equal(element("selection").hidden, false);
-    menu = openContext();
-    choose(3);
-    assert.equal(element("selection").hidden, true);
-    key("x");
-    assert.equal(state.previewLoads.length + state.cutUpdates.length, 0);
-    state.audio.currentTime = 2;
-    key("i");
-    state.audio.currentTime = 5;
-    key("o");
-    menu = openContext();
     choose(0);
     await settle();
-    assert.equal(menu.removed, true);
     assert.deepEqual(state.preview.cuts, [{ startMs: 2000, endMs: 5000 }]);
     assert.equal(element("duration").textContent, "01:57.000");
-    assert.equal(element("selection").hidden, true);
     assert.equal(element("lines-content").innerHTML, lyricsBefore);
 
     menu = openContext();
-    assert.match(menu.innerHTML, /data-index="1">Undo/);
     choose(1);
     await settle();
     assert.equal(element("duration").textContent, "02:00.000");
     menu = openContext();
-    assert.match(menu.innerHTML, /data-index="2">Redo/);
     choose(2);
     await settle();
     assert.equal(element("duration").textContent, "01:57.000");
-
-    openContext(50);
+    openContext(clientXForTime(5));
     choose(4);
     assert.equal(state.audio.currentTime, 5);
-    openContext(70);
+    openContext(clientXForTime(7));
     choose(5);
-    openContext(100);
+    openContext(clientXForTime(10));
     choose(6);
     assert.equal(element("cut-start").value, "00:07.000");
     assert.equal(element("cut-end").value, "00:10.000");
-    assert.equal(element("selection").hidden, false);
-    state.audio.currentTime = 8;
-    key("ArrowLeft", { shiftKey: true });
-    assert.equal(state.audio.currentTime, 7.8);
-    key("ArrowRight", { shiftKey: true });
-    assert.equal(state.audio.currentTime, 8);
-    key("Home");
-    assert.equal(state.audio.currentTime, 0);
-    key("End");
-    assert.equal(state.audio.currentTime, 117);
-    menu = openContext();
-    key("X");
-    await settle();
-    assert.equal(menu.removed, true);
-    assert.deepEqual(state.preview.cuts, [
-      { startMs: 2000, endMs: 5000 }, { startMs: 10000, endMs: 13000 },
-    ]);
-    assert.equal(element("duration").textContent, "01:54.000");
 
-    element("cut-start").value = "00:01.000";
-    element("cut-start").dispatch("input");
-    element("cut-end").value = "00:02.000";
-    element("cut-end").dispatch("input");
-    assert.equal(element("selection").hidden, false);
-    key("Delete");
+    element("undo").dispatch("click");
     await settle();
-    assert.equal(element("duration").textContent, "01:53.000");
-    assert.equal(element("lines-content").innerHTML, lyricsBefore);
-
-    viewport.scrollLeft = 0;
-    document.activeElement = input;
-    element("wave-track").dispatch("pointerdown", { clientX: 20, pointerId: 1 });
-    windowEvents.dispatch("pointermove", { clientX: 40, pointerId: 1 });
-    windowEvents.dispatch("pointerup", { clientX: 40, pointerId: 1 });
-    assert.equal(document.activeElement, viewport);
-    assert.equal(element("cut-start").value, "00:02.000");
-    assert.equal(element("cut-end").value, "00:04.000");
-    const cutsBeforeShortcut = state.cutUpdates.length;
-    key("x", { ctrlKey: true });
-    key("x", { altKey: true });
-    key("x", { metaKey: true });
-    assert.equal(state.cutUpdates.length, cutsBeforeShortcut);
-    assert.equal(key("x"), true);
-    await settle();
-    assert.equal(element("duration").textContent, "01:51.000");
-    assert.deepEqual(state.preview.cuts, [
-      { startMs: 1000, endMs: 2000 }, { startMs: 2000, endMs: 5000 },
-      { startMs: 6000, endMs: 8000 }, { startMs: 10000, endMs: 13000 },
-    ]);
-    assert.equal(key("z", { ctrlKey: true }), true);
-    assert.equal(element("duration").textContent, "01:53.000");
-    assert.equal(key("z", { ctrlKey: true, shiftKey: true }), true);
-    assert.equal(element("duration").textContent, "01:51.000");
-    assert.equal(element("lines-content").innerHTML, lyricsBefore);
-    element("cut-start").value = "00:00.500";
-    element("cut-start").dispatch("input");
-    element("cut-end").value = "00:01.000";
-    element("cut-end").dispatch("input");
-    assert.equal(key("Backspace"), true);
-    assert.equal(element("duration").textContent, "01:51.000");
-    assert.equal(key("Delete"), true);
-    await settle();
-    assert.equal(element("duration").textContent, "01:50.500");
-    assert.equal(key("s", { ctrlKey: true, target: input }), true);
-    await settle();
-    assert.equal(state.saves.length, 1);
+    assert.equal(element("duration").textContent, "02:00.000");
+    assert.equal(element("save").disabled, true);
+    element("close").dispatch("click");
     assert.equal(modal.hidden, true);
   });
 

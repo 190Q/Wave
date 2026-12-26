@@ -168,6 +168,10 @@ function mountSongEditor(): void {
   let followTarget: number | null = null;
   let selectedLine: number | null = null;
   let selectedRange: AudioCut | null = null;
+  let editorMode: "normal" | "range" = "normal";
+  let rangeAnchor: number | null = null;
+  let rangeFixed = false;
+  let rangeEdge: "startMs" | "endMs" = "endMs";
   let activeLine: number | null = null;
   let activeRow: HTMLElement | null = null;
   let previewOrder: number[] = [];
@@ -176,12 +180,15 @@ function mountSongEditor(): void {
   let stopAt: number | null = null;
   let timingOpen = false;
   let shortcutsFocus: HTMLElement | null = null;
-  let spaceDown = false;
-  let spaceFast = false;
-  let spacePauseOnRelease = false;
-  let spaceTimer: number | null = null;
+  let transportDown = false;
+  let transportFast = false;
+  let pauseOnTransportRelease = false;
+  let transportTimer: number | null = null;
+  let pendingSequence: string | null = null;
+  let sequenceTimer: number | null = null;
+  let groupShiftScope: { kind: "line" | "all"; from: number } | null = null;
+  let typedJ: { input: HTMLInputElement; time: number } | null = null;
   let selectingRange = false;
-  let firstLineKeyPending = false;
   let lyricsScroll = 0;
   let cutsScroll = 0;
   const views = new Map<string, EditorView>();
@@ -195,13 +202,16 @@ function mountSongEditor(): void {
   };
   const closeShortcuts = (restoreFocus = true): void => {
     if (shortcutsBackdrop.hidden) return;
+    clearPendingSequence();
     shortcutsBackdrop.hidden = true;
     if (restoreFocus) shortcutsFocus?.focus({ preventScroll: true });
     shortcutsFocus = null;
   };
   const openShortcuts = (): void => {
+    clearPendingSequence();
+    groupShiftScope = null;
     closeTiming();
-    resetSpace();
+    resetTransport();
     shortcutsFocus = document.activeElement as HTMLElement | null;
     shortcutsBackdrop.hidden = false;
     shortcutsContent.scrollTop = 0;
@@ -253,6 +263,20 @@ function mountSongEditor(): void {
     }
   };
 
+  const clearPendingSequence = (): void => {
+    if (sequenceTimer !== null) window.clearTimeout(sequenceTimer);
+    sequenceTimer = null;
+    pendingSequence = null;
+  };
+  const setPendingSequence = (prefix: string, timeout = 400, onTimeout?: () => void): void => {
+    clearPendingSequence();
+    pendingSequence = prefix;
+    sequenceTimer = window.setTimeout(() => {
+      sequenceTimer = null;
+      pendingSequence = null;
+      onTimeout?.();
+    }, timeout);
+  };
   const showError = (message: string): void => {
     error.textContent = message;
     error.hidden = !message;
@@ -310,13 +334,13 @@ function mountSongEditor(): void {
       ? "Timed lines in the cut are removed; later lines move with the audio."
       : "Lyrics keep their times from the start.";
   };
-  const resetSpace = (): void => {
-    if (spaceTimer !== null) window.clearTimeout(spaceTimer);
-    spaceTimer = null;
-    spaceDown = false;
-    spacePauseOnRelease = false;
-    if (spaceFast) {
-      spaceFast = false;
+  const resetTransport = (): void => {
+    if (transportTimer !== null) window.clearTimeout(transportTimer);
+    transportTimer = null;
+    transportDown = false;
+    pauseOnTransportRelease = false;
+    if (transportFast) {
+      transportFast = false;
       preview?.setPlaybackRate(1);
       if (audio) audio.playbackRate = 1;
       play.classList.remove("is-fast");
@@ -324,7 +348,7 @@ function mountSongEditor(): void {
   };
   const clearAudio = (): void => {
     if (!audio) return;
-    resetSpace();
+    resetTransport();
     stopAt = null;
     cancelPreviewReplacement?.();
     cancelPreviewReplacement = null;
@@ -354,6 +378,12 @@ function mountSongEditor(): void {
     if (modal.hidden || busy) return;
     closeShortcuts(false);
     closeTiming();
+    clearPendingSequence();
+    groupShiftScope = null;
+    editorMode = "normal";
+    rangeAnchor = null;
+    rangeFixed = false;
+    setSelectMode(false);
     if (track && loaded && previewReady) {
       const tab = lower.dataset.tab === "cuts" ? "cuts" : "lyrics";
       if (device() === "desktop" || tab === "lyrics") lyricsScroll = lines.scrollTop;
@@ -386,7 +416,10 @@ function mountSongEditor(): void {
   };
   const requestClose = (): void => {
     if (busy || modal.hidden || confirming) return;
-    resetSpace();
+    resetTransport();
+    closeTiming();
+    clearPendingSequence();
+    groupShiftScope = null;
     if (dirty()) {
       confirming = true;
       const currentGeneration = generation;
@@ -765,7 +798,7 @@ function mountSongEditor(): void {
     const ended = (): void => {
       if (audio !== element) return;
       wantsPlayback = false;
-      resetSpace();
+      resetTransport();
       paintClock();
     };
     if (withCuts) {
@@ -842,7 +875,10 @@ function mountSongEditor(): void {
 
   const restore = (value: EditorSnapshot | null): void => {
     if (!value) return;
-    resetSpace();
+    resetTransport();
+    clearPendingSequence();
+    groupShiftScope = null;
+    exitRangeMode(true);
     stopAt = null;
     const sameSource = stagedAudio === value.stagedAudio;
     const position = sameSource ? editedTime(sourceTime(current(), cutRanges()), cutRanges(value.cuts)) : 0;
@@ -891,7 +927,7 @@ function mountSongEditor(): void {
       const endMs = stopAt;
       stopAt = null;
       wantsPlayback = false;
-      resetSpace();
+      resetTransport();
       if (preview) {
         preview.pause();
         preview.seek(endMs);
@@ -908,7 +944,7 @@ function mountSongEditor(): void {
     }
   };
   const togglePlay = (): void => {
-    resetSpace();
+    resetTransport();
     stopAt = null;
     if (!playing() && !wantsPlayback) {
       player.pause();
@@ -950,7 +986,13 @@ function mountSongEditor(): void {
     waveTasks = new Map();
     selectedLine = null;
     selectedRange = null;
-    firstLineKeyPending = false;
+    editorMode = "normal";
+    rangeAnchor = null;
+    rangeFixed = false;
+    rangeEdge = "endMs";
+    groupShiftScope = null;
+    clearPendingSequence();
+    typedJ = null;
     stopAt = null;
     previewSignature = "";
     loaded = false;
@@ -1034,7 +1076,6 @@ function mountSongEditor(): void {
   onHorizontalSwipe(lower, swipeTab, canSwipeTabs);
   onHorizontalSwipe(tabs, swipeTab, canSwipeTabs);
   selectModeButton.addEventListener("click", () => setSelectMode(!selectingRange));
-  clearSelection.addEventListener("click", () => { selectedRange = null; paintSelection(); });
   timingToggle.addEventListener("click", () => {
     if (document.activeElement instanceof HTMLInputElement && lines.contains(document.activeElement)) {
       document.activeElement.blur();
@@ -1048,15 +1089,21 @@ function mountSongEditor(): void {
       positionTiming();
     }
   });
+  clearSelection.addEventListener("click", () => {
+    selectedRange = null;
+    rangeAnchor = null;
+    rangeFixed = false;
+    paintSelection();
+  });
   undo.addEventListener("click", () => restore(history?.undo() ?? null));
   redo.addEventListener("click", () => restore(history?.redo() ?? null));
   modal.addEventListener("pointerdown", (event) => {
-    firstLineKeyPending = false;
+    clearPendingSequence();
     if (!shortcutsBackdrop.hidden) return;
     const target = event.target as Element;
     if (timingOpen && !timingControls.contains(target) && !timingToggle.contains(target)) closeTiming();
     if (selectedLine === null) return;
-    if (timingControls.contains(target) || target.closest("#song-editor-close, [data-shift-from]")) return;
+    if (target.closest("#song-editor-close, [data-shift-from]")) return;
     if (device() !== "desktop" && target.closest(`[data-line="${selectedLine}"] button`)) return;
     const input = target.closest<HTMLInputElement>("[data-lyric-time], [data-lyric-text]");
     if ((input?.dataset.lyricTime ?? input?.dataset.lyricText) === String(selectedLine)) return;
@@ -1078,6 +1125,10 @@ function mountSongEditor(): void {
   const stepLine = (step: number): void => {
     selectLine(selectedLine === null ? (activeLine !== null && activeLine >= 0 ? activeLine : 0) : selectedLine + step);
   };
+  const ensureSelectedLine = (): number | null => {
+    if (selectedLine === null) stepLine(0);
+    return selectedLine;
+  };
   const canRepaintLines = (): boolean => {
     const invalid = lines.querySelector<HTMLInputElement>("input:invalid");
     if (!invalid) return true;
@@ -1085,11 +1136,42 @@ function mountSongEditor(): void {
     invalid.reportValidity();
     return false;
   };
-  const focusLine = (kind: "text" | "time"): void => {
-    if (selectedLine === null) stepLine(0);
+  const focusLine = (kind: "text" | "time", cursor: "start" | "end" | "select" = "select"): void => {
+    ensureSelectedLine();
     const input = lines.querySelector<HTMLInputElement>(`[data-lyric-${kind}="${selectedLine}"]`);
     input?.focus();
-    input?.select?.();
+    if (input && cursor === "start") input.setSelectionRange?.(0, 0);
+    else if (input && cursor === "end") input.setSelectionRange?.(input.value.length, input.value.length);
+    else input?.select?.();
+  };
+  const editLineText = (cursor: "start" | "end"): void => {
+    groupShiftScope = null;
+    if (ensureSelectedLine() === null) return;
+    focusLine("text", cursor);
+  };
+  const replaceLineText = (): void => {
+    groupShiftScope = null;
+    const index = ensureSelectedLine();
+    if (index === null || !canRepaintLines()) return;
+    const line = lyrics.lines[index];
+    line.text = "";
+    record(`text-${index}`);
+    paintLines();
+    paintTimeline();
+    focusLine("text", "start");
+  };
+  const deleteSelectedLine = (): void => {
+    const index = selectedLine;
+    if (index === null || !canRepaintLines()) return;
+    lyrics.lines.splice(index, 1);
+    selectedLine = lyrics.lines.length ? Math.min(index, lyrics.lines.length - 1) : null;
+    updateLines();
+  };
+  const unsetSelectedLineTime = (): void => {
+    const index = selectedLine;
+    if (index === null || !canRepaintLines()) return;
+    lyrics.lines[index].timeMs = null;
+    updateLines();
   };
   const updateLines = (group: string | null = null): void => {
     record(group);
@@ -1103,25 +1185,12 @@ function mountSongEditor(): void {
     line.timeMs = Math.max(0, line.timeMs + amount);
     updateLines(`nudge-${line.id}`);
   };
-  const nudgeRange = (edge: "startMs" | "endMs", amount: number): void => {
-    if (!selectedRange) return;
-    const range = { ...selectedRange };
-    range[edge] = Math.min(duration(), Math.max(0, range[edge] + amount));
-    if (range.startMs >= range.endMs) return;
-    selectedRange = range;
-    start.value = formatEditTime(range.startMs);
-    end.value = formatEditTime(range.endMs);
-    paintSelection();
-  };
   const stampLine = (advance: boolean): void => {
     if (lines.querySelector("input:invalid")) return;
-    if (selectedLine === null) {
-      const untimed = lyrics.lines.findIndex((line) => line.timeMs === null);
-      if (untimed < 0) return;
-      selectedLine = untimed;
-    }
-    lyrics.lines[selectedLine].timeMs = current();
-    if (advance) selectedLine = Math.min(selectedLine + 1, lyrics.lines.length - 1);
+    const index = ensureSelectedLine();
+    if (index === null) return;
+    lyrics.lines[index].timeMs = current();
+    if (advance) selectedLine = Math.min(index + 1, lyrics.lines.length - 1);
     updateLines();
   };
   const playFrom = (ms: number, endMs: number | null = null): void => {
@@ -1131,249 +1200,480 @@ function mountSongEditor(): void {
     stopAt = endMs;
     playAudio();
   };
+  const setRange = (range: AudioCut): void => {
+    selectedRange = range;
+    start.value = formatEditTime(range.startMs);
+    end.value = formatEditTime(range.endMs);
+    paintSelection();
+  };
+  const enterRangeMode = (startAtPlayhead: boolean): void => {
+    groupShiftScope = null;
+    editorMode = "range";
+    setSelectMode(true);
+    if (startAtPlayhead) {
+      rangeAnchor = current();
+      rangeFixed = false;
+      rangeEdge = "endMs";
+      setRange({ startMs: rangeAnchor, endMs: rangeAnchor });
+    } else {
+      rangeAnchor = null;
+      rangeFixed = !!selectedRange;
+      rangeEdge = "endMs";
+    }
+  };
+  const exitRangeMode = (cancelRange: boolean): void => {
+    editorMode = "normal";
+    rangeAnchor = null;
+    rangeFixed = false;
+    rangeEdge = "endMs";
+    setSelectMode(false);
+    if (cancelRange) selectedRange = null;
+    paintSelection();
+  };
+  const seekInRange = (ms: number): void => {
+    seekTo(ms);
+    if (rangeAnchor === null || rangeFixed) return;
+    const at = current();
+    rangeEdge = at < rangeAnchor ? "startMs" : "endMs";
+    setRange({ startMs: Math.min(rangeAnchor, at), endMs: Math.max(rangeAnchor, at) });
+  };
+  const nudgeActiveRange = (amount: number): void => {
+    if (!selectedRange) {
+      if (rangeAnchor !== null && !rangeFixed) seekInRange(current() + amount);
+      return;
+    }
+    if (rangeAnchor !== null && !rangeFixed) {
+      seekInRange(current() + amount);
+      return;
+    }
+    const range = { ...selectedRange };
+    const next = Math.min(duration(), Math.max(0, range[rangeEdge] + amount));
+    if ((rangeEdge === "startMs" && next >= range.endMs) || (rangeEdge === "endMs" && next <= range.startMs)) return;
+    range[rangeEdge] = next;
+    setRange(range);
+    seekTo(next);
+  };
+  const switchRangeEdge = (): void => {
+    if (!rangeFixed || !selectedRange) return;
+    rangeEdge = rangeEdge === "startMs" ? "endMs" : "startMs";
+    seekTo(selectedRange[rangeEdge]);
+  };
+  const saveChanges = (closeAfterSave: boolean, focusTarget: HTMLElement | null): void => {
+    if (!track || busy || !loaded || !previewReady || !dirty()) return;
+    const invalid = lines.querySelector<HTMLInputElement>("input:invalid");
+    if (invalid) { setTab("lyrics"); invalid.reportValidity(); return; }
+    const song = track;
+    const stage = stagedAudio;
+    const raw = lyricsChanged()
+      ? lyrics.lines.length || lyrics.metadata.length ? writeEditableLyrics(lyrics) : ""
+      : null;
+    const editorCuts: EditorCutRecord = {
+      version: 1, sourceHash: "", cuts, savedLyricIds: lyrics.lines.map((line) => line.id), lyricsSnapshot: null,
+    };
+    const position = current();
+    const resume = wantsPlayback || playing();
+    const active = closeAfterSave ? null : focusTarget ?? document.activeElement as HTMLElement | null;
+    const input = active instanceof HTMLInputElement ? active : null;
+    const selectionStart = input?.selectionStart ?? null;
+    const selectionEnd = input?.selectionEnd ?? null;
+    const selectionDirection = input?.selectionDirection ?? "none";
+    clearPendingSequence();
+    groupShiftScope = null;
+    typedJ = null;
+    if (closeAfterSave) clearAudio();
+    busy = true;
+    updateSave();
+    showError("");
+    save.textContent = "Saving...";
+    save.setAttribute("aria-busy", "true");
+    void saveEditedSong(song.id, song.path, originalLyrics, raw, stage, [], editorCuts)
+      .then(async () => {
+        if (closeAfterSave) {
+          busy = false;
+          forceClose();
+          return;
+        }
+        track = getState().tracksById.get(song.id) ?? song;
+        originalLyrics = raw ?? originalLyrics;
+        lyricsRemoved = false;
+        initialLyrics = JSON.stringify(lyricContent());
+        initialCuts = JSON.stringify(cuts);
+        if (stage !== null) {
+          stages.delete(stage);
+          stagedAudio = null;
+          sourceDuration = track.sourceDurationMs ?? track.durationMs;
+          setSource("Library audio");
+        }
+        history = new EditHistory(snapshot());
+        if (stage !== null) await updateAudio(position, resume);
+      }).catch((reason: unknown) => {
+        showError(describe(reason));
+        if (closeAfterSave) void updateAudio(position, resume);
+      }).finally(() => {
+        busy = false;
+        save.textContent = "Save changes";
+        save.setAttribute("aria-busy", "false");
+        if (!closeAfterSave && !modal.hidden && active) {
+          active.focus({ preventScroll: true });
+          if (input && selectionStart !== null && selectionEnd !== null) {
+            input.setSelectionRange?.(selectionStart, selectionEnd, selectionDirection);
+          }
+        }
+        updateSave();
+      });
+  };
 
   window.addEventListener("keydown", (event) => {
-    const firstLineKey = firstLineKeyPending && !event.repeat && event.key === "g"
-      && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
-    if (!event.repeat) firstLineKeyPending = false;
     if (modal.hidden || confirming || document.documentElement.classList.contains("is-mini-player")) return;
+    const consume = (): void => {
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation?.();
+    };
     const target = event.target as HTMLElement | null;
     const textInput = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
       || target instanceof HTMLSelectElement || target?.isContentEditable === true;
-    const redoShortcut = event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
-      && event.key.toLowerCase() === "r";
     if (event.isComposing) return;
     if (editorMenuOpen) {
-      if (redoShortcut) event.preventDefault();
       if (textInput) return;
-      if ((event.key === "Enter" || event.code === "Space") && !target?.closest(".menu")) event.preventDefault();
-      if (!event.ctrlKey && !event.altKey && !event.metaKey && !event.repeat
-        && (event.key.toLowerCase() === "x" || (!event.shiftKey && event.key === "Delete")) && selectedRange) {
-        event.preventDefault();
-        event.stopImmediatePropagation?.();
-        closeMenu();
-        cutSelection(event.key.toLowerCase() === "x" && event.shiftKey);
-        return;
-      }
-      if (!["Escape", "ArrowUp", "ArrowDown", "Enter", "Tab"].includes(event.key)) {
-        event.stopImmediatePropagation?.();
-      }
+      if (!["Escape", "ArrowUp", "ArrowDown", "Enter", "Tab"].includes(event.key)) event.stopImmediatePropagation?.();
       return;
     }
     if (isOtherOverlayShowing(dismissEditor)) return;
-    if (redoShortcut) event.preventDefault();
     const shortcutListKey = event.code === "Backquote" && event.shiftKey
       && !event.ctrlKey && !event.altKey && !event.metaKey;
     if (!shortcutsBackdrop.hidden) {
+      const helpPrefix = pendingSequence;
+      const plainKey = !event.ctrlKey && !event.altKey && !event.metaKey;
+      if (helpPrefix === "help-g" && plainKey && !event.shiftKey && !event.repeat && event.key === "g") {
+        consume();
+        clearPendingSequence();
+        shortcutsContent.scrollTop = 0;
+        return;
+      }
+      clearPendingSequence();
       if (event.key === "Escape" || shortcutListKey) {
-        event.preventDefault();
+        consume();
         if (!event.repeat) closeShortcuts();
       } else if (event.key === "Tab") {
-        event.preventDefault();
+        consume();
         (document.activeElement === shortcutsClose ? shortcutsContent : shortcutsClose).focus();
-      } else if ((event.ctrlKey || event.metaKey) && ["s", "o"].includes(event.key.toLowerCase())) {
-        event.preventDefault();
+      } else if (plainKey && !event.shiftKey && !event.repeat
+        && (event.key === "j" || event.key === "k")) {
+        consume();
+        shortcutsContent.scrollTop += event.key === "j" ? 48 : -48;
+      } else if (plainKey && event.key === "G") {
+        consume();
+        shortcutsContent.scrollTop = Number(shortcutsContent.scrollHeight) || 0;
+      } else if (plainKey && !event.shiftKey && !event.repeat && event.key === "g") {
+        consume();
+        setPendingSequence("help-g", 400, () => { shortcutsContent.scrollTop = 0; });
+      } else {
+        event.stopImmediatePropagation?.();
       }
-      event.stopImmediatePropagation();
       return;
     }
     if (shortcutListKey && !textInput) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
+      consume();
+      clearPendingSequence();
+      groupShiftScope = null;
       if (!event.repeat) openShortcuts();
       return;
     }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopImmediatePropagation?.();
-      if (event.repeat) return;
-      if (textInput && target) target.blur();
-      else if (timingOpen) timingToggle.click();
-      else if (selectedRange) { selectedRange = null; paintSelection(); }
-      else requestClose();
-      return;
-    }
-    if (busy || !loaded || !previewReady) { event.stopPropagation(); return; }
     const lyricInput = target instanceof HTMLInputElement && target.closest(".song-editor-lines");
     const key = event.key.toLowerCase();
-    const command = (event.ctrlKey || event.metaKey) && !event.altKey;
-    if (command && !event.shiftKey && key === "s") {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (!event.repeat) save.click();
-      return;
-    }
-    if (command && key === "o") {
-      event.preventDefault();
-      event.stopImmediatePropagation?.();
-      if (!event.repeat) byId(event.shiftKey ? "import-audio" : "import-lyrics").click();
-      return;
-    }
-    const undoKey = (command && key === "z" && !event.shiftKey)
-      || (!textInput && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && key === "u");
-    const redoKey = (command && ((key === "z" && event.shiftKey) || (key === "y" && !event.shiftKey)))
-      || redoShortcut;
-    if ((undoKey || redoKey) && (!textInput || lyricInput)) {
-      event.preventDefault();
-      event.stopImmediatePropagation?.();
-      if (busy || !loaded) return;
-      if (undoKey && lyricInput && target instanceof HTMLInputElement && !target.validity.valid) {
-        const line = lyrics.lines[Number(target.dataset.lyricTime)];
-        target.value = line?.timeMs === null || line?.timeMs === undefined ? "" : formatEditTime(line.timeMs);
-        target.setCustomValidity("");
-        history?.endGroup();
-        updateSave();
+    const comma = event.code === "Comma" || event.key === "," || event.key === "<";
+    const period = event.code === "Period" || event.key === "." || event.key === ">";
+    if (textInput) {
+      clearPendingSequence();
+      groupShiftScope = null;
+      if (event.ctrlKey && !event.altKey && !event.metaKey && key === "s") {
+        consume();
+        if (!event.repeat) saveChanges(false, target);
         return;
       }
-      const selector = lyricInput && target instanceof HTMLInputElement
-        ? target.dataset.lyricText !== undefined ? `[data-lyric-text="${target.dataset.lyricText}"]`
-          : `[data-lyric-time="${target.dataset.lyricTime}"]`
-        : null;
-      const caret = target instanceof HTMLInputElement ? target.selectionStart : null;
-      restore(redoKey ? history?.redo() ?? null : history?.undo() ?? null);
-      if (selector) {
-        const input = lines.querySelector<HTMLInputElement>(selector);
-        input?.focus();
-        if (input && caret !== null) input.setSelectionRange(Math.min(caret, input.value.length), Math.min(caret, input.value.length));
+      if (event.key === "Escape") {
+        consume();
+        typedJ = null;
+        target?.blur();
+        editorMode = "normal";
+        return;
       }
-      return;
-    }
-    if (lyricInput && target instanceof HTMLInputElement && !event.ctrlKey && !event.altKey && !event.metaKey
-      && (event.key === "Enter" || event.key === "ArrowUp" || event.key === "ArrowDown")) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (!target.validity.valid) { target.reportValidity(); return; }
-      const kind = target.dataset.lyricTime !== undefined ? "time" : "text";
-      selectedLine = Number(target.dataset.lyricTime ?? target.dataset.lyricText);
-      stepLine(event.key === "ArrowUp" || (event.key === "Enter" && event.shiftKey) ? -1 : 1);
-      focusLine(kind);
-      return;
-    }
-    if (textInput || event.ctrlKey || event.metaKey) return;
-    const done = (): void => { event.preventDefault(); event.stopPropagation(); };
-    const arrow = event.key === "ArrowLeft" || event.key === "ArrowRight" || key === "h" || key === "l";
-    const direction = event.key === "ArrowLeft" || key === "h" ? -1 : 1;
-    if (event.altKey) {
-      if (arrow) { done(); nudgeRange(event.shiftKey ? "endMs" : "startMs", direction * 100); }
-      else if (key === "j" || key === "k") {
-        done();
-        if (event.shiftKey || selectedLine !== null) shift((key === "j" ? -1 : 1) * 100, event.shiftKey ? 0 : selectedLine!);
-      }
-      return;
-    }
-    const shiftButton = target instanceof HTMLButtonElement && target.hasAttribute("data-lyric-shift");
-    if (event.code === "Enter" && target instanceof HTMLButtonElement) {
-      done();
-      if (!target.disabled && !(event.repeat && target === play)) {
-        if (shiftButton && event.shiftKey) target.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
-        else target.click();
-      }
-    } else if (event.code === "Space") {
-      done();
-      if (!event.repeat && !spaceDown) {
-        if (playing()) {
-          spaceDown = true;
-          spacePauseOnRelease = true;
-          spaceTimer = window.setTimeout(() => {
-            spaceTimer = null;
-            if (!spaceDown || !playing() || modal.hidden || confirming || isOtherOverlayShowing(dismissEditor)) return;
-            spaceFast = true;
-            spacePauseOnRelease = false;
-            if (preview) preview.setPlaybackRate(2);
-            else audio.playbackRate = 2;
-            play.classList.add("is-fast");
-          }, 300);
-        } else {
-          togglePlay();
-          spaceDown = true;
+      if (lyricInput && target instanceof HTMLInputElement && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        const startAt = target.selectionStart ?? 0;
+        const endAt = target.selectionEnd ?? startAt;
+        if (key === "k" && typedJ?.input === target && Date.now() - typedJ.time <= 250
+          && startAt === endAt && startAt > 0 && target.value.slice(0, startAt).endsWith("j")) {
+          consume();
+          target.setRangeText("", startAt - 1, startAt, "end");
+          target.dispatchEvent(new Event("input", { bubbles: true }));
+          target.blur();
+          typedJ = null;
+          editorMode = "normal";
+          return;
+        }
+        typedJ = key === "j" && !event.repeat ? { input: target, time: Date.now() } : null;
+        if (event.key === "Enter") {
+          consume();
+          if (!target.validity.valid) { target.reportValidity(); return; }
+          selectedLine = Number(target.dataset.lyricTime ?? target.dataset.lyricText);
+          const next = selectedLine + (event.shiftKey ? -1 : 1);
+          stepLine(next - selectedLine);
+          focusLine("text", "end");
+          return;
         }
       }
-    } else if (arrow) {
-      done();
-      if (timingOpen) shift(direction * (event.shiftKey ? 500 : 100));
-      else seekTo(current() + direction * (event.shiftKey ? 200 : 1000));
-    } else if (event.key === "PageUp" || event.key === "PageDown") {
-      done(); seekTo(current() + (event.key === "PageUp" ? -10000 : 10000));
-    } else if (event.key === "Home" || event.key === "End") {
-      done();
-      if (event.shiftKey) selectLine(event.key === "Home" ? 0 : lyrics.lines.length - 1);
-      else seekTo(event.key === "Home" ? 0 : duration());
-    } else if (key === "+" || key === "=" || key === "-" || key === "0") {
-      done(); zoom(key === "-" ? 0.5 : 2, key === "0");
-    } else if (!event.shiftKey && key === "f") {
-      done(); if (!event.repeat) followButton.click();
-    } else if (!event.shiftKey && (key === "1" || key === "2")) {
-      done();
-      setTab(key === "1" ? "lyrics" : "cuts", true);
-      (key === "1" ? lyricsPanel : cutsPanel).focus();
-    } else if (!event.shiftKey && (key === "i" || key === "o")) {
-      done(); if (!event.repeat) (key === "i" ? setStart : setEnd)(current());
-    } else if (!event.shiftKey && (key === "b" || key === "e") && selectedRange) {
-      done(); seekTo(key === "b" ? selectedRange.startMs : selectedRange.endMs);
-    } else if (!event.shiftKey && key === "r" && selectedRange) {
-      done(); if (!event.repeat) playFrom(selectedRange.startMs, selectedRange.endMs);
-    } else if ((key === "x" || event.key === "Delete" || event.key === "Backspace") && !event.repeat) {
-      if (event.shiftKey && event.key === "Delete") {
-        done(); removeCut(cuts.length - 1);
-      } else if (selectedRange && !event.shiftKey && event.key === "Backspace") {
-        done();
-      } else if (selectedRange && !event.shiftKey && event.key !== "Backspace") {
-        done(); cutSelection(false);
-      } else if (selectedRange && event.shiftKey && key === "x") {
-        done(); cutSelection(true);
-      } else if (!selectedRange && !event.shiftKey && key !== "x" && selectedLine !== null) {
-        done();
-        if (!canRepaintLines()) return;
-        lyrics.lines.splice(selectedLine, 1);
-        selectedLine = lyrics.lines.length ? Math.min(selectedLine, lyrics.lines.length - 1) : null;
-        updateLines();
+      event.stopImmediatePropagation?.();
+      return;
+    }
+    typedJ = null;
+    if (event.key === "Escape") {
+      consume();
+      clearPendingSequence();
+      groupShiftScope = null;
+      if (editorMode === "range") exitRangeMode(true);
+      return;
+    }
+    if (busy || !loaded || !previewReady) { event.stopImmediatePropagation?.(); return; }
+    if (event.ctrlKey || event.altKey || event.metaKey) { consume(); return; }
+    if (groupShiftScope && (comma || period)) {
+      consume();
+      shift((comma ? -1 : 1) * (event.shiftKey ? 1000 : 100), groupShiftScope.from);
+      return;
+    }
+    if (groupShiftScope) groupShiftScope = null;
+
+    if (pendingSequence) {
+      const prefix = pendingSequence;
+      clearPendingSequence();
+      if (event.repeat) { consume(); return; }
+      if (prefix === "space") {
+        consume();
+        if (event.shiftKey && !comma && !period && event.code !== "Slash") return;
+        if (comma || period) {
+          shift((comma ? -1 : 1) * (event.shiftKey ? 1000 : 100));
+          groupShiftScope = { kind: "all", from: 0 };
+        } else if (!event.shiftKey && key === "w") saveChanges(false, null);
+        else if (!event.shiftKey && key === "q") requestClose();
+        else if (!event.shiftKey && key === "o") byId("import-lyrics").click();
+        else if (!event.shiftKey && key === "a") byId("import-audio").click();
+        else if (!event.shiftKey && key === "s") byId("sort-lines").click();
+        else if (!event.shiftKey && key === "r") removeCut(cuts.length - 1);
+        else if (!event.shiftKey && key === "l") { setTab("lyrics", true); lyricsPanel.focus(); }
+        else if (!event.shiftKey && key === "c") { setTab("cuts", true); cutsPanel.focus(); }
+        else if (event.key === "/" || event.code === "Slash") openShortcuts();
+        return;
       }
-    } else if (lower.dataset.tab === "lyrics") {
-      if (event.key === "ArrowUp" || event.key === "ArrowDown"
-        || (!event.shiftKey && (key === "j" || key === "k"))) {
-        done(); stepLine(event.key === "ArrowUp" || key === "k" ? -1 : 1);
-      } else if (key === "g" && !event.repeat) {
-        done();
-        if (event.shiftKey) selectLine(lyrics.lines.length - 1);
-        else if (firstLineKey) selectLine(0);
-        else firstLineKeyPending = true;
-      } else if (event.key === "Enter") {
-        done(); focusLine(event.shiftKey ? "time" : "text");
-      } else if (key === "t" && !event.repeat) {
-        done(); stampLine(!event.shiftKey);
-      } else if (key === "[" || key === "]" || key === "{" || key === "}"
-        || (event.shiftKey && (key === "j" || key === "k"))) {
-        done();
-        const backwards = key === "[" || key === "{" || key === "j";
-        nudgeLine((backwards ? -1 : 1) * (event.shiftKey ? 500 : 100));
-      } else if (key === "s" && !event.repeat) {
-        done();
-        if (event.shiftKey) byId("sort-lines").click();
-        else timingToggle.click();
-      } else if (key === "p" && selectedLine !== null && !event.repeat) {
-        const time = lyrics.lines[selectedLine]?.timeMs;
-        if (time !== null && time !== undefined) { done(); playFrom(time - (event.shiftKey ? 300 : 0)); }
-      } else if (!event.shiftKey && key === "n" && !event.repeat) {
-        done(); byId("add-line").click();
-      } else if (event.shiftKey && key === "u" && selectedLine !== null && !event.repeat) {
-        done();
-        if (!canRepaintLines()) return;
-        lyrics.lines[selectedLine].timeMs = null;
-        updateLines();
+      if (prefix === "normal-g") {
+        if (!event.shiftKey && key === "g") { consume(); selectLine(0); return; }
+        if (!event.shiftKey && key === "p") { consume(); if (activeLine !== null && activeLine >= 0) selectLine(activeLine); return; }
+        if (!event.shiftKey && key === "h") { consume(); seekTo(0); return; }
+        if (!event.shiftKey && key === "l") { consume(); seekTo(duration()); return; }
+        if (comma || period) {
+          consume();
+          const from = ensureSelectedLine() ?? 0;
+          shift((comma ? -1 : 1) * (event.shiftKey ? 1000 : 100), from);
+          groupShiftScope = { kind: "line", from };
+          return;
+        }
+      } else if (prefix === "normal-d" && !event.shiftKey) {
+        if (key === "d") { consume(); deleteSelectedLine(); return; }
+        if (key === "t") { consume(); unsetSelectedLineTime(); return; }
+      } else if (prefix === "normal-z" && !event.shiftKey) {
+        if (key === "i") { consume(); zoom(2); return; }
+        if (key === "o") { consume(); zoom(0.5); return; }
+        if (key === "f") { consume(); zoom(1, true); return; }
+        if (key === "z") {
+          consume();
+          followButton.click();
+          return;
+        }
+      } else if (prefix === "normal-j") {
+        if (key === "w" && !event.shiftKey) {
+          consume();
+          enterRangeMode(false);
+          return;
+        }
+        stepLine(1);
+      } else if (prefix === "range-j") {
+        if (key === "k" && !event.shiftKey) {
+          consume();
+          exitRangeMode(true);
+          return;
+        }
+        if (key === "q" && !event.shiftKey) {
+          consume();
+          exitRangeMode(false);
+          return;
+        }
       }
     }
-    event.stopPropagation();
+
+    if (event.code === "Space") {
+      consume();
+      if (!event.repeat) setPendingSequence("space", 1000);
+      return;
+    }
+    if (editorMode === "normal" && !event.shiftKey && !event.repeat && key === "g") {
+      consume();
+      groupShiftScope = null;
+      setPendingSequence("normal-g");
+      return;
+    }
+    if (editorMode === "normal" && !event.shiftKey && !event.repeat && key === "d") {
+      consume();
+      groupShiftScope = null;
+      setPendingSequence("normal-d");
+      return;
+    }
+    if (editorMode === "normal" && !event.shiftKey && !event.repeat && key === "z") {
+      consume();
+      groupShiftScope = null;
+      setPendingSequence("normal-z");
+      return;
+    }
+    if (!event.shiftKey && !event.repeat && key === "j") {
+      consume();
+      if (editorMode === "normal") {
+        groupShiftScope = null;
+        setPendingSequence("normal-j", 400, () => stepLine(1));
+      } else {
+        setPendingSequence("range-j");
+      }
+      return;
+    }
+
+    if (editorMode === "range") {
+      if (key === "v" && !event.shiftKey && !event.repeat) {
+        consume();
+        if (rangeAnchor !== null && !rangeFixed) {
+          rangeFixed = true;
+          rangeEdge = current() < rangeAnchor ? "startMs" : "endMs";
+          rangeAnchor = null;
+        } else {
+          rangeAnchor = current();
+          rangeFixed = false;
+          rangeEdge = "endMs";
+          setRange({ startMs: rangeAnchor, endMs: rangeAnchor });
+        }
+      } else if (key === "h" || key === "l") {
+        consume();
+        seekInRange(current() + (key === "h" ? -1 : 1) * (event.shiftKey ? 200 : 1000));
+      } else if (!event.shiftKey && (key === "n" || key === "m")) {
+        consume();
+        seekInRange(current() + (key === "n" ? -10000 : 10000));
+      } else if (comma || period) {
+        consume();
+        nudgeActiveRange((comma ? -1 : 1) * (event.shiftKey ? 500 : 100));
+      } else if (!event.shiftKey && key === "o") {
+        consume();
+        switchRangeEdge();
+      } else if (!event.shiftKey && key === "p" && selectedRange && selectedRange.startMs < selectedRange.endMs) {
+        consume();
+        if (!event.repeat) playFrom(selectedRange.startMs, selectedRange.endMs);
+      } else if (key === "x" && selectedRange && !event.repeat) {
+        consume();
+        cutSelection(event.shiftKey);
+      } else if (event.key === "Escape") {
+        consume();
+        exitRangeMode(true);
+      } else {
+        event.stopImmediatePropagation?.();
+      }
+      return;
+    }
+
+    if (key === ";" && !event.shiftKey) {
+      consume();
+      if (event.repeat || transportDown) return;
+      transportDown = true;
+      if (playing()) {
+        pauseOnTransportRelease = true;
+        transportTimer = window.setTimeout(() => {
+          transportTimer = null;
+          if (!transportDown || !playing() || modal.hidden || confirming || isOtherOverlayShowing(dismissEditor)) return;
+          transportFast = true;
+          pauseOnTransportRelease = false;
+          if (preview) preview.setPlaybackRate(2);
+          else audio.playbackRate = 2;
+          play.classList.add("is-fast");
+        }, 300);
+      } else {
+        togglePlay();
+        transportDown = true;
+      }
+    } else if (!event.shiftKey && (key === "j" || key === "k")) {
+      consume();
+      stepLine(key === "j" ? 1 : -1);
+    } else if (key === "h" || key === "l") {
+      consume();
+      seekTo(current() + (key === "h" ? -1 : 1) * (event.shiftKey ? 200 : 1000));
+    } else if (!event.shiftKey && (key === "n" || key === "m")) {
+      consume();
+      seekTo(current() + (key === "n" ? -10000 : 10000));
+    } else if (event.key === "f" || event.key === "F") {
+      consume();
+      if (!event.repeat) stampLine(event.key === "f");
+    } else if (comma || period) {
+      consume();
+      nudgeLine((comma ? -1 : 1) * (event.shiftKey ? 500 : 100));
+    } else if (event.key === "p" || event.key === "P") {
+      consume();
+      if (!event.repeat) {
+        const index = ensureSelectedLine();
+        const time = index === null ? null : lyrics.lines[index]?.timeMs;
+        if (time !== null && time !== undefined) playFrom(time - (event.key === "P" ? 500 : 0));
+      }
+    } else if (!event.shiftKey && !event.repeat && key === "i") {
+      consume();
+      editLineText("start");
+    } else if (!event.shiftKey && !event.repeat && key === "a") {
+      consume();
+      editLineText("end");
+    } else if (!event.shiftKey && !event.repeat && key === "c") {
+      consume();
+      replaceLineText();
+    } else if (!event.shiftKey && !event.repeat && key === "t") {
+      consume();
+      if (ensureSelectedLine() !== null) focusLine("time");
+    } else if (event.key === "o" || event.key === "O") {
+      consume();
+      if (!event.repeat) addLine(event.key === "O" ? "before" : "after");
+    } else if (!event.shiftKey && !event.repeat && key === "v") {
+      consume();
+      enterRangeMode(true);
+    } else if (event.key === "U" || (!event.shiftKey && key === "u")) {
+      consume();
+      restore(event.key === "U" ? history?.redo() ?? null : history?.undo() ?? null);
+    } else if (event.key === "G") {
+      consume();
+      selectLine(lyrics.lines.length - 1);
+    } else if (key === "z" || key === "d" || key === "g") {
+      consume();
+    } else {
+      event.stopImmediatePropagation?.();
+    }
   }, true);
 
   window.addEventListener("keyup", (event) => {
-    if (event.code !== "Space" || !spaceDown) return;
+    if (event.code !== "Semicolon" || !transportDown) return;
     event.preventDefault();
-    const pause = spacePauseOnRelease && playing() && !modal.hidden && !confirming && !isOtherOverlayShowing(dismissEditor);
-    resetSpace();
+    const pause = pauseOnTransportRelease && playing() && !modal.hidden && !confirming && !isOtherOverlayShowing(dismissEditor);
+    resetTransport();
     if (pause) togglePlay();
   }, true);
-  window.addEventListener("blur", () => { firstLineKeyPending = false; resetSpace(); });
-  document.addEventListener("visibilitychange", () => { if (document.hidden) resetSpace(); });
+  window.addEventListener("blur", () => {
+    clearPendingSequence();
+    typedJ = null;
+    resetTransport();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      clearPendingSequence();
+      typedJ = null;
+      resetTransport();
+    }
+  });
   play.addEventListener("click", togglePlay);
   viewport.addEventListener("scroll", () => {
     paintRuler();
@@ -1493,6 +1793,9 @@ function mountSongEditor(): void {
       if (!moved) return;
       const at = timeAt(next.clientX);
       selectedRange = { startMs: Math.min(anchor, at), endMs: Math.max(anchor, at) };
+      rangeAnchor = null;
+      rangeFixed = true;
+      rangeEdge = "endMs";
       start.value = formatEditTime(selectedRange.startMs);
       end.value = formatEditTime(selectedRange.endMs);
       paintSelection();
@@ -1560,7 +1863,9 @@ function mountSongEditor(): void {
   end.addEventListener("input", syncSelection);
   const changeCuts = (next: EditorCut[], nextLyrics: EditorLyrics = lyrics): void => {
     if (!track || busy || !loaded || !previewReady) return;
-    resetSpace();
+    resetTransport();
+    clearPendingSequence();
+    groupShiftScope = null;
     const ranges = cutRanges(next);
     if (ranges.length > 100) { showError("A song cannot have more than 100 cut ranges."); return; }
     stopAt = null;
@@ -1574,6 +1879,10 @@ function mountSongEditor(): void {
     const commit = (): void => {
       cuts = next;
       selectedRange = null;
+      rangeAnchor = null;
+      rangeFixed = false;
+      rangeEdge = "endMs";
+      if (editorMode === "range") exitRangeMode(false);
       if (nextLyrics !== lyrics) {
         lyrics = nextLyrics;
         selectedLine = null;
@@ -1677,8 +1986,10 @@ function mountSongEditor(): void {
     const target = event.target as HTMLElement;
     if (target.closest("input, textarea, select, [contenteditable]")) return;
     event.preventDefault();
-    resetSpace();
+    resetTransport();
     closeTiming();
+    clearPendingSequence();
+    groupShiftScope = null;
     if (editorMenuOpen) closeMenu();
     const items: MenuItem[] = [
       { label: cutWithLyrics ? "Cut selected audio and lyrics" : "Cut selected audio",
@@ -1716,6 +2027,9 @@ function mountSongEditor(): void {
       const path = await ipc.pickEditorAudio();
       if (!path) return;
       const staged = await ipc.stageEditorAudio(path);
+      exitRangeMode(true);
+      clearPendingSequence();
+      groupShiftScope = null;
       stages.add(staged);
       stagedAudio = staged;
       cuts = [];
@@ -1745,6 +2059,11 @@ function mountSongEditor(): void {
   lyricFile.addEventListener("change", () => {
     const file = lyricFile.files?.[0];
     if (!file || busy) return;
+    resetTransport();
+    clearPendingSequence();
+    groupShiftScope = null;
+    typedJ = null;
+    exitRangeMode(true);
     const currentGeneration = generation;
     busy = true;
     updateSave();
@@ -1763,12 +2082,15 @@ function mountSongEditor(): void {
       updateSave();
     });
   });
-  byId("add-line").addEventListener("click", () => {
+  const addLine = (placement: "before" | "after" | "by-time" = "by-time"): void => {
     const invalid = lines.querySelector<HTMLInputElement>("input:invalid");
     if (invalid) { invalid.reportValidity(); return; }
     const timeMs = current();
-    const next = lyrics.lines.findIndex((line) => line.timeMs !== null && line.timeMs > timeMs);
-    selectedLine = next < 0 ? lyrics.lines.length : next;
+    const adjacent = selectedLine === null ? null : selectedLine + (placement === "after" ? 1 : 0);
+    const next = placement === "by-time" || selectedLine === null
+      ? lyrics.lines.findIndex((line) => line.timeMs !== null && line.timeMs > timeMs)
+      : adjacent;
+    selectedLine = next === null || next < 0 ? lyrics.lines.length : next;
     // Lyric IDs also preserve the order of lines hidden by cuts.
     const previousId = lyrics.lines[selectedLine - 1]?.id ?? -1;
     let id = lyrics.lines[selectedLine]?.id ?? Infinity;
@@ -1793,8 +2115,9 @@ function mountSongEditor(): void {
     record();
     paintLines();
     paintTimeline();
-    lines.querySelector<HTMLInputElement>(`[data-lyric-text="${selectedLine}"]`)?.focus();
-  });
+    focusLine("text", "start");
+  };
+  byId("add-line").addEventListener("click", () => addLine());
   byId("sort-lines").addEventListener("click", () => {
     const invalid = lines.querySelector<HTMLInputElement>("input:invalid");
     if (invalid) { invalid.reportValidity(); return; }
@@ -1849,6 +2172,10 @@ function mountSongEditor(): void {
     const input = event.target as HTMLInputElement;
     const index = input.dataset.lyricTime ?? input.dataset.lyricText;
     if (index !== undefined) {
+      clearPendingSequence();
+      groupShiftScope = null;
+      typedJ = null;
+      if (editorMode === "range") exitRangeMode(false);
       selectedLine = Number(index);
       history?.endGroup();
       paintChips();
@@ -1905,35 +2232,5 @@ function mountSongEditor(): void {
     }
   });
 
-  save.addEventListener("click", () => {
-    if (!track || busy || !loaded || !previewReady || !dirty()) return;
-    const invalid = lines.querySelector<HTMLInputElement>("input:invalid");
-    if (invalid) { setTab("lyrics"); invalid.reportValidity(); return; }
-    const song = track;
-    const raw = lyricsChanged()
-      ? lyrics.lines.length || lyrics.metadata.length ? writeEditableLyrics(lyrics) : ""
-      : null;
-    const editorCuts: EditorCutRecord = {
-      version: 1, sourceHash: "", cuts, savedLyricIds: lyrics.lines.map((line) => line.id), lyricsSnapshot: null,
-    };
-    clearAudio();
-    busy = true;
-    updateSave();
-    showError("");
-    save.textContent = "Saving...";
-    save.setAttribute("aria-busy", "true");
-    void saveEditedSong(song.id, song.path, originalLyrics, raw, stagedAudio, [], editorCuts)
-      .then(() => {
-        busy = false;
-        forceClose();
-      }).catch((reason: unknown) => {
-        showError(describe(reason));
-        void updateAudio();
-      }).finally(() => {
-        busy = false;
-        save.textContent = "Save changes";
-        save.setAttribute("aria-busy", "false");
-        updateSave();
-      });
-  });
+  save.addEventListener("click", () => saveChanges(true, null));
 }

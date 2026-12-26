@@ -6,6 +6,7 @@ import type { Collection, SearchAlgorithm, Track } from "../types";
 import { resultCoverHtml } from "./artwork";
 import { hydrateCovers } from "./covers";
 import { highlightHtml } from "./highlight";
+import { openTrackMenu } from "./library";
 import { listenForBackdropPress } from "./overlay-coordinator";
 
 const RESULT_LIMIT = 40;
@@ -230,6 +231,18 @@ export function mountSearchPopup(
     if (trackRow?.dataset.track) {
       playTrackResult(trackRow.dataset.track);
     }
+  });
+
+  results.addEventListener("contextmenu", (event) => {
+    const target = event.target as HTMLElement;
+    const trackRow = target.closest<HTMLElement>("[data-track]");
+    const trackId = trackRow?.dataset.track;
+    if (!trackRow || !trackId) {
+      return;
+    }
+
+    event.preventDefault();
+    openTrackMenu(trackRow, null, [trackId], { x: event.clientX, y: event.clientY });
   });
 
   resultsList.addEventListener("scroll", () => {

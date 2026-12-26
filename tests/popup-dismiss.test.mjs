@@ -44,6 +44,7 @@ const mocks = {
   "./highlight": "export const highlightHtml = String;",
   "./icons": "export const fillIcons = () => {};",
   "./fit": "export const dialogFits = () => false;",
+  "./library": "export const openTrackMenu = (...args) => globalThis.__popupTest.trackMenus.push(args);",
 };
 
 const vite = await createServer({
@@ -162,6 +163,7 @@ function setup(device = "linuxPhone") {
   const context = {
     device,
     played: [],
+    trackMenus: [],
     subscribers: [],
     state: {
       search: "", settings: { searchAlgorithm: "fuzzy" }, collections: [],
@@ -307,6 +309,24 @@ test("closing search with Escape clears its query", () => {
   focusSearch();
   assert.equal(elements.search.value, "");
   assert.equal(context.state.search, "");
+});
+
+test("song search results open the song context menu", () => {
+  const { context, elements } = setup("desktop");
+  mountTopbar();
+  const row = new Element();
+  row.dataset = { track: "result" };
+  row.closest = (selector) => selector === "[data-track]" ? row : null;
+  let prevented = false;
+
+  elements.results.emit("contextmenu", row, {
+    clientX: 45,
+    clientY: 70,
+    preventDefault() { prevented = true; },
+  });
+
+  assert.equal(prevented, true);
+  assert.deepEqual(context.trackMenus, [[row, null, ["result"], { x: 45, y: 70 }]]);
 });
 
 for (const type of ["collection", "track"]) {

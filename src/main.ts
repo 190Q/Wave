@@ -53,6 +53,7 @@ import { mountTheme } from "./ui/modal-theme";
 import { mountTitlebar } from "./ui/titlebar";
 import { focusSearch } from "./ui/popup-search";
 import { mountTopbar } from "./ui/topbar";
+import { mountTouch } from "./ui/touch";
 import { mountTrackEditor } from "./ui/modal-track-editor";
 import { mountTrackAutomixEditor } from "./ui/modal-track-automix";
 import { mountDuplicates } from "./ui/modal-duplicates";
@@ -62,6 +63,7 @@ const NOTICE_TIMEOUT_MS = 6000;
 
 function mount(switchingProfile: boolean): void {
   initDevice();
+  mountTouch();
   const root = document.documentElement;
   const syncSkeletonLoading = (): void => {
     root.classList.toggle("is-skeleton-loading", SKELETON_PREVIEW || !getState().ready);

@@ -58,7 +58,7 @@ const vite = await createServer({
     name: "popup-dismiss-test-mocks",
     enforce: "pre",
     resolveId(source, importer) {
-      if (importer && /[\\/]src[\\/]ui[\\/](topbar|popup-search|popup-menu|drop|popup-add-to-playlist)\.ts$/.test(importer) && source in mocks) {
+      if (importer && /[\\/]src[\\/]ui[\\/](topbar|popup-search|popup-menu|drop|popup-add-to-playlist|touch)\.ts$/.test(importer) && source in mocks) {
         return `\0popup-dismiss:${source}`;
       }
     },
@@ -179,6 +179,7 @@ const { focusSearch } = await vite.ssrLoadModule("/src/ui/popup-search.ts");
 const { openMenu, closeMenu } = await vite.ssrLoadModule("/src/ui/popup-menu.ts");
 const { createPanel } = await vite.ssrLoadModule("/src/ui/drop.ts");
 const { openAddToPlaylist } = await vite.ssrLoadModule("/src/ui/popup-add-to-playlist.ts");
+const { mountTouch } = await vite.ssrLoadModule("/src/ui/touch.ts");
 
 for (const type of ["pointerdown", "touchstart", "click"]) {
   test(`search dismisses on backdrop ${type} but not inside the panel`, () => {
@@ -327,6 +328,53 @@ test("song search results open the song context menu", () => {
 
   assert.equal(prevented, true);
   assert.deepEqual(context.trackMenus, [[row, null, ["result"], { x: 45, y: 70 }]]);
+});
+
+test("touch long-press on a search result opens the song context menu", () => {
+  const { context, document, elements, window } = setup("android");
+  globalThis.Element = Element;
+  globalThis.MouseEvent = class {
+    constructor(type, options) {
+      this.type = type;
+      Object.assign(this, options);
+    }
+  };
+  document.documentElement.dataset = {};
+  mountTopbar();
+
+  const row = new Element();
+  row.dataset = { track: "result" };
+  row.closest = (selector) => selector.includes(".results [data-track]") || selector === "[data-track]"
+    ? row
+    : null;
+  row.dispatchEvent = (event) => {
+    let prevented = false;
+    elements.results.emit(event.type, row, {
+      clientX: event.clientX,
+      clientY: event.clientY,
+      preventDefault() { prevented = true; },
+    });
+    event.defaultPrevented = prevented;
+    return !prevented;
+  };
+
+  mountTouch();
+  document.emit("pointerdown", row, {
+    pointerType: "touch",
+    button: 0,
+    clientX: 45,
+    clientY: 70,
+  });
+  window.flush(550);
+
+  assert.deepEqual(context.trackMenus, [[row, null, ["result"], { x: 45, y: 70 }]]);
+  document.emit("pointerup", row);
+  let clickPrevented = false;
+  document.emit("click", row, {
+    stopPropagation() {},
+    preventDefault() { clickPrevented = true; },
+  });
+  assert.equal(clickPrevented, true);
 });
 
 for (const type of ["collection", "track"]) {

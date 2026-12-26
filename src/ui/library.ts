@@ -1928,7 +1928,9 @@ export function openTrackMenu(
     items.push({ label: "Add to playlist", action: () => openAddToPlaylist(addAnchor(row), trackIds) });
     if (!many) {
       items.push({ label: "Edit metadata", action: () => openTrackEditor(trackIds[0]) });
-      items.push({ label: "Automix override", action: () => openTrackAutomixEditor(trackIds[0]) });
+      if (state.settings.automix?.enabled) {
+        items.push({ label: "Automix override", action: () => openTrackAutomixEditor(trackIds[0]) });
+      }
       items.push({
         label: "Edit audio & lyrics",
         action: () => import("./page-song-editor").then(({ openSongEditor }) => openSongEditor(trackIds[0])),

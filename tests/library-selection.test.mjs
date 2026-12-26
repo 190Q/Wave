@@ -645,9 +645,14 @@ test("long pressing an unselected song never acts on a previous selection", asyn
 
   assert.equal(rows[0].classes.has("is-selected"), false);
   assert.equal(rows[1].classes.has("is-selected"), true);
-  assert.equal(context.menu.items.length, 11);
-  assert.ok(context.menu.items.some(({ label }) => label === "Automix override"));
+  assert.equal(context.menu.items.length, 10);
+  assert.ok(!context.menu.items.some(({ label }) => label === "Automix override"));
   assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true });
+
+  context.state.settings.automix = { enabled: true };
+  rightClick(list, rows[1]);
+  assert.ok(context.menu.items.some(({ label }) => label === "Automix override"));
+
   context.menu.items.find(({ label }) => label === "Like").action();
   context.menu.items.find(({ label }) => label === "Remove from this playlist").action();
   context.menu.items.find(({ label }) => label === "Delete song").action();

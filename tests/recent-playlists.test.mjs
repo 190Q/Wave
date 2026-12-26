@@ -30,6 +30,7 @@ const mocks = {
   "./artwork": 'export const collectionCoverHtml = () => ""; export const resultCoverHtml = () => "";',
   "./covers": "export const hydrateCovers = () => {};",
   "./highlight": "export const highlightHtml = (value) => value;",
+  "./popup-search": "export const mountSearchPopup = () => () => {};",
 };
 
 const vite = await createServer({

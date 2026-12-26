@@ -157,8 +157,8 @@ test("audio editor shortcuts share the settings reference", async () => {
   const { KEYBIND_GROUPS } = await vite.ssrLoadModule("/src/lib/keybinds.ts");
   const groups = KEYBIND_GROUPS.filter((entry) => entry.title.startsWith("Audio & lyrics editor"));
   for (const keys of [
-    "X / Delete", "Shift+X", "I / O", "U / Ctrl+Z", "Ctrl+R / Ctrl+Shift+Z / Ctrl+Y",
-    "Left / Right / H / L", "Up / Down / K / J", "Shift+Home / Shift+End / gg / Shift+G", "Ctrl+S", "Shift+`",
+    ";", "j / k", "h / l", "dd / dt", "u / U", "v", "x / X",
+    "Space , / Space .", "Ctrl + scroll", "Shift + scroll", "Ctrl+S", "Shift+`",
   ]) {
     assert.ok(groups.some((group) => group.binds.some((bind) => bind.keys === keys)));
   }

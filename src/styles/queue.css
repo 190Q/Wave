@@ -232,7 +232,7 @@
 }
 
 .card.is-current .card-body,
-.card:hover .card-body {
+:root:not([data-touch="true"]) .card:hover .card-body {
   border-color: var(--card-highlight, rgb(255 255 255 / 0.55));
 }
 

@@ -85,6 +85,13 @@ export const KEYBIND_GROUPS: KeybindGroup[] = [
     ],
   },
   {
+    title: "Audio & lyrics editor: timeline",
+    binds: [
+      { keys: "Ctrl + scroll", action: "Zoom the timeline" },
+      { keys: "Shift + scroll", action: "Scroll the timeline sideways" },
+    ],
+  },
+  {
     title: "Audio & lyrics editor: Space leader",
     shortTitle: "Space leader",
     binds: [

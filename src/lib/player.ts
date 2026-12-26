@@ -658,14 +658,21 @@ export class Player {
     this.emitChange();
   }
 
-  /** Inserts directly after the current track. */
+  /** Inserts a track after the current one, moving it there if it is already queued. */
   insertAfterCurrent(trackId: string): void {
-    if (this.order.includes(trackId)) {
+    if (trackId === this.currentId || this.order[this.cursor + 1] === trackId) {
       return;
     }
     this.cancelScheduledTransition(true);
+    const nextOccurrence = this.order.indexOf(trackId, this.cursor + 1);
+    const existingIndex = nextOccurrence >= 0 ? nextOccurrence : this.order.indexOf(trackId);
+    if (existingIndex >= 0) {
+      this.order.splice(existingIndex, 1);
+      if (existingIndex < this.cursor) this.cursor -= 1;
+    } else if (!this.sourceOrder.includes(trackId)) {
+      this.sourceOrder.push(trackId);
+    }
     this.order.splice(this.cursor + 1, 0, trackId);
-    if (!this.sourceOrder.includes(trackId)) this.sourceOrder.push(trackId);
     this.orderRevision += 1;
     this.emitChange();
   }

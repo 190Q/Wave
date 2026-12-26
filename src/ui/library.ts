@@ -1875,6 +1875,7 @@ export function openTrackMenu(
   trackIds: string[],
   at: MenuPoint,
   touch?: { selectAll?: () => void; clear?: () => void; play?: () => void },
+  context?: { queueItem?: boolean },
 ): void {
   const state = getState();
   const collection = collectionId ? collectionById(collectionId) : undefined;
@@ -1884,6 +1885,17 @@ export function openTrackMenu(
 
   const everyHeld = trackIds.every((id) => state.tracksById.has(id));
   const everyPending = trackIds.every((id) => state.pendingById.has(id));
+  const everyQueueable = trackIds.length > 0 && everyHeld && trackIds.every((id) => {
+    const track = state.tracksById.get(id);
+    return track !== undefined && mediaTypeOf(track, state.settings) !== "audiobook";
+  });
+  const queue = player.snapshot();
+  const sourceQueueIds = new Set(queue.sourceId ? collectionById(queue.sourceId)?.trackIds ?? [] : []);
+  const nextTrackId = queue.order[queue.cursor + 1] ?? (queue.repeat === "all" ? queue.order[0] : undefined);
+  const tracksToQueue = trackIds.filter((id) => {
+    if (!queue.order.includes(id)) return true;
+    return !context?.queueItem && sourceQueueIds.has(id) && id !== queue.currentId && id !== nextTrackId;
+  });
 
   const items: MenuItem[] = [];
 
@@ -1926,6 +1938,19 @@ export function openTrackMenu(
       },
     });
     items.push({ label: "Add to playlist", action: () => openAddToPlaylist(addAnchor(row), trackIds) });
+    if (everyQueueable && tracksToQueue.length > 0 && (queue.currentId !== null || queue.order.length > 0)) {
+      items.push({
+        label: tracksToQueue.length > 1 ? `Add ${plural(tracksToQueue.length, "song")} to queue` : "Add to queue",
+        action: () => {
+          for (const id of [...tracksToQueue].reverse()) {
+            player.insertAfterCurrent(id);
+          }
+        },
+      });
+    }
+    if (context?.queueItem && trackIds.length === 1 && everyQueueable && queue.order.includes(trackIds[0])) {
+      items.push({ label: "Remove from queue", action: () => player.removeFromQueue(trackIds[0]) });
+    }
     if (!many) {
       items.push({ label: "Edit metadata", action: () => openTrackEditor(trackIds[0]) });
       if (state.settings.automix?.enabled) {

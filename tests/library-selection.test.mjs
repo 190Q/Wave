@@ -183,7 +183,15 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
   context.chapterPicks = [];
   context.playedChapters = [];
   context.loadChapters = async () => [];
-  context.player = { currentId: null, positionMs: 0, sourceId: null, playing: false };
+  context.player = {
+    currentId: null,
+    positionMs: 0,
+    sourceId: null,
+    playing: false,
+    order: [],
+    cursor: -1,
+    repeat: "off",
+  };
   context.bookmarkPicks = [];
   context.state = {
     ready, libraryOpen: true, filter: "playlists", query: "", sort: "name",

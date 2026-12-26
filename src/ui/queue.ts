@@ -1168,7 +1168,7 @@ export function mountQueue(visibility?: SheetVisibility): void {
     const collectionId = source?.trackIds.includes(trackId) ? source.id : null;
     openTrackMenu(card, collectionId, [trackId], { x: event.clientX, y: event.clientY }, {
       play: () => choose(Number(card.dataset.index), true),
-    });
+    }, { queueItem: true });
   });
 
   carousel.addEventListener("click", (event) => {

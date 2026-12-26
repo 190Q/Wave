@@ -130,6 +130,162 @@ test("phone menus offer jumping only for the current song", () => {
   }
 });
 
+function addQueueTrack(id, path = `${id}.flac`) {
+  getState().tracksById.set(id, {
+    id,
+    title: id,
+    path,
+    relativePath: path,
+    audioExtension: path.split(".").at(-1),
+  });
+}
+
+function setQueue(ids, sourceId = null) {
+  player.sourceId = sourceId;
+  player.sourceName = sourceId ?? "";
+  player.order = [...ids];
+  player.sourceOrder = [...ids];
+  player.cursor = 0;
+  player.shuffle = false;
+}
+
+function openSongMenu(trackIds, queueItem = false) {
+  menu = null;
+  openTrackMenu(row, null, trackIds, { x: 100, y: 100 }, undefined, { queueItem });
+  return menu;
+}
+
+function chooseMenuItem(label) {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = menu.innerHTML.match(new RegExp(`data-index="(\\d+)"[^>]*>${escaped}</button>`));
+  assert.ok(match, `${label} is missing from the menu`);
+  const button = {
+    dataset: { index: match[1] },
+    closest() { return this; },
+    hasAttribute() { return false; },
+  };
+  menu.click({ target: button });
+}
+
+test("song menus add selected tracks after the current track in selection order", () => {
+  setDevice("desktop");
+  addQueueTrack("current");
+  addQueueTrack("first");
+  addQueueTrack("second");
+  setQueue(["current"]);
+
+  openSongMenu(["first", "second"]);
+  assert.match(menu.innerHTML, />Add 2 songs to queue<\/button>/);
+  assert.doesNotMatch(menu.innerHTML, />Remove from queue<\/button>/);
+  chooseMenuItem("Add 2 songs to queue");
+
+  assert.deepEqual(player.snapshot().order, ["current", "first", "second"]);
+  closeMenu();
+});
+
+test("adding a selection skips songs that are already queued", () => {
+  setDevice("desktop");
+  addQueueTrack("current");
+  addQueueTrack("queued");
+  addQueueTrack("new");
+  setQueue(["current", "queued"]);
+
+  openSongMenu(["queued", "new"]);
+  assert.match(menu.innerHTML, />Add to queue<\/button>/);
+  chooseMenuItem("Add to queue");
+
+  assert.deepEqual(player.snapshot().order, ["current", "new", "queued"]);
+  closeMenu();
+});
+
+test("library source songs can be moved to next but queue menus cannot add them", () => {
+  setDevice("desktop");
+  const state = getState();
+  const previousCollections = state.collections;
+
+  try {
+    state.collections = [{
+      id: "all",
+      kind: "all",
+      name: "All songs",
+      subtitle: "3 songs",
+      trackIds: ["current", "next", "later"],
+      entries: ["current", "next", "later"],
+    }];
+    addQueueTrack("current");
+    addQueueTrack("next");
+    addQueueTrack("later");
+    setQueue(["current", "next", "later"], "all");
+
+    openSongMenu(["later"]);
+    assert.match(menu.innerHTML, />Add to queue<\/button>/);
+    chooseMenuItem("Add to queue");
+    assert.deepEqual(player.snapshot().order, ["current", "later", "next"]);
+
+    openSongMenu(["later"], true);
+    assert.doesNotMatch(menu.innerHTML, />Add to queue<\/button>/);
+    assert.match(menu.innerHTML, />Remove from queue<\/button>/);
+  } finally {
+    closeMenu();
+    state.collections = previousCollections;
+  }
+});
+
+test("queue actions are hidden without a current track or queued items", () => {
+  setDevice("desktop");
+  setQueue([]);
+
+  openSongMenu(["song"], true);
+  assert.doesNotMatch(menu.innerHTML, />Add to queue<\/button>/);
+  assert.doesNotMatch(menu.innerHTML, />Remove from queue<\/button>/);
+  closeMenu();
+});
+
+test("only queue menus offer removal, and removal updates the queue", () => {
+  setDevice("desktop");
+  addQueueTrack("current");
+  addQueueTrack("queued");
+  setQueue(["current", "queued"]);
+
+  openSongMenu(["queued"]);
+  assert.doesNotMatch(menu.innerHTML, />Add to queue<\/button>/);
+  assert.doesNotMatch(menu.innerHTML, />Remove from queue<\/button>/);
+  closeMenu();
+
+  openSongMenu(["queued"], true);
+  assert.doesNotMatch(menu.innerHTML, />Add to queue<\/button>/);
+  assert.match(menu.innerHTML, />Remove from queue<\/button>/);
+  chooseMenuItem("Remove from queue");
+
+  assert.deepEqual(player.snapshot().order, ["current"]);
+  closeMenu();
+});
+
+test("audiobook context menus do not offer queue actions", () => {
+  setDevice("desktop");
+  const state = getState();
+  const previousSettings = state.settings;
+  state.settings = {
+    ...state.settings,
+    audiobookExtensions: ["m4b"],
+    audiobookMatchMode: "all",
+    audiobookIdentifyByGenre: false,
+    audiobookIdentifyByLength: false,
+  };
+  try {
+    addQueueTrack("book", "book.m4b");
+    setQueue(["book"]);
+
+    openSongMenu(["book"], true);
+    assert.match(menu.innerHTML, />Manage bookmarks<\/button>/);
+    assert.doesNotMatch(menu.innerHTML, />Add to queue<\/button>/);
+    assert.doesNotMatch(menu.innerHTML, />Remove from queue<\/button>/);
+  } finally {
+    closeMenu();
+    state.settings = previousSettings;
+  }
+});
+
 test("replacing a cover refreshes the track and rejects an old colour result", async () => {
   const track = {
     id: "song",

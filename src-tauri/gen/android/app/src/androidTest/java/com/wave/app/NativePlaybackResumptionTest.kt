@@ -48,6 +48,7 @@ class NativePlaybackResumptionTest {
   @Volatile private var snapshotState = JSONObject()
   @Volatile private var checkpointState = JSONObject()
   @Volatile private var snapshots = 0
+  @Volatile private var stateUpdates = 0
   @Volatile private var errors = 0
 
   @Before
@@ -295,6 +296,30 @@ class NativePlaybackResumptionTest {
       checkpointState.optString("currentId") == "next" && checkpointState.optLong("positionMs") >= 2_500
     })
     assertTrue(!checkpointState.has("playback"))
+  }
+
+  @Test
+  fun returningToTheAppRefreshesTheNativeQueueState() {
+    send(JSONObject().put("type", "play"))
+    assertTrue(waitFor { it.optBoolean("playing") })
+    val browser = connectBrowser()
+    try {
+      val controller = MediaControllerCompat(context, browser.sessionToken)
+      instrumentation.runOnMainSync { client.setVisible(false) }
+      instrumentation.runOnMainSync { controller.transportControls.skipToNext() }
+      assertTrue(waitFor { it.optString("currentId") == "next" && it.optBoolean("playing") })
+
+      checkpointState = JSONObject()
+      val before = stateUpdates
+      instrumentation.runOnMainSync { client.setVisible(true) }
+      assertTrue(waitForController {
+        stateUpdates > before &&
+          checkpointState.optString("currentId") == "next" &&
+          checkpointState.optJSONObject("playback")?.optInt("cursor") == 1
+      })
+    } finally {
+      instrumentation.runOnMainSync { browser.disconnect() }
+    }
   }
 
   @Test
@@ -693,6 +718,7 @@ class NativePlaybackResumptionTest {
       "state" -> {
         state = next
         checkpointState = next
+        stateUpdates++
       }
       "error" -> errors++
     }

@@ -237,7 +237,13 @@ class NativePlaybackConnectionService : Service() {
           NativePlayback.listen(this, reply.binder) { state -> reply.sendState(state) }
           reply.sendState(NativePlayback.snapshot(this).put("type", "snapshot"))
         }
-        "visibility" -> NativePlayback.setUiVisible(this, json.optBoolean("visible"))
+        "visibility" -> {
+          val visible = json.optBoolean("visible")
+          NativePlayback.setUiVisible(this, visible)
+          if (visible) {
+            message.replyTo?.sendState(NativePlayback.snapshot(this).put("type", "state"))
+          }
+        }
         "background" -> NativePlayback.setBackgroundEnabled(this, json.optBoolean("enabled", true))
         "stopOnClose" -> NativePlayback.setStopOnClose(this, json.optBoolean("enabled", false))
         "appClosed" -> NativePlayback.onAppClosed(this)

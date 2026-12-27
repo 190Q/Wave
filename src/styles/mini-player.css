@@ -51,6 +51,44 @@
   padding: 0.25rem 1.25rem;
 }
 
+.mini-liked-corner {
+  display: none;
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 1.75rem;
+  height: 1.75rem;
+  background: var(--mini-liked-colour, var(--accent));
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  transform: scale(0);
+  transform-origin: 100% 100%;
+  pointer-events: none;
+  transition: transform 0.28s var(--ease);
+}
+
+.is-mini-player .mini-liked-corner {
+  display: block;
+}
+
+.is-mini-player .dock.is-mini-liked .mini-liked-corner {
+  transform: scale(1);
+}
+
+.is-mini-player .dock.is-syncing-mini-like .mini-liked-corner {
+  transition: none;
+}
+
+:root.is-reduced-motion .mini-liked-corner {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mini-liked-corner {
+    transition: none;
+  }
+}
+
 .is-mini-player .dock.has-mini-cover {
   background-image: linear-gradient(rgb(0 0 0 / 0.7), rgb(0 0 0 / 0.7)), var(--mini-cover);
   background-position: center;

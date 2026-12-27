@@ -478,6 +478,57 @@ test("dock progress moves smoothly and stays aligned in normal and mini player v
   }
 });
 
+test("mini player liked corner follows the saved state and track colour", async () => {
+  const { context, page } = await openApp({ ...viewports[0], reducedMotion: "no-preference" });
+  try {
+    await page.evaluate(async () => {
+      const { updateSettings } = await import("/src/lib/state.ts");
+      await updateSettings({ reduceMotion: "off" });
+    });
+    await page.setViewportSize({ width: 340, height: 92 });
+    await page.evaluate(async () => (await import("/src/lib/state.ts")).toggleMiniPlayer());
+    await page.locator("html.is-mini-player #dock").waitFor();
+    await page.locator("#dock:not(.is-syncing-mini-like)").waitFor();
+
+    const current = await page.evaluate(async () => {
+      const { colourFor, currentTrack, getState } = await import("/src/lib/state.ts");
+      const track = currentTrack();
+      return track
+        ? { id: track.id, liked: getState().likes.has(track.id), colour: colourFor(track) }
+        : null;
+    });
+    assert.ok(current);
+    assert.equal(await page.locator("#dock").evaluate((dock) => dock.classList.contains("is-mini-liked")), current.liked);
+    assert.equal(await page.locator("#dock").evaluate((dock) => dock.style.getPropertyValue("--mini-liked-colour")), current.colour);
+
+    await page.evaluate(() => {
+      window.__miniLikeTransitionRuns = 0;
+      document.querySelector(".mini-liked-corner").addEventListener("transitionrun", (event) => {
+        if (event.propertyName === "transform") window.__miniLikeTransitionRuns += 1;
+      });
+    });
+
+    const toggleLike = async (liked) => {
+      await page.evaluate(async ({ id }) => {
+        const { toggleLikeTrack } = await import("/src/lib/state.ts");
+        await toggleLikeTrack(id);
+      }, current);
+      await page.waitForFunction(async ({ id, liked }) => {
+        const { getState } = await import("/src/lib/state.ts");
+        return getState().likes.has(id) === liked &&
+          document.querySelector("#dock").classList.contains("is-mini-liked") === liked;
+      }, { id: current.id, liked });
+    };
+
+    await toggleLike(!current.liked);
+    await page.waitForFunction(() => window.__miniLikeTransitionRuns >= 1);
+    await toggleLike(current.liked);
+    await page.waitForFunction(() => window.__miniLikeTransitionRuns >= 2);
+  } finally {
+    await context.close();
+  }
+});
+
 test("phone theme choices update while saving without interrupting the dialog animation", async (t) => {
   for (const viewport of [viewports[2], viewports[4]]) {
     await t.test(viewport.name, async () => {

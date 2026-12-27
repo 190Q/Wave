@@ -4,7 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { nearbyArtwork } from "../lib/artwork-priority";
 import { device } from "../lib/device";
 import {
-  artworkUrlFor, currentTrack, getState, miniPlayerExitInProgress,
+  artworkUrlFor, colourFor, currentTrack, getState, miniPlayerExitInProgress,
   miniPlayerTransitionPending, player, prefetchArtwork, subscribe,
 } from "../lib/state";
 import { resumeOverlay, suspendOverlay } from "./overlay-coordinator";
@@ -24,8 +24,10 @@ export function mountMiniPlayer(): MiniPlayer {
   const title = document.getElementById("dock-title");
   let shownTrack: string | null = null;
   let shownCover: string | null = null;
+  let shownLikeTrack: string | null = null;
   let previousCover: string | null = null;
   let coverChanged = false;
+  let likeSyncFrame: number | null = null;
   let prepared: {
     scroll: { element: HTMLElement; top: number; left: number }[];
     focus: HTMLElement | null;
@@ -193,7 +195,25 @@ export function mountMiniPlayer(): MiniPlayer {
     }
     root.classList.toggle("show-mini-shuffle-repeat", mini && settings.miniShowShuffleRepeat);
     title?.setAttribute("aria-hidden", String(!mini));
-    const track = mini && settings.miniCoverBackground ? currentTrack() : undefined;
+    const current = currentTrack();
+    const likeTrackId = current?.id ?? null;
+    const liked = !!current && getState().likes.has(current.id);
+    if (likeTrackId !== shownLikeTrack) {
+      shownLikeTrack = likeTrackId;
+      if (likeSyncFrame !== null) window.cancelAnimationFrame(likeSyncFrame);
+      dock?.classList.add("is-syncing-mini-like");
+      likeSyncFrame = window.requestAnimationFrame(() => {
+        likeSyncFrame = null;
+        dock?.classList.remove("is-syncing-mini-like");
+      });
+    }
+    dock?.classList.toggle("is-mini-liked", liked);
+    if (current) {
+      dock?.style.setProperty("--mini-liked-colour", colourFor(current));
+    } else {
+      dock?.style.removeProperty("--mini-liked-colour");
+    }
+    const track = mini && settings.miniCoverBackground ? current : undefined;
     const cover = track ? artworkUrlFor(track, "now") : null;
     const trackId = track?.id ?? null;
     if (trackId !== shownTrack) {

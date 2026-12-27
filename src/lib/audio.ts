@@ -362,13 +362,13 @@ export class AudioEngine {
   load(path: string, options: LoadOptions = {}): void {
     const { autoplay = false, positionMs = 0, audioCuts = [], sourceDurationMs } = options;
 
+    this.cancelBypass();
+    this.finishTransitions();
     if (options.audioCutError != null) {
       this.unload();
       this.handlers.onError?.();
       return;
     }
-    this.cancelBypass();
-    this.finishIncoming();
     this.handlers.onBeforeLoad?.();
     this.requestedMs = null;
     this.loadedPath = path;

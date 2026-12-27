@@ -140,6 +140,21 @@ test("retired and reused elements cannot report the previous track's buffering",
   assert.deepEqual(reports, [300]);
 });
 
+test("rapid successive loads discard older outgoing crossfades", (t) => {
+  environment(t);
+  document.hidden = false;
+  const engine = new AudioEngine();
+  const elements = [];
+
+  for (const path of ["one", "two", "three", "four"]) {
+    engine.load(`http://127.0.0.1:1234/${path}`, { autoplay: true, fadeOutMs: 1000 });
+    elements.push(engine.element);
+    engine.setVolume(0.5);
+  }
+
+  assert.deepEqual(elements.map((element) => element.paused), [true, true, false, false]);
+});
+
 test("a reused element treats a new CORS failure as an unloaded track", (t) => {
   environment(t);
   let refusals = 0;

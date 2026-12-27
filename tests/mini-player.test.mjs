@@ -34,11 +34,12 @@ const mocks = {
   "@tauri-apps/api/window": "export const getCurrentWindow = () => ({ startDragging: async () => { globalThis.__miniTest.drags++; } });",
   "../lib/device": "export const device = () => globalThis.__miniTest.kind;",
   "../lib/state": `
-    export const getState = () => ({ settings: { miniPlayer: globalThis.__miniTest.mini, miniShowShuffleRepeat: globalThis.__miniTest.showShuffleRepeat, miniCoverBackground: globalThis.__miniTest.coverBackground } });
+    export const getState = () => ({ settings: { miniPlayer: globalThis.__miniTest.mini, miniShowShuffleRepeat: globalThis.__miniTest.showShuffleRepeat, miniCoverBackground: globalThis.__miniTest.coverBackground }, likes: new Set() });
     export const miniPlayerExitInProgress = () => globalThis.__miniTest.exiting;
     export const miniPlayerTransitionPending = () => globalThis.__miniTest.pending;
     export const subscribe = (listener) => globalThis.__miniTest.listeners.push(listener);
     export const currentTrack = () => globalThis.__miniTest.track;
+    export const colourFor = () => "#123456";
     export const artworkUrlFor = () => globalThis.__miniTest.artwork;
     export const prefetchArtwork = (ids) => globalThis.__miniTest.prefetched.push(ids);
     export const player = {
@@ -166,6 +167,7 @@ function setup() {
       context.timers.set(id, callback);
       return id;
     },
+    cancelAnimationFrame: (id) => context.timers.delete(id),
     clearTimeout: (id) => context.timers.delete(id),
   };
   return { root, dock, title, strip, artist };

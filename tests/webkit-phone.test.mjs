@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultWebkitTestPlatform, ensureDockerImage, ensureDockerRunning } from "../scripts/docker.mjs";
+import { buildDockerImage, defaultWebkitTestPlatform, ensureDockerImage, ensureDockerRunning } from "../scripts/docker.mjs";
 
 test("WebKit checks default to the host architecture", () => {
   assert.equal(defaultWebkitTestPlatform("arm64"), "linux/arm64");
@@ -44,6 +44,20 @@ test("WebKit checks reuse a cached image for the requested platform", async () =
   } });
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].slice(0, 2), ["image", "inspect"]);
+});
+
+test("WebKit test image builds for the requested platform and base image", () => {
+  const calls = [];
+  buildDockerImage("wave-webkit-test:3.22", "linux/arm64", "alpine:3.22", "scripts/webkit-test.Dockerfile", "scripts", {
+    run: (command, args) => {
+      calls.push([command, args]);
+      return { status: 0 };
+    },
+  });
+  assert.deepEqual(calls, [[
+    "docker",
+    ["build", "--platform", "linux/arm64", "--build-arg", "BASE_IMAGE=alpine:3.22", "--tag", "wave-webkit-test:3.22", "--file", "scripts/webkit-test.Dockerfile", "scripts"],
+  ]]);
 });
 
 test("WebKit image pulls retry failures and stop after three attempts", async () => {

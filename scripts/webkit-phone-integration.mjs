@@ -4,10 +4,12 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { defaultWebkitTestPlatform } from "./docker.mjs";
 
-test("phone release interactions work in Alpine WebKitGTK", { timeout: 630_000 }, () => {
+const WEBKIT_CHECK_TIMEOUT_MS = 1_500_000;
+
+test("phone release interactions work in Alpine WebKitGTK", { timeout: WEBKIT_CHECK_TIMEOUT_MS + 30_000 }, () => {
   const result = spawnSync(process.execPath, [fileURLToPath(new URL("./webkit-popup-check.mjs", import.meta.url))], {
     stdio: "inherit",
-    timeout: 600_000,
+    timeout: WEBKIT_CHECK_TIMEOUT_MS,
     env: {
       ...process.env,
       WAVE_WEBKIT_TEST_PLATFORM: process.env.WAVE_WEBKIT_TEST_PLATFORM

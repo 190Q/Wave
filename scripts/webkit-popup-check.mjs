@@ -4,13 +4,21 @@ import { randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import { defaultWebkitTestPlatform, ensureDockerImage, ensureDockerRunning } from "./docker.mjs";
+import { buildDockerImage, defaultWebkitTestPlatform, ensureDockerImage, ensureDockerRunning } from "./docker.mjs";
 
 await ensureDockerRunning();
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const image = process.env.WAVE_WEBKIT_TEST_IMAGE ?? "alpine:3.22";
+const baseImage = process.env.WAVE_WEBKIT_TEST_IMAGE ?? "alpine:3.22";
+const image = "wave-webkit-test:3.22";
 const platform = process.env.WAVE_WEBKIT_TEST_PLATFORM ?? defaultWebkitTestPlatform();
-await ensureDockerImage(image, platform);
+await ensureDockerImage(baseImage, platform);
+buildDockerImage(
+  image,
+  platform,
+  baseImage,
+  resolve(root, "scripts", "webkit-test.Dockerfile"),
+  resolve(root, "scripts"),
+);
 const name = `wave-popup-check-${randomUUID().slice(0, 8)}`;
 const server = await createServer({
   configFile: false,
@@ -31,10 +39,6 @@ try {
   const url = `http://host.docker.internal:${port}/dev/phone/app.html?device=linuxPhone`;
   const shell = `
     set -e
-    printf 'Installing Alpine WebKitGTK test dependencies\\n'
-    apk add --no-cache webkit2gtk-4.1 xvfb dbus python3 py3-gobject3 py3-atspi xdotool xwd imagemagick \\
-      font-dejavu gst-plugins-base gst-plugins-good
-    id wave >/dev/null 2>&1 || adduser -D wave
     export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 LIBGL_ALWAYS_SOFTWARE=1
     export WEBKIT_DISABLE_COMPOSITING_MODE=1 JSC_useJIT=0 JSC_useConcurrentJIT=0
     export GDK_BACKEND=x11 GSETTINGS_BACKEND=memory DISPLAY=:88

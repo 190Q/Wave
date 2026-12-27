@@ -52,3 +52,13 @@ export async function ensureDockerImage(image, platform, { run = spawnSync, wait
   }
   throw new Error(`Docker could not pull ${image} after 3 attempts.`);
 }
+
+export function buildDockerImage(image, platform, baseImage, dockerfile, context, { run = spawnSync } = {}) {
+  const build = run("docker", [
+    "build", "--platform", platform, "--build-arg", `BASE_IMAGE=${baseImage}`,
+    "--tag", image, "--file", dockerfile, context,
+  ], { stdio: "inherit", timeout: 1_200_000, windowsHide: true });
+  if (build.status === 0) return;
+  if (build.error) throw build.error;
+  throw new Error(`Docker could not build ${image}.`);
+}

@@ -4,17 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 
 const mocks = {
-  "@tauri-apps/api/window": `
-    export const getCurrentWindow = () => ({
-      onFocusChanged: async (listener) => { globalThis.__updateTest.focusListener = listener; },
-    });
-  `,
   "@tauri-apps/plugin-opener": "export const openUrl = async () => {};",
-  "@tauri-apps/plugin-notification": `
-    export const isPermissionGranted = async () => globalThis.__updateTest.permissionGranted;
-    export const requestPermission = async () => "denied";
-    export const sendNotification = (notice) => globalThis.__updateTest.notifications.push(notice);
-  `,
   "../lib/device": "export const device = () => globalThis.__updateTest.device;",
   "../lib/format": `export const escapeHtml = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");`,
   "../lib/motion": "export const reduceMotionActive = () => globalThis.__updateTest.reducedMotion ?? false;",
@@ -41,7 +31,7 @@ const vite = await createServer({
   logLevel: "silent",
   optimizeDeps: { noDiscovery: true },
   server: { middlewareMode: true, watch: null },
-  ssr: { noExternal: ["@tauri-apps/api", "@tauri-apps/plugin-opener", "@tauri-apps/plugin-notification"] },
+  ssr: { noExternal: ["@tauri-apps/api", "@tauri-apps/plugin-opener"] },
   plugins: [{
     name: "update-test-mocks",
     enforce: "pre",
@@ -85,22 +75,17 @@ function setup(device = "android") {
   ].map((id) => [id, new Element()]));
   globalThis.document = {
     getElementById: (id) => elements[id] ?? null,
-    hasFocus: () => globalThis.__updateTest.focused,
   };
   globalThis.window = { setTimeout, clearTimeout };
   const context = {
     device,
     checks: 0,
     installs: 0,
-    focused: true,
-    permissionGranted: false,
-    notifications: [],
     state: {
       appVersion: "0.2.0",
       updateChecking: false,
       updateProgress: null,
       updateError: null,
-      updateFoundAt: 0,
       update: {
         version: "0.3.0",
         url: "https://example.com/release",
@@ -196,64 +181,28 @@ test("a missing installer is explained on either platform", () => {
   }
 });
 
-test("returning to a stale update notification does not open an up-to-date popup", () => {
-  const { context, elements } = setup();
-  mountUpdate();
-  context.focusListener({ payload: true });
-  context.focused = false;
-  context.state.updateFoundAt = 1;
-  context.notify();
-  context.state.update = null;
-  context.notify();
-  context.focused = true;
-  context.focusListener({ payload: true });
-  assert.equal(elements["update-dialog"].open, false);
-});
-
-test("an Android update found in the background stays quiet on focus", () => {
+test("an Android update found in the background stays in the in-app notice", () => {
   const { context, elements } = setup();
   context.state.update = null;
   mountUpdate();
-  context.focusListener({ payload: true });
-  context.focused = false;
   context.reducedMotion = true;
   context.state.update = { version: "0.3.0", features: [] };
-  context.state.updateFoundAt = 1;
   context.notify();
   assert.equal(elements["update-toast"].classList.contains("is-static"), true);
-
-  context.focused = true;
-  context.reducedMotion = false;
-  context.focusListener({ payload: true });
   assert.equal(elements["update-dialog"].open, false);
   assert.equal(elements["update-toast"].hidden, false);
 });
 
-test("a desktop update found in the background still opens on focus", () => {
+test("a desktop update found in the background stays in the in-app notice", () => {
   const { context, elements } = setup("desktop");
+  context.state.update = null;
   mountUpdate();
-  context.focusListener({ payload: true });
-  context.focused = false;
-  context.state.updateFoundAt = 1;
+  context.state.update = { version: "0.3.0", features: [] };
   context.notify();
-  context.focused = true;
-  context.focusListener({ payload: true });
+  assert.equal(elements["update-dialog"].open, false);
+  assert.equal(elements["update-toast"].hidden, false);
+  elements["update-toast-open"].dispatch("click");
   assert.equal(elements["update-dialog"].open, true);
-});
-
-test("system update notifications explain where to find update options", async () => {
-  const { context } = setup("desktop");
-  context.permissionGranted = true;
-  context.state.update.features = ["A technical release note"];
-  context.state.update.automatic = false;
-  mountUpdate();
-  context.state.updateFoundAt = 1;
-  context.notify();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(context.notifications, [{
-    title: "Wave 0.3.0 is available",
-    body: "Open Wave to see what's new and your update options.",
-  }]);
 });
 
 test("phone update notices can be swiped away without opening the dialog", () => {

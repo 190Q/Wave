@@ -225,8 +225,6 @@ export interface AppState {
   update: UpdateInfo | null;
   /** True while a check is in flight. */
   updateChecking: boolean;
-  /** When a launch check turned up a version the store did not already hold. */
-  updateFoundAt: number;
   /** How far an update download has got, `null` when nothing is being installed. */
   updateProgress: UpdateProgress | null;
   /** What a check or an install said when it went wrong. */
@@ -627,7 +625,6 @@ const state: AppState = {
   analysing: null,
   update: null,
   updateChecking: false,
-  updateFoundAt: 0,
   updateProgress: null,
   updateError: null,
 };
@@ -4424,16 +4421,12 @@ export async function updateSettings(patch: Partial<Settings>): Promise<boolean>
   }
 }
 
-/**
- * Looks the releases up and keeps whatever it finds. `announce` marks a version
- * the store did not already hold, which is what earns it a notification.
- */
-export async function checkForUpdates(announce = false): Promise<void> {
+/** Looks up releases and keeps the newer one, if there is one. */
+export async function checkForUpdates(): Promise<void> {
   if (state.updateChecking || state.updateProgress !== null) {
     return;
   }
 
-  const known = state.update?.version ?? null;
   state.updateChecking = true;
   state.updateError = null;
   emit();
@@ -4441,9 +4434,6 @@ export async function checkForUpdates(announce = false): Promise<void> {
   try {
     const found = await ipc.checkUpdate();
     state.update = found;
-    if (announce && found && found.version !== known) {
-      state.updateFoundAt = Date.now();
-    }
   } catch (error) {
     state.updateError = describe(error);
   }
@@ -4477,11 +4467,7 @@ export async function installUpdate(): Promise<void> {
   }
 }
 
-/**
- * The one check the app makes on its own, on the way in. What the last session
- * left is read first, so the panel can offer it without the network and so a
- * version already found is not announced all over again.
- */
+/** The one check the app makes on its own, on the way in. */
 async function startUpdater(): Promise<void> {
   try {
     state.update = await ipc.updateStatus();
@@ -4491,7 +4477,7 @@ async function startUpdater(): Promise<void> {
   emit();
 
   if (state.settings.autoUpdate) {
-    await checkForUpdates(true);
+    await checkForUpdates();
   }
 }
 

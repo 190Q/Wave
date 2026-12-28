@@ -1,10 +1,4 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import {
-  isPermissionGranted,
-  requestPermission,
-  sendNotification,
-} from "@tauri-apps/plugin-notification";
 
 import { device } from "../lib/device";
 import { escapeHtml } from "../lib/format";
@@ -52,12 +46,6 @@ export function mountUpdate(): void {
 
   /** The version whose notice has been dismissed, so it is not put back up. */
   let dismissed = "";
-  /** The `updateFoundAt` a notification has already gone out for. */
-  let announcedAt = 0;
-  /** Set when the window was away as the notification went out. */
-  let waitingForFocus = false;
-  /** Set once the window has been in front, so a launch is not counted as away. */
-  let seen = false;
   let closeTimer: number | null = null;
   let scrollTop = 0;
 
@@ -101,7 +89,6 @@ export function mountUpdate(): void {
       window.clearTimeout(closeTimer);
       closeTimer = null;
     }
-    waitingForFocus = false;
     claimOverlay(closeDialog);
     render();
     // Start collapsed, then let the stylesheet play it in.
@@ -142,38 +129,7 @@ export function mountUpdate(): void {
     }
   };
 
-  /** Puts the newer release in the system's own notifications. */
-  const announce = async (info: UpdateInfo): Promise<void> => {
-    // The plugin cannot report a click on a desktop notification, so one sent
-    // while the window is away opens the popup when the user comes back. A
-    // window that has never been in front is a launch, which is not away.
-    waitingForFocus = device() !== "android" && seen && !document.hasFocus();
-
-    try {
-      let granted = await isPermissionGranted();
-      if (!granted) {
-        granted = (await requestPermission()) === "granted";
-      }
-      if (!granted) {
-        return;
-      }
-      sendNotification({
-        title: `Wave ${info.version} is available`,
-        body: "Open Wave to see what's new and your update options.",
-      });
-    } catch {
-      // Not running inside Tauri, or the system refused the notification.
-    }
-  };
-
   subscribe(() => {
-    const { update, updateFoundAt } = getState();
-    // Only a check made by this session announces anything, so a version the
-    // last session already found is not put up again on every launch.
-    if (update && updateFoundAt !== 0 && updateFoundAt !== announcedAt) {
-      announcedAt = updateFoundAt;
-      void announce(update);
-    }
     paintNotice();
     if (dialog.open && !dialog.classList.contains("is-closed")) {
       render();
@@ -215,23 +171,6 @@ export function mountUpdate(): void {
   };
   toastClose.addEventListener("click", dismissNotice);
   listenForSwipeUp(toast, dismissNotice);
-
-  void getCurrentWindow()
-    .onFocusChanged(({ payload: focused }) => {
-      if (!focused) {
-        return;
-      }
-      seen = true;
-      if (waitingForFocus) {
-        waitingForFocus = false;
-        if (getState().update) {
-          openDialog();
-        }
-      }
-    })
-    .catch(() => {
-      // Not running inside Tauri, for example `npm run dev` in a browser.
-    });
 
   openUpdatePanel = openDialog;
   paintNotice();

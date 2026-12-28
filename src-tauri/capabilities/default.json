@@ -16,7 +16,6 @@
     "core:window:allow-is-maximized",
     "opener:default",
     "dialog:default",
-    "fs:default",
-    "notification:default"
+    "fs:default"
   ]
 }

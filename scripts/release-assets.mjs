@@ -41,7 +41,16 @@ export function missingAssets(version, assets) {
 export function downloads(version, assets) {
   const available = assets && uploadedAssets(assets);
   const base = `https://github.com/190Q/Wave/releases/download/v${encodeURIComponent(version)}`;
-  const lines = ["<!-- wave-downloads:start -->", "## Downloads", ""];
+  const lines = [
+    "<!-- wave-downloads:start -->",
+    "## Downloads",
+    "",
+    "Desktop downloads come in normal and `-slim` builds. Normal builds bundle",
+    "`yt-dlp`, FFmpeg, `ffprobe` and Deno so YouTube downloads work out of the box.",
+    "`-slim` builds omit these tools to reduce download size; install them separately",
+    "and make them available on `PATH` if needed. FFmpeg is also used for desktop waveforms.",
+    "",
+  ];
   for (const [group, entries] of assetGroups(version)) {
     const links = entries
       .filter(([, name]) => !available || available.has(name))

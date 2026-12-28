@@ -22,6 +22,8 @@ test("release downloads list every required asset in platform order", () => {
   assert.ok(names.includes("Wave_1.2.3_aarch64_phone.flatpak"));
   const body = downloads("1.2.3");
   for (const name of names) assert.ok(body.includes(`/${name})`), name);
+  assert.match(body, /Normal builds bundle[\s\S]*?`-slim` builds omit these tools/);
+  assert.ok(body.indexOf("desktop waveforms") < body.indexOf("**Windows x64:**"));
   assert.ok(body.indexOf("Windows x64") < body.indexOf("Linux x86_64"));
   assert.ok(body.indexOf("Linux ARM64") < body.indexOf("Linux phones"));
   assert.ok(body.indexOf("Linux phones") < body.indexOf("Android"));
@@ -319,11 +321,26 @@ test("finalization preserves release notes, replaces old links, and publishes a 
 });
 
 test("organising an older release keeps its legacy notes above the downloads", (t) => {
-  const body = "## New features\n\n- An older note\n\nExisting details";
+  const body = [
+    "## New features",
+    "",
+    "- An older note",
+    "",
+    "Desktop installers come in two builds. The plain one ships yt-dlp, ffmpeg,",
+    "ffprobe and Deno, so downloading a link works on a fresh install. The",
+    "`-slim` one leaves all four out and weighs a few megabytes, for when you",
+    "already have your own copies on PATH.",
+    "",
+    "Existing details",
+  ].join("\n");
   const { output, run } = releaseFixture(t, { isDraft: false, body, assets: [] });
   const result = run(["organize", "v1.2.3"]);
   assert.equal(result.status, 0, result.stderr);
   const call = JSON.parse(readFileSync(output, "utf8"));
   assert.match(call.input, /^## New features\n\n- An older note\n\n<!-- wave-downloads:start -->/);
+  assert.match(call.input, /## Downloads\n\nDesktop downloads come in normal and `-slim` builds/);
+  assert.ok(call.input.indexOf("desktop waveforms") < call.input.indexOf("Existing details"));
+  assert.doesNotMatch(call.input, /Desktop installers come in two builds/);
+  assert.equal((call.input.match(/Desktop downloads come in normal and `-slim` builds/g) ?? []).length, 1);
   assert.match(call.input, /Existing details/);
 });

@@ -270,11 +270,6 @@ function drift(version) {
 const BODY = [
   "Installers for Windows, Linux and Android.",
   "",
-  "Desktop installers come in two builds. The plain one ships yt-dlp, ffmpeg,",
-  "ffprobe and Deno, so downloading a link works on a fresh install. The",
-  "`-slim` one leaves all four out and weighs a few megabytes, for when you",
-  "already have your own copies on PATH.",
-  "",
   "**Linux, one line:**",
   "",
   "```sh",
@@ -342,6 +337,7 @@ function releaseBody(features, assets) {
 function withDownloads(body, version, assets) {
   const withoutDownloads = body
     .replace(/<!-- wave-downloads:start -->[\s\S]*?<!-- wave-downloads:end -->\n*/g, "")
+    .replace(/Desktop installers come in two builds\.[\s\S]*?already have your own copies on PATH\.\n*/, "")
     .trimStart();
   const section = downloads(version, assets);
   const features = withoutDownloads.match(FEATURES_SECTION);

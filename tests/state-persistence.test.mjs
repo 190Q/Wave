@@ -461,6 +461,35 @@ function completeWrite(index) {
   request.resolve(clone(backend));
 }
 
+test("update installation waits for a pending Automix settings write", async () => {
+  const start = writes.length;
+  const automix = { ...app.getState().settings.automix, fadeMode: "advanced", enabled: true };
+  const saving = app.updateSettings({ automix });
+  await tick();
+  assert.equal(writes.length, start + 1);
+
+  const handoff = deferred();
+  let installerStarted = false;
+  globalThis.__testIpc.installUpdate = () => {
+    installerStarted = true;
+    return handoff.promise;
+  };
+  const installing = app.installUpdate();
+  await tick();
+  assert.equal(installerStarted, false);
+
+  completeWrite(start);
+  assert.equal(await saving, true);
+  await tick();
+  assert.equal(installerStarted, true);
+  assert.equal(backend.settings.automix.fadeMode, "advanced");
+  handoff.resolve(false);
+  await installing;
+  app.getState().updateProgress = null;
+  app.getState().update = null;
+  delete globalThis.__testIpc.installUpdate;
+});
+
 test("serializes partial settings writes and preserves independently changed fields", async () => {
   const start = writes.length;
   const first = app.updateSettings({ normalizeVolume: false });

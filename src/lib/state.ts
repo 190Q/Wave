@@ -753,6 +753,12 @@ function queueSettingsWrite(
   return operation;
 }
 
+async function waitForSettingsWrites(): Promise<void> {
+  while (settingsPending > 0) {
+    await settingsWrites;
+  }
+}
+
 function queueLikesWrite(write: () => Promise<PersistedState>): Promise<PersistedState> {
   likesPending += 1;
   likesEpoch += 1;
@@ -4454,6 +4460,7 @@ export async function installUpdate(): Promise<void> {
   emit();
 
   try {
+    await waitForSettingsWrites();
     const handedOff = await ipc.installUpdate();
     if (handedOff) {
       state.updateProgress = null;

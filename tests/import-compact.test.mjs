@@ -247,7 +247,7 @@ function clickImport(elements, action) {
 
 const { mountImportDialog } = await vite.ssrLoadModule("/src/ui/modal-import.ts");
 const { mountConfirm } = await vite.ssrLoadModule("/src/ui/popup-confirm.ts");
-const { claimOverlay } = await vite.ssrLoadModule("/src/ui/overlay-coordinator.ts");
+const { claimOverlay, releaseOverlay } = await vite.ssrLoadModule("/src/ui/overlay-coordinator.ts");
 
 test("credential forms survive status updates, save and report errors", async () => {
   for (const service of ["spotify", "tidal"]) {
@@ -1322,15 +1322,17 @@ test("link imports keep the panel and duplicate confirmation open while progress
   assert.equal(dialog.classList.contains("is-closed"), true);
 });
 
-test("a different popup dismisses both the confirmation and the import panel", async () => {
+test("a different modal dismisses both the confirmation and the import panel", async () => {
   const { context, elements, dialog } = setup("desktop", 800);
   mountImportDialog();
   elements["import-open"].dispatch("click");
   clickImport(elements, "folder");
   const answer = context.chooseFolder();
-  claimOverlay(() => {});
+  const otherModal = () => {};
+  claimOverlay(otherModal, "modal");
   assert.equal(await answer, null);
   assert.equal(dialog.classList.contains("is-closed"), true);
+  releaseOverlay(otherModal, "modal");
 });
 
 test("Android full import offers Spotify and Tidal without desktop tools", () => {

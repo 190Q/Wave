@@ -713,6 +713,7 @@ export function mountImportDialog(): void {
     if (!keepValue) {
       revert(open.input);
     }
+    releaseOverlay(closeCombo, "popup");
   };
 
   /** The collections that answer to what is typed, best first. */
@@ -762,6 +763,7 @@ export function mountImportDialog(): void {
 
   const openCombo = (input: HTMLInputElement, key: string, query = ""): void => {
     closeCombo();
+    claimOverlay(closeCombo, "popup");
     const picker = document.createElement("div");
     picker.className = "slot-picker import-picker";
     // Kept from taking focus, so the click still lands on a proposal.
@@ -894,6 +896,7 @@ export function mountImportDialog(): void {
       window.clearTimeout(closeTimer);
       closeTimer = null;
     }
+    if (claimOverlay(close, "modal") === "blocked") return;
     anchor = from ?? fallback;
     linkOnly = onlyLink;
     selectedTab = onlyLink ? "link" : fullTab;
@@ -901,7 +904,6 @@ export function mountImportDialog(): void {
     setupService = null;
     authUrl = "";
     authMessage = "";
-    claimOverlay(close);
     closeCombo(true);
     bitratePicker.close();
     render();
@@ -924,9 +926,10 @@ export function mountImportDialog(): void {
     void refreshTidalAuthStatus();
   };
 
-  const close = (): void => {
-    if (!dialog.open || dialog.classList.contains("is-closed")) {
-      return;
+  const close = (animate = true): boolean => {
+    if (!dialog.open) {
+      releaseOverlay(close, "modal");
+      return true;
     }
     if (linkOnly) {
       linkOnlyScrollTop = body.scrollTop;
@@ -958,13 +961,24 @@ export function mountImportDialog(): void {
       const setup = body.querySelector<HTMLElement>(`#import-setup-${service}`);
       if (setup) setup.innerHTML = "";
     }
+    if (!animate) {
+      if (closeTimer !== null) {
+        window.clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      dialog.close();
+      releaseOverlay(close, "modal");
+      return true;
+    }
+    if (dialog.classList.contains("is-closed")) return true;
     setOrigin();
     dialog.classList.add("is-closed");
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
       dialog.close();
-      releaseOverlay(close);
+      releaseOverlay(close, "modal");
     }, DIALOG_MS);
+    return true;
   };
 
   /** The panel when it fits, and the compact list when it does not. */
@@ -989,11 +1003,11 @@ export function mountImportDialog(): void {
       panel.toggle(from);
     }
   };
-  closeButton.addEventListener("click", close);
+  closeButton.addEventListener("click", () => close());
   backButton?.addEventListener("click", backToCategories);
 
   const askWithoutClosing = <T>(ask: () => Promise<T>): Promise<T> =>
-    withOverlayOpen(dialog, close, ask);
+    withOverlayOpen(dialog, close, ask, "modal");
 
   const runTidalAuth = async (action: "start" | "finish" | "sign-out"): Promise<void> => {
     if (authBusy) return;

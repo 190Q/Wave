@@ -30,20 +30,36 @@ export function mountTrackEditor(): void {
   let closeTimer: number | null = null;
   let scrollTop = 0;
 
-  const close = (): void => {
-    if (!dialog.open || dialog.classList.contains("is-closed")) {
-      return;
+  const finishClose = (): void => {
+    closeTimer = null;
+    dialog.close();
+    currentId = null;
+    songPath.hidden = true;
+    songPath.replaceChildren();
+    releaseOverlay(close, "modal");
+  };
+
+  const close = (animate = true): boolean => {
+    if (saving) return false;
+    if (!dialog.open) {
+      releaseOverlay(close, "modal");
+      return true;
     }
+    if (!animate) {
+      if (closeTimer !== null) {
+        window.clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      finishClose();
+      return true;
+    }
+    if (dialog.classList.contains("is-closed")) return true;
     scrollTop = dialog.scrollTop;
     dialog.classList.add("is-closed");
     closeTimer = window.setTimeout(() => {
-      closeTimer = null;
-      dialog.close();
-      currentId = null;
-      songPath.hidden = true;
-      songPath.replaceChildren();
-      releaseOverlay(close);
+      finishClose();
     }, DIALOG_MS);
+    return true;
   };
 
   openEditor = (trackId) => {
@@ -55,6 +71,7 @@ export function mountTrackEditor(): void {
       window.clearTimeout(closeTimer);
       closeTimer = null;
     }
+    if (claimOverlay(close, "modal") === "blocked") return;
     currentId = trackId;
     for (const name of ["title", "artist", "album", "albumArtist", "genre", "year", "trackNo", "discNo"] as const) {
       field(name).value = String(track[name] ?? "");
@@ -67,7 +84,6 @@ export function mountTrackEditor(): void {
     field("title").setCustomValidity("");
     error.hidden = true;
     error.textContent = "";
-    claimOverlay(close);
     dialog.classList.add("is-closed");
     if (!dialog.open) {
       dialog.showModal();

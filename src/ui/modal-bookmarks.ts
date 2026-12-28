@@ -110,26 +110,41 @@ export function mountBookmarks(): void {
     }
   };
 
-  const closeBrowser = (): void => {
-    if (!dialog.open || dialog.classList.contains("is-closed")) return;
+  const closeBrowser = (animate = true): boolean => {
+    if (!dialog.open) {
+      releaseOverlay(closeBrowser, "modal");
+      return true;
+    }
     if (selected && (device() === "desktop" || detail)) bodyScroll.set(selected, body.scrollTop);
     if (device() === "desktop" || !detail) listScroll = categories.scrollTop;
+    if (!animate) {
+      if (closeTimer !== null) {
+        window.clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      dialog.close();
+      releaseCovers(categories);
+      releaseOverlay(closeBrowser, "modal");
+      return true;
+    }
+    if (dialog.classList.contains("is-closed")) return true;
     dialog.classList.add("is-closed");
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
       dialog.close();
       releaseCovers(categories);
-      releaseOverlay(closeBrowser);
+      releaseOverlay(closeBrowser, "modal");
     }, DIALOG_MS);
+    return true;
   };
 
   showBrowser = (trackId) => {
     if (trackId && !getState().tracksById.has(trackId)) return;
     if (closeTimer !== null) window.clearTimeout(closeTimer);
     closeTimer = null;
+    if (claimOverlay(closeBrowser, "modal") === "blocked") return;
     selected = trackId ?? books().find((track) => (getState().bookmarks[track.id]?.length ?? 0) > 0)?.id ?? null;
     detail = device() === "desktop" || Boolean(trackId);
-    claimOverlay(closeBrowser);
     dialog.classList.add("is-closed");
     if (!dialog.open) dialog.showModal();
     render(true);
@@ -177,22 +192,22 @@ export function mountBookmarks(): void {
         closeBrowser();
       }
     } else if (bookmarkId?.dataset.bookmarkEdit && bookmark) {
-      void withOverlayOpen(dialog, closeBrowser, () => showBookmarkEditor(trackId, bookmark));
+      void withOverlayOpen(dialog, closeBrowser, () => showBookmarkEditor(trackId, bookmark), "modal");
     } else if (bookmarkId?.dataset.bookmarkDelete && bookmark) {
       void withOverlayOpen(dialog, closeBrowser, () => confirmDialog({
         title: "Delete bookmark",
         message: `Delete "${bookmark.name}"?`,
         confirmLabel: "Delete",
         danger: true,
-      })).then((confirmed) => {
+      }), "modal").then((confirmed) => {
         if (confirmed) void deleteBookmark(trackId, bookmark.id);
       });
     } else if (target.closest("[data-bookmark-add]")) {
-      void withOverlayOpen(dialog, closeBrowser, () => showBookmarkEditor(trackId));
+      void withOverlayOpen(dialog, closeBrowser, () => showBookmarkEditor(trackId), "modal");
     }
   });
 
-  close.addEventListener("click", closeBrowser);
+  close.addEventListener("click", () => closeBrowser());
   back.addEventListener("click", backToBooks);
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();

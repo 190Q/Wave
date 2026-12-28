@@ -201,6 +201,7 @@ export function mountEq(): void {
     nameField = null;
     nameMatches = [];
     nameActive = -1;
+    releaseOverlay(closeNames, "popup");
   };
 
   const paintNameActive = (): void => {
@@ -246,6 +247,7 @@ export function mountEq(): void {
     if (field.value.trim().length === 0) {
       return;
     }
+    claimOverlay(closeNames, "popup");
     nameField = field;
     namePicker.hidden = false;
     field.classList.add("is-open");
@@ -1025,12 +1027,12 @@ export function mountEq(): void {
   });
 
   // Anything that moves a button would leave its list behind.
-  bands.addEventListener("scroll", closePicker);
-  body.addEventListener("scroll", closePicker);
+  bands.addEventListener("scroll", () => closePicker());
+  body.addEventListener("scroll", () => closePicker());
   body.addEventListener("scroll", closeNames);
-  side.addEventListener("scroll", closePicker);
+  side.addEventListener("scroll", () => closePicker());
   side.addEventListener("scroll", closeNames);
-  window.addEventListener("resize", closePicker);
+  window.addEventListener("resize", () => closePicker());
   window.addEventListener("resize", closeNames);
   body.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
@@ -1121,12 +1123,13 @@ export function mountEq(): void {
   const finishClose = (): void => {
     closeTimer = null;
     modal.hidden = true;
-    releaseOverlay(close);
+    releaseOverlay(close, "ui");
   };
 
-  const close = (): void => {
-    if (modal.hidden || modal.classList.contains("is-closed")) {
-      return;
+  const close = (animate = true): boolean => {
+    if (modal.hidden) {
+      releaseOverlay(close, "ui");
+      return true;
     }
     scrollPositions = { body: body.scrollTop, bands: bands.scrollTop, side: side.scrollTop };
     closePicker();
@@ -1134,12 +1137,22 @@ export function mountEq(): void {
     selected = null;
     setHovered(null);
     stopDrawing();
+    if (!animate) {
+      if (closeTimer !== null) {
+        window.clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      finishClose();
+      return true;
+    }
+    if (modal.classList.contains("is-closed")) return true;
     if (reduceMotionActive()) {
       finishClose();
-      return;
+      return true;
     }
     modal.classList.add("is-closed");
     closeTimer = window.setTimeout(finishClose, EQ_MODAL_MS);
+    return true;
   };
 
   const open = (): void => {
@@ -1151,7 +1164,7 @@ export function mountEq(): void {
       return;
     }
 
-    claimOverlay(close);
+    if (claimOverlay(close, "ui") === "blocked") return;
     modal.hidden = false;
     // A first look at the equaliser starts from a full set of bands.
     seedEqBands();
@@ -1172,7 +1185,7 @@ export function mountEq(): void {
   };
 
   openEqPanel = open;
-  closeButton.addEventListener("click", close);
+  closeButton.addEventListener("click", () => close());
   power.addEventListener("click", () => setEqEnabled(!getState().settings.eqEnabled));
 
   file.addEventListener("change", () => {

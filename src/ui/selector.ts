@@ -1,4 +1,5 @@
 import { reduceMotionActive } from "../lib/motion";
+import { claimOverlay, releaseOverlay } from "./overlay-coordinator";
 import { windowFrame, type Frame } from "./picker";
 
 export interface SelectorChoice {
@@ -17,7 +18,6 @@ const MARGIN = 8;
 const GAP = 6;
 const CLOSE_MS = 200;
 let nextId = 0;
-let activeSelector: (() => void) | null = null;
 
 export function createSelector(host: HTMLElement, options: SelectorOptions = {}) {
   const picker = document.createElement("div");
@@ -38,23 +38,31 @@ export function createSelector(host: HTMLElement, options: SelectorOptions = {})
     picker.hidden = true;
     picker.classList.remove("is-closed");
     picker.replaceChildren();
+    releaseOverlay(close, "popup");
   };
 
-  const close = (): void => {
-    if (!owner) return;
-    owner.setAttribute("aria-expanded", "false");
-    owner.removeAttribute("aria-controls");
-    owner.removeAttribute("aria-activedescendant");
-    owner = null;
-    choose = null;
-    if (activeSelector === close) activeSelector = null;
-    if (reduceMotionActive()) hide();
+  const close = (animate = true): boolean => {
+    if (owner) {
+      owner.setAttribute("aria-expanded", "false");
+      owner.removeAttribute("aria-controls");
+      owner.removeAttribute("aria-activedescendant");
+      owner = null;
+      choose = null;
+      options.onClose?.();
+    } else if (timer === null) {
+      releaseOverlay(close, "popup");
+      return true;
+    }
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+    if (!animate || reduceMotionActive()) hide();
     else {
       picker.classList.add("is-closed");
-      if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(hide, CLOSE_MS);
     }
-    options.onClose?.();
+    return true;
   };
 
   const place = (): void => {
@@ -112,7 +120,9 @@ export function createSelector(host: HTMLElement, options: SelectorOptions = {})
       close();
       return;
     }
-    activeSelector?.();
+    const replacing = owner !== null || timer !== null;
+    const claim = claimOverlay(close, "popup", replacing);
+    if (claim === "blocked") return;
     if (timer !== null) {
       window.clearTimeout(timer);
       timer = null;
@@ -152,19 +162,22 @@ export function createSelector(host: HTMLElement, options: SelectorOptions = {})
       else nodes.push(button);
     });
     picker.replaceChildren(...nodes);
-    picker.classList.add("is-closed");
+    picker.classList.toggle("is-closed", claim !== "replaced");
     picker.hidden = false;
     owner = trigger;
-    activeSelector = close;
     trigger.setAttribute("aria-expanded", "true");
     trigger.setAttribute("aria-controls", picker.id);
     picker.setAttribute("aria-label", trigger.getAttribute("aria-label") ?? "Options");
     place();
     highlight();
-    void picker.offsetWidth;
-    requestAnimationFrame(() => {
-      if (owner === trigger) picker.classList.remove("is-closed");
-    });
+    if (claim === "replaced") {
+      picker.classList.remove("is-closed");
+    } else {
+      void picker.offsetWidth;
+      requestAnimationFrame(() => {
+        if (owner === trigger) picker.classList.remove("is-closed");
+      });
+    }
   };
 
   document.addEventListener("pointerdown", (event) => {

@@ -13,7 +13,7 @@ import type { Playlist } from "../types";
 import { mosaicHtml } from "./artwork";
 import { hydrateCovers, releaseCovers } from "./covers";
 import { fillIcons } from "./icons";
-import { listenForPress } from "./overlay-coordinator";
+import { claimOverlay, listenForPress, releaseOverlay } from "./overlay-coordinator";
 
 /** The panel that is up, so opening another one replaces it. */
 let dismiss: (() => void) | null = null;
@@ -295,7 +295,9 @@ export function openAddToPlaylist(anchor: HTMLElement, trackIds: string[]): void
       source = null;
       sourceInLibrary = false;
     }
+    releaseOverlay(close, "popup");
   };
+  if (claimOverlay(close, "popup") === "blocked") return;
   dismiss = close;
   source = anchor;
   sourceInLibrary = openedFromLibrary;

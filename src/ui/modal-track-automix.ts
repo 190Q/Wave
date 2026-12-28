@@ -68,16 +68,34 @@ export function mountTrackAutomixEditor(): void {
     if (label) label.textContent = choices.find((choice) => choice.value === value)?.label ?? "Use global";
   };
 
-  const close = (): void => {
-    if (!dialog.open || dialog.classList.contains("is-closed")) return;
+  const finishClose = (): void => {
+    closeTimer = null;
+    dialog.close();
+    currentId = null;
+    releaseOverlay(close, "modal");
+  };
+
+  const close = (animate = true): boolean => {
+    if (saving) return false;
+    if (!dialog.open) {
+      releaseOverlay(close, "modal");
+      return true;
+    }
     selector.close();
+    if (!animate) {
+      if (closeTimer !== null) {
+        window.clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      finishClose();
+      return true;
+    }
+    if (dialog.classList.contains("is-closed")) return true;
     dialog.classList.add("is-closed");
     closeTimer = window.setTimeout(() => {
-      closeTimer = null;
-      dialog.close();
-      currentId = null;
-      releaseOverlay(close);
+      finishClose();
     }, DIALOG_MS);
+    return true;
   };
 
   openEditor = (trackId) => {
@@ -87,6 +105,7 @@ export function mountTrackAutomixEditor(): void {
       window.clearTimeout(closeTimer);
       closeTimer = null;
     }
+    if (claimOverlay(close, "modal") === "blocked") return;
     currentId = trackId;
     const override = getState().settings.automix.trackOverrides[trackId];
     paintSwitch(inheritSwitch, !override);
@@ -98,7 +117,6 @@ export function mountTrackAutomixEditor(): void {
     syncControls();
     error.hidden = true;
     error.textContent = "";
-    claimOverlay(close);
     dialog.classList.add("is-closed");
     if (!dialog.open) dialog.showModal();
     void dialog.offsetWidth;

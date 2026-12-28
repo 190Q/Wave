@@ -89,7 +89,7 @@ export function mountUpdate(): void {
       window.clearTimeout(closeTimer);
       closeTimer = null;
     }
-    claimOverlay(closeDialog);
+    if (claimOverlay(closeDialog, "modal") === "blocked") return;
     render();
     // Start collapsed, then let the stylesheet play it in.
     dialog.classList.add("is-closed");
@@ -101,17 +101,29 @@ export function mountUpdate(): void {
     dialog.classList.remove("is-closed");
   };
 
-  const closeDialog = (): void => {
-    if (!dialog.open || dialog.classList.contains("is-closed")) {
-      return;
+  const closeDialog = (animate = true): boolean => {
+    if (!dialog.open) {
+      releaseOverlay(closeDialog, "modal");
+      return true;
     }
+    if (!animate) {
+      if (closeTimer !== null) {
+        window.clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      dialog.close();
+      releaseOverlay(closeDialog, "modal");
+      return true;
+    }
+    if (dialog.classList.contains("is-closed")) return true;
     scrollTop = body.scrollTop;
     dialog.classList.add("is-closed");
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
       dialog.close();
-      releaseOverlay(closeDialog);
+      releaseOverlay(closeDialog, "modal");
     }, DIALOG_MS);
+    return true;
   };
 
   /** Shows the notice while there is an update the user has not put away. */
@@ -136,7 +148,7 @@ export function mountUpdate(): void {
     }
   });
 
-  closeButton.addEventListener("click", closeDialog);
+  closeButton.addEventListener("click", () => closeDialog());
 
   listenForBackdropPress(dialog, () => {
     if (device() !== "linuxPhone") {

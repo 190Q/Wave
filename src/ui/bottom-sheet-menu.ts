@@ -21,14 +21,18 @@ export function openMenuSheet(
   return scrim;
 }
 
-export function closeMenuSheet(menu: HTMLElement, scrim: HTMLElement): void {
-  menu.inert = true;
-  menu.classList.add("is-closed");
-  scrim.classList.add("is-closed");
+export function closeMenuSheet(menu: HTMLElement, scrim: HTMLElement, animate = true): void {
   const remove = (): void => {
     menu.remove();
     scrim.remove();
   };
+  if (!animate) {
+    remove();
+    return;
+  }
+  menu.inert = true;
+  menu.classList.add("is-closed");
+  scrim.classList.add("is-closed");
   if (menu.getAnimations?.().length === 0) {
     remove();
   } else {

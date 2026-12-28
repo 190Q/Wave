@@ -94,7 +94,12 @@ export function mountConfirm(): void {
       window.clearTimeout(closeTimer);
       closeTimer = null;
     }
-    claimOverlay(dismissed);
+    if (claimOverlay(dismissed, "modal") === "blocked") {
+      const resolve = settle;
+      settle = null;
+      resolve?.(null);
+      return;
+    }
     // Start collapsed, then let the stylesheet play it in.
     dialog.classList.add("is-closed");
     if (!dialog.open) {
@@ -121,13 +126,30 @@ export function mountConfirm(): void {
     }
   };
 
-  const closeDialog = (answer: boolean | null): void => {
+  const closeDialog = (answer: boolean | null, animate = true): boolean => {
     openingId += 1;
     opening = false;
     picker.close();
-    if (!dialog.open || dialog.classList.contains("is-closed")) {
-      return;
+    if (!dialog.open) {
+      releaseOverlay(dismissed, "modal");
+      const resolve = settle;
+      settle = null;
+      resolve?.(answer);
+      return true;
     }
+    if (!animate) {
+      if (closeTimer !== null) {
+        window.clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      dialog.close();
+      const resolve = settle;
+      settle = null;
+      resolve?.(answer);
+      releaseOverlay(dismissed, "modal");
+      return true;
+    }
+    if (dialog.classList.contains("is-closed")) return true;
     dialog.classList.add("is-closed");
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
@@ -135,12 +157,13 @@ export function mountConfirm(): void {
       const resolve = settle;
       settle = null;
       resolve?.(answer);
-      releaseOverlay(dismissed);
+      releaseOverlay(dismissed, "modal");
     }, DIALOG_MS);
+    return true;
   };
 
-  /** Another popup took the screen, so the question goes unanswered. */
-  const dismissed = (): void => closeDialog(dismissibleChoice ? null : false);
+  /** Another modal took the screen, so the question goes unanswered. */
+  const dismissed = (animate = true): boolean => closeDialog(dismissibleChoice ? null : false, animate);
 
   cancel.addEventListener("click", () => closeDialog(false));
   accept.addEventListener("click", () => {

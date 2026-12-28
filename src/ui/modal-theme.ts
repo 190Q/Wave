@@ -21,7 +21,7 @@ import {
   themeColour,
 } from "../lib/state";
 import { fillIcons } from "./icons";
-import { claimOverlay, isOtherOverlayShowing, listenForBackdropPress, releaseOverlay } from "./overlay-coordinator";
+import { claimOverlay, isOtherOverlayOfKindShowing, listenForBackdropPress, releaseOverlay } from "./overlay-coordinator";
 import { themeWipe } from "./wipe";
 
 /** Matches the dialog's open/close transition in the stylesheet. */
@@ -105,6 +105,7 @@ export function mountTheme(): void {
   let dragging = false;
   let anchorRect: DOMRect | null = null;
   let onClose: (() => void) | undefined;
+  let replacesModal = false;
 
   const setOrigin = (): void => {
     if (!anchorRect) {
@@ -120,12 +121,14 @@ export function mountTheme(): void {
   let closeTimer: number | null = null;
   let scrollTop = 0;
 
-  const openDialog = (): void => {
+  const openDialog = (): boolean => {
     if (closeTimer !== null) {
       window.clearTimeout(closeTimer);
       closeTimer = null;
     }
-    claimOverlay(dismissDialog);
+    const claim = claimOverlay(dismissDialog, "modal");
+    if (claim === "blocked") return false;
+    replacesModal = claim === "replaced";
     // Start collapsed, then let the stylesheet play it in.
     dialog.classList.add("is-closed");
     if (!dialog.open) {
@@ -135,30 +138,59 @@ export function mountTheme(): void {
     setOrigin();
     void dialog.offsetWidth;
     dialog.classList.remove("is-closed");
+    return true;
   };
 
-  const closeDialog = (): void => {
-    if (!dialog.open || dialog.classList.contains("is-closed")) {
-      return;
+  const closeDialog = (animate = true): boolean => {
+    if (!dialog.open) {
+      releaseOverlay(dismissDialog, "modal");
+      return true;
+    }
+    if (
+      animate
+      && replacesModal
+      && onClose
+      && !isOtherOverlayOfKindShowing(dismissDialog, "modal")
+      && !document.documentElement.classList.contains("is-mini-player")
+    ) {
+      const restore = onClose;
+      onClose = undefined;
+      replacesModal = false;
+      restore();
+      return true;
     }
     scrollTop = dialog.scrollTop;
+    if (!animate) {
+      if (closeTimer !== null) {
+        window.clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      dialog.close();
+      releaseOverlay(dismissDialog, "modal");
+      replacesModal = false;
+      return true;
+    }
+    if (dialog.classList.contains("is-closed")) return true;
     setOrigin();
     dialog.classList.add("is-closed");
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
       dialog.close();
-      releaseOverlay(dismissDialog);
+      releaseOverlay(dismissDialog, "modal");
       const restore = onClose;
       onClose = undefined;
-      if (!isOtherOverlayShowing(dismissDialog) && !document.documentElement.classList.contains("is-mini-player")) {
+      replacesModal = false;
+      if (!isOtherOverlayOfKindShowing(dismissDialog, "modal") && !document.documentElement.classList.contains("is-mini-player")) {
         restore?.();
       }
     }, DIALOG_MS);
+    return true;
   };
 
-  const dismissDialog = (): void => {
+  const dismissDialog = (animate = true): boolean => {
     onClose = undefined;
-    closeDialog();
+    replacesModal = false;
+    return closeDialog(animate);
   };
 
   const paint = (): void => {
@@ -274,7 +306,10 @@ export function mountTheme(): void {
     hue.value = String(Math.round(draft.h));
     paint();
     renderList(list);
-    openDialog();
+    if (!openDialog()) {
+      onClose = undefined;
+      replacesModal = false;
+    }
   };
 
   openThemePanel = openPicker;

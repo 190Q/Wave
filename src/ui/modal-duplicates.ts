@@ -105,22 +105,36 @@ export function mountDuplicates(): void {
     renderGroups();
   };
 
-  const closeReview = (): void => {
-    if (!dialog.open || dialog.classList.contains("is-closed")) return;
+  const closeReview = (animate = true): boolean => {
+    if (!dialog.open) {
+      releaseOverlay(closeReview, "modal");
+      return true;
+    }
+    if (!animate) {
+      if (closeTimer !== null) {
+        window.clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      dialog.close();
+      releaseOverlay(closeReview, "modal");
+      return true;
+    }
+    if (dialog.classList.contains("is-closed")) return true;
     dialog.classList.add("is-closed");
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
       dialog.close();
-      releaseOverlay(closeReview);
+      releaseOverlay(closeReview, "modal");
     }, DIALOG_MS);
+    return true;
   };
 
   showReview = () => {
     if (closeTimer !== null) window.clearTimeout(closeTimer);
     closeTimer = null;
+    if (claimOverlay(closeReview, "modal") === "blocked") return;
     mode = "latest";
     updateGroups(getState().tracks);
-    claimOverlay(closeReview);
     dialog.classList.add("is-closed");
     if (!dialog.open) dialog.showModal();
     void dialog.offsetWidth;
@@ -175,7 +189,7 @@ export function mountDuplicates(): void {
       message: "The chosen copies stay in the library. Removed copies are also taken out of playlists; linked original files are kept.",
       confirmLabel: "Remove copies",
       danger: true,
-    }));
+    }), "modal");
     if (!confirmed) return;
 
     closeReview();
@@ -184,7 +198,7 @@ export function mountDuplicates(): void {
     if (existing.length > 0) await deleteTracks(existing);
   };
 
-  close.addEventListener("click", closeReview);
+  close.addEventListener("click", () => closeReview());
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
     closeReview();

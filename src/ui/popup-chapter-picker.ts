@@ -28,15 +28,29 @@ export function mountChapterPicker(): void {
   let sequence = 0;
   let closeTimer: number | null = null;
 
-  const close = (): void => {
-    if (!dialog.open || dialog.classList.contains("is-closed")) return;
+  const close = (animate = true): boolean => {
+    if (!dialog.open) {
+      releaseOverlay(close, "modal");
+      return true;
+    }
     sequence += 1;
+    if (!animate) {
+      if (closeTimer !== null) {
+        window.clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      dialog.close();
+      releaseOverlay(close, "modal");
+      return true;
+    }
+    if (dialog.classList.contains("is-closed")) return true;
     dialog.classList.add("is-closed");
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
       dialog.close();
-      releaseOverlay(close);
+      releaseOverlay(close, "modal");
     }, DIALOG_MS);
+    return true;
   };
   const paint = (): void => {
     const index = Number(slider.value);
@@ -49,6 +63,9 @@ export function mountChapterPicker(): void {
   open = (trackId, collectionId) => {
     const track = getState().tracksById.get(trackId);
     if (!track || !getState().settings.audiobookChaptersEnabled) return;
+    if (closeTimer !== null) window.clearTimeout(closeTimer);
+    closeTimer = null;
+    if (claimOverlay(close, "modal") === "blocked") return;
     const request = ++sequence;
     selectedTrack = trackId;
     selectedMetadata = track;
@@ -58,9 +75,6 @@ export function mountChapterPicker(): void {
     play.disabled = true;
     name.textContent = "Reading chapters...";
     position.textContent = "";
-    if (closeTimer !== null) window.clearTimeout(closeTimer);
-    closeTimer = null;
-    claimOverlay(close);
     dialog.classList.add("is-closed");
     if (!dialog.open) dialog.showModal();
     void dialog.offsetWidth;
@@ -80,7 +94,7 @@ export function mountChapterPicker(): void {
   };
 
   slider.addEventListener("input", paint);
-  cancel.addEventListener("click", close);
+  cancel.addEventListener("click", () => close());
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
     close();

@@ -1,4 +1,5 @@
 import { placePicker, windowFrame } from "./picker";
+import { claimOverlay, releaseOverlay } from "./overlay-coordinator";
 
 interface SuggestionOptions<T> {
   query(input: HTMLInputElement): string;
@@ -43,6 +44,7 @@ export function mountSuggestionPicker<T>(
       options.onClose?.(input);
     }
     input = null;
+    releaseOverlay(close, "popup");
   };
   const paintActive = (): void => {
     const rows = Array.from(picker?.querySelectorAll<HTMLElement>(".slot-option") ?? []);
@@ -82,7 +84,8 @@ export function mountSuggestionPicker<T>(
   };
   const open = (field: HTMLInputElement): void => {
     if (options.canOpen && !options.canOpen()) return;
-    close();
+    const replacing = input !== null || picker !== null;
+    if (claimOverlay(close, "popup", replacing) === "blocked") return;
     input = field;
     picker = document.createElement("div");
     picker.id = `suggestion-picker-${++pickerId}`;

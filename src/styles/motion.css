@@ -5,6 +5,15 @@
   transition: none !important;
 }
 
+:root.is-overlay-switching,
+:root.is-overlay-switching *,
+:root.is-overlay-switching *::before,
+:root.is-overlay-switching *::after,
+:root.is-overlay-switching dialog::backdrop {
+  animation: none !important;
+  transition: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .drop {
     transition-duration: 0s;

@@ -853,15 +853,16 @@ test("deleting a CPU diagnostic keeps settings and its saved changes open", asyn
     assert.match(body.innerHTML, /data-command="diagnostic-delete" disabled/);
     assert.deepEqual(context.saved, [{ resumeOnLaunch: true }]);
 
-    const otherPopup = () => {};
-    claimOverlay(otherPopup);
-    assert.equal(dialog.classList.contains("is-closed"), true);
-    releaseOverlay(otherPopup);
+    const otherModal = () => {};
+    claimOverlay(otherModal, "modal");
+    assert.equal(dialog.open, false);
+    assert.equal(dialog.classList.contains("is-closed"), false);
+    releaseOverlay(otherModal, "modal");
     flush();
   }
 });
 
-test("a different popup dismisses both the CPU confirmation and settings", async () => {
+test("a different modal dismisses both the CPU confirmation and settings", async () => {
   const { body, dialog, context, elements } = setup();
   context.realDialogs = true;
   context.diagnostics.status.available = true;
@@ -883,14 +884,14 @@ test("a different popup dismisses both the CPU confirmation and settings", async
   body.dispatch("click", { target: button });
   assert.equal(elements["confirm-dialog"].open, true);
   assert.equal(dialog.classList.contains("is-closed"), false);
-  const otherPopup = () => {};
-  claimOverlay(otherPopup);
+  const otherModal = () => {};
+  claimOverlay(otherModal, "modal");
   flush();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(elements["confirm-dialog"].open, false);
   assert.equal(dialog.classList.contains("is-closed"), true);
   assert.deepEqual(context.diagnosticActions, []);
-  releaseOverlay(otherPopup);
+  releaseOverlay(otherModal, "modal");
   flush();
 });
 

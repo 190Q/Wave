@@ -20,7 +20,7 @@ import { fillIcons } from "./icons";
 import { closeMenu, openMenu, type MenuItem } from "./popup-menu";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { paintMovingHighlight } from "./moving-highlight";
-import { claimOverlay, claimOverlayIfFree, isOtherOverlayShowing, listenForBackdropPress, releaseOverlay } from "./overlay-coordinator";
+import { claimOverlay, isOtherOverlayShowing, listenForBackdropPress, releaseOverlay } from "./overlay-coordinator";
 import { createSongEditor } from "./page-song-editor-markup";
 
 interface EditorSnapshot {
@@ -372,10 +372,14 @@ function mountSongEditor(): void {
   const finishClose = (): void => {
     closeTimer = null;
     modal.hidden = true;
-    releaseOverlay(dismissEditor);
+    releaseOverlay(dismissEditor, "ui");
   };
-  const forceClose = (): void => {
+  const forceClose = (animate = true): void => {
     if (modal.hidden || busy) return;
+    if (!animate && closeTimer !== null) {
+      window.clearTimeout(closeTimer);
+      closeTimer = null;
+    }
     closeShortcuts(false);
     closeTiming();
     clearPendingSequence();
@@ -404,15 +408,17 @@ function mountSongEditor(): void {
     track = null;
     if (frame !== null) cancelAnimationFrame(frame);
     frame = null;
-    if (reduceMotionActive()) {
+    if (!animate || reduceMotionActive()) {
       finishClose();
     } else {
       modal.classList.add("is-closed");
       closeTimer = window.setTimeout(finishClose, 300);
     }
   };
-  const dismissEditor = (): void => {
-    if (!dirty()) forceClose();
+  const dismissEditor = (animate = true): boolean => {
+    if (dirty() || busy) return false;
+    forceClose(animate);
+    return true;
   };
   const requestClose = (): void => {
     if (busy || modal.hidden || confirming) return;
@@ -423,7 +429,6 @@ function mountSongEditor(): void {
     if (dirty()) {
       confirming = true;
       const currentGeneration = generation;
-      releaseOverlay(dismissEditor);
       void confirmDialog({
         title: "Discard unsaved changes?",
         message: "Your changes to the audio and lyrics will be lost.",
@@ -433,7 +438,6 @@ function mountSongEditor(): void {
         confirming = false;
         if (currentGeneration !== generation || modal.hidden) return;
         if (confirmed) forceClose();
-        else claimOverlayIfFree(dismissEditor);
       });
     } else {
       forceClose();
@@ -962,10 +966,9 @@ function mountSongEditor(): void {
   openEditor = (id) => {
     const next = getState().tracksById.get(id);
     if (!next || busy) return;
-    if (!modal.hidden) {
-      if (dirty()) { requestClose(); return; }
-      forceClose();
-    }
+    if (!modal.hidden && dirty()) { requestClose(); return; }
+    const replacingEditor = !modal.hidden || closeTimer !== null;
+    if (claimOverlay(dismissEditor, "ui", replacingEditor) === "blocked") return;
     if (closeTimer !== null) {
       clearTimeout(closeTimer);
       closeTimer = null;
@@ -1012,7 +1015,6 @@ function mountSongEditor(): void {
     lyricFile.value = "";
     player.pause();
     player.finishTransitions();
-    claimOverlay(dismissEditor);
     modal.hidden = false;
     modal.classList.add("is-closed");
     void panel.offsetWidth;
@@ -2009,12 +2011,10 @@ function mountSongEditor(): void {
         { label: "Set cut end here", action: () => setEnd(at) },
       );
     }
-    releaseOverlay(dismissEditor);
     editorMenuOpen = true;
     openMenu(modal, items, { x: event.clientX, y: event.clientY }, {
       onClose: () => {
         editorMenuOpen = false;
-        if (!modal.hidden && !confirming) claimOverlayIfFree(dismissEditor);
       },
     });
   });

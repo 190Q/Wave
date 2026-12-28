@@ -7,7 +7,7 @@ import { resultCoverHtml } from "./artwork";
 import { hydrateCovers } from "./covers";
 import { highlightHtml } from "./highlight";
 import { openTrackMenu } from "./library";
-import { listenForBackdropPress } from "./overlay-coordinator";
+import { claimOverlay, listenForBackdropPress, releaseOverlay } from "./overlay-coordinator";
 
 const RESULT_LIMIT = 40;
 const COLLECTION_LIMIT = 8;
@@ -135,6 +135,7 @@ export function mountSearchPopup(
       window.clearTimeout(closeTimer);
       closeTimer = null;
     }
+    if (claimOverlay(closeSearch, "modal") === "blocked") return;
     // Start collapsed, then let the stylesheet play it in.
     searchModal.classList.add("is-closed");
     searchModal.hidden = false;
@@ -149,20 +150,36 @@ export function mountSearchPopup(
     }
   };
 
-  const closeSearch = (): void => {
-    if (searchModal.hidden || searchModal.classList.contains("is-closed")) {
-      return;
+  const closeSearch = (animate = true): boolean => {
+    if (searchModal.hidden) {
+      releaseOverlay(closeSearch, "modal");
+      return true;
     }
-    setOrigin();
-    searchModal.classList.add("is-closed");
-    resultsOpen = false;
-    search.value = "";
-    setSearch("");
-    syncResults();
+    const alreadyClosing = searchModal.classList.contains("is-closed");
+    if (!alreadyClosing) {
+      setOrigin();
+      searchModal.classList.add("is-closed");
+      resultsOpen = false;
+      search.value = "";
+      setSearch("");
+      syncResults();
+    }
+    if (!animate) {
+      if (closeTimer !== null) {
+        window.clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      searchModal.hidden = true;
+      releaseOverlay(closeSearch, "modal");
+      return true;
+    }
+    if (alreadyClosing || closeTimer !== null) return true;
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
       searchModal.hidden = true;
+      releaseOverlay(closeSearch, "modal");
     }, SEARCH_MODAL_MS);
+    return true;
   };
 
   openSearchModal = openSearch;

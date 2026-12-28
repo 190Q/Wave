@@ -58,6 +58,7 @@ const vite = await createServer({
     },
   }],
 });
+
 after(() => vite.close());
 
 class Events {
@@ -263,7 +264,7 @@ test("desktop theme remains scrollable when its content grows", () => {
   assert.equal(dialog.classList.contains("is-closed"), false);
 });
 
-test("theme close restores its caller unless another popup takes over", async () => {
+test("theme close restores its caller unless another modal takes over", async () => {
   const { elements } = setup("desktop", 800);
   let restored = 0;
   mountTheme();
@@ -275,10 +276,36 @@ test("theme close restores its caller unless another popup takes over", async ()
   openTheme(() => { restored += 1; });
   elements["theme-close"].dispatch("click");
   const other = () => {};
-  claimOverlay(other);
+  claimOverlay(other, "modal");
   await new Promise((resolve) => setTimeout(resolve, 250));
   assert.equal(restored, 1);
-  releaseOverlay(other);
+  releaseOverlay(other, "modal");
+});
+
+test("settings and theme hand off without transitions", () => {
+  const { elements, dialog } = setup("desktop", 800);
+  const root = document.documentElement;
+  let settingsOpen = true;
+  const dismissSettings = () => {
+    settingsOpen = false;
+    releaseOverlay(dismissSettings, "modal");
+    return true;
+  };
+  claimOverlay(dismissSettings, "modal");
+  mountTheme();
+  openTheme(() => {
+    assert.equal(claimOverlay(dismissSettings, "modal"), "replaced");
+    settingsOpen = true;
+  });
+
+  assert.equal(settingsOpen, false);
+  assert.equal(dialog.open, true);
+  assert.equal(root.classList.contains("is-overlay-switching"), true);
+  elements["theme-close"].dispatch("click");
+  assert.equal(settingsOpen, true);
+  assert.equal(dialog.open, false);
+  assert.equal(root.classList.contains("is-overlay-switching"), true);
+  releaseOverlay(dismissSettings, "modal");
 });
 
 test("closed panels do not measure whether the dialog fits", () => {

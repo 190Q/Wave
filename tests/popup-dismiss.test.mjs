@@ -437,7 +437,7 @@ test("a phone sheet backdrop stays in place until the click", () => {
   assert.equal(scrim.removed, true);
 });
 
-test("a closing phone sheet does not remove its replacement", () => {
+test("a phone sheet replacement removes the old sheet without an animation", () => {
   const { document, window } = setup();
   const anchor = new Element();
   openMenu(anchor, [{ label: "First", action() {} }]);
@@ -446,9 +446,10 @@ test("a closing phone sheet does not remove its replacement", () => {
   openMenu(anchor, [{ label: "Second", action() {} }]);
   const second = document.body.children[2];
   const secondScrim = document.body.children[3];
-  assert.equal(first.classList.contains("is-closed"), true);
-  assert.equal(firstScrim.classList.contains("is-closed"), true);
+  assert.equal(first.removed, true);
+  assert.equal(firstScrim.removed, true);
   assert.equal(second.classList.contains("is-closed"), false);
+  assert.equal(secondScrim.classList.contains("is-closed"), false);
   window.flush(220);
   assert.equal(first.removed, true);
   assert.equal(firstScrim.removed, true);

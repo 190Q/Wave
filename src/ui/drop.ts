@@ -1,6 +1,6 @@
 import { device } from "../lib/device";
 import { dialogFits } from "./fit";
-import { listenForPress } from "./overlay-coordinator";
+import { claimOverlay, listenForPress, releaseOverlay } from "./overlay-coordinator";
 
 /** How far a drop keeps off the bottom of the window. */
 const MARGIN = 8;
@@ -146,6 +146,7 @@ function createDrop(trigger: DropTrigger, render: () => void): Drop {
 
   const close = (): void => {
     if (!expanded) {
+      releaseOverlay(close, "popup");
       return;
     }
     expanded = false;
@@ -153,10 +154,12 @@ function createDrop(trigger: DropTrigger, render: () => void): Drop {
     face.setAttribute("aria-expanded", "false");
     dismiss?.();
     dismiss = null;
+    releaseOverlay(close, "popup");
   };
 
   const open = (): void => {
     close();
+    if (claimOverlay(close, "popup") === "blocked") return;
 
     render();
     expanded = true;

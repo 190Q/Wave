@@ -32,13 +32,12 @@ export function openMenu(
   at?: MenuPoint,
   options?: { fitViewport?: boolean; onClose?: () => void; phoneSheet?: boolean; title?: string; picker?: boolean },
 ): void {
-  closeMenu();
-
   if (items.length === 0) {
+    closeMenu();
     return;
   }
 
-  claimOverlay(closeMenu);
+  if (claimOverlay(closeMenu, "popup", open !== null) === "blocked") return;
 
   const menu = document.createElement("div");
   menu.className = "menu";
@@ -162,7 +161,7 @@ export function openMenu(
   onClose = options?.onClose ?? null;
 }
 
-export function closeMenu(): void {
+export function closeMenu(animate = true): void {
   dismiss?.();
   dismiss = null;
   const closingMenu = open;
@@ -170,12 +169,12 @@ export function closeMenu(): void {
   open = null;
   scrim = null;
   if (closingMenu && closingScrim) {
-    closeMenuSheet(closingMenu, closingScrim);
+    closeMenuSheet(closingMenu, closingScrim, animate);
   } else {
     closingMenu?.remove();
     closingScrim?.remove();
   }
-  releaseOverlay(closeMenu);
+  releaseOverlay(closeMenu, "popup");
   const closed = onClose;
   onClose = null;
   closed?.();

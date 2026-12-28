@@ -544,13 +544,13 @@ export function mountSettings(): void {
       window.clearTimeout(closeTimer);
       closeTimer = null;
     }
+    if (claimOverlay(closeDialog, "modal") === "blocked") return;
     ({ category, showingDetail } = rememberedNavigation);
     syncDraft();
     openSlot = null;
     renderCategories();
     paintNavigation();
     render();
-    claimOverlay(closeDialog);
     // Start collapsed, then let the stylesheet play it in.
     dialog.classList.add("is-closed");
     trigger.classList.add("is-open");
@@ -573,13 +573,14 @@ export function mountSettings(): void {
     if (category === "library" && (device() === "desktop" || showingDetail)) void refreshLibraryUpdateStatus();
   };
 
-  const closeDialog = (): void => {
-    if (profileSwitchInProgress()) return;
+  const closeDialog = (animate = true): boolean => {
+    if (profileSwitchInProgress()) return false;
     exportPicker.close();
     extensionPicker.close();
     settingsPicker.close();
-    if (!dialog.open || dialog.classList.contains("is-closed")) {
-      return;
+    if (!dialog.open) {
+      releaseOverlay(closeDialog, "modal");
+      return true;
     }
     if (device() === "desktop" || showingDetail) {
       scrollPositions.set(category, body.scrollTop);
@@ -590,14 +591,25 @@ export function mountSettings(): void {
     openSlot = null;
     archiveFonts = [];
     fontError = "";
+    trigger.classList.remove("is-open");
+    if (!animate) {
+      if (closeTimer !== null) {
+        window.clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      dialog.close();
+      releaseOverlay(closeDialog, "modal");
+      return true;
+    }
+    if (dialog.classList.contains("is-closed")) return true;
     setOrigin();
     dialog.classList.add("is-closed");
-    trigger.classList.remove("is-open");
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
       dialog.close();
-      releaseOverlay(closeDialog);
+      releaseOverlay(closeDialog, "modal");
     }, DIALOG_MS);
+    return true;
   };
 
   /** The panel when it fits, and the compact list when it does not. */
@@ -1421,7 +1433,7 @@ export function mountSettings(): void {
           message: "Delete the retained recording? Export it first if you want to keep it.",
           confirmLabel: "Delete",
           danger: true,
-        })))) return;
+        }), "modal"))) return;
         try {
           await changeDiagnostics(action);
           if (action === "delete") setNotice("CPU diagnostic deleted.");
@@ -1498,7 +1510,7 @@ export function mountSettings(): void {
     const selected = currentProfiles()?.profiles.find((entry) => entry.id === profileId);
     try {
       if (action === "create") {
-        const name = await withOverlayOpen(dialog, closeDialog, () => promptDialog("New profile", "Profile name", "Create"));
+        const name = await withOverlayOpen(dialog, closeDialog, () => promptDialog("New profile", "Profile name", "Create"), "modal");
         if (name === null) return;
         profileBusy = true;
         render();
@@ -1517,7 +1529,7 @@ export function mountSettings(): void {
           message: `Remove "${selected.name}"? Its files and music will be kept on this device.`,
           confirmLabel: "Delete",
           danger: true,
-        })))) return;
+        }), "modal"))) return;
         profileBusy = true;
         render();
         await deleteProfile(selected.id);
@@ -1571,7 +1583,6 @@ export function mountSettings(): void {
     const selected = snapshot?.profiles.find((profile) => profile.id === id);
     if (!snapshot || !selected || profileBusy) return;
     const index = snapshot.profiles.indexOf(selected);
-    releaseOverlay(closeDialog);
     openMenu(anchor, [
       { label: "Switch profile", disabled: id === snapshot.activeId, action: () => void runProfileAction("switch", id) },
       { label: "Rename", action: () => {
@@ -1589,9 +1600,7 @@ export function mountSettings(): void {
       { label: "Move up", disabled: index === 0, action: () => void runProfileAction("up", id) },
       { label: "Move down", disabled: index === snapshot.profiles.length - 1, action: () => void runProfileAction("down", id) },
       { label: "Delete profile", danger: true, disabled: id === "default" || id === snapshot.activeId, action: () => void runProfileAction("delete", id) },
-    ], at, { fitViewport: true, phoneSheet: true, title: selected.name, onClose: () => {
-      if (dialog.open && !dialog.classList.contains("is-closed")) claimOverlay(closeDialog);
-    } });
+    ], at, { fitViewport: true, phoneSheet: true, title: selected.name });
   };
 
   body.addEventListener("click", (event) => {
@@ -1778,7 +1787,7 @@ export function mountSettings(): void {
     profileDrag = null;
     body.querySelector(".profile-row.is-dragging")?.classList.remove("is-dragging");
   });
-  closeButton.addEventListener("click", closeDialog);
+  closeButton.addEventListener("click", () => closeDialog());
   backButton?.addEventListener("click", backToCategories);
   categories?.addEventListener("click", (event) => {
     const button = (event.target as HTMLElement).closest<HTMLElement>("[data-category]");

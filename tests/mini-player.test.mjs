@@ -293,25 +293,89 @@ test("mini mode resumes the interface once, including after a rapid re-entry", (
 
 test("popup ownership survives new mini-player popups and repeated transitions", () => {
   const closed = [];
-  const editor = () => { closed.push("editor"); popups.releaseOverlay(editor); };
-  const seek = () => { closed.push("seek"); popups.releaseOverlay(seek); };
-  popups.claimOverlay(editor);
+  const editor = () => { closed.push("editor"); popups.releaseOverlay(editor, "popup"); };
+  const seek = () => { closed.push("seek"); popups.releaseOverlay(seek, "popup"); };
+  popups.claimOverlay(editor, "popup");
   popups.suspendOverlay();
-  popups.claimOverlay(seek);
+  popups.claimOverlay(seek, "popup");
   popups.resumeOverlay();
   popups.suspendOverlay();
-  popups.releaseOverlay(seek);
+  popups.releaseOverlay(seek, "popup");
   popups.resumeOverlay();
-  popups.dismissOverlay();
+  popups.dismissOverlay("popup");
   assert.deepEqual(closed, ["editor"]);
 
-  popups.claimOverlay(editor);
+  popups.claimOverlay(editor, "popup");
   popups.suspendOverlay();
-  popups.claimOverlay(seek);
+  popups.claimOverlay(seek, "popup");
   popups.resumeOverlay();
-  popups.dismissOverlay();
-  popups.dismissOverlay();
+  popups.dismissOverlay("popup");
+  popups.dismissOverlay("popup");
   assert.deepEqual(closed, ["editor", "seek", "editor"]);
+});
+
+test("overlay kinds coexist and same-kind hand-offs skip animation", () => {
+  const { root } = setup();
+  const closed = [];
+  const modal = (animate = true) => {
+    closed.push(["modal", animate]);
+    popups.releaseOverlay(modal, "modal");
+  };
+  const popup = (animate = true) => {
+    closed.push(["popup", animate]);
+    popups.releaseOverlay(popup, "popup");
+  };
+  const replacement = (animate = true) => {
+    closed.push(["replacement", animate]);
+    popups.releaseOverlay(replacement, "popup");
+  };
+
+  assert.equal(popups.claimOverlay(modal, "modal"), "claimed");
+  assert.equal(popups.claimOverlay(popup, "popup"), "claimed");
+  assert.deepEqual(closed, []);
+  assert.equal(popups.isOtherOverlayShowing(modal), true);
+  assert.equal(popups.isOtherOverlayOfKindShowing(modal, "modal"), false);
+  assert.equal(popups.claimOverlay(replacement, "popup"), "replaced");
+  assert.deepEqual(closed, [["popup", false]]);
+  assert.equal(popups.isOtherOverlayOfKindShowing(replacement, "popup"), false);
+  assert.equal(popups.isOtherOverlayShowing(replacement), true);
+  assert.equal(root.classList.contains("is-overlay-switching"), true);
+
+  popups.dismissOverlay("modal");
+  popups.dismissOverlay("popup");
+  assert.deepEqual(closed, [["popup", false], ["modal", true], ["replacement", true]]);
+  flushTimers();
+  flushTimers();
+});
+
+test("mini-player suspension restores modal and popup owners independently", () => {
+  setup();
+  const closed = [];
+  const modal = () => {
+    closed.push("modal");
+    popups.releaseOverlay(modal, "modal");
+  };
+  const previousPopup = () => {
+    closed.push("previous");
+    popups.releaseOverlay(previousPopup, "popup");
+  };
+  const miniPopup = () => {
+    closed.push("mini");
+    popups.releaseOverlay(miniPopup, "popup");
+  };
+
+  popups.claimOverlay(modal, "modal");
+  popups.claimOverlay(previousPopup, "popup");
+  popups.suspendOverlay();
+  popups.claimOverlay(miniPopup, "popup");
+  popups.resumeOverlay();
+
+  popups.dismissOverlay("popup");
+  assert.deepEqual(closed, ["mini"]);
+  popups.dismissOverlay("popup");
+  assert.deepEqual(closed, ["mini", "previous"]);
+  popups.dismissOverlay("modal");
+  assert.deepEqual(closed, ["mini", "previous", "modal"]);
 });
 
 test("mini player artwork follows the track, preference and available cover", () => {

@@ -38,17 +38,30 @@ export function mountSeekTime(): void {
   let currentId: string | null = null;
   let closeTimer: number | null = null;
 
-  const close = (): void => {
-    if (!dialog.open || dialog.classList.contains("is-closed")) {
-      return;
+  const close = (animate = true): boolean => {
+    if (!dialog.open) {
+      releaseOverlay(close, "modal");
+      return true;
     }
+    if (!animate) {
+      if (closeTimer !== null) {
+        window.clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      dialog.close();
+      currentId = null;
+      releaseOverlay(close, "modal");
+      return true;
+    }
+    if (dialog.classList.contains("is-closed")) return true;
     dialog.classList.add("is-closed");
     closeTimer = window.setTimeout(() => {
       closeTimer = null;
       dialog.close();
       currentId = null;
-      releaseOverlay(close);
+      releaseOverlay(close, "modal");
     }, DIALOG_MS);
+    return true;
   };
 
   const clearError = (): void => {
@@ -67,11 +80,11 @@ export function mountSeekTime(): void {
       window.clearTimeout(closeTimer);
       closeTimer = null;
     }
+    if (claimOverlay(close, "modal") === "blocked") return;
     currentId = snapshot.currentId;
     input.value = formatDuration(snapshot.positionMs);
     hint.textContent = `Enter seconds, m:ss or h:mm:ss${snapshot.durationMs > 0 ? `, up to ${formatDuration(snapshot.durationMs)}` : ""}.`;
     clearError();
-    claimOverlay(close);
     dialog.classList.add("is-closed");
     if (!dialog.open) {
       dialog.showModal();
@@ -84,7 +97,7 @@ export function mountSeekTime(): void {
     }
   };
 
-  cancel.addEventListener("click", close);
+  cancel.addEventListener("click", () => close());
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
     close();

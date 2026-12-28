@@ -56,27 +56,49 @@ export function mountBookmarkEditor(
     name.setCustomValidity("");
   };
 
-  const closeEditor = (): void => {
-    if (!editor.open || editor.classList.contains("is-closed")) return;
-    editor.classList.add("is-closed");
-    editorTimer = window.setTimeout(() => {
-      editorTimer = null;
-      editor.close();
-      releaseOverlay(closeEditor);
+  const finishClose = (): void => {
+    editorTimer = null;
+    editor.close();
+    releaseOverlay(closeEditor, "modal");
+    const finish = finishEditor;
+    finishEditor = null;
+    finish?.();
+  };
+
+  const closeEditor = (animate = true): boolean => {
+    if (saving) return false;
+    if (!editor.open) {
+      releaseOverlay(closeEditor, "modal");
       const finish = finishEditor;
       finishEditor = null;
       finish?.();
+      return true;
+    }
+    if (!animate) {
+      if (editorTimer !== null) {
+        window.clearTimeout(editorTimer);
+        editorTimer = null;
+      }
+      finishClose();
+      return true;
+    }
+    if (editor.classList.contains("is-closed")) return true;
+    editor.classList.add("is-closed");
+    editorTimer = window.setTimeout(() => {
+      finishClose();
     }, DIALOG_MS);
+    return true;
   };
 
   showEditor = (trackId, bookmark) => {
     const track = getState().tracksById.get(trackId);
     if (!track) return Promise.resolve();
+    const replacingEditor = editor.open || editorTimer !== null;
+    if (claimOverlay(closeEditor, "modal", replacingEditor) === "blocked") return Promise.resolve();
     if (editorTimer !== null) {
       window.clearTimeout(editorTimer);
       editorTimer = null;
     }
-    finishEditor?.();
     editorVersion += 1;
     editorTrack = trackId;
     editing = bookmark;
@@ -88,7 +110,6 @@ export function mountBookmarkEditor(
     time.value = formatDuration(bookmark?.positionMs ?? (player.currentId === trackId ? player.positionMs : 0));
     hint.textContent = `Enter seconds, m:ss or h:mm:ss${track.durationMs > 0 ? `, up to ${formatDuration(track.durationMs)}` : ""}.`;
     clearError();
-    claimOverlay(closeEditor);
     editor.classList.add("is-closed");
     if (!editor.open) editor.showModal();
     void editor.offsetWidth;
@@ -98,7 +119,7 @@ export function mountBookmarkEditor(
     return new Promise((resolve) => { finishEditor = resolve; });
   };
 
-  cancel.addEventListener("click", closeEditor);
+  cancel.addEventListener("click", () => closeEditor());
   editor.addEventListener("cancel", (event) => {
     event.preventDefault();
     closeEditor();

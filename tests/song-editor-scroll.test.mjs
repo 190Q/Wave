@@ -1382,7 +1382,9 @@ test("song editor timeline navigation and lyric selection", async (t) => {
 
     let otherDismissals = 0;
     const otherPopup = () => { otherDismissals += 1; };
-    claimOverlay(otherPopup);
+    const otherUi = () => {};
+    assert.equal(claimOverlay(otherUi, "ui"), "blocked");
+    claimOverlay(otherPopup, "popup");
     assertUnchanged();
     prevented = false;
     windowEvents.dispatch("keydown", {
@@ -1390,16 +1392,16 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     });
     assert.equal(prevented, false);
     assert.equal(dialog.open, false);
-    releaseOverlay(otherPopup);
+    releaseOverlay(otherPopup, "popup");
 
     element("close").dispatch("click");
-    claimOverlay(otherPopup);
+    claimOverlay(otherPopup, "popup");
     await finishDialog();
     assert.equal(otherDismissals, 0);
     assertUnchanged();
-    dismissOverlay();
+    dismissOverlay("popup");
     assert.equal(otherDismissals, 1);
-    releaseOverlay(otherPopup);
+    releaseOverlay(otherPopup, "popup");
 
     element("close").dispatch("click");
     accept.dispatch("click");

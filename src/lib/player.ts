@@ -393,6 +393,7 @@ export class Player {
     if (!this.hasQueue || this.playing) {
       return;
     }
+    this.engine.retimeRetiringFades?.(FADE_MS);
     this.finishPauseRewind();
     if (this.pendingNativeState === false && this.engine.isPlaying) this.engine.pause();
     this.resumeAfterInterruption = false;
@@ -407,7 +408,7 @@ export class Player {
       }
       void this.engine.play();
       this.startClock();
-      this.startFade(this.targetLevel());
+      this.startFade(this.targetLevel(), FADE_MS, "smoothstep");
     }
 
     this.emitChange();
@@ -452,6 +453,7 @@ export class Player {
       if (interrupted) this.cancelInterruptedPlayback();
       return;
     }
+    this.engine.retimeRetiringFades?.(FADE_MS);
     this.sampleListening();
     const rewind = rewindOnPause && this.currentId ? this.rewindOnPause?.(this.currentId, this.currentDurationMs) ?? 0 : 0;
     this.pauseRewindPosition = rewind > 0 ? Math.max(0, this.engine.positionMs - rewind) : null;
@@ -461,7 +463,7 @@ export class Player {
       this.cancelInterruptedPlayback();
       this.finishPauseRewind();
     } else {
-      this.startFade(0);
+      this.startFade(0, FADE_MS, "smoothstep");
     }
     this.emitChange();
   }

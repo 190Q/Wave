@@ -106,6 +106,7 @@ test("player applies Automix transitions only during active track changes", () =
     volume = 0;
     element = { ended: false, seeking: false };
     loads = [];
+    retimedFadeDurations = [];
 
     onTimeUpdate() {}
     load(path, options) {
@@ -120,6 +121,7 @@ test("player applies Automix transitions only during active track changes", () =
     pause() { this.isPlaying = false; }
     seek(positionMs) { this.positionMs = positionMs; }
     setVolume(volume) { this.volume = volume; }
+    retimeRetiringFades(durationMs) { this.retimedFadeDurations.push(durationMs); }
     finishTransitions() {}
   }
 
@@ -151,6 +153,20 @@ test("player applies Automix transitions only during active track changes", () =
       fadeFrame(performance.now() + 150);
       assert.ok(engine.volume > 0.1);
       assert.ok(engine.volume < 0.15);
+
+      player.pause();
+      assert.deepEqual(engine.retimedFadeDurations, [300]);
+      const [pauseFrameId, pauseFrame] = [...frames.entries()][0];
+      frames.delete(pauseFrameId);
+      pauseFrame(performance.now() + 300);
+      assert.equal(engine.isPlaying, false);
+
+      player.play();
+      assert.deepEqual(engine.retimedFadeDurations, [300, 300]);
+      const [playFrameId, playFrame] = [...frames.entries()][0];
+      frames.delete(playFrameId);
+      playFrame(performance.now() + 300);
+      assert.ok(Math.abs(engine.volume - 0.49) < 0.001);
     }
     frames.clear();
   }

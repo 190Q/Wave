@@ -492,6 +492,17 @@ export class AudioEngine {
     this.retiring.clear();
   }
 
+  retimeRetiringFades(durationMs: number): void {
+    const retiring = [...this.retiring];
+    for (const [el, frame] of retiring) {
+      window.cancelAnimationFrame(frame);
+      this.retiring.delete(el);
+    }
+    for (const [el] of retiring) {
+      this.retire(el, durationMs);
+    }
+  }
+
   /** Moves the playhead, now or as soon as the element can be moved. */
   seek(positionMs: number): void {
     const preview = this.previews.get(this.el)?.preview;

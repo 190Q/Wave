@@ -155,6 +155,39 @@ test("rapid successive loads discard older outgoing crossfades", (t) => {
   assert.deepEqual(elements.map((element) => element.paused), [true, true, false, false]);
 });
 
+test("retiming an outgoing fade shortens an Automix fade to the transport duration", (t) => {
+  const clock = environment(t);
+  const frames = new Map();
+  let frameId = 0;
+  globalThis.document.hidden = false;
+  globalThis.window = { cancelAnimationFrame: (id) => frames.delete(id) };
+  globalThis.requestAnimationFrame = (callback) => {
+    frames.set(++frameId, callback);
+    return frameId;
+  };
+
+  const engine = new AudioEngine();
+  engine.load("http://127.0.0.1:1234/one", { autoplay: true });
+  engine.setVolume(0.5);
+  const outgoing = engine.element;
+  engine.load("http://127.0.0.1:1234/two", { autoplay: true, fadeOutMs: 9000 });
+  engine.retimeRetiringFades(300);
+
+  clock.advance(150);
+  const [fadeFrame] = frames.values();
+  frames.clear();
+  fadeFrame(performance.now());
+  assert.ok(outgoing.volume > 0);
+  assert.ok(outgoing.volume < 0.5);
+
+  clock.advance(150);
+  const [finishFrame] = frames.values();
+  frames.clear();
+  finishFrame(performance.now());
+  assert.equal(outgoing.volume, 0);
+  assert.equal(outgoing.paused, true);
+});
+
 test("a reused element treats a new CORS failure as an unloaded track", (t) => {
   environment(t);
   let refusals = 0;

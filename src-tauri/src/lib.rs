@@ -41,6 +41,7 @@ mod migrate;
 #[cfg(target_os = "android")]
 mod music_library;
 mod playlist_download;
+mod playlist_refresh;
 mod playlists;
 mod presence;
 mod progress;
@@ -570,6 +571,9 @@ pub fn run() {
             recommend::recommend_status,
             recommend::generate_playlist,
             playlist_download::download_playlist,
+            playlist_refresh::playlist_import_actions,
+            playlist_refresh::plan_playlist_refresh,
+            playlist_refresh::apply_playlist_refresh,
             download_log::import_log_path,
             download_log::open_import_log,
             artwork::artwork_colour,

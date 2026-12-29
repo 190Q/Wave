@@ -286,6 +286,16 @@ fn run_inner(
         };
         (playlist, 0)
     };
+    if let Some(playlist_id) = &playlist {
+        if matches!(source, "spotify" | "tidal") && link.kind == Kind::Collection {
+            let catalog = app.state::<Catalog>();
+            if let Err(error) = catalog.set_meta(
+                &format!("playlist-source:{playlist_id}"), &format!("{source}:{}", link.id),
+            ) {
+                report.fail(format!("Could not remember the playlist source: {error}"));
+            }
+        }
+    }
 
     let outcome = ImportOutcome {
         songs,

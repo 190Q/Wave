@@ -565,6 +565,13 @@ const handlers: Record<string, Handler> = {
   tidal_auth_status: () => false,
   tidal_auth_sign_out: () => undefined,
   tidal_account: () => { throw new Error("Tidal subscriber sign-in is not available in the simulator."); },
+  playlist_import_actions: ({ playlists }) => Array.isArray(playlists) ? playlists.map((playlist) => {
+    const name = isObject(playlist) ? text(playlist.name).trim().toLowerCase() : "";
+    const matches = persisted.playlists.filter((entry) => entry.kind === "custom" && entry.name.trim().toLowerCase() === name);
+    return matches.length > 1 ? "ambiguous" : matches.length === 1 ? "refresh" : "download";
+  }) : [],
+  plan_playlist_refresh: () => { throw new Error("Playlist refresh is not available in the simulator."); },
+  apply_playlist_refresh: () => importOutcome(["Playlist refresh is not available in the simulator."]),
   tidal_plan: () => plan(),
   tidal_import: () => importOutcome(["The simulator does not download."]),
   youtube_plan: () => plan(),

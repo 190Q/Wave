@@ -37,6 +37,7 @@ import type {
   PlayerReport,
   Playlist,
   PlaylistMode,
+  PlaylistRefreshPlan,
   RecommendStatus,
   ScanSummary,
   Session,
@@ -389,6 +390,10 @@ export function loadSpotifyAccount(connect: boolean) {
 
 export function loadCachedSpotifyAccount() {
   return ipc.cachedSpotifyAccount();
+}
+
+export function playlistImportActions(service: "spotify" | "tidal", playlists: { id: string; name: string; accountId?: string }[]) {
+  return ipc.playlistImportActions(service, playlists);
 }
 
 export function connectSpotify() {
@@ -3510,6 +3515,51 @@ export async function planLink(url: string): Promise<ImportPlan | null> {
     emit();
     return null;
   }
+}
+
+export async function planPlaylistRefresh(service: "spotify" | "tidal", id: string, accountId?: string): Promise<PlaylistRefreshPlan | null> {
+  if (jobRunning(state.importing) || jobRunning(state.downloadProgress)) return null;
+  state.importing = {
+    phase: "resolving", done: 0, total: 0, label: "",
+    message: "Checking the playlist for changes...", failures: [], reused: 0, startedAt: Date.now(),
+  };
+  emit();
+  try {
+    const plan = await ipc.planPlaylistRefresh(service, id, accountId);
+    state.importing = null;
+    emit();
+    return plan;
+  } catch (error) {
+    const message = `Could not check the playlist: ${describe(error)}`;
+    setNotice(message);
+    state.importing = failedProgress(message);
+    emit();
+    return null;
+  }
+}
+
+export async function applyPlaylistRefresh(token: string): Promise<void> {
+  if (jobRunning(state.importing) || jobRunning(state.downloadProgress)) return;
+  state.importing = {
+    phase: "downloading", done: 0, total: 0, label: "",
+    message: "Updating the playlist...", failures: [], reused: 0, startedAt: Date.now(),
+  };
+  emit();
+  try {
+    const outcome = await ipc.applyPlaylistRefresh(token);
+    applyPersisted(outcome.state);
+    await rescan();
+    const message = outcome.errors.length
+      ? "Playlist updated, but some songs could not be downloaded. They can be retried from the playlist."
+      : `Playlist updated.${outcome.songs ? ` ${plural(outcome.songs, "song")} downloaded.` : ""}`;
+    setNotice(message);
+    state.importing = outcome.errors.length ? failedProgress(message, outcome.errors) : finishedProgress("done", message);
+  } catch (error) {
+    const message = `Could not refresh the playlist: ${describe(error)}`;
+    setNotice(message);
+    state.importing = failedProgress(message);
+  }
+  emit();
 }
 
 /** Downloads a playlist, album or track from a supported link. */

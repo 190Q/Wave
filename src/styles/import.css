@@ -70,7 +70,26 @@
   border-top: 0.0625rem solid rgb(255 255 255 / 0.1);
 }
 
-:where(:root:not([data-touch="true"])) .import-row:hover {
+.account-playlist-row {
+  position: relative;
+}
+
+.account-playlist-row + .account-playlist-row {
+  border-top: 0.0625rem solid rgb(255 255 255 / 0.1);
+}
+
+.account-playlist-row .import-row {
+  padding-right: 4.75rem;
+}
+
+.account-playlist-action {
+  position: absolute;
+  top: 50%;
+  right: 0.85rem;
+  transform: translateY(-50%);
+}
+
+:where(:root:not([data-touch="true"])) button.import-row:hover {
   background: var(--raise);
 }
 
@@ -181,8 +200,50 @@
 }
 
 .spotify-account-action:disabled {
+  --playlist-action-opacity: 0.5;
   opacity: 0.5;
   cursor: default;
+}
+
+.spotify-account-action.account-playlist-action {
+  opacity: 0;
+  pointer-events: none;
+}
+
+:where(:root:not([data-touch="true"])) .account-playlist-row:hover .account-playlist-action,
+.account-playlist-row:focus-within .account-playlist-action,
+:root[data-touch="true"] .account-playlist-action {
+  opacity: var(--playlist-action-opacity, 1);
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .spotify-account-action.account-playlist-action {
+    opacity: var(--playlist-action-opacity, 1);
+    pointer-events: auto;
+  }
+}
+
+.spotify-account-action.account-playlist-action.is-refreshing {
+  --playlist-action-opacity: 1;
+  opacity: 1;
+  background: transparent;
+}
+
+.account-playlist-action.is-refreshing svg {
+  animation: account-playlist-spin 0.8s linear infinite;
+}
+
+@keyframes account-playlist-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .account-playlist-action.is-refreshing svg { animation: none; }
+}
+
+:root.is-reduced-motion .account-playlist-action.is-refreshing svg {
+  animation: none;
 }
 
 .spotify-account-status:not([hidden]) {

@@ -29,7 +29,9 @@ import type {
   PlayRecord,
   PlayerReport,
   Profiles,
+  PlaylistImportAction,
   PlaylistMode,
+  PlaylistRefreshPlan,
   QueueTrack,
   RecommendationSeeds,
   RecommendStatus,
@@ -56,6 +58,7 @@ const profileWorkCommands = new Set([
   "import_picked_files", "import_phone_folder", "scan_phone_music", "spotify_plan", "deezer_plan",
   "tidal_plan", "youtube_plan", "spotify_import", "deezer_import", "tidal_import", "youtube_import",
   "import_wavelist", "export_wavelist", "generate_playlist", "download_playlist", "fetch_lyrics",
+  "playlist_import_actions", "plan_playlist_refresh", "apply_playlist_refresh",
   "fetch_covers", "fetch_genres", "edit_track", "save_song_edit", "render_editor_cuts", "trailing_silence_end",
   "replace_cover", "delete_tracks", "import_analytics", "export_analytics", "spotify_connect",
 ]);
@@ -564,6 +567,21 @@ export function tidalAuthSignOut(): Promise<void> {
 
 export function tidalAccount(): Promise<TidalAccount> {
   return invoke("tidal_account");
+}
+
+export function playlistImportActions(
+  service: "spotify" | "tidal",
+  playlists: { id: string; name: string; accountId?: string }[],
+): Promise<PlaylistImportAction[]> {
+  return invoke("playlist_import_actions", { service, playlists });
+}
+
+export function planPlaylistRefresh(service: "spotify" | "tidal", id: string, accountId?: string): Promise<PlaylistRefreshPlan> {
+  return invoke("plan_playlist_refresh", { service, id, accountId });
+}
+
+export function applyPlaylistRefresh(token: string): Promise<ImportOutcome> {
+  return invoke("apply_playlist_refresh", { token });
 }
 
 export function tidalPlan(url: string): Promise<ImportPlan> {

@@ -1110,11 +1110,14 @@ impl Catalog {
     }
 
     pub fn delete_playlist(&self, id: &str) -> Result<(), String> {
-        // The entries go with it, through `ON DELETE CASCADE`.
-        self.guard()
-            .execute("DELETE FROM playlists WHERE id = ?1", params![id])
-            .map(|_| ())
-            .map_err(|e| format!("could not delete the playlist: {e}"))
+        let mut connection = self.guard();
+        let transaction = connection.transaction()
+            .map_err(|e| format!("could not start a catalog write: {e}"))?;
+        transaction.execute("DELETE FROM playlists WHERE id = ?1", params![id])
+            .map_err(|e| format!("could not delete the playlist: {e}"))?;
+        transaction.execute("DELETE FROM meta WHERE key = 'playlist-source:' || ?1", params![id])
+            .map_err(|e| format!("could not remove the playlist source: {e}"))?;
+        transaction.commit().map_err(|e| format!("could not finish a catalog write: {e}"))
     }
 
     /// The songs a playlist holds, including any the library no longer has.
@@ -1159,6 +1162,59 @@ impl Catalog {
         transaction
             .commit()
             .map_err(|e| format!("could not finish a catalog write: {e}"))
+    }
+
+    pub fn refresh_playlist_entries(
+        &self,
+        id: &str,
+        expected: &[String],
+        entries: &[String],
+        pending: &[PendingTrack],
+        expected_source: Option<&str>,
+        source: &str,
+    ) -> Result<(), String> {
+        let mut connection = self.guard();
+        let transaction = connection.transaction()
+            .map_err(|e| format!("could not start a catalog write: {e}"))?;
+        let exists: bool = transaction.query_row(
+            "SELECT EXISTS (SELECT 1 FROM playlists WHERE id = ?1)", params![id], |row| row.get(0),
+        ).map_err(|e| format!("could not read the playlist: {e}"))?;
+        let current_source: Option<String> = transaction.query_row(
+            "SELECT value FROM meta WHERE key = 'playlist-source:' || ?1", params![id], |row| row.get(0),
+        ).optional().map_err(|e| format!("could not read the playlist source: {e}"))?;
+        let current = {
+            let mut statement = transaction.prepare(
+                "SELECT track_id FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position",
+            ).map_err(|e| format!("could not read the playlist: {e}"))?;
+            let rows = statement.query_map(params![id], |row| row.get::<_, String>(0))
+                .map_err(|e| format!("could not read the playlist: {e}"))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(|e| format!("could not read the playlist: {e}"))?
+        };
+        if !exists || current != expected || current_source.as_deref() != expected_source {
+            return Err("The playlist changed while it was being checked. Refresh it again.".to_string());
+        }
+
+        write_entries(&transaction, id, entries)?;
+        let retained: HashSet<&str> = entries.iter().map(String::as_str).collect();
+        for old in &current {
+            if !retained.contains(old.as_str()) {
+                transaction.execute(
+                    "DELETE FROM pending_tracks WHERE playlist_id = ?1 AND id = ?2", params![id, old],
+                ).map_err(|e| format!("could not remove a waiting song: {e}"))?;
+            }
+        }
+        for track in pending {
+            write_pending(&transaction, id, track)?;
+        }
+        transaction.execute(
+            "INSERT INTO meta (key, value) VALUES ('playlist-source:' || ?1, ?2) \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![id, source],
+        ).map_err(|e| format!("could not save the playlist source: {e}"))?;
+        transaction.execute(
+            "UPDATE playlists SET updated_at = ?2 WHERE id = ?1", params![id, identity::now_ms()],
+        ).map_err(|e| format!("could not stamp the playlist: {e}"))?;
+        transaction.commit().map_err(|e| format!("could not finish a catalog write: {e}"))
     }
 
     #[cfg(any(target_os = "android", test))]

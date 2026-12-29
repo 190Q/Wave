@@ -25,7 +25,18 @@ const mocks = {
     export const importPhoneFolder = () => { context().actions.push("phone-folder"); };
     export const importPhoneMusic = () => { context().actions.push("phone"); };
     export const importPickedFiles = () => { context().actions.push("files"); };
-    export const importLink = async (url, duplicates) => { context().actions.push(["importLink", url, duplicates]); };
+    export const importLink = async (url, duplicates) => {
+      context().actions.push(["importLink", url, duplicates]);
+      if (context().onImport) await context().onImport(url);
+    };
+    export const playlistImportActions = async (service, playlists) => context().checkPlaylistActions
+      ? context().checkPlaylistActions(service, playlists)
+      : playlists.map((playlist) => context().playlistActions?.[service]?.[playlist.id] ?? "download");
+    export const planPlaylistRefresh = async (service, id, accountId) => {
+      context().actions.push(accountId ? ["planPlaylistRefresh", service, id, accountId] : ["planPlaylistRefresh", service, id]);
+      return context().loadRefreshPlan ? context().loadRefreshPlan(service, id) : context().refreshPlan ?? null;
+    };
+    export const applyPlaylistRefresh = async (token) => { context().actions.push(["applyPlaylistRefresh", token]); };
     export const openImportLog = () => { context().actions.push("log"); }, openSpotifyConfig = () => {};
     export const planLink = async (url) => { context().actions.push(["planLink", url]); return context().plan ?? { duplicates: 0 }; };
     export const refreshDeezerStatus = () => {};
@@ -90,7 +101,7 @@ const mocks = {
     };
     export const jobRunning = (progress) => !!progress && progress.phase !== "done" && progress.phase !== "failed";
     export const serviceOf = () => context().service ?? "youtube";
-    export const setNotice = () => {}, subscribe = (handler) => { context().subscribers.push(handler); };
+    export const setNotice = (notice) => { context().notice = notice; }, subscribe = (handler) => { context().subscribers.push(handler); };
     export const updateSettings = async (patch) => {
       context().actions.push(["settings", patch]);
       if (context().saveQuality) return context().saveQuality(patch);
@@ -209,7 +220,7 @@ function setup(device, height, collections = [{ id: "library", name: "Library" }
     actions: [],
     subscribers: [],
     state: {
-      collections, recentImports: [], settings: { searchAlgorithm: "substring", showAutomaticCollections: true },
+      collections, playlists: [], recentImports: [], settings: { searchAlgorithm: "substring", showAutomaticCollections: true },
       tidalAuth: false, tidalAuthChecking: false, tidalAuthError: null,
     },
   };
@@ -704,12 +715,19 @@ test("Spotify account imports playlists and liked songs without developer setup"
     assert.match(content.innerHTML, /2 songs · 7 min/);
     assert.match(content.innerHTML, /src="https:\/\/example\.com\/avatar\.jpg"/);
     assert.match(content.innerHTML, /aria-label="Refresh playlists"/);
+    assert.match(content.innerHTML, /aria-label="Download Favourites"/);
     assert.match(content.innerHTML, /<svg/);
     assert.doesNotMatch(content.innerHTML, /class="pill/);
 
     body.dispatch("click", {
       target: { closest: (selector) => selector === "[data-spotify-playlist]"
         ? { dataset: { spotifyPlaylist: "abc123" }, disabled: false } : null },
+    });
+    await Promise.resolve();
+    assert.equal(elements["confirm-dialog"].open, false);
+    body.dispatch("click", {
+      target: { closest: (selector) => selector === "[data-playlist-action]"
+        ? { dataset: { playlistAction: "spotify", playlistId: "abc123" }, disabled: false } : null },
     });
     await Promise.resolve();
     assert.equal(elements["confirm-dialog"].open, true);
@@ -722,6 +740,12 @@ test("Spotify account imports playlists and liked songs without developer setup"
     context.plan = { name: "Liked Songs", total: 2, duplicates: 1, examples: ["Song"] };
     body.dispatch("click", {
       target: { closest: (selector) => selector === "[data-spotify-liked]" ? { disabled: false } : null },
+    });
+    await Promise.resolve();
+    assert.equal(elements["confirm-dialog"].open, false);
+    body.dispatch("click", {
+      target: { closest: (selector) => selector === "[data-playlist-action]"
+        ? { dataset: { playlistAction: "spotify", playlistId: "liked-songs" }, disabled: false } : null },
     });
     await Promise.resolve();
     assert.equal(elements["confirm-dialog"].open, true);
@@ -1112,10 +1136,17 @@ test("Tidal account imports private playlists and clears them on sign-out", asyn
     await new Promise((resolve) => setImmediate(resolve));
     assert.match(content.innerHTML, /Private/);
     assert.match(content.innerHTML, /2 songs · 7 min/);
+    assert.match(content.innerHTML, /aria-label="Download Private"/);
     assert.ok(context.actions.includes("tidal-account"));
     body.dispatch("click", {
       target: { closest: (selector) => selector === "[data-tidal-playlist]"
         ? { dataset: { tidalPlaylist: "private-1" }, disabled: false } : null },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(!context.actions.some((action) => Array.isArray(action) && action[0] === "planLink"));
+    body.dispatch("click", {
+      target: { closest: (selector) => selector === "[data-playlist-action]"
+        ? { dataset: { playlistAction: "tidal", playlistId: "private-1" }, disabled: false } : null },
     });
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(context.actions.slice(-2), [
@@ -1130,7 +1161,295 @@ test("Tidal account imports private playlists and clears them on sign-out", asyn
     finishRefresh(context.tidalAccount);
     await new Promise((resolve) => setImmediate(resolve));
     assert.match(content.innerHTML, /Sign in above/);
-    assert.doesNotMatch(content.innerHTML, /data-tidal-playlist/);
+    assert.doesNotMatch(content.innerHTML, /data-playlist-action="tidal"/);
+  }
+});
+
+test("account playlist refresh asks before applying changes", async () => {
+  for (const service of ["spotify", "tidal"]) {
+    const { context, elements } = setup("desktop", 800);
+    const nav = elements["import-nav"] = new Element();
+    const { content } = accountContent();
+    const body = elements["import-body"];
+    body.querySelector = (selector) => selector === `#${service}-account-content` ? content : null;
+    const account = {
+      id: "listener", name: "Listener",
+      playlists: [{ id: "playlist1", name: "Favourites", owner: "Listener", tracks: 2 }],
+    };
+    context.playlistActions = { [service]: { playlist1: "refresh" } };
+    if (service === "spotify") context.cachedAccount = account;
+    else {
+      context.state.tidalAuth = true;
+      context.tidalAccount = account;
+    }
+    context.refreshPlan = {
+      token: "checked", playlistName: "Favourites", legacyMatch: true,
+      added: ["Artist - New"], removed: ["Artist - Old"], reordered: false, waiting: 0,
+    };
+    mountImportDialog();
+    await new Promise((resolve) => setImmediate(resolve));
+    elements["import-open"].dispatch("click");
+    nav.dispatch("click", { target: { closest: () => ({ dataset: { importTab: `${service}-account` } }) } });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(content.innerHTML, new RegExp(`data-playlist-action="${service}"`));
+    assert.match(content.innerHTML, /aria-label="Refresh Favourites"/);
+    const clickRefresh = () => body.dispatch("click", {
+      target: { closest: (selector) => selector === "[data-playlist-action]"
+        ? { disabled: false, dataset: { playlistAction: service, playlistId: "playlist1" } } : null },
+    });
+    clickRefresh();
+    await Promise.resolve();
+    assert.equal(elements["confirm-dialog"].open, true);
+    assert.match(elements["confirm-message"].textContent, /Artist - New/);
+    assert.match(elements["confirm-message"].textContent, /Artist - Old/);
+    assert.match(elements["confirm-message"].textContent, /stay in your library/);
+    elements["confirm-cancel"].dispatch("click");
+    await new Promise((resolve) => setTimeout(resolve, 230));
+    assert.ok(!context.actions.some((action) => Array.isArray(action) && action[0] === "applyPlaylistRefresh"));
+
+    clickRefresh();
+    await Promise.resolve();
+    elements["confirm-accept"].dispatch("click");
+    await new Promise((resolve) => setTimeout(resolve, 230));
+    assert.deepEqual(context.actions.at(-1), ["applyPlaylistRefresh", "checked"]);
+
+    context.refreshPlan = { ...context.refreshPlan, legacyMatch: false, added: [], removed: [] };
+    clickRefresh();
+    await Promise.resolve();
+    assert.equal(context.notice, '"Favourites" is already up to date.');
+    assert.equal(elements["confirm-dialog"].open, false);
+  }
+});
+
+test("the active refresh action shows a loading state on its icon", async () => {
+  for (const service of ["spotify", "tidal"]) {
+    const { context, elements } = setup("desktop", 800);
+    const nav = elements["import-nav"] = new Element();
+    const { content } = accountContent();
+    const body = elements["import-body"];
+    body.querySelector = (selector) => selector === `#${service}-account-content` ? content : null;
+    const button = new Element();
+    button.dataset = { playlistAction: service, playlistId: "one", playlistActionState: "refresh" };
+    body.querySelectorAll = (selector) => selector === "[data-playlist-action]" ? [button] : [];
+    const account = {
+      id: "listener", name: "Listener",
+      playlists: [{ id: "one", name: "Mix", owner: "", tracks: 1 }],
+    };
+    context.playlistActions = { [service]: { one: "refresh" } };
+    if (service === "spotify") context.cachedAccount = account;
+    else {
+      context.state.tidalAuth = true;
+      context.tidalAccount = account;
+    }
+    let finish;
+    context.loadRefreshPlan = () => new Promise((resolve) => { finish = resolve; });
+    mountImportDialog();
+    await new Promise((resolve) => setImmediate(resolve));
+    elements["import-open"].dispatch("click");
+    nav.dispatch("click", { target: { closest: () => ({ dataset: { importTab: `${service}-account` } }) } });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(content.innerHTML, /aria-label="Refresh Mix"/);
+    body.dispatch("click", {
+      target: { closest: (selector) => selector === "[data-playlist-action]" ? button : null },
+    });
+    assert.equal(button.classList.contains("is-refreshing"), true);
+    assert.equal(button["aria-busy"], "true");
+    assert.equal(button.disabled, true);
+    finish(null);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(button.classList.contains("is-refreshing"), false);
+    assert.equal(button["aria-busy"], undefined);
+    assert.equal(button.disabled, false);
+  }
+});
+
+test("account playlist actions follow imports, deletions and ambiguous matches", async () => {
+  for (const service of ["spotify", "tidal"]) {
+    const { context, elements } = setup("desktop", 800);
+    const nav = elements["import-nav"] = new Element();
+    const { content } = accountContent();
+    const body = elements["import-body"];
+    body.querySelector = (selector) => selector === `#${service}-account-content` ? content : null;
+    const account = {
+      id: "listener", name: "Listener", playlists: [
+        { id: "new", name: "New", owner: "Listener", tracks: 1 },
+        { id: "old", name: "Old", owner: "Listener", tracks: 1 },
+        { id: "unclear", name: "Unclear", owner: "Listener", tracks: 1 },
+      ],
+    };
+    const statuses = { new: "download", old: "refresh", unclear: "ambiguous" };
+    context.playlistActions = { [service]: statuses };
+    context.service = service;
+    if (service === "spotify") context.cachedAccount = account;
+    else {
+      context.state.tidalAuth = true;
+      context.tidalAccount = account;
+    }
+    let finishImport;
+    context.onImport = () => new Promise((resolve) => {
+      finishImport = () => {
+        statuses.new = "refresh";
+        context.state.playlists = [{ id: "new" }];
+        context.subscribers.forEach((handler) => handler());
+        resolve();
+      };
+    });
+    mountImportDialog();
+    await new Promise((resolve) => setImmediate(resolve));
+    elements["import-open"].dispatch("click");
+    nav.dispatch("click", { target: { closest: () => ({ dataset: { importTab: `${service}-account` } }) } });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(content.innerHTML, /aria-label="Download New"/);
+    assert.match(content.innerHTML, /aria-label="Refresh Old"/);
+    assert.match(content.innerHTML, /Multiple Wave playlists match/);
+    assert.match(content.innerHTML, /data-playlist-action-state="ambiguous"[^>]+ disabled/);
+    assert.doesNotMatch(content.innerHTML, /<button class="import-row"[^>]+data-(spotify|tidal)-playlist/);
+
+    const click = (id) => body.dispatch("click", {
+      target: { closest: (selector) => selector === "[data-playlist-action]"
+        ? { disabled: false, dataset: { playlistAction: service, playlistId: id } } : null },
+    });
+    click("unclear");
+    assert.ok(!context.actions.some((action) => Array.isArray(action) && action[0] === "planLink"));
+    click("new");
+    click("new");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(context.actions.filter((action) => Array.isArray(action) && action[0] === "planLink").length, 1);
+    finishImport();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(content.innerHTML, /aria-label="Refresh New"/);
+
+    statuses.old = "download";
+    context.state.playlists = [];
+    context.subscribers.forEach((handler) => handler());
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(content.innerHTML, /aria-label="Download Old"/);
+  }
+});
+
+test("linking a legacy playlist rechecks both account views", async () => {
+  const { context, elements } = setup("desktop", 800);
+  const nav = elements["import-nav"] = new Element();
+  const spotifyContent = accountContent().content;
+  const tidalContent = accountContent().content;
+  const body = elements["import-body"];
+  body.querySelector = (selector) => selector === "#spotify-account-content" ? spotifyContent
+    : selector === "#tidal-account-content" ? tidalContent : null;
+  context.cachedAccount = {
+    id: "listener", name: "Listener", playlists: [{ id: "one", name: "Mix", owner: "", tracks: 1 }],
+  };
+  context.state.tidalAuth = true;
+  context.tidalAccount = {
+    id: "listener", name: "Listener", playlists: [{ id: "two", name: "Mix", owner: "", tracks: 1 }],
+  };
+  let linked = false;
+  context.checkPlaylistActions = (service, playlists) => playlists.map((playlist) =>
+    playlist.id === "liked-songs" || (service === "tidal" && linked) ? "download" : "refresh");
+  context.refreshPlan = {
+    token: "legacy", playlistName: "Mix", legacyMatch: true,
+    added: [], removed: [], reordered: false, waiting: 0,
+  };
+  mountImportDialog();
+  await new Promise((resolve) => setImmediate(resolve));
+  elements["import-open"].dispatch("click");
+  nav.dispatch("click", { target: { closest: () => ({ dataset: { importTab: "tidal-account" } }) } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(tidalContent.innerHTML, /aria-label="Refresh Mix"/);
+  body.dispatch("click", {
+    target: { closest: (selector) => selector === "[data-playlist-action]"
+      ? { disabled: false, dataset: { playlistAction: "spotify", playlistId: "one" } } : null },
+  });
+  await Promise.resolve();
+  linked = true;
+  elements["confirm-accept"].dispatch("click");
+  await new Promise((resolve) => setTimeout(resolve, 230));
+  assert.match(tidalContent.innerHTML, /aria-label="Download Mix"/);
+});
+
+test("Liked Songs changes from download to refresh for the signed-in account", async () => {
+  const { context, elements } = setup("desktop", 800);
+  const nav = elements["import-nav"] = new Element();
+  const { content } = accountContent();
+  const body = elements["import-body"];
+  body.querySelector = (selector) => selector === "#spotify-account-content" ? content : null;
+  context.cachedAccount = { id: "first", name: "First", playlists: [] };
+  context.service = "spotify";
+  let downloaded = false;
+  context.checkPlaylistActions = (_service, playlists) => playlists.map((playlist) =>
+    playlist.accountId === "first" && downloaded ? "refresh" : "download");
+  context.onImport = () => {
+    downloaded = true;
+    context.state.playlists = [{ id: "liked" }];
+    context.subscribers.forEach((handler) => handler());
+  };
+  context.refreshPlan = {
+    token: "liked-refresh", playlistName: "Liked Songs", legacyMatch: false,
+    added: ["Artist - New"], removed: ["Artist - Old"], reordered: false, waiting: 0,
+  };
+  mountImportDialog();
+  await new Promise((resolve) => setImmediate(resolve));
+  elements["import-open"].dispatch("click");
+  nav.dispatch("click", { target: { closest: () => ({ dataset: { importTab: "spotify-account" } }) } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(content.innerHTML, /aria-label="Download Liked Songs"/);
+  const click = () => body.dispatch("click", {
+    target: { closest: (selector) => selector === "[data-playlist-action]"
+      ? { disabled: false, dataset: { playlistAction: "spotify", playlistId: "liked-songs" } } : null },
+  });
+  click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(context.actions.slice(-2), [
+    ["planLink", "spotify:collection:tracks"], ["importLink", "spotify:collection:tracks", false],
+  ]);
+  assert.match(content.innerHTML, /aria-label="Refresh Liked Songs"/);
+  click();
+  await Promise.resolve();
+  assert.deepEqual(context.actions.at(-1), ["planPlaylistRefresh", "spotify", "liked-songs", "first"]);
+  assert.match(elements["confirm-message"].textContent, /Artist - Old/);
+  elements["confirm-accept"].dispatch("click");
+  await new Promise((resolve) => setTimeout(resolve, 230));
+  assert.deepEqual(context.actions.at(-1), ["applyPlaylistRefresh", "liked-refresh"]);
+
+  context.account = { id: "second", name: "Second", playlists: [] };
+  clickImport(elements, "spotify-account-refresh");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(content.innerHTML, /aria-label="Download Liked Songs"/);
+});
+
+test("outdated playlist status checks cannot overwrite newer results", async () => {
+  for (const service of ["spotify", "tidal"]) {
+    const { context, elements } = setup("desktop", 800);
+    const nav = elements["import-nav"] = new Element();
+    const { content } = accountContent();
+    elements["import-body"].querySelector = (selector) => selector === `#${service}-account-content` ? content : null;
+    const account = {
+      id: "listener", name: "Listener",
+      playlists: [{ id: "one", name: "Mix", owner: "Listener", tracks: 1 }],
+    };
+    const pending = [];
+    context.checkPlaylistActions = (_service, playlists) => new Promise((resolve) => pending.push({ resolve, count: playlists.length }));
+    if (service === "spotify") context.cachedAccount = account;
+    else {
+      context.state.tidalAuth = true;
+      context.tidalAccount = account;
+    }
+    mountImportDialog();
+    await new Promise((resolve) => setImmediate(resolve));
+    elements["import-open"].dispatch("click");
+    nav.dispatch("click", { target: { closest: () => ({ dataset: { importTab: `${service}-account` } }) } });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(content.innerHTML, /data-playlist-action-state="checking"[^>]+ disabled/);
+    const older = pending.at(-1);
+    context.state.playlists = [{ id: "local" }];
+    context.subscribers.forEach((handler) => handler());
+    const newer = pending.at(-1);
+    assert.notEqual(newer, older);
+    newer.resolve(Array(newer.count).fill("refresh"));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(content.innerHTML, /aria-label="Refresh Mix"/);
+    older.resolve(Array(older.count).fill("download"));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(content.innerHTML, /aria-label="Refresh Mix"/);
   }
 });
 

@@ -343,7 +343,7 @@ fn fill_phone(
 }
 
 #[cfg(target_os = "android")]
-fn run_phone(app: &AppHandle, playlist_id: &str, entry_ids: &[String]) -> Result<ImportOutcome, String> {
+pub(crate) fn run_phone(app: &AppHandle, playlist_id: &str, entry_ids: &[String]) -> Result<ImportOutcome, String> {
     use tauri::Emitter;
     static DOWNLOAD: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _download = DOWNLOAD.try_lock().map_err(|_| "Another playlist is already downloading.")?;

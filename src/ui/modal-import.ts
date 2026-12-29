@@ -7,6 +7,7 @@ import { remainingLabel } from "../lib/progress";
 import { scoreItems, type FieldsOf } from "../lib/search";
 import {
   collectionById,
+  applyPlaylistRefresh,
   cancelSpotifySignIn,
   connectSpotify,
   fetchCovers,
@@ -30,6 +31,8 @@ import {
   openImportLog,
   openSpotifyConfig,
   planLink,
+  planPlaylistRefresh,
+  playlistImportActions,
   refreshDeezerStatus,
   refreshSpotifyStatus,
   refreshTidalAuthStatus,
@@ -49,8 +52,10 @@ import type {
   Collection,
   ImportPlan,
   ImportProgress,
+  PlaylistImportAction,
   SearchAlgorithm,
   SpotifyAccount,
+  SpotifyPlaylist,
   TidalAccount,
   TidalQuality,
 } from "../types";
@@ -66,6 +71,7 @@ import { createSelector } from "./selector";
 import { pathLinkHtml } from "./path-links";
 
 const DIALOG_MS = 220;
+const LIKED_SONGS_ID = "liked-songs";
 const IMPORT_TABS = ["local", "link", "spotify-account", "tidal-account", "spotify-setup", "tidal-setup", "tools"] as const;
 type ImportTab = typeof IMPORT_TABS[number];
 
@@ -104,6 +110,20 @@ function playlistDetails(tracks?: number | null, durationMs?: number | null, own
     tracks == null ? "Song count unavailable" : `${tracks} ${tracks === 1 ? "song" : "songs"}`,
     durationMs == null ? "Duration unavailable" : formatTotalDuration(durationMs),
   ].filter(Boolean).join(" · ");
+}
+
+function accountPlaylistRow(service: "spotify" | "tidal", playlist: SpotifyPlaylist, action?: PlaylistImportAction): string {
+  const details = playlistDetails(playlist.tracks, playlist.durationMs, playlist.owner);
+  const label = action === "refresh" ? `Refresh ${playlist.name}`
+    : action === "download" ? `Download ${playlist.name}`
+    : action === "ambiguous" ? `Cannot determine which Wave playlist matches ${playlist.name}`
+    : `Checking ${playlist.name}`;
+  return `<div class="account-playlist-row">
+    <div class="import-row">
+      <span class="import-row-text"><span class="import-row-label">${escapeHtml(playlist.name)}</span><span class="import-row-hint">${escapeHtml(details)}</span>${action === "ambiguous" ? `<span class="import-row-hint">Multiple Wave playlists match. Rename or remove the extra playlists.</span>` : ""}</span>
+    </div>
+    <button class="spotify-account-action account-playlist-action" type="button" data-playlist-action="${service}" data-playlist-id="${escapeHtml(playlist.id)}" data-playlist-action-state="${action ?? "checking"}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}"${action === "download" || action === "refresh" ? "" : " disabled"}>${iconMarkup(action === "download" ? "download" : "refresh")}</button>
+  </div>`;
 }
 
 function spotifyAvatar(url?: string | null): string | null {
@@ -207,6 +227,18 @@ export function mountImportDialog(): void {
   let authBusy = false;
   let authMessage = "";
   let authRevision = 0;
+  let playlistActionBusy = false;
+  let refreshingPlaylist: { service: "spotify" | "tidal"; id: string } | null = null;
+  const playlistActions: Record<"spotify" | "tidal", {
+    account: SpotifyAccount | null | undefined;
+    local: AppState["playlists"] | null;
+    values: Map<string, PlaylistImportAction>;
+    error: string;
+    revision: number;
+  }> = {
+    spotify: { account: undefined, local: null, values: new Map(), error: "", revision: 0 },
+    tidal: { account: undefined, local: null, values: new Map(), error: "", revision: 0 },
+  };
   let lowBitrate: "96" | "320" = getState().settings.tidalQuality === "low96" ? "96" : "320";
   let qualityPending = 0;
   let qualitySave: Promise<boolean> = Promise.resolve(true);
@@ -221,9 +253,47 @@ export function mountImportDialog(): void {
     dialog.style.transformOrigin = `${x}px ${y}px`;
   };
 
+  const checkPlaylistActions = (service: "spotify" | "tidal", force = false): void => {
+    const status = playlistActions[service];
+    const account = service === "spotify" ? spotifyAccount : tidalAccount;
+    const local = getState().playlists;
+    if (!force && status.account === account && status.local === local) return;
+    status.account = account;
+    status.local = local;
+    status.values.clear();
+    status.error = "";
+    const revision = ++status.revision;
+    if (service === "spotify") renderedAccount = null;
+    else renderedTidalState = "";
+    if (!account) return;
+    const playlists: { id: string; name: string; accountId?: string }[] = account.playlists.map(({ id, name }) => ({ id, name }));
+    if (service === "spotify") playlists.unshift({ id: LIKED_SONGS_ID, name: "Liked Songs", accountId: account.id });
+    if (!playlists.length) return;
+    void playlistImportActions(service, playlists).then((actions) => {
+      if (status.revision !== revision || status.account !== account || getState().playlists !== local) return;
+      if (actions.length !== playlists.length || actions.some((action) => !["download", "refresh", "ambiguous"].includes(action))) {
+        throw new Error("The playlist check returned an unexpected result.");
+      }
+      status.values = new Map(playlists.map((playlist, index) => [playlist.id, actions[index]]));
+    }).catch((error: unknown) => {
+      if (status.revision !== revision || status.account !== account || getState().playlists !== local) return;
+      status.error = `Could not check imported playlists: ${error instanceof Error ? error.message : String(error)}. Refresh the account to try again.`;
+    }).finally(() => {
+      if (status.revision !== revision || status.account !== account || getState().playlists !== local) return;
+      if (service === "spotify") {
+        renderedAccount = null;
+        paintAccount();
+      } else {
+        renderedTidalState = "";
+        paintTidalAccount();
+      }
+    });
+  };
+
   const paintTidalAccount = (): void => {
     const content = body.querySelector<HTMLElement>("#tidal-account-content");
     if (!content) return;
+    checkPlaylistActions("tidal");
     const view = `${getState().tidalAuth === true}:${tidalAccountRevision}:${tidalAccountLoading}:${tidalAccountError}`;
     if (renderedTidalContent === content && renderedTidalState === view) {
       paintAccountProgress();
@@ -243,14 +313,10 @@ export function mountImportDialog(): void {
         </div><div class="spotify-account-controls">${accountAction("tidal-account-refresh", "refresh", "Refresh playlists")}</div></div>
         ${tidalAccountLoading ? `<p class="import-hint" role="status">Refreshing playlists...</p>` : ""}
         ${tidalAccountError ? `<p class="import-hint" role="alert">${escapeHtml(tidalAccountError)}</p>` : ""}
+        ${playlistActions.tidal.error ? `<p class="import-hint" role="alert">${escapeHtml(playlistActions.tidal.error)}</p>` : ""}
         <h3 class="import-title spotify-playlists-title">Playlists</h3>
         <p class="import-hint">Downloads use the Tidal audio quality selected under Link.</p>
-        ${count ? `<div class="import-group">${account.playlists.map((playlist) => {
-          const details = playlistDetails(playlist.tracks, playlist.durationMs, playlist.owner);
-          return `<button class="import-row" type="button" data-tidal-playlist="${escapeHtml(playlist.id)}">
-            <span class="import-row-text"><span class="import-row-label">${escapeHtml(playlist.name)}</span><span class="import-row-hint">${escapeHtml(details)}</span></span>
-            <span class="settings-category-chevron" aria-hidden="true"></span></button>`;
-        }).join("")}</div>` : `<p class="import-hint">No playlists found on this account.</p>`}`;
+        ${count ? `<div class="import-group">${account.playlists.map((playlist) => accountPlaylistRow("tidal", playlist, playlistActions.tidal.values.get(playlist.id))).join("")}</div>` : `<p class="import-hint">No playlists found on this account.</p>`}`;
       const refresh = content.querySelector<HTMLButtonElement>('[data-import="tidal-account-refresh"]');
       if (refresh) refresh.disabled = tidalAccountLoading;
     } else if (tidalAccountLoading) {
@@ -264,6 +330,7 @@ export function mountImportDialog(): void {
 
   const refreshTidalAccount = async (): Promise<void> => {
     if (tidalAccountLoading || authBusy || getState().tidalAuth !== true) return;
+    checkPlaylistActions("tidal", true);
     const revision = ++tidalAccountRevision;
     tidalAccountLoading = true;
     tidalAccountError = "";
@@ -286,6 +353,7 @@ export function mountImportDialog(): void {
   const paintAccount = (): void => {
     const content = body.querySelector<HTMLElement>("#spotify-account-content");
     if (!content) return;
+    checkPlaylistActions("spotify");
     if (spotifyAccount) {
       const account = spotifyAccount;
       const count = account.playlists.length;
@@ -303,18 +371,13 @@ export function mountImportDialog(): void {
           ${accountAction("spotify-account-sign-out", "close", "Sign out of Spotify")}</div></div>
           <p class="import-hint spotify-account-status" data-spotify-account-status></p>
           <div class="spotify-account-refreshing" data-spotify-account-refreshing role="status" aria-label="Refreshing playlists" hidden><span class="spotify-account-spinner" aria-hidden="true"></span></div>
-          <div class="import-group spotify-liked-songs"><button class="import-row" type="button" data-spotify-liked>
-            <span class="import-row-text"><span class="import-row-label">Liked Songs</span><span class="import-row-hint">${escapeHtml(playlistDetails(account.likedSongs?.tracks, account.likedSongs?.durationMs))}</span></span>
-            <span class="settings-category-chevron" aria-hidden="true"></span>
-          </button></div>
+          <div class="import-group spotify-liked-songs">${accountPlaylistRow("spotify", {
+            id: LIKED_SONGS_ID, name: "Liked Songs", owner: "",
+            tracks: account.likedSongs?.tracks ?? null, durationMs: account.likedSongs?.durationMs,
+          }, playlistActions.spotify.values.get(LIKED_SONGS_ID))}</div>
           <h3 class="import-title spotify-playlists-title">Playlists</h3>
-          ${count ? `<div class="import-group">${account.playlists.map((playlist) => {
-            const details = playlistDetails(playlist.tracks, playlist.durationMs, playlist.owner);
-            return `<button class="import-row" type="button" data-spotify-playlist="${escapeHtml(playlist.id)}">
-              <span class="import-row-text"><span class="import-row-label">${escapeHtml(playlist.name)}</span><span class="import-row-hint">${escapeHtml(details)}</span></span>
-              <span class="settings-category-chevron" aria-hidden="true"></span>
-            </button>`;
-          }).join("")}</div>` : `<p class="import-hint">No playlists found on this account.</p>`}`;
+          ${playlistActions.spotify.error ? `<p class="import-hint" role="alert">${escapeHtml(playlistActions.spotify.error)}</p>` : ""}
+          ${count ? `<div class="import-group">${account.playlists.map((playlist) => accountPlaylistRow("spotify", playlist, playlistActions.spotify.values.get(playlist.id))).join("")}</div>` : `<p class="import-hint">No playlists found on this account.</p>`}`;
         content.querySelector<HTMLImageElement>("[data-spotify-avatar]")?.addEventListener("error", (event) => {
           (event.currentTarget as HTMLImageElement).remove();
         }, { once: true });
@@ -366,17 +429,21 @@ export function mountImportDialog(): void {
     const state = getState();
     const progress = body.querySelector<HTMLElement>("#spotify-account-progress");
     if (progress) progress.innerHTML = state.importing ? progressHtml(state.importing) : "";
-    body.querySelectorAll<HTMLButtonElement>("[data-spotify-playlist], [data-spotify-liked]").forEach((button) => {
-      button.disabled = jobRunning(state.importing);
-    });
     const tidalProgress = body.querySelector<HTMLElement>("#tidal-account-progress");
     if (tidalProgress) tidalProgress.innerHTML = state.importing ? progressHtml(state.importing) : "";
-    body.querySelectorAll<HTMLButtonElement>("[data-tidal-playlist]").forEach((button) => {
-      button.disabled = jobRunning(state.importing);
+    body.querySelectorAll<HTMLButtonElement>("[data-playlist-action]").forEach((button) => {
+      const refreshing = refreshingPlaylist !== null && button.dataset.playlistAction === refreshingPlaylist.service
+        && button.dataset.playlistId === refreshingPlaylist.id;
+      button.classList.toggle("is-refreshing", refreshing);
+      if (refreshing) button.setAttribute("aria-busy", "true");
+      else button.removeAttribute("aria-busy");
+      button.disabled = !["download", "refresh"].includes(button.dataset.playlistActionState ?? "")
+        || playlistActionBusy || jobRunning(state.importing) || jobRunning(state.downloadProgress);
     });
   };
 
   const refreshAccount = async (connect = false): Promise<void> => {
+    checkPlaylistActions("spotify", true);
     const revision = ++accountRevision;
     accountLoading = true;
     accountConnecting = connect;
@@ -906,6 +973,8 @@ export function mountImportDialog(): void {
     authMessage = "";
     closeCombo(true);
     bitratePicker.close();
+    playlistActions.spotify.account = undefined;
+    playlistActions.tidal.account = undefined;
     render();
     // Start collapsed, then let the stylesheet play it in.
     dialog.classList.add("is-closed");
@@ -1009,6 +1078,67 @@ export function mountImportDialog(): void {
   const askWithoutClosing = <T>(ask: () => Promise<T>): Promise<T> =>
     withOverlayOpen(dialog, close, ask, "modal");
 
+  const recheckPlaylistActions = (): void => {
+    checkPlaylistActions("spotify", true);
+    checkPlaylistActions("tidal", true);
+    paintAccount();
+    paintTidalAccount();
+  };
+
+  const refreshPlaylist = async (service: "spotify" | "tidal", id: string): Promise<void> => {
+    if (playlistActionBusy) return;
+    playlistActionBusy = true;
+    refreshingPlaylist = { service, id };
+    paintAccountProgress();
+    try {
+      const plan = await planPlaylistRefresh(service, id, service === "spotify" && id === LIKED_SONGS_ID ? spotifyAccount?.id : undefined);
+      if (!plan) return;
+      const changed = plan.added.length > 0 || plan.removed.length > 0 || plan.reordered || plan.waiting > 0;
+      if (!changed && !plan.legacyMatch) {
+        setNotice(`"${plan.playlistName}" is already up to date.`);
+        return;
+      }
+      const summary = (songs: string[], action: string): string => songs.length
+        ? `${songs.length} ${songs.length === 1 ? "song" : "songs"} to ${action}: ${songs.slice(0, 3).join(", ")}${songs.length > 3 ? ", ..." : ""}.`
+        : "";
+      const message = [
+        plan.legacyMatch ? `Use the existing Wave playlist "${plan.playlistName}" for this ${service === "spotify" ? "Spotify" : "Tidal"} playlist?` : `Update "${plan.playlistName}"?`,
+        summary(plan.added, "add"),
+        summary(plan.removed, "remove"),
+        plan.reordered ? "The song order will be updated." : "",
+        plan.waiting ? `${plan.waiting} waiting ${plan.waiting === 1 ? "song" : "songs"} will be retried.` : "",
+        plan.removed.length ? "Removed songs stay in your library." : "",
+        !changed ? "There are no song changes." : "",
+      ].filter(Boolean).join(" ");
+      const confirmed = await askWithoutClosing(() => confirmDialog({
+        title: "Refresh playlist",
+        message,
+        confirmLabel: changed ? "Update playlist" : "Link playlist",
+      }));
+      if (confirmed) await applyPlaylistRefresh(plan.token);
+    } finally {
+      playlistActionBusy = false;
+      refreshingPlaylist = null;
+      recheckPlaylistActions();
+      paintAccountProgress();
+    }
+  };
+
+  const downloadAccountPlaylist = async (service: "spotify" | "tidal", id: string): Promise<void> => {
+    if (playlistActionBusy) return;
+    playlistActionBusy = true;
+    paintAccountProgress();
+    try {
+      const url = service === "tidal" ? `tidal:account-playlist:${id}`
+        : id === LIKED_SONGS_ID ? "spotify:collection:tracks" : `https://open.spotify.com/playlist/${id}`;
+      await startLinkImport(url);
+    } finally {
+      playlistActionBusy = false;
+      recheckPlaylistActions();
+      paintAccountProgress();
+    }
+  };
+
   const runTidalAuth = async (action: "start" | "finish" | "sign-out"): Promise<void> => {
     if (authBusy) return;
     const redirect = body.querySelector<HTMLInputElement>("#tidal-auth-redirect");
@@ -1074,23 +1204,15 @@ export function mountImportDialog(): void {
   body.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
 
-    const liked = target.closest<HTMLButtonElement>("[data-spotify-liked]");
-    if (liked && !liked.disabled && spotifyAccount) {
-      void startLinkImport("spotify:collection:tracks");
-      return;
-    }
-
-    const playlist = target.closest<HTMLButtonElement>("[data-spotify-playlist]");
-    const playlistId = playlist?.dataset.spotifyPlaylist;
-    if (playlistId && !playlist?.disabled && spotifyAccount?.playlists.some((item) => item.id === playlistId)) {
-      void startLinkImport(`https://open.spotify.com/playlist/${playlistId}`);
-      return;
-    }
-
-    const tidalPlaylist = target.closest<HTMLButtonElement>("[data-tidal-playlist]");
-    const tidalPlaylistId = tidalPlaylist?.dataset.tidalPlaylist;
-    if (tidalPlaylistId && !tidalPlaylist?.disabled && tidalAccount?.playlists.some((item) => item.id === tidalPlaylistId)) {
-      void startLinkImport(`tidal:account-playlist:${tidalPlaylistId}`);
+    const actionButton = target.closest<HTMLButtonElement>("[data-playlist-action]");
+    const service = actionButton?.dataset.playlistAction;
+    const id = actionButton?.dataset.playlistId;
+    const account = service === "spotify" ? spotifyAccount : service === "tidal" ? tidalAccount : null;
+    if (actionButton && !actionButton.disabled && id && (service === "spotify" || service === "tidal")
+      && (account?.playlists.some((playlist) => playlist.id === id) || (service === "spotify" && !!account && id === LIKED_SONGS_ID))) {
+      const action = playlistActions[service].values.get(id);
+      if (action === "refresh") void refreshPlaylist(service, id);
+      else if (action === "download") void downloadAccountPlaylist(service, id);
       return;
     }
 
@@ -1518,6 +1640,7 @@ export function mountImportDialog(): void {
     }
     if (dialog.open && !dialog.classList.contains("is-closed")) {
       paintLink();
+      paintAccount();
       paintTidalAccount();
       if (selectedTab === "tidal-account" && getState().tidalAuth === true && !tidalAccount && !tidalAccountError) {
         void refreshTidalAccount();

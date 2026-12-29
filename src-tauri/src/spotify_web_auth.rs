@@ -77,6 +77,10 @@ pub fn account_session(app: &AppHandle) -> Result<(u64, Option<String>), String>
     Ok((*revision, read(app)?))
 }
 
+pub(crate) fn session_is_current(expected: u64) -> bool {
+    *SESSION_REVISION.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) == expected
+}
+
 fn can_save_renewed_cookie(revision: u64, expected: u64, current: Option<&str>, previous: &str) -> bool {
     revision == expected && current == Some(previous)
 }

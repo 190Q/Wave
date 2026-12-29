@@ -182,9 +182,18 @@ impl WebClient {
     }
 
     pub async fn playlist(&self, id: &str) -> Result<(String, Vec<TrackMeta>), String> {
+        self.read_playlist(id, false).await
+    }
+
+    pub async fn playlist_for_refresh(&self, id: &str) -> Result<(String, Vec<TrackMeta>), String> {
+        self.read_playlist(id, true).await
+    }
+
+    async fn read_playlist(&self, id: &str, strict: bool) -> Result<(String, Vec<TrackMeta>), String> {
         let mut offset = 0;
         let mut tracks = Vec::new();
         let mut name = String::new();
+        let mut previous_total = None;
         loop {
             let body = self.playlist_page(id, offset).await?;
             let playlist = &body["data"]["playlistV2"];
@@ -192,26 +201,11 @@ impl WebClient {
                 name = playlist["name"].as_str().filter(|value| !value.is_empty())
                     .ok_or("Spotify could not find that playlist. Sign in if it is private.")?.to_string();
             }
-            let content = &playlist["content"];
-            let items = content["items"].as_array().ok_or("Spotify returned an incomplete playlist.")?;
-            let total = content["totalCount"].as_u64()
-                .ok_or("Spotify did not provide the playlist size.")? as usize;
-            for item in items {
-                let data = &item["itemV2"]["data"];
-                if data["uri"].as_str().is_some_and(|uri| uri.starts_with("spotify:track:")) {
-                    tracks.push(normalise_track(data)
-                        .ok_or("Spotify returned incomplete track metadata. Try again.")?);
-                }
-            }
-            offset += items.len();
-            if offset >= total {
-                break;
-            }
-            if items.is_empty() {
-                return Err("Spotify returned an incomplete playlist. Try again.".to_string());
+            match append_playlist_page(&playlist["content"], offset, strict, &mut previous_total, &mut tracks)? {
+                Some(next) => offset = next,
+                None => return Ok((name, tracks)),
             }
         }
-        Ok((name, tracks))
     }
 
     async fn liked_songs_page(&self, offset: usize) -> Result<Value, String> {
@@ -263,11 +257,15 @@ impl WebClient {
             .ok_or_else(|| "Spotify could not find that track or its metadata.".to_string())
     }
 
+    pub async fn account_id(&self) -> Result<String, String> {
+        let body = self.query("profileAttributes", json!({})).await?;
+        profile_id(&body["data"]["me"]["profile"]).map(str::to_string)
+    }
+
     pub async fn account(&self) -> Result<SpotifyAccount, String> {
         let body = self.query("profileAttributes", json!({})).await?;
         let profile = &body["data"]["me"]["profile"];
-        let id = profile["username"].as_str().filter(|value| !value.is_empty())
-            .ok_or("Spotify returned no account name. Sign in again.")?.to_string();
+        let id = profile_id(profile)?.to_string();
         let name = profile["name"].as_str().filter(|value| !value.is_empty()).unwrap_or(&id).to_string();
         let avatar_url = profile_avatar(profile);
         let mut playlists = Vec::new();
@@ -301,6 +299,45 @@ impl WebClient {
         });
         Ok(SpotifyAccount { id, name, avatar_url, liked_songs, playlists })
     }
+}
+
+fn profile_id(profile: &Value) -> Result<&str, String> {
+    profile["username"].as_str().filter(|value| !value.is_empty())
+        .ok_or_else(|| "Spotify returned no account name. Sign in again.".to_string())
+}
+
+fn append_playlist_page(
+    page: &Value,
+    offset: usize,
+    strict: bool,
+    previous_total: &mut Option<usize>,
+    tracks: &mut Vec<TrackMeta>,
+) -> Result<Option<usize>, String> {
+    let items = page["items"].as_array().ok_or("Spotify returned an incomplete playlist.")?;
+    let total = page["totalCount"].as_u64().and_then(|value| usize::try_from(value).ok())
+        .ok_or("Spotify did not provide the playlist size.")?;
+    if strict && previous_total.is_some_and(|previous| previous != total) {
+        return Err("Spotify playlist changed while it was being read. Try again.".to_string());
+    }
+    *previous_total = Some(total);
+    let next = offset.checked_add(items.len()).ok_or("Invalid Spotify playlist page.")?;
+    if (strict && next > total) || (items.is_empty() && next < total) {
+        return Err("Spotify returned an incomplete playlist. Try again.".to_string());
+    }
+    for item in items {
+        let wrapper = &item["itemV2"];
+        let data = &wrapper["data"];
+        let uri = data["uri"].as_str()
+            .or_else(|| if strict { wrapper["_uri"].as_str() } else { None })
+            .unwrap_or_default();
+        if uri.starts_with("spotify:track:") {
+            tracks.push(normalise_track(data)
+                .ok_or("Spotify returned incomplete track metadata. Try again.")?);
+        } else if strict && !uri.starts_with("spotify:episode:") && !uri.starts_with("spotify:local:") {
+            return Err("Spotify returned an unavailable playlist item. Try again later.".to_string());
+        }
+    }
+    Ok((next < total).then_some(next))
 }
 
 fn append_liked_songs_page(
@@ -493,6 +530,31 @@ mod tests {
         assert_eq!(track.duration_ms, Some(123000));
         assert_eq!(track.cover_url.as_deref(), Some("https://example.com/cover"));
         assert!(normalise_track(&json!({"name": "No artist"})).is_none());
+    }
+
+    #[test]
+    fn refresh_playlist_pages_reject_incomplete_and_changing_results() {
+        let first = json!({"totalCount": 2, "items": [
+            {"itemV2": {"_uri": "spotify:track:one", "data": {
+                "name": "Song", "artists": {"items": [{"profile": {"name": "Artist"}}]}
+            }}}
+        ]});
+        let last = json!({"totalCount": 2, "items": [{"itemV2": {"_uri": "spotify:episode:two"}}]});
+        let mut total = None;
+        let mut tracks = Vec::new();
+        assert_eq!(append_playlist_page(&first, 0, true, &mut total, &mut tracks).unwrap(), Some(1));
+        assert_eq!(append_playlist_page(&last, 1, true, &mut total, &mut tracks).unwrap(), None);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].title, "Song");
+        assert!(append_playlist_page(&json!({"totalCount": 3, "items": []}), 1, true, &mut total, &mut tracks).is_err());
+        assert!(append_playlist_page(&json!({"totalCount": 2, "items": []}), 1, true, &mut total, &mut tracks).is_err());
+        assert!(append_playlist_page(&json!({"totalCount": 1, "items": [{}]}), 0, true, &mut None, &mut Vec::new()).is_err());
+        assert!(append_playlist_page(&json!({"totalCount": 0, "items": [{}]}), 0, true, &mut None, &mut Vec::new()).is_err());
+        assert_eq!(append_playlist_page(&json!({"totalCount": 0, "items": []}), 0, true, &mut None, &mut Vec::new()).unwrap(), None);
+
+        let mut imported = Vec::new();
+        append_playlist_page(&first, 0, false, &mut None, &mut imported).unwrap();
+        assert!(imported.is_empty());
     }
 
     #[test]

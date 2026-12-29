@@ -29,14 +29,19 @@ struct Playlist {
 fn pages(mut get: impl FnMut(usize) -> Result<Value, String>) -> Result<Vec<Value>, String> {
     let mut offset = 0usize;
     let mut result = Vec::new();
+    let mut previous_total = None;
     loop {
         let page = get(offset)?;
         let items = page["items"].as_array().ok_or("Tidal returned an incomplete list.")?;
         let total = page["totalNumberOfItems"].as_u64()
             .and_then(|value| usize::try_from(value).ok())
             .ok_or("Tidal did not provide the list size.")?;
+        if previous_total.is_some_and(|previous| previous != total) {
+            return Err("The Tidal list changed while it was being read. Try again.".to_string());
+        }
+        previous_total = Some(total);
         let next = offset.checked_add(items.len()).ok_or("Tidal returned an invalid list.")?;
-        if items.is_empty() && next < total {
+        if next > total || (items.is_empty() && next < total) {
             return Err("Tidal returned an incomplete list. Try again.".to_string());
         }
         result.extend(items.iter().cloned());
@@ -131,7 +136,7 @@ fn track(item: &Value) -> Result<TrackMeta, String> {
     })
 }
 
-fn playlist_with(id: &str, mut get: impl FnMut(&str, &[(&str, &str)]) -> Result<Value, String>) -> Result<(Link, Skipped), String> {
+fn playlist_with(id: &str, allow_empty: bool, mut get: impl FnMut(&str, &[(&str, &str)]) -> Result<Value, String>) -> Result<(Link, Skipped), String> {
     if !valid_id(id) {
         return Err("That Tidal playlist has an invalid ID.".to_string());
     }
@@ -148,18 +153,28 @@ fn playlist_with(id: &str, mut get: impl FnMut(&str, &[(&str, &str)]) -> Result<
                 Ok(track) => tracks.push(track),
                 Err(_) => skipped.unavailable += 1,
             }
-        } else {
+        } else if item["type"].as_str().is_some_and(|kind| kind.eq_ignore_ascii_case("video")) || !allow_empty {
             skipped.non_track += 1;
+        } else {
+            skipped.unavailable += 1;
         }
     }
-    if tracks.is_empty() {
+    if tracks.is_empty() && !allow_empty {
         return Err("That Tidal playlist has no tracks available to import.".to_string());
     }
     Ok((Link { kind: Kind::Collection, id: id.to_string(), name, tracks }, skipped))
 }
 
 pub(crate) fn playlist(session: &Session, id: &str) -> Result<(Link, Skipped), String> {
-    playlist_with(id, |path, params| tidal_download::get(session, path, params))
+    playlist_with(id, false, |path, params| tidal_download::get(session, path, params))
+}
+
+pub(crate) fn playlist_for_refresh(session: &Session, id: &str) -> Result<Link, String> {
+    let (link, skipped) = playlist_with(id, true, |path, params| tidal_download::get(session, path, params))?;
+    if skipped.unavailable > 0 {
+        return Err("Tidal returned unavailable playlist songs. Try again later.".to_string());
+    }
+    Ok(link)
 }
 
 #[tauri::command]
@@ -200,6 +215,11 @@ mod tests {
         assert_eq!(account.playlists[1].id, "saved-2");
         assert_eq!(account.playlists[1].duration_ms, None);
         assert!(pages(|_| Ok(json!({"totalNumberOfItems": 1, "items": []}))).is_err());
+        assert!(pages(|offset| Ok(if offset == 0 {
+            json!({"totalNumberOfItems": 2, "items": [1]})
+        } else {
+            json!({"totalNumberOfItems": 1, "items": []})
+        })).is_err());
     }
 
     #[test]
@@ -209,7 +229,7 @@ mod tests {
             "album": {"title": "Album", "cover": "abc-def"},
             "duration": 180, "trackNumber": 2, "isrc": "GB123"
         }});
-        let (link, skipped) = playlist_with("private-1", |path, params| {
+        let (link, skipped) = playlist_with("private-1", false, |path, params| {
             if path == "/playlists/private-1" {
                 return Ok(json!({"title": "Private"}));
             }
@@ -229,6 +249,21 @@ mod tests {
         assert_eq!(link.tracks[0].tidal_id.as_deref(), Some("123"));
         assert_eq!(link.tracks[0].duration_ms, Some(180_000));
         assert_eq!(link.tracks[0].cover_url.as_deref(), Some("https://resources.tidal.com/images/abc/def/640x640.jpg"));
-        assert!(playlist_with("../bad", |_, _| panic!("invalid IDs must not be requested")).is_err());
+        assert!(playlist_with("../bad", false, |_, _| panic!("invalid IDs must not be requested")).is_err());
+    }
+
+    #[test]
+    fn refresh_can_read_empty_playlists_but_marks_unknown_items_unavailable() {
+        let (empty, skipped) = playlist_with("private-1", true, |path, _| {
+            Ok(if path == "/playlists/private-1" { json!({"title": "Empty"}) }
+                else { json!({"totalNumberOfItems": 0, "items": []}) })
+        }).unwrap();
+        assert!(empty.tracks.is_empty());
+        assert_eq!(skipped.unavailable, 0);
+        let (_, skipped) = playlist_with("private-1", true, |path, _| {
+            Ok(if path == "/playlists/private-1" { json!({"title": "Private"}) }
+                else { json!({"totalNumberOfItems": 1, "items": [{}]}) })
+        }).unwrap();
+        assert_eq!(skipped.unavailable, 1);
     }
 }

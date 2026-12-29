@@ -806,6 +806,18 @@ export interface SpotifyPlaylist extends SpotifyPlaylistSummary {
   owner: string;
 }
 
+export type PlaylistImportAction = "download" | "refresh" | "ambiguous";
+
+export interface PlaylistRefreshPlan {
+  token: string;
+  playlistName: string;
+  legacyMatch: boolean;
+  added: string[];
+  removed: string[];
+  reordered: boolean;
+  waiting: number;
+}
+
 /** What the backend reports about the Spotify credentials and the tools. */
 export interface SpotifyStatus {
   /** Where the config `.env` has to live. */

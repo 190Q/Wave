@@ -17,7 +17,7 @@ pub(crate) fn resolve(app: &AppHandle, url: &str, report: &mut Reporter) -> Resu
     } else {
         "Reading the playlist from Spotify."
     });
-    let (name, tracks) = tauri::async_runtime::block_on(async {
+    let (id, name, tracks) = tauri::async_runtime::block_on(async {
         let client = if reference.kind == RefKind::LikedSongs {
             crate::spotify_web_auth::saved_client(app).await?
                 .map(|(_, client)| client)
@@ -29,11 +29,17 @@ pub(crate) fn resolve(app: &AppHandle, url: &str, report: &mut Reporter) -> Resu
             }
         };
         match reference.kind {
-            RefKind::Playlist => client.playlist(&reference.id).await,
-            RefKind::LikedSongs => Ok(("Liked Songs".to_string(), client.liked_songs().await?)),
+            RefKind::Playlist => {
+                let (name, tracks) = client.playlist(&reference.id).await?;
+                Ok::<_, String>((reference.id.clone(), name, tracks))
+            }
+            RefKind::LikedSongs => {
+                let account = client.account_id().await?;
+                Ok((spotify::liked_songs_source_id(&account), "Liked Songs".to_string(), client.liked_songs().await?))
+            }
             RefKind::Track => {
                 let track = client.track(&reference.id).await?;
-                Ok((import_source::track_label(&track), vec![track]))
+                Ok((reference.id.clone(), import_source::track_label(&track), vec![track]))
             }
         }
     })?;
@@ -51,7 +57,7 @@ pub(crate) fn resolve(app: &AppHandle, url: &str, report: &mut Reporter) -> Resu
             RefKind::Playlist | RefKind::LikedSongs => Kind::Collection,
             RefKind::Track => Kind::Single,
         },
-        id: reference.id,
+        id,
         name,
         tracks,
     })

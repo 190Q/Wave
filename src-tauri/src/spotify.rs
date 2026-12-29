@@ -20,6 +20,11 @@ const AUTH_URL: &str = "https://accounts.spotify.com/authorize";
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 const API: &str = "https://api.spotify.com/v1";
 pub(crate) const LIKED_SONGS_URI: &str = "spotify:collection:tracks";
+pub(crate) const LIKED_SONGS_ID: &str = "liked-songs";
+
+pub(crate) fn liked_songs_source_id(account_id: &str) -> String {
+    format!("{LIKED_SONGS_ID}-{}", crate::source::encode(account_id))
+}
 
 /// The port the sign-in comes back on. Out of the way of anything registered,
 /// and below the ephemeral range so the OS will not hand it out from under us.
@@ -454,7 +459,7 @@ pub fn resolve_ref(input: &str) -> Result<SpotifyRef, String> {
     let trimmed = input.trim();
 
     if trimmed == LIKED_SONGS_URI {
-        return Ok(SpotifyRef { kind: RefKind::LikedSongs, id: "liked-songs".to_string() });
+        return Ok(SpotifyRef { kind: RefKind::LikedSongs, id: LIKED_SONGS_ID.to_string() });
     }
 
     for (needle, kind) in [("playlist", RefKind::Playlist), ("track", RefKind::Track)] {

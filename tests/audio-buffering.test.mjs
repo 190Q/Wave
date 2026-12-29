@@ -28,7 +28,11 @@ function environment(t) {
   let now = 0;
   globalThis.performance = { now: () => now };
   globalThis.document = { hidden: true, addEventListener() {} };
-  globalThis.window = { cancelAnimationFrame() {} };
+  globalThis.window = {
+    setInterval() { return 1; },
+    clearInterval() {},
+    cancelAnimationFrame() {},
+  };
   globalThis.requestAnimationFrame = () => 1;
   globalThis.HTMLMediaElement = { HAVE_METADATA: 1 };
   globalThis.Audio = class {

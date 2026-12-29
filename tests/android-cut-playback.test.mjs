@@ -4,13 +4,24 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 
 const visibilityListeners = [];
+const intervals = new Map();
+let intervalId = 0;
 globalThis.document = {
   hidden: false,
   addEventListener(type, listener) {
     if (type === "visibilitychange") visibilityListeners.push(listener);
   },
 };
-globalThis.window = { setTimeout, clearTimeout, cancelAnimationFrame() {} };
+globalThis.window = {
+  setTimeout,
+  clearTimeout,
+  setInterval(callback) {
+    intervals.set(++intervalId, callback);
+    return intervalId;
+  },
+  clearInterval(id) { intervals.delete(id); },
+  cancelAnimationFrame() {},
+};
 globalThis.requestAnimationFrame = () => 1;
 globalThis.Audio = class {
   paused = true;
@@ -67,6 +78,7 @@ test("cut tracks use scheduled foreground audio and restore the native queue", a
   const messages = [];
   let paused = 0;
   let states = 0;
+  let updates = 0;
   const bridge = {
     onmessage: null,
     postMessage(data) {
@@ -80,6 +92,7 @@ test("cut tracks use scheduled foreground audio and restore the native queue", a
   const engine = new AndroidAudioEngine({ onPause: () => { paused += 1; } }, () => {}, () => "http://127.0.0.1:1234/source");
   await engine.connect();
   engine.onState(() => { states += 1; });
+  engine.onTimeUpdate(() => { updates += 1; });
   const queue = {
     type: "queue",
     tracks: [{ id: "edited", path: "/edited" }, { id: "native", path: "/native" }],
@@ -100,17 +113,22 @@ test("cut tracks use scheduled foreground audio and restore the native queue", a
   assert.equal(engine.durationMs, 7000);
   assert.equal(engine.positionMs, 1000);
   assert.deepEqual(context.nodes.map((node) => node.started), [[0, 1, 1], [1, 4, 3], [4, 8, 2]]);
+  context.currentTime = 1;
+  for (const callback of intervals.values()) callback();
+  assert.equal(engine.positionMs, 2000);
+  assert.equal(updates, 1);
   bridge.emit({ type: "state", currentId: "old", path: "/old", playing: true });
   assert.equal(states, 0);
 
   engine.seek(5000);
   assert.equal(engine.positionMs, 5000);
-  assert.deepEqual(context.nodes.at(-1).started, [0, 8, 2]);
+  assert.deepEqual(context.nodes.at(-1).started, [1, 8, 2]);
   document.hidden = true;
   for (const listener of visibilityListeners) listener();
   assert.equal(engine.isPlaying, false);
   assert.equal(paused, 1);
   assert.ok(context.nodes.every((node) => node.stopped));
+  assert.equal(intervals.size, 0);
   document.hidden = false;
 
   const updated = { ...queue, playback: { ...queue.playback, cursor: 0 } };

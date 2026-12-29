@@ -6995,7 +6995,7 @@ dependencies = [
 
 [[package]]
 name = "wave"
-version = "2.4.2"
+version = "2.4.3"
 dependencies = [
  "async-trait",
  "base64 0.23.1",

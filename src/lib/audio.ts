@@ -25,6 +25,7 @@ export interface AudioEngineHandlers {
 }
 
 const REPORT_BUFFERING_MS = 250;
+const CUT_TIME_UPDATE_MS = 250;
 
 export interface LoadOptions {
   /** Start as soon as there is enough buffered to play. */
@@ -43,6 +44,7 @@ export interface LoadOptions {
 
 export interface CutPreviewHandlers {
   onLoaded?: () => void;
+  onTimeUpdate?: () => void;
   onEnded?: () => void;
   onError?: (error: Error) => void;
 }
@@ -65,6 +67,7 @@ export class CutAudioPreview {
   private playbackRate = 1;
   private startedAt: number | null = null;
   private wanted = false;
+  private timeUpdateTimer: number | null = null;
   private revision = 0;
   private loadRevision = 0;
   private loading: Promise<void> = Promise.resolve();
@@ -168,6 +171,7 @@ export class CutAudioPreview {
       if (!this.buffer) throw new Error("The audio preview is not loaded.");
       if (this.position >= this.durationMs) this.position = 0;
       this.schedule();
+      this.startTimeUpdates();
     } catch (reason) {
       if (revision === this.revision) this.pause();
       throw reason;
@@ -177,6 +181,7 @@ export class CutAudioPreview {
   pause(): void {
     this.position = this.positionMs;
     this.wanted = false;
+    this.stopTimeUpdates();
     this.stopNodes();
   }
 
@@ -192,6 +197,19 @@ export class CutAudioPreview {
     this.position = this.positionMs;
     this.playbackRate = rate;
     if (this.wanted && this.startedAt !== null) this.schedule();
+  }
+
+  private startTimeUpdates(): void {
+    if (!this.handlers.onTimeUpdate || this.timeUpdateTimer !== null) return;
+    this.timeUpdateTimer = window.setInterval(() => {
+      if (this.wanted) this.handlers.onTimeUpdate?.();
+    }, CUT_TIME_UPDATE_MS);
+  }
+
+  private stopTimeUpdates(): void {
+    if (this.timeUpdateTimer === null) return;
+    window.clearInterval(this.timeUpdateTimer);
+    this.timeUpdateTimer = null;
   }
 
   dispose(): void {
@@ -255,6 +273,7 @@ export class CutAudioPreview {
       this.position = this.durationMs;
       this.wanted = false;
       this.endedNaturally = true;
+      this.stopTimeUpdates();
       this.stopNodes();
       this.handlers.onEnded?.();
     };
@@ -388,6 +407,9 @@ export class AudioEngine {
       const element = this.el;
       try {
         const preview = new CutAudioPreview(element, {
+          onTimeUpdate: () => {
+            if (this.el === element) this.handleTimeUpdate();
+          },
           onLoaded: () => {
             if (this.el !== element) return;
             this.elementLoaded = true;

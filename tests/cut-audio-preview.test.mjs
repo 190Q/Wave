@@ -13,12 +13,14 @@ const vite = await createServer({
 });
 after(() => vite.close());
 
-const { CutAudioPreview } = await vite.ssrLoadModule("/src/lib/audio.ts");
+const { AudioEngine, CutAudioPreview } = await vite.ssrLoadModule("/src/lib/audio.ts");
 
 function environment(t) {
-  const originalContext = globalThis.AudioContext;
-  const originalFetch = globalThis.fetch;
+  const keys = ["AudioContext", "fetch", "window", "document", "Audio"];
+  const saved = new Map(keys.map((key) => [key, globalThis[key]]));
   const contexts = [];
+  const intervals = new Map();
+  let intervalId = 0;
   globalThis.AudioContext = class {
     currentTime = 0;
     nodes = [];
@@ -44,9 +46,34 @@ function environment(t) {
     close() { this.closed = true; return Promise.resolve(); }
   };
   globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) });
+  globalThis.window = {
+    setInterval(callback) {
+      intervals.set(++intervalId, callback);
+      return intervalId;
+    },
+    clearInterval(id) { intervals.delete(id); },
+  };
+  globalThis.document = { hidden: false, addEventListener() {} };
+  globalThis.Audio = class {
+    listeners = new Map();
+    paused = true;
+    ended = false;
+    seeking = false;
+    volume = 0;
+    muted = false;
+    addEventListener(name, callback) { this.listeners.set(name, callback); }
+    removeEventListener(name, callback) {
+      if (this.listeners.get(name) === callback) this.listeners.delete(name);
+    }
+    pause() { this.paused = true; }
+    removeAttribute() {}
+    load() {}
+  };
   t.after(() => {
-    globalThis.AudioContext = originalContext;
-    globalThis.fetch = originalFetch;
+    for (const [key, value] of saved) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
   });
   const element = {
     paused: true,
@@ -55,8 +82,34 @@ function environment(t) {
     pause() { this.paused = true; },
     removeAttribute() {},
   };
-  return { element, context: () => contexts[0] };
+  return {
+    element,
+    context: () => contexts[0],
+    tickTimeUpdates() {
+      for (const callback of intervals.values()) callback();
+    },
+    activeTimeUpdates: () => intervals.size,
+  };
 }
+
+test("cut playback sends time updates through the audio engine clock", async (t) => {
+  const env = environment(t);
+  const engine = new AudioEngine();
+  const updates = [];
+  engine.onTimeUpdate(() => updates.push(engine.positionMs));
+  engine.load("http://127.0.0.1:1234/song", {
+    autoplay: true,
+    audioCuts: [{ startMs: 2000, endMs: 4000 }],
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  env.context().currentTime = 1;
+  env.tickTimeUpdates();
+  assert.deepEqual(updates, [1000]);
+
+  engine.unload();
+  assert.equal(env.activeTimeUpdates(), 0);
+});
 
 test("schedules every retained segment on the audio clock and maps seeks", async (t) => {
   const env = environment(t);

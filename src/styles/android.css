@@ -352,6 +352,7 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
 :is([data-device="android"], [data-device="linuxPhone"]) .settings-dialog,
 :is([data-device="android"], [data-device="linuxPhone"]) .import-dialog,
 :is([data-device="android"], [data-device="linuxPhone"]) .duplicate-dialog,
+:is([data-device="android"], [data-device="linuxPhone"]) .plugin-dialog.update-dialog,
 [data-device="linuxPhone"] .track-editor-dialog,
 [data-device="linuxPhone"] .update-dialog {
   margin: 0;
@@ -370,6 +371,7 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
 :is([data-device="android"], [data-device="linuxPhone"]) .settings-dialog[open],
 :is([data-device="android"], [data-device="linuxPhone"]) .import-dialog[open],
 :is([data-device="android"], [data-device="linuxPhone"]) .duplicate-dialog[open],
+:is([data-device="android"], [data-device="linuxPhone"]) .plugin-dialog.update-dialog[open],
 [data-device="linuxPhone"] .track-editor-dialog[open],
 [data-device="linuxPhone"] .update-dialog[open] {
   height: 100%;
@@ -410,7 +412,7 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
   max-height: calc(100vh - var(--inset-top) - var(--inset-bottom) - 2rem);
 }
 
-[data-device="android"] .update-dialog {
+[data-device="android"] .update-dialog:not(.plugin-dialog) {
   max-height: min(34rem, calc(100vh - var(--inset-top) - var(--inset-bottom) - 2rem));
 }
 

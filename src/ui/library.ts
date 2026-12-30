@@ -6,6 +6,7 @@ import { device, isTouch } from "../lib/device";
 import { escapeHtml, formatDuration, formatTotalDuration, plural, songCount } from "../lib/format";
 import { SKELETON_PREVIEW } from "../lib/loading-preview";
 import { bounce } from "../lib/motion";
+import { trackPluginActions } from "../lib/plugins";
 import {
   collectionById,
   createPlaylist,
@@ -1986,6 +1987,10 @@ export function openTrackMenu(
       label: many ? `Remove ${count} from this playlist` : "Remove from this playlist",
       action: () => void removeFromPlaylist(collection.id, trackIds),
     });
+  }
+
+  if (everyHeld && trackIds.length > 0) {
+    items.push(...trackPluginActions(trackIds));
   }
 
   if (everyHeld) {

@@ -33,6 +33,7 @@ import minimise from "./minimise.svg?raw";
 import next from "./next.svg?raw";
 import pause from "./pause.svg?raw";
 import play from "./play.svg?raw";
+import plugin from "./plugin.svg?raw";
 import previous from "./previous.svg?raw";
 import profile from "./profile.svg?raw";
 import queue from "./queue.svg?raw";
@@ -82,6 +83,7 @@ export const icons = {
   next,
   pause,
   play,
+  plugin,
   previous,
   profile,
   queue,

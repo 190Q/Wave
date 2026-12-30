@@ -1,0 +1,310 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const root = process.env.WAVE_PLUGIN_TEST_ROOT ?? fileURLToPath(new URL("..", import.meta.url));
+const require = createRequire(path.join(root, "package.json"));
+const { chromium } = require("playwright");
+const { ZipWriter, Uint8ArrayWriter, TextReader } = require("@zip.js/zip.js");
+const { waitForApp } = await import(pathToFileURL(path.join(root, "tests/helpers/simulator.mjs")).href);
+const { createTestServer } = await import(pathToFileURL(path.join(root, "tests/helpers/vite.mjs")).href);
+const pluginId = "test.plugin-api";
+
+let server;
+let browser;
+let baseUrl;
+let cacheDir;
+let packageBytes;
+let requestOpened;
+let requestClosed;
+const pendingResponses = new Set();
+const opened = new Promise((resolve) => { requestOpened = resolve; });
+const closed = new Promise((resolve) => { requestClosed = resolve; });
+
+async function within(promise, milliseconds) {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("The plugin network request did not finish in time.")), milliseconds);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+before(async () => {
+  const manifest = {
+    id: pluginId, name: "API test plugin", description: "Disposable API integration fixture",
+    author: "Test", version: "1.0.0", apiVersion: 1, frontend: "frontend.js",
+    settings: [{ key: "greeting", label: "Greeting", type: "text", default: "hello" }],
+  };
+  const zip = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false });
+  await zip.add("manifest.json", new TextReader(JSON.stringify(manifest)));
+  await zip.add("frontend.js", new TextReader(`
+    export function activate(api) {
+      window.__pluginApi = api;
+      return () => { window.__pluginCleaned = true; };
+    }
+    //# sourceMappingURL=frontend.js.map
+  `));
+  await zip.add("frontend.js.map", new TextReader(JSON.stringify({
+    version: 3, sources: ["src/frontend.ts"], sourcesContent: ["export const fixture = true;"], names: [], mappings: "",
+  })));
+  packageBytes = Array.from(await zip.close());
+
+  cacheDir = await mkdtemp(path.join(os.tmpdir(), "wave-plugin-api-test-"));
+  server = await createTestServer({
+    configFile: false, root, cacheDir, logLevel: "silent",
+    server: { host: "127.0.0.1", port: 0, watch: null, hmr: false },
+    plugins: [{
+      name: "plugin-api-fixtures",
+      configureServer(dev) {
+        dev.middlewares.use("/plugin-api-ok", (_request, response) => {
+          response.writeHead(200, { "Content-Type": "text/plain" });
+          response.end("network fixture");
+        });
+        dev.middlewares.use("/plugin-api-pending", (_request, response) => {
+          pendingResponses.add(response);
+          requestOpened();
+          response.on("close", () => { pendingResponses.delete(response); requestClosed(); });
+          response.on("error", () => {});
+        });
+      },
+    }],
+  });
+  await server.listen();
+  baseUrl = `http://127.0.0.1:${server.httpServer.address().port}`;
+  const executablePath = process.env.WAVE_TEST_BROWSER || chromium.executablePath();
+  browser = await chromium.launch(existsSync(executablePath)
+    ? { executablePath, headless: true }
+    : { channel: "chrome", headless: true });
+});
+
+after(async () => {
+  await browser?.close();
+  for (const response of pendingResponses) response.destroy();
+  await server?.close();
+  if (cacheDir) await rm(cacheDir, { recursive: true, force: true });
+});
+
+async function openFixture() {
+  const context = await browser.newContext({ viewport: { width: 1200, height: 800 }, reducedMotion: "reduce" });
+  const page = await context.newPage();
+  const debuggerSession = await context.newCDPSession(page);
+  const parsedScripts = [];
+  debuggerSession.on("Debugger.scriptParsed", (script) => parsedScripts.push(script));
+  await debuggerSession.send("Debugger.enable");
+  page.setDefaultTimeout(15000);
+  await page.addInitScript(() => {
+    let internals;
+    window.__pluginNative = {
+      calls: [], failStop: false, openPath: "C:/picked/input.txt", savePath: "C:/picked/output.txt",
+    };
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      configurable: true,
+      get: () => internals,
+      set(value) {
+        const invoke = value.invoke;
+        value.invoke = async (command, args, ...rest) => {
+          const fixture = window.__pluginNative;
+          if (["plugin:dialog|open", "plugin:dialog|save", "plugin_read_text", "plugin_write_text",
+            "plugin_stop", "switch_profile"].includes(command)) {
+            fixture.calls.push({ command, args: structuredClone(args) });
+          }
+          if (command === "plugin:dialog|open") return fixture.openPath;
+          if (command === "plugin:dialog|save") return fixture.savePath;
+          if (command === "plugin_read_text") return "picked text";
+          if (command === "plugin_write_text") return null;
+          if (command === "plugin_stop" && fixture.failStop) throw new Error("Simulated plugin stop failure");
+          return invoke(command, args, ...rest);
+        };
+        internals = value;
+      },
+    });
+  });
+  await page.goto(`${baseUrl}/dev/phone/app.html?device=desktop`);
+  await waitForApp(page);
+  await page.evaluate(async ({ bytes, id }) => {
+    const { plugins, startPluginSystem } = await import("/src/lib/plugins.ts");
+    await startPluginSystem();
+    const file = new File([new Uint8Array(bytes)], "api-test.waveplugin");
+    const preview = await plugins.inspectPackage(file);
+    if (preview.verification !== "unverified") throw new Error("The test package should be unsigned.");
+    await plugins.importPackage(file);
+    const record = (await plugins.listInstalled()).find((item) => item.manifest.id === id);
+    if (!record || record.enabled) throw new Error("The test package should be installed disabled.");
+    window.__pluginEnable = plugins.setEnabled(id, true, record.approvalToken);
+  }, { bytes: packageBytes, id: pluginId });
+  const prompt = page.locator('body > dialog[aria-modal="true"]').filter({ hasText: "Start plugins?" });
+  await prompt.getByRole("button", { name: "Start plugins", exact: true }).click();
+  await page.evaluate(() => window.__pluginEnable);
+  return { context, page, parsedScripts };
+}
+
+test("plugin API controls playback, edits the library, and releases requests on disable", async () => {
+  const { context, page, parsedScripts } = await openFixture();
+  try {
+    const sourceMap = await page.evaluate(async () => {
+      const source = await (await fetch(window.__pluginApi.assets.url("frontend.js"))).text();
+      const url = /sourceMappingURL=(\S+)/.exec(source)?.[1];
+      return { url, map: url && await (await fetch(url)).json() };
+    });
+    assert.match(sourceMap.url, /^blob:/);
+    assert.deepEqual(sourceMap.map.sources, ["src/frontend.ts"]);
+    assert.deepEqual(sourceMap.map.sourcesContent, ["export const fixture = true;"]);
+    assert.ok(parsedScripts.some((script) => script.sourceMapURL === sourceMap.url));
+
+    const playback = await page.evaluate(async () => {
+      const api = window.__pluginApi;
+      const { getState } = await import("/src/lib/state.ts");
+      const tracks = api.library.tracks();
+      const [a, b, c, d] = tracks.map((track) => track.id);
+      const originalTitle = getState().tracksById.get(a).title;
+      tracks[0].title = "Changed outside Wave";
+      const titleAfterMutation = getState().tracksById.get(a).title;
+      api.queue.replace([a, b], a);
+      const detached = api.player.snapshot();
+      detached.order.push("not-a-song");
+      detached.sourceOrder.splice(0, 1);
+      const unaffected = api.player.snapshot();
+      api.queue.append(c);
+      api.queue.playNext(d);
+      api.queue.remove(b);
+      const order = api.player.snapshot().order;
+      api.player.next();
+      const next = api.player.snapshot().currentId;
+      api.player.previous();
+      const previous = api.player.snapshot().currentId;
+      api.player.setVolume(37);
+      api.player.seek(2500);
+      const { volume, positionMs } = api.player.snapshot();
+      api.player.playTrack(c);
+      const chosen = api.player.snapshot().currentId;
+      api.player.pause();
+      const paused = api.player.snapshot().playing;
+      api.player.play();
+      const playing = api.player.snapshot().playing;
+      api.player.pause();
+      let invalid = "";
+      try { api.queue.append("not-a-song"); } catch (error) { invalid = String(error); }
+      return { version: api.apiVersion, supports: api.supports("network"), ids: [a, b, c, d],
+        originalTitle, titleAfterMutation, unaffected, order, next, previous, volume, positionMs, chosen, paused, playing, invalid };
+    });
+    const [a, b, c, d] = playback.ids;
+    assert.equal(playback.version, 1);
+    assert.equal(playback.supports, true);
+    assert.equal(playback.titleAfterMutation, playback.originalTitle);
+    assert.deepEqual(playback.unaffected.order, [a, b]);
+    assert.deepEqual(playback.unaffected.sourceOrder, [a, b]);
+    assert.deepEqual(playback.order, [a, d, c]);
+    assert.equal(playback.next, d);
+    assert.equal(playback.previous, a);
+    assert.equal(playback.volume, 37);
+    assert.ok(playback.positionMs >= 2500 && playback.positionMs < 3000);
+    assert.equal(playback.chosen, c);
+    assert.equal(playback.paused, false);
+    assert.equal(playback.playing, true);
+    assert.match(playback.invalid, /not in the current library/);
+
+    const result = await page.evaluate(async (id) => {
+      const api = window.__pluginApi;
+      const { plugins } = await import("/src/lib/plugins.ts");
+      const { getState } = await import("/src/lib/state.ts");
+      const track = api.library.tracks().find((item) => item.id === id);
+      const metadata = {
+        title: "Edited by a plugin", artist: track.artist, album: track.album, albumArtist: track.albumArtist,
+        genre: track.genre, year: track.year, trackNo: track.trackNo, discNo: track.discNo,
+      };
+      const editing = api.library.editTrack(id, metadata);
+      metadata.title = "Changed after calling edit";
+      await editing;
+      const edited = getState().tracksById.get(id).title;
+      const initialSetting = await api.settings.get("greeting");
+      await plugins.setSetting(api.id, "greeting", "good afternoon");
+      const savedSetting = await api.settings.get("greeting");
+      api.ui.notify("A plugin notice");
+      return { edited, initialSetting, savedSetting, notice: getState().notice,
+        response: await (await api.network.fetch("/plugin-api-ok")).text() };
+    }, a);
+    assert.deepEqual(result, {
+      edited: "Edited by a plugin", initialSetting: "hello", savedSetting: "good afternoon",
+      notice: "A plugin notice", response: "network fixture",
+    });
+    assert.equal(await page.locator("#status").innerText(), "A plugin notice");
+
+    const files = await page.evaluate(async () => {
+      const api = window.__pluginApi;
+      const fixture = window.__pluginNative;
+      const opened = await api.files.openText();
+      const saved = await api.files.saveText("bad/name.txt", "saved text");
+      fixture.openPath = null;
+      fixture.savePath = null;
+      const cancelledOpen = await api.files.openText();
+      const cancelledSave = await api.files.saveText("note.txt", "unused");
+      return { opened, saved, cancelledOpen, cancelledSave, calls: fixture.calls };
+    });
+    assert.equal(files.opened, "picked text");
+    assert.equal(files.saved, true);
+    assert.equal(files.cancelledOpen, null);
+    assert.equal(files.cancelledSave, false);
+    assert.deepEqual(files.calls.find((item) => item.command === "plugin_read_text").args, { path: "C:/picked/input.txt" });
+    assert.deepEqual(files.calls.find((item) => item.command === "plugin_write_text").args,
+      { path: "C:/picked/output.txt", text: "saved text" });
+    assert.equal(files.calls.find((item) => item.command === "plugin:dialog|save").args.options.defaultPath, "bad_name.txt");
+
+    const request = page.waitForRequest("**/plugin-api-pending");
+    await page.evaluate(() => {
+      window.__fetchResult = window.__pluginApi.network.fetch("/plugin-api-pending")
+        .then(() => "resolved", (error) => error.name);
+    });
+    await request;
+    await within(opened, 5000);
+    const disabled = await page.evaluate(async () => {
+      const { plugins } = await import("/src/lib/plugins.ts");
+      await plugins.setEnabled(window.__pluginApi.id, false);
+      let stale = "";
+      try { window.__pluginApi.player.snapshot(); } catch (error) { stale = String(error); }
+      return { fetch: await window.__fetchResult, cleaned: window.__pluginCleaned, stale,
+        record: (await plugins.listInstalled())[0] };
+    });
+    assert.equal(disabled.fetch, "AbortError");
+    assert.equal(disabled.cleaned, true);
+    assert.match(disabled.stale, /no longer running/);
+    assert.equal(disabled.record.enabled, false);
+    await within(closed, 5000);
+  } finally {
+    await context.close();
+  }
+});
+
+test("a failed plugin stop blocks a profile switch and host restart", async () => {
+  const { context, page } = await openFixture();
+  try {
+    await page.waitForFunction(async () => !(await import("/src/lib/state.ts")).profileWorkInProgress());
+    const result = await page.evaluate(async () => {
+      const profiles = await import("/src/lib/profiles.ts");
+      const state = await import("/src/lib/state.ts");
+      const host = await import("/src/lib/plugins.ts");
+      await profiles.createProfile("Other profile");
+      const next = profiles.currentProfiles().profiles.find((profile) => profile.name === "Other profile").id;
+      window.__pluginNative.failStop = true;
+      let switchError = "";
+      try { await state.switchProfile(next); } catch (error) { switchError = String(error); }
+      let restartError = "";
+      try { await host.startPluginSystem(); } catch (error) { restartError = String(error); }
+      return { switchError, restartError, active: profiles.activeProfileId(), calls: window.__pluginNative.calls };
+    });
+    assert.match(result.switchError, /Plugins could not be stopped safely/);
+    assert.match(result.restartError, /has not stopped safely/);
+    assert.equal(result.active, "default");
+    assert.ok(result.calls.some((item) => item.command === "plugin_stop"));
+    assert.equal(result.calls.some((item) => item.command === "switch_profile"), false);
+  } finally {
+    await context.close();
+  }
+});

@@ -1,0 +1,438 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { waitForApp } from "./helpers/simulator.mjs";
+import { createTestServer } from "./helpers/vite.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+let server;
+let browser;
+let baseUrl;
+
+before(async () => {
+  server = await createTestServer({
+    configFile: false, root, logLevel: "silent",
+    server: { host: "127.0.0.1", port: 0, watch: null, hmr: false },
+    plugins: [{
+      name: "plugin-settings-fixture",
+      enforce: "pre",
+      resolveId(source, importer) {
+        if (source === "../lib/plugins" && /[\\/]src[\\/]ui[\\/]plugin-settings\.ts$/.test(importer ?? "")) {
+          return "\0plugin-settings-fixture";
+        }
+      },
+      load(id) {
+        if (id === "\0plugin-settings-fixture") return "export const plugins = window.__pluginSettingsFixture.manager;";
+      },
+    }],
+  });
+  await server.listen();
+  baseUrl = `http://127.0.0.1:${server.httpServer.address().port}`;
+  const executablePath = process.env.WAVE_TEST_BROWSER || chromium.executablePath();
+  browser = await chromium.launch(existsSync(executablePath)
+    ? { executablePath, headless: true }
+    : { channel: "chrome", headless: true });
+});
+
+after(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+async function openPlugins(page, device) {
+  await page.addInitScript(() => {
+    const song = {
+      id: "example.song-notes", name: "Song notes", description: "Keep notes on a song.",
+      author: "Wave", version: "1.0.0", apiVersion: 1, capabilities: ["Store notes"],
+      settings: [
+        { key: "showNotes", label: "Show notes", type: "boolean", default: true },
+        { key: "limit", label: "Note limit", type: "number", default: 10 },
+      ],
+    };
+    const queue = {
+      id: "example.queue-markers", name: "Queue markers", description: "Mark songs in the queue.",
+      author: "Example", version: "1.0.0", apiVersion: 1, capabilities: ["Read queue"],
+    };
+    const fixture = {
+      records: [{ manifest: song, verification: "unverified", source: "import", enabled: false, status: "disabled", approvalToken: "approval" }],
+      catalogue: {
+        plugins: [
+          { manifest: { ...song, version: "1.1.0" }, downloadUrl: "https://example.test/song", sha256: "fixture" },
+          { manifest: queue, downloadUrl: "https://example.test/queue", sha256: "fixture" },
+        ],
+        cached: false,
+      },
+      settings: {},
+      calls: [],
+      listCalls: 0,
+      catalogueCalls: [],
+      catalogueOptions: [],
+    };
+    fixture.manager = {
+      listInstalled: async () => { fixture.listCalls += 1; return structuredClone(fixture.records); },
+      catalogue: async (refresh, cacheOnly) => {
+        fixture.catalogueCalls.push(refresh);
+        fixture.catalogueOptions.push([refresh, cacheOnly]);
+        return structuredClone(fixture.catalogue);
+      },
+      inspectCatalogue: async (entry) => ({ manifest: structuredClone(entry.manifest), verification: "unverified" }),
+      installCatalogue: async (entry, update) => {
+        fixture.calls.push(["install", entry.manifest.id, update]);
+        const existing = fixture.records.find((record) => record.manifest.id === entry.manifest.id);
+        if (existing) existing.manifest = structuredClone(entry.manifest);
+        else fixture.records.push({ manifest: structuredClone(entry.manifest), verification: "unverified", source: "catalogue", enabled: false, status: "disabled", approvalToken: "approval" });
+      },
+      setEnabled: async (id, enabled, token) => {
+        fixture.calls.push(["enable", id, enabled, token]);
+        const record = fixture.records.find((item) => item.manifest.id === id);
+        record.enabled = enabled;
+        record.status = enabled ? "running" : "disabled";
+      },
+      getSettings: async () => structuredClone(fixture.settings),
+      setSetting: async (_id, key, value) => { fixture.settings[key] = value; },
+      logs: async () => [],
+      reload: async () => {},
+      remove: async (id, removeData) => {
+        fixture.calls.push(["remove", id, removeData]);
+        fixture.records = fixture.records.filter((record) => record.manifest.id !== id);
+      },
+      subscribe: () => () => {},
+    };
+    window.__pluginSettingsFixture = fixture;
+  });
+  await page.goto(`${baseUrl}/dev/phone/app.html?device=${device}`);
+  await waitForApp(page);
+  await page.waitForFunction(() => window.__pluginSettingsFixture.catalogueCalls.length === 1);
+  await page.locator("#settings-open").click();
+  await page.locator('[data-category="plugins"]').click();
+  await page.locator('[data-plugin-action="installed"]').first().waitFor();
+}
+
+test("plugin inventory loads at startup and refreshes only on request", async () => {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 800 }, reducedMotion: "reduce" });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  try {
+    await openPlugins(page, "desktop");
+    assert.deepEqual(await page.evaluate(() => ({
+      lists: window.__pluginSettingsFixture.listCalls,
+      catalogues: window.__pluginSettingsFixture.catalogueCalls,
+    })), { lists: 1, catalogues: [true] });
+    assert.equal(await page.locator('[data-category="plugins"] [data-icon]').getAttribute("data-icon"), "plugin");
+    assert.equal(await page.getByRole("button", { name: "Show examples" }).count(), 0);
+    await page.locator('[data-category="appearance"]').click();
+    await page.locator('[data-category="plugins"]').click();
+    await page.locator("#settings-close").click();
+    await page.waitForFunction(() => !document.querySelector("#settings-dialog").open);
+    await page.locator("#settings-open").click();
+    await page.locator('[data-plugin-action="installed"]').first().waitFor();
+    assert.deepEqual(await page.evaluate(() => ({
+      lists: window.__pluginSettingsFixture.listCalls,
+      catalogues: window.__pluginSettingsFixture.catalogueCalls,
+    })), { lists: 1, catalogues: [true] });
+    await page.getByRole("button", { name: "Check for updates" }).click();
+    await page.waitForFunction(() => window.__pluginSettingsFixture.catalogueCalls.length === 2 && window.__pluginSettingsFixture.listCalls === 2);
+    assert.deepEqual(await page.evaluate(() => window.__pluginSettingsFixture.catalogueCalls), [true, true]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("plugin filters slide the same thumb as Appearance", async () => {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 800 }, reducedMotion: "no-preference" });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  try {
+    await openPlugins(page, "desktop");
+    const panel = page.locator("[data-plugin-settings]");
+    const result = await panel.locator(".plugin-filters").evaluate(async (group) => {
+      const fillsWidth = Math.abs(group.getBoundingClientRect().width - group.parentElement.getBoundingClientRect().width) < 1;
+      const thumb = group.querySelector(".segmented-thumb");
+      const before = thumb.style.transform;
+      group.querySelector('[data-plugin-filter="updates"]').click();
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return {
+        fillsWidth,
+        sameThumb: thumb === group.querySelector(".segmented-thumb"),
+        before,
+        after: thumb.style.transform,
+        moving: thumb.getAnimations().some((animation) => animation.transitionProperty === "transform"),
+        selected: group.querySelector(".segment.is-on").textContent,
+      };
+    });
+    assert.equal(result.fillsWidth, true);
+    assert.equal(result.sameThumb, true);
+    assert.notEqual(result.before, result.after);
+    assert.equal(result.moving, true);
+    assert.equal(result.selected, "Updates");
+    await page.waitForTimeout(300);
+    const alignment = await panel.locator(".plugin-filters").evaluate((group) => {
+      const thumb = group.querySelector(".segmented-thumb").getBoundingClientRect();
+      const selected = group.querySelector(".segment.is-on").getBoundingClientRect();
+      return Math.abs(thumb.left - selected.left) < 1 && Math.abs(thumb.width - selected.width) < 1;
+    });
+    assert.equal(alignment, true);
+  } finally {
+    await context.close();
+  }
+});
+
+test("profile reload reuses the catalogue without a new download", async () => {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 800 }, reducedMotion: "reduce" });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  try {
+    await openPlugins(page, "desktop");
+    await page.evaluate(() => sessionStorage.setItem("wave:profile-transition", "1"));
+    await page.reload();
+    await waitForApp(page);
+    await page.waitForFunction(() => window.__pluginSettingsFixture.catalogueOptions.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.__pluginSettingsFixture.catalogueOptions), [[false, true]]);
+    const result = await page.evaluate(async () => {
+      let downloads = 0;
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      window.__TAURI_INTERNALS__.invoke = (...args) => {
+        if (args[0] === "plugin_download") downloads += 1;
+        return invoke(...args);
+      };
+      const { plugins } = await import("/src/lib/plugins.ts");
+      const catalogue = await plugins.catalogue(false, true);
+      return { downloads, error: catalogue.error };
+    });
+    assert.equal(result.downloads, 0);
+    assert.match(result.error, /No saved catalogue/);
+  } finally {
+    await context.close();
+  }
+});
+
+test("an unpublished catalogue keeps plugin controls available without hiding other failures", async () => {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 800 }, reducedMotion: "reduce" });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  try {
+    await openPlugins(page, "desktop");
+    const result = await page.evaluate(async () => {
+      const { plugins } = await import("/src/lib/plugins.ts");
+      const originalInvoke = window.__TAURI_INTERNALS__.invoke;
+      const originalFetch = window.fetch;
+      let mode = "missing";
+      let releases = [];
+      let checks = 0;
+      const entry = {
+        manifest: { id: "test.plugin", name: "Test", description: "Test plugin", author: "Test", version: "1.0.0", apiVersion: 1 },
+        downloadUrl: "https://example.test/plugin.waveplugin",
+        sha256: "a".repeat(64),
+      };
+      window.__TAURI_INTERNALS__.invoke = async (command, args, ...rest) => {
+        if (command !== "plugin_download") return originalInvoke(command, args, ...rest);
+        if (mode === "missing" || mode === "api-error") throw "Could not download the plugin: HTTP status client error (404 Not Found) for url";
+        if (mode === "offline") throw "Could not download the plugin: network error";
+        return Array.from(new TextEncoder().encode(mode === "invalid" ? "{}" : JSON.stringify({ plugins: [entry] })));
+      };
+      window.fetch = async () => {
+        checks += 1;
+        if (mode === "api-error") return new Response("{}", { status: 403 });
+        return new Response(JSON.stringify(releases));
+      };
+      try {
+        const unpublished = await plugins.catalogue(true);
+        const cacheOnly = await plugins.catalogue(false, true);
+        releases = [{}];
+        const published = await plugins.catalogue(true);
+        mode = "api-error";
+        const apiError = await plugins.catalogue(true);
+        mode = "offline";
+        const offline = await plugins.catalogue(true);
+        mode = "invalid";
+        const invalid = await plugins.catalogue(true);
+        mode = "valid";
+        const restored = await plugins.catalogue(true);
+        mode = "missing";
+        const previousChecks = checks;
+        const cached = await plugins.catalogue(true);
+        window.__pluginSettingsFixture.catalogue = unpublished;
+        return { unpublished, cacheOnly, published, apiError, offline, invalid, restored, cached, previousChecks, checks };
+      } finally {
+        window.__TAURI_INTERNALS__.invoke = originalInvoke;
+        window.fetch = originalFetch;
+      }
+    });
+    assert.deepEqual(result.unpublished, { plugins: [], cached: false, unpublished: true });
+    assert.match(result.cacheOnly.error, /No saved catalogue/);
+    for (const failed of [result.published, result.apiError, result.offline, result.invalid]) {
+      assert.ok(failed.error);
+      assert.equal(failed.unpublished, undefined);
+    }
+    assert.equal(result.restored.plugins[0].manifest.id, "test.plugin");
+    assert.equal(result.cached.cached, true);
+    assert.equal(result.cached.plugins[0].manifest.id, "test.plugin");
+    assert.ok(result.cached.error);
+    assert.equal(result.checks, result.previousChecks);
+
+    const panel = page.locator("[data-plugin-settings]");
+    await panel.getByRole("button", { name: "Check for updates" }).click();
+    await panel.getByText("No plugin releases have been published yet.").waitFor();
+    assert.equal(await panel.getByRole("button", { name: "Import plugin" }).isEnabled(), true);
+    assert.equal(await panel.getByRole("switch", { name: "Enable Song notes" }).isEnabled(), true);
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("wave:plugin-catalogue-checked")), null);
+    await page.evaluate(() => sessionStorage.setItem("wave:profile-transition", "1"));
+    await page.reload();
+    await waitForApp(page);
+    await page.waitForFunction(() => window.__pluginSettingsFixture.catalogueOptions.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.__pluginSettingsFixture.catalogueOptions), [[true, false]]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("plugin list, quick actions and review retain their behaviour", async () => {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 800 }, reducedMotion: "reduce" });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  try {
+    await openPlugins(page, "desktop");
+    const panel = page.locator("[data-plugin-settings]");
+    const overlay = page.locator("#plugin-dialog");
+    assert.equal(await panel.locator(".plugin-card").count(), 3);
+    const chooser = page.waitForEvent("filechooser");
+    await panel.getByRole("button", { name: "Import plugin" }).click();
+    await (await chooser).setFiles([]);
+    await panel.locator(".plugin-trust summary").click();
+    await panel.locator("[data-plugin-search]").fill("notes");
+    assert.equal(await panel.locator(".plugin-card").count(), 2);
+    assert.equal(await panel.locator(".plugin-trust").evaluate((details) => details.open), true);
+    await panel.getByRole("button", { name: "Clear search" }).click();
+    assert.equal(await panel.locator(".plugin-card").count(), 3);
+    assert.equal(await panel.locator("[data-plugin-search]").evaluate((input) => document.activeElement === input), true);
+
+    await panel.getByRole("button", { name: "Updates", exact: true }).click();
+    assert.equal(await panel.locator(".plugin-card").count(), 1);
+    assert.equal(await panel.getByRole("button", { name: "Updates", exact: true }).getAttribute("aria-pressed"), "true");
+    await panel.getByRole("switch", { name: "Enable Song notes" }).click();
+    await page.getByRole("button", { name: "Enable plugin", exact: true }).click();
+    await page.waitForFunction(() => window.__pluginSettingsFixture.records[0].enabled);
+    assert.deepEqual(await page.evaluate(() => window.__pluginSettingsFixture.calls[0]), ["enable", "example.song-notes", true, "approval"]);
+
+    await panel.locator('[data-plugin-action="installed"]').click();
+    await overlay.getByRole("heading", { name: "Song notes", exact: true }).waitFor();
+    assert.equal(await page.locator("#settings-dialog").evaluate((dialog) => dialog.open), true);
+    assert.equal(await panel.locator(".plugin-card").count(), 1);
+    const popup = await overlay.evaluate((dialog) => {
+      const rect = dialog.getBoundingClientRect();
+      return rect.width < innerWidth && rect.height < innerHeight
+        && Math.abs(rect.left - (innerWidth - rect.width) / 2) < 1;
+    });
+    assert.equal(popup, true);
+    assert.equal(await overlay.locator('[data-plugin-close] [data-icon="close"] svg').count(), 1);
+    await overlay.getByRole("switch", { name: "Show notes" }).click();
+    await page.waitForFunction(() => window.__pluginSettingsFixture.settings.showNotes === false);
+    assert.equal(await overlay.getByRole("switch", { name: "Show notes" }).getAttribute("aria-checked"), "false");
+    assert.equal(await overlay.getByRole("switch", { name: "Show notes" }).evaluate((button) => document.activeElement === button), true);
+    await overlay.getByRole("switch", { name: "Enable Song notes" }).click();
+    await page.waitForFunction(() => !window.__pluginSettingsFixture.records[0].enabled);
+    await overlay.getByRole("switch", { name: "Enable Song notes" }).click();
+    await page.getByRole("button", { name: "Enable plugin", exact: true }).click();
+    await page.waitForFunction(() => window.__pluginSettingsFixture.records[0].enabled);
+    assert.equal(await overlay.evaluate((dialog) => dialog.open), true);
+    await overlay.getByRole("button", { name: "Remove plugin" }).click();
+    const confirmation = page.locator("#confirm-dialog");
+    await confirmation.getByRole("heading", { name: "Delete Song notes?" }).waitFor();
+    assert.match(await confirmation.innerText(), /all profiles.*saved data and settings will be kept/i);
+    assert.equal(await confirmation.getByRole("button").count(), 2);
+    await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
+    await overlay.getByRole("heading", { name: "Song notes", exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.__pluginSettingsFixture.calls.some(([name]) => name === "remove")), false);
+    await overlay.getByRole("button", { name: "Review update", exact: true }).click();
+    await overlay.getByRole("heading", { name: "Review update: Song notes" }).waitFor();
+    assert.match(await overlay.innerText(), /Changed capabilities/i);
+    assert.equal(await overlay.getByRole("button", { name: "Cancel", exact: true }).count(), 0);
+    await overlay.locator("[data-plugin-close]").click();
+    await overlay.getByRole("heading", { name: "Song notes", exact: true }).waitFor();
+    await overlay.getByRole("button", { name: "Review update", exact: true }).click();
+    await overlay.getByRole("heading", { name: "Review update: Song notes" }).waitFor();
+    await overlay.locator("[data-plugin-close]").click();
+    await overlay.locator("[data-plugin-close]").click();
+    await page.waitForFunction(() => !document.querySelector("#plugin-dialog").open);
+    assert.equal(await panel.locator('[data-plugin-action="installed"]').evaluate((button) => document.activeElement === button), true);
+    await panel.getByRole("button", { name: "All", exact: true }).click();
+    await panel.getByRole("button", { name: "Review installation of Queue markers" }).click();
+    await overlay.getByRole("heading", { name: "Review installation: Queue markers" }).waitFor();
+    assert.match(await overlay.innerText(), /trusted code/);
+    assert.match(await overlay.innerText(), /Unverified/);
+    assert.equal(await overlay.getByRole("button", { name: "Cancel", exact: true }).count(), 0);
+    await overlay.locator("[data-plugin-close]").click();
+    await page.waitForFunction(() => !document.querySelector("#plugin-dialog").open);
+    await panel.getByRole("button", { name: "Review installation of Queue markers" }).click();
+    await overlay.getByRole("heading", { name: "Review installation: Queue markers" }).waitFor();
+    await overlay.getByRole("button", { name: "Install disabled" }).click();
+    await page.waitForFunction(() => window.__pluginSettingsFixture.records.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.__pluginSettingsFixture.calls.at(-1)), ["install", "example.queue-markers", false]);
+    assert.equal(await overlay.getByRole("switch", { name: "Enable Queue markers" }).getAttribute("aria-checked"), "false");
+    await overlay.locator("[data-plugin-close]").click();
+    await page.waitForFunction(() => !document.querySelector("#plugin-dialog").open);
+    assert.equal(await panel.locator('[data-plugin-action="installed"][data-plugin-id="example.queue-markers"]').evaluate((button) => document.activeElement === button), true);
+    await panel.locator('[data-plugin-action="installed"][data-plugin-id="example.song-notes"]').click();
+    await overlay.getByRole("button", { name: "Remove plugin" }).click();
+    await confirmation.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector("#plugin-dialog").open);
+    assert.deepEqual(await page.evaluate(() => window.__pluginSettingsFixture.calls.at(-1)), ["remove", "example.song-notes", false]);
+    assert.equal(await page.locator("#settings-dialog").evaluate((dialog) => dialog.open), true);
+  } finally {
+    await context.close();
+  }
+});
+
+for (const device of ["android", "linuxPhone"]) {
+  test(`${device} plugin details and reviews use a full-screen modal`, async () => {
+    const context = await browser.newContext({ viewport: { width: 320, height: 800 }, hasTouch: true, reducedMotion: "reduce" });
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    try {
+      await openPlugins(page, device);
+      const panel = page.locator("[data-plugin-settings]");
+      const overlay = page.locator("#plugin-dialog");
+      await page.evaluate(() => {
+        const style = document.documentElement.style;
+        style.setProperty("--inset-top", "24px");
+        style.setProperty("--inset-right", "12px");
+        style.setProperty("--inset-bottom", "20px");
+        style.setProperty("--inset-left", "8px");
+      });
+      assert.equal(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth), true);
+      await panel.locator('[data-plugin-action="installed"]').click();
+      await overlay.getByRole("heading", { name: "Song notes", exact: true }).waitFor();
+      await page.waitForFunction(() => {
+        const rect = document.querySelector("#plugin-dialog").getBoundingClientRect();
+        return Math.abs(rect.width - innerWidth) < 0.25 && Math.abs(rect.height - innerHeight) < 0.25;
+      });
+      const dimensions = await overlay.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return { width: Math.round(rect.width), height: Math.round(rect.height), overflow: element.scrollWidth > element.clientWidth };
+      });
+      assert.deepEqual(dimensions, { width: 320, height: 800, overflow: false });
+      assert.equal(await overlay.locator("[data-plugin-detail]").evaluate((element) => element.scrollWidth <= element.clientWidth), true);
+      assert.equal(await overlay.locator("[data-plugin-close]").evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        return rect.top >= 24 && rect.right <= innerWidth - 12;
+      }), true);
+      await overlay.getByRole("switch", { name: "Enable Song notes" }).click();
+      await page.getByRole("button", { name: "Enable plugin", exact: true }).click();
+      await page.waitForFunction(() => window.__pluginSettingsFixture.records[0].enabled);
+      assert.equal(await overlay.evaluate((dialog) => dialog.open), true);
+      await overlay.locator("[data-plugin-close]").click();
+      await page.waitForFunction(() => !document.querySelector("#plugin-dialog").open);
+      assert.equal(await panel.locator(".plugin-card").count(), 3);
+      await panel.getByRole("button", { name: "Review installation of Queue markers" }).click();
+      await overlay.getByRole("heading", { name: "Review installation: Queue markers" }).waitFor();
+      assert.equal(await overlay.locator("[data-plugin-detail]").evaluate((element) => element.scrollWidth <= element.clientWidth), true);
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !document.querySelector("#plugin-dialog").open);
+      assert.equal(await panel.locator(".plugin-card").count(), 3);
+    } finally {
+      await context.close();
+    }
+  });
+}

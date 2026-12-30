@@ -144,6 +144,7 @@ const mocks = {
   `,
   "./overlay-coordinator": `export * from "/src/ui/overlay-coordinator.ts";`,
   "./modal-update": "export const openUpdate = () => { globalThis.__settingsTest.updateOpens += 1; };",
+  "./plugin-settings": "export const mountPluginSettings = () => ({ render() {}, open() {}, dismiss: () => true, profileChanged() {} });",
   "./path-links": "export const pathLinkHtml = () => \"\";",
 };
 
@@ -381,7 +382,7 @@ test("settings pages progress from everyday controls to specialist options", () 
   assert.deepEqual(pages, [
     "profiles", "playback", "appearance", "window", "mini-player", "library",
     "audiobooks", "swell", "shortcuts", "action-slots", "search", "automix",
-    "developer", "updates",
+    "plugins", "developer", "updates",
   ]);
 });
 

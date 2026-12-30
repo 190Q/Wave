@@ -43,6 +43,9 @@ mod music_library;
 mod playlist_download;
 mod playlist_refresh;
 mod playlists;
+mod plugin_files;
+mod plugin_runtime;
+mod plugin_signing;
 mod presence;
 mod progress;
 mod profiles;
@@ -378,6 +381,7 @@ pub fn run() {
     let app = builder
         .setup(|app| {
             app.manage(diagnostics::Diagnostics::new(app.handle()));
+            app.manage(plugin_runtime::PluginRuntime::default());
             #[cfg(desktop)]
             if std::env::var_os("WAVE_DIAGNOSTICS").is_some_and(|value| value == "1") {
                 if let Err(error) = app.state::<diagnostics::Diagnostics>().start(app.handle()) {
@@ -473,6 +477,25 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             show_main_window,
             report_frontend_startup,
+            plugin_files::plugin_read_text,
+            plugin_files::plugin_write_text,
+            plugin_signing::verify_plugin_signature,
+            plugin_runtime::plugin_host_acquire,
+            plugin_runtime::plugin_host_release,
+            plugin_runtime::plugin_startup_mark,
+            plugin_runtime::plugin_startup_clear,
+            plugin_runtime::plugin_download,
+            plugin_runtime::plugin_start,
+            plugin_runtime::plugin_stop,
+            plugin_runtime::plugin_call,
+            plugin_runtime::plugin_event,
+            plugin_runtime::plugin_storage_get,
+            plugin_runtime::plugin_storage_set,
+            plugin_runtime::plugin_storage_delete,
+            plugin_runtime::plugin_storage_snapshot,
+            plugin_runtime::plugin_storage_restore,
+            plugin_runtime::plugin_storage_restore_profile,
+            plugin_runtime::plugin_storage_remove,
             #[cfg(not(target_os = "android"))]
             file_opening::open_app_path,
             profiles::get_profiles,

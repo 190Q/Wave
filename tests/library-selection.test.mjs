@@ -13,6 +13,7 @@ const mocks = {
     export const isTouch = () => globalThis.__librarySelectionTest.touch;
   `,
   "../lib/motion": "export const bounce = () => {}; export const reduceMotionActive = () => true;",
+  "../lib/plugins": "export const trackPluginActions = () => [];",
   "../lib/state": `
     const context = globalThis.__librarySelectionTest;
     export const getState = () => context.state;

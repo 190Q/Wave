@@ -26,6 +26,10 @@ use crate::tools;
 const MAX_FILE_BYTES: u64 = 128 * 1024 * 1024;
 
 pub(crate) fn read_bytes(app: &AppHandle, path: &str) -> Result<Vec<u8>, String> {
+    read_bytes_up_to(app, path, MAX_FILE_BYTES)
+}
+
+pub(crate) fn read_bytes_up_to(app: &AppHandle, path: &str, limit: u64) -> Result<Vec<u8>, String> {
     #[cfg(target_os = "android")]
     let file = {
         let selected = FilePath::from_str(path).map_err(|e| e.to_string())?;
@@ -39,8 +43,8 @@ pub(crate) fn read_bytes(app: &AppHandle, path: &str) -> Result<Vec<u8>, String>
         fs::File::open(path).map_err(|e| format!("Could not open the export: {e}"))?
     };
     let mut bytes = Vec::new();
-    file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAX_FILE_BYTES {
+    file.take(limit + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > limit {
         return Err("The export is too large to read.".into());
     }
     Ok(bytes)

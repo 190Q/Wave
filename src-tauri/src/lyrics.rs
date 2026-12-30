@@ -6,6 +6,7 @@ use tauri::State;
 
 use crate::catalog::{Catalog, TrackRow};
 use crate::library;
+use crate::plugin_runtime::{self, PluginRuntime};
 
 pub(crate) fn track_path(root: &Path, row: &TrackRow) -> Option<PathBuf> {
     row.lyrics_path.as_deref().map(|path| root.join(path))
@@ -60,7 +61,17 @@ pub(crate) fn restore(catalog: &Catalog, id: &str, text: Option<&str>) -> Result
 }
 
 #[tauri::command]
-pub fn load_lyrics(catalog: State<'_, Catalog>, track_id: String) -> Option<String> {
+pub fn load_lyrics(
+    catalog: State<'_, Catalog>,
+    plugins: State<'_, PluginRuntime>,
+    track_id: String,
+) -> Option<String> {
+    if let Some(text) = plugin_runtime::hook(&plugins, "lyrics", serde_json::json!({ "trackId": track_id }))
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .filter(|text| !text.trim().is_empty())
+    {
+        return Some(text);
+    }
     let row = catalog.track(&track_id).ok().flatten()?;
     let root = catalog.root();
     let path = track_path(&root, &row)?;

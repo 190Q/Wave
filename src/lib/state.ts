@@ -262,6 +262,7 @@ export async function switchProfile(profileId: string): Promise<void> {
   ipc.blockProfileWork(true);
   let hideTransition = (): void => {};
   let committed = false;
+  let pluginsStopped = false;
   const failures = settingsWriteFailures;
   const wasPlaying = player.snapshot().playing;
   try {
@@ -295,6 +296,12 @@ export async function switchProfile(profileId: string): Promise<void> {
     await persistSession(true, true);
     if (profileWorkInProgress()) throw new Error("Wait for the current work to finish before switching profiles.");
     if (device() === "desktop") await ipc.saveWindowGeometry();
+    try {
+      await (await import("./plugins")).stopPluginSystem();
+      pluginsStopped = true;
+    } catch (error) {
+      throw new Error(`Plugins could not be stopped safely. Close and reopen Wave. ${String(error)}`);
+    }
     await ipc.quiesceProfileIpc();
     window.sessionStorage.setItem(PROFILE_TRANSITION_KEY, "1");
     await ipc.switchProfile(profileId);
@@ -316,6 +323,7 @@ export async function switchProfile(profileId: string): Promise<void> {
     persistenceFlushing = false;
     ipc.blockProfileWork(false);
     if (wasPlaying) player.play();
+    if (pluginsStopped) void import("./plugins").then(({ startPluginSystem }) => startPluginSystem()).catch(() => {});
     syncLinuxNativePlayback();
     syncPersistenceTimers();
     throw error;

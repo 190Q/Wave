@@ -82,12 +82,14 @@ import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { openMenu, type MenuPoint } from "./popup-menu";
 import { claimOverlay, listenForBackdropPress, releaseOverlay, withOverlayOpen } from "./overlay-coordinator";
 import { createSelector } from "./selector";
+import { paintChoice, placeSegmentThumb, segmentedHtml } from "./segmented";
 import { actionSlotsHtml, SHORTCUT_FILTERS, shortcutResultsHtml, slotChoices, type ShortcutFilter } from "./shortcuts-settings";
 import { mountSuggestionPicker } from "./suggestion-picker";
 import { paintSwitch } from "./switch";
 import { openTheme } from "./modal-theme";
 import { openUpdate } from "./modal-update";
 import { pathLinkHtml } from "./path-links";
+import { mountPluginSettings } from "./plugin-settings";
 
 const DIALOG_MS = 220;
 const SEGMENT_CHOICE_MS = 280;
@@ -234,6 +236,7 @@ const CATEGORIES = [
   { id: "action-slots", label: "Action slots", hint: "Assign shortcut actions", icon: "grip", desktopOnly: true },
   { id: "search", label: "Search", hint: "Matching algorithm", icon: "search" },
   { id: "automix", label: "Automix", hint: "Track fading and transitions", icon: "repeat" },
+  { id: "plugins", label: "Plugins", hint: "Install and manage plugins", icon: "plugin" },
   { id: "developer", label: "Developer", hint: "API and diagnostics", icon: "settings" },
   { id: "updates", label: "Updates", hint: "Version and update checks", icon: "repeat" },
 ] as const;
@@ -417,7 +420,7 @@ function audiobooksHtml(settings: Settings): string {
   );
 }
 
-export function mountSettings(): void {
+export function mountSettings(): ((profileSwitch?: boolean) => void) | undefined {
   const dialog = element<HTMLDialogElement>("settings-dialog");
   const trigger = element("settings-open");
   const closeButton = element("settings-close");
@@ -496,6 +499,11 @@ export function mountSettings(): void {
   let archiveFonts: FontCandidate[] = [];
   let archiveFontIndex = 0;
   let exportId = "all";
+  const pluginSettings = mountPluginSettings(body, dialog, {
+    confirm: (options) => withOverlayOpen(dialog, closeDialog, () => confirmDialog(options), "modal"),
+    appVersion: () => getState().appVersion,
+    profileId: () => currentProfiles()?.activeId ?? null,
+  });
   const settingsPicker = createSelector(dialog, {
     frame: () => dialog.getBoundingClientRect(),
     className: "slot-selector",
@@ -571,10 +579,12 @@ export function mountSettings(): void {
     void loadAnalytics();
     void refreshDiagnosticStatus();
     if (category === "library" && (device() === "desktop" || showingDetail)) void refreshLibraryUpdateStatus();
+    if (category === "plugins" && (device() === "desktop" || showingDetail)) pluginSettings.open();
   };
 
   const closeDialog = (animate = true): boolean => {
     if (profileSwitchInProgress()) return false;
+    if (!pluginSettings.dismiss(false)) return false;
     exportPicker.close();
     extensionPicker.close();
     settingsPicker.close();
@@ -702,6 +712,7 @@ export function mountSettings(): void {
     body.scrollTop = scrollPositions.get(category) ?? 0;
     lastBodyScrollTop = body.scrollTop;
     if (next === "library") void refreshLibraryUpdateStatus();
+    if (next === "plugins") pluginSettings.open();
     if (device() !== "desktop" || isAndroidPlatform) {
       animateNavigation(body, 1);
       backButton?.focus({ preventScroll: true });
@@ -753,6 +764,8 @@ export function mountSettings(): void {
     })
       .find((selector) => selector !== null);
     const state = getState();
+    const pluginPanel = body.querySelector<HTMLElement>("[data-plugin-settings]");
+    const pluginFocus = active && pluginPanel?.contains(active) ? active : null;
     const categoryContent: Record<Category, () => string> = {
       profiles: () => categoryHtml("profiles", category, profilesHtml(profileBusy, profileError, profileRenaming)),
       playback: () => categoryHtml("playback", category, playbackHtml(draft, android || isAndroidPlatform)
@@ -772,10 +785,15 @@ export function mountSettings(): void {
       "action-slots": () => categoryHtml("action-slots", category, section("Action slots", actionSlotsHtml(draft, state.windowSlots, openSlot, clearedSlots !== null))),
       search: () => categoryHtml("search", category, searchHtml(draft)),
       automix: () => categoryHtml("automix", category, automixHtml(draft.automix, mobile, usesNativePlayback())),
+      plugins: () => categoryHtml("plugins", category, '<div data-plugin-settings></div>'),
       developer: () => categoryHtml("developer", category, developerHtml(draft, diagnosticView())),
       updates: () => categoryHtml("updates", category, updatesHtml(state, draft)),
     };
     body.innerHTML = availableCategories.map(({ id }) => categoryContent[id]()).join("");
+    const pluginPlaceholder = body.querySelector<HTMLElement>("[data-plugin-settings]");
+    if (pluginPanel && pluginPlaceholder) pluginPlaceholder.replaceWith(pluginPanel);
+    else pluginSettings.render();
+    pluginFocus?.focus({ preventScroll: true });
     fillIcons(body);
     if (hovered) {
       const button = body.querySelector<HTMLElement>(`[data-toggle="${hovered}"]`);
@@ -803,7 +821,8 @@ export function mountSettings(): void {
       active?.dataset.automixProfileNumber !== undefined || active?.dataset.automixProfileName !== undefined ||
       active?.dataset.automixNewProfile !== undefined || active?.dataset.automixRuleValue !== undefined ||
       active?.dataset.settingExtensions !== undefined || active?.dataset.fontArchive !== undefined ||
-      active?.dataset.shortcutSearch !== undefined || active?.dataset.profileRename !== undefined) {
+      active?.dataset.shortcutSearch !== undefined || active?.dataset.profileRename !== undefined ||
+      !!active?.closest("[data-plugin-settings] input")) {
       refreshPending = true;
       return;
     }
@@ -1013,21 +1032,7 @@ export function mountSettings(): void {
   /** Slides the highlight under the chosen segment, rather than jumping. */
   const placeThumb = (animate: boolean): void => {
     const group = body.querySelector<HTMLElement>(`[data-settings-page="${category}"] .segmented`);
-    const thumb = group?.querySelector<HTMLElement>(".segmented-thumb");
-    const chosen = group?.querySelector<HTMLElement>(".segment.is-on");
-    if (!group || !thumb || !chosen) {
-      return;
-    }
-
-
-    thumb.classList.toggle("no-anim", !animate);
-    thumb.style.width = `${chosen.offsetWidth}px`;
-    thumb.style.transform = `translateX(${chosen.offsetLeft}px)`;
-
-    if (!animate) {
-      void thumb.offsetWidth;
-      thumb.classList.remove("no-anim");
-    }
+    placeSegmentThumb(group, animate);
   };
 
   body.addEventListener("click", (event) => {
@@ -1277,7 +1282,7 @@ export function mountSettings(): void {
       input.dataset.automixProfileNumber !== undefined || input.dataset.automixProfileName !== undefined ||
       input.dataset.automixNewProfile !== undefined || input.dataset.automixRuleValue !== undefined ||
       input.dataset.settingExtensions !== undefined || input.dataset.fontArchive !== undefined ||
-      input.dataset.shortcutSearch !== undefined) && refreshPending) {
+      input.dataset.shortcutSearch !== undefined || !!input.closest("[data-plugin-settings] input")) && refreshPending) {
       window.setTimeout(() => {
         if (refreshPending && dialog.open && !dialog.classList.contains("is-closed")) refresh();
       }, 0);
@@ -1475,6 +1480,7 @@ export function mountSettings(): void {
   const profileName = element("profile-name");
   const paintProfile = (): void => {
     const profiles = currentProfiles();
+    pluginSettings.profileChanged(profiles?.activeId ?? null);
     const current = profiles?.profiles.find((entry) => entry.id === profiles.activeId);
     const name = current?.name;
     if (profileName) profileName.textContent = name ?? "Profiles";
@@ -1869,6 +1875,7 @@ export function mountSettings(): void {
   });
   window.addEventListener("resize", dismissPicker);
   window.addEventListener("resize", () => placeThumb(false));
+  return pluginSettings.start;
 }
 
 function profilesHtml(busy: boolean, error: string, renaming: string | null): string {
@@ -1907,18 +1914,6 @@ function extensionToken(input: HTMLInputElement): { start: number; end: number }
   while (start > 0 && !/[\s,;]/.test(value[start - 1])) start -= 1;
   while (end < value.length && !/[\s,;]/.test(value[end])) end += 1;
   return { start, end };
-}
-
-/** Moves the highlight within one group of mutually exclusive buttons. */
-function paintChoice(button: HTMLElement, container: string, selector: string): void {
-  const group = button.closest(container);
-  if (!group) {
-    return;
-  }
-  for (const sibling of group.querySelectorAll<HTMLElement>(selector)) {
-    sibling.classList.toggle("is-on", sibling === button);
-    sibling.setAttribute("aria-pressed", String(sibling === button));
-  }
 }
 
 /** The values in `to` that differ from `from`, compared field by field. */
@@ -2720,15 +2715,6 @@ function section(title: string, inner: string, action = ""): string {
     ${action ? `<div class="settings-section-head">${heading}${action}</div>` : heading}
     ${inner}
   </section>`;
-}
-
-function segmentedHtml(label: string, attribute: string, selected: string, options: { value: string; label: string }[]): string {
-  const segments = options.map((option) => `
-    <button class="segment${selected === option.value ? " is-on" : ""}" type="button" data-${attribute}="${option.value}" aria-pressed="${selected === option.value}">${escapeHtml(option.label)}</button>`).join("");
-  return `<div class="segmented" role="group" aria-label="${escapeHtml(label)}">
-    <span class="segmented-thumb" aria-hidden="true"></span>
-    ${segments}
-  </div>`;
 }
 
 function categoryHtml(id: Category, current: Category, inner: string): string {

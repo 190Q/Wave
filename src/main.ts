@@ -10,6 +10,7 @@ import { mountFonts } from "./lib/fonts";
 import { finishProfileSwitch, finishProfileWindowSwitch, reportFrontendStartup, showMainWindow } from "./lib/ipc";
 import { mountMotion } from "./lib/motion";
 import { mountPresence } from "./lib/presence";
+import { startPluginSystem } from "./lib/plugins";
 import { reportInitialization } from "./lib/startup-health";
 import {
   getState,
@@ -103,18 +104,18 @@ function mount(switchingProfile: boolean): void {
   mountTrackAutomixEditor();
   mountDuplicates();
   mountTheme();
-  mountSettings();
+  const startPluginSettings = mountSettings();
   mountEq();
   mountUpdate();
   mountApi();
   mountPresence();
   mountStatus();
   mountShortcuts();
-  revealWhenReady(stopStartup, switchingProfile);
+  revealWhenReady(stopStartup, switchingProfile, startPluginSettings);
 }
 
 /** The window stays hidden until the theme and current song are applied. */
-function revealWhenReady(stopStartup: () => void, switchingProfile: boolean): void {
+function revealWhenReady(stopStartup: () => void, switchingProfile: boolean, startPluginSettings?: (profileSwitch?: boolean) => void): void {
   void reportInitialization(init, whenArtworkReady, device, reportFrontendStartup)
     .then(async (error) => {
       if (error && switchingProfile && !profileInitialised()) {
@@ -134,6 +135,14 @@ function revealWhenReady(stopStartup: () => void, switchingProfile: boolean): vo
       window.sessionStorage.removeItem(PROFILE_TRANSITION_KEY);
       void showMainWindow();
       window.setTimeout(reconcileAfterStartup, 0);
+      if (!error) {
+        void startPluginSystem().catch((pluginError) => {
+          console.error("Could not start plugins:", pluginError);
+          setNotice(`Could not start plugins: ${String(pluginError)}`);
+        }).finally(() => startPluginSettings?.(switchingProfile));
+      } else {
+        startPluginSettings?.(switchingProfile);
+      }
     });
 }
 

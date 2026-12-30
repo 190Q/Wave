@@ -74,6 +74,7 @@ let nextListener = 1;
 let nextCallback = 1;
 const editorLyrics = new Map<string, string | null>();
 const editorCuts = new Map<string, EditorCutRecord>();
+const pluginStorage = new Map<string, Record<string, unknown>>();
 
 /** The callbacks the app registered through transformCallback, by id. */
 const callbacks = new Map<number, (payload: unknown) => void>();
@@ -195,6 +196,33 @@ export async function invokeCommand(
 type Handler = (args: Record<string, unknown>) => unknown;
 
 const handlers: Record<string, Handler> = {
+  plugin_host_acquire: () => undefined,
+  plugin_host_release: () => undefined,
+  plugin_startup_mark: () => 0,
+  plugin_startup_clear: () => undefined,
+  plugin_stop: () => undefined,
+  plugin_event: () => undefined,
+  plugin_start: () => { throw new Error("The simulator does not run plugin backends."); },
+  plugin_download: () => { throw new Error("The plugin catalogue is unavailable in the simulator."); },
+  verify_plugin_signature: () => false,
+  plugin_storage_get: ({ id, key }) =>
+    structuredClone(pluginStorage.get(`${simulatedProfiles.metadata.activeId}:${text(id)}`)?.[text(key)] ?? null),
+  plugin_storage_set: ({ id, key, value }) => {
+    const name = `${simulatedProfiles.metadata.activeId}:${text(id)}`;
+    pluginStorage.set(name, { ...pluginStorage.get(name), [text(key)]: structuredClone(value) });
+  },
+  plugin_storage_delete: ({ id, key }) => {
+    const values = pluginStorage.get(`${simulatedProfiles.metadata.activeId}:${text(id)}`);
+    if (values) delete values[text(key)];
+  },
+  plugin_storage_snapshot: ({ id }) =>
+    structuredClone(pluginStorage.get(`${simulatedProfiles.metadata.activeId}:${text(id)}`) ?? {}),
+  plugin_storage_restore_profile: ({ profileId, id, values }) => {
+    if (isObject(values)) pluginStorage.set(`${text(profileId)}:${text(id)}`, structuredClone(values as Record<string, unknown>));
+  },
+  plugin_storage_remove: ({ id }) => {
+    for (const name of pluginStorage.keys()) if (name.endsWith(`:${text(id)}`)) pluginStorage.delete(name);
+  },
   get_profiles: () => structuredClone(simulatedProfiles.metadata),
   create_profile: ({ name }) => {
     const label = text(name).trim();
@@ -446,7 +474,7 @@ const handlers: Record<string, Handler> = {
     }
     const updated = { ...track, ...(metadata as unknown as TrackMetadata) };
     tracks = tracks.map((entry) => entry.id === track.id ? updated : entry);
-    return structuredClone(updated);
+    return { track: structuredClone(updated), previousPath: null, cleanupId: null };
   },
 
   load_editor_cuts: ({ trackId }) => ({

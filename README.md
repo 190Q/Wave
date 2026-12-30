@@ -7,6 +7,7 @@ profiles.
 
 [Download Wave](https://github.com/190Q/Wave/releases/latest) ·
 [Getting started](#getting-started) ·
+[Plugins](#plugins) ·
 [User guides](docs/guides.md) ·
 [Development](#development)
 
@@ -55,6 +56,8 @@ profiles.
   and can be disabled or cleared.
 - **Appearance:** Choose an accent colour or follow the current artwork,
   choose an interface font, adjust motion effects and use the desktop mini player.
+- **Plugins:** Add features with plugins, manage their settings and updates,
+  or import a `.waveplugin` package.
 
 Wave imports MP3, FLAC, M4A, M4B, AAC, OGG, Opus, WAV, AIFF and WMA files.
 Playback support depends on the codecs available on your device.
@@ -156,6 +159,27 @@ local to the device and can have their own pictures.
 Your existing library becomes the default profile. New profiles start empty;
 import music and audiobooks into each one separately. Local imports remain
 linked to their original files.
+
+### Plugins
+
+Open **Settings → Plugins** to browse available plugins or import a
+`.waveplugin` file:
+
+1. Select an available plugin, or choose **Import plugin** and select a file.
+2. Review its details and choose **Install disabled**.
+3. Turn on the plugin's switch and confirm the prompt.
+
+Use **Check for updates** to refresh the catalogue and review available
+updates. Select an installed plugin to change its settings, disable it or
+remove it. Plugin settings and enablement are separate for each profile.
+
+If the catalogue is unavailable or empty, you can still import plugin
+packages manually. Plugins run as trusted code and can access or change
+Wave's data. A verified signature confirms where a plugin came from, not that
+it is safe; only install and enable plugins you trust.
+
+To make your own plugin, see the [plugin development guide](docs/plugin-development.md)
+and the [Wave-Plugins repository](https://github.com/190Q/Wave-Plugins).
 
 ### Generated playlists
 

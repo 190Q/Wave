@@ -1386,16 +1386,48 @@ function mountSongEditor(): void {
     const key = event.key.toLowerCase();
     const comma = event.code === "Comma" || event.key === "," || event.key === "<";
     const period = event.code === "Period" || event.key === "." || event.key === ">";
+    const command = (event.ctrlKey || event.metaKey) && !event.altKey;
+    if (command && !event.shiftKey && key === "s") {
+      consume();
+      if (!event.repeat) saveChanges(false, target);
+      return;
+    }
+    if (command && key === "z" && (!textInput || lyricInput)) {
+      consume();
+      clearPendingSequence();
+      groupShiftScope = null;
+      typedJ = null;
+      if (busy || !loaded || !previewReady) return;
+      if (!event.shiftKey && lyricInput && target instanceof HTMLInputElement && !target.validity.valid) {
+        const line = lyrics.lines[Number(target.dataset.lyricTime)];
+        target.value = line?.timeMs === null || line?.timeMs === undefined ? "" : formatEditTime(line.timeMs);
+        target.setCustomValidity("");
+        history?.endGroup();
+        updateSave();
+        return;
+      }
+      const selector = lyricInput && target instanceof HTMLInputElement
+        ? target.dataset.lyricText !== undefined ? `[data-lyric-text="${target.dataset.lyricText}"]`
+          : `[data-lyric-time="${target.dataset.lyricTime}"]`
+        : null;
+      const caret = target instanceof HTMLInputElement ? target.selectionStart : null;
+      restore(event.shiftKey ? history?.redo() ?? null : history?.undo() ?? null);
+      if (selector) {
+        const input = lines.querySelector<HTMLInputElement>(selector);
+        input?.focus();
+        if (input && caret !== null) {
+          const position = Math.min(caret, input.value.length);
+          input.setSelectionRange(position, position);
+        }
+      }
+      return;
+    }
     if (textInput) {
       clearPendingSequence();
       groupShiftScope = null;
-      if (event.ctrlKey && !event.altKey && !event.metaKey && key === "s") {
-        consume();
-        if (!event.repeat) saveChanges(false, target);
-        return;
-      }
       if (event.key === "Escape") {
         consume();
+        if (event.repeat) return;
         typedJ = null;
         target?.blur();
         editorMode = "normal";
@@ -1431,9 +1463,13 @@ function mountSongEditor(): void {
     typedJ = null;
     if (event.key === "Escape") {
       consume();
+      if (event.repeat) return;
       clearPendingSequence();
       groupShiftScope = null;
-      if (editorMode === "range") exitRangeMode(true);
+      if (timingOpen) closeTiming();
+      else if (editorMode === "range") exitRangeMode(true);
+      else if (selectedRange) { selectedRange = null; paintSelection(); }
+      else requestClose();
       return;
     }
     if (busy || !loaded || !previewReady) { event.stopImmediatePropagation?.(); return; }

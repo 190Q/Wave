@@ -45,7 +45,7 @@ export const KEYBIND_GROUPS: KeybindGroup[] = [
   {
     title: "Audio & lyrics editor",
     shortTitle: "General",
-    note: "While this list is open, j/k scroll; gg goes to the top and G to the bottom. Normal and Range commands are ignored while typing; Enter, Shift+Enter, quick jk, Escape and Ctrl+S remain available. After a group shift, more comma or period presses keep the same scope; hold Shift to shift by 1 second. The Timing popup remains pointer-only.",
+    note: "While this list is open, j/k scroll; gg goes to the top and G to the bottom. Normal and Range commands are ignored while typing; Enter, Shift+Enter, quick jk, Escape, Ctrl+S and Ctrl+Z remain available. After a group shift, more comma or period presses keep the same scope; hold Shift to shift by 1 second. Timing controls remain pointer-only.",
     binds: [
       { keys: ";", action: "Play or pause; hold while playing for 2× speed" },
       { keys: "j / k", action: "Select the previous or next line" },
@@ -60,6 +60,9 @@ export const KEYBIND_GROUPS: KeybindGroup[] = [
       { keys: "o / O", action: "Add a line at the playhead below or above the selected line, then start typing" },
       { keys: "dd / dt", action: "Delete the line, or remove its time" },
       { keys: "u / U", action: "Undo or redo" },
+      { keys: "Ctrl+Z / Ctrl+Shift+Z", action: "Undo or redo" },
+      { keys: "Ctrl+S", action: "Save without closing the editor" },
+      { keys: "Escape", action: "Close the editor, or dismiss the current field, popup or range" },
       { keys: "gg / G", action: "Select the first or last line" },
       { keys: "gp", action: "Select the line currently playing" },
       { keys: "gh / gl", action: "Seek to the start or end of the song" },
@@ -111,6 +114,7 @@ export const KEYBIND_GROUPS: KeybindGroup[] = [
       { keys: "Enter / Shift+Enter", action: "Save the field and edit the next or previous line" },
       { keys: "jk (quickly) / Escape", action: "Return to Normal mode" },
       { keys: "Ctrl+S", action: "Save without leaving the field" },
+      { keys: "Ctrl+Z / Ctrl+Shift+Z", action: "Undo or redo lyric edits" },
     ],
   },
   {

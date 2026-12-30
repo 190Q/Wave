@@ -891,7 +891,11 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     });
     lines.querySelector = (selector) => {
       const match = /^\[data-lyric-text=\"(\d+)\"\]$/.exec(selector);
-      return match ? inputs[Number(match[1])] ?? null : null;
+      if (!match) return null;
+      const input = inputs[Number(match[1])] ?? null;
+      const value = element("lines-content").innerHTML.match(new RegExp(`data-lyric-text="${match[1]}"[^>]*value="([^"]*)"`))?.[1];
+      if (input && value !== undefined) input.value = value;
+      return input;
     };
     const press = (key, options = {}) => {
       let prevented = false;
@@ -929,6 +933,22 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     inputs[0].value = "Saved text";
     inputs[0].selectionStart = inputs[0].selectionEnd = 3;
     lines.dispatch("input", { target: inputs[0] });
+    assert.equal(press("z", { ctrlKey: true, target: inputs[0] }), true);
+    assert.equal(inputs[0].value, "First");
+    assert.equal(document.activeElement, inputs[0]);
+    assert.deepEqual(inputs[0].caret, [3, 3]);
+    assert.equal(press("Z", { ctrlKey: true, shiftKey: true, target: inputs[0] }), true);
+    assert.equal(inputs[0].value, "Saved text");
+    assert.equal(document.activeElement, inputs[0]);
+    const invalidTime = new HTMLInputElement();
+    invalidTime.dataset.lyricTime = "0";
+    invalidTime.value = "invalid";
+    invalidTime.validity = { valid: false };
+    invalidTime.closest = (selector) => selector === ".song-editor-lines" ? lines : null;
+    invalidTime.setCustomValidity = () => { invalidTime.validity.valid = true; };
+    assert.equal(press("z", { ctrlKey: true, target: invalidTime }), true);
+    assert.equal(invalidTime.value, "00:01.000");
+    assert.equal(invalidTime.validity.valid, true);
     assert.equal(press("s", { ctrlKey: true, target: inputs[0] }), true);
     await settle();
     assert.equal(modal.hidden, false);
@@ -942,6 +962,51 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     assert.equal(state.audio.currentTime, 9);
     press(" ", { code: "Space" });
     press("q");
+    assert.equal(modal.hidden, true);
+  });
+
+  await t.test("standard shortcuts save, restore and close the editor", async () => {
+    const state = globalThis.__songEditorTest;
+    state.savedCuts = null;
+    state.saves = [];
+    state.lyrics = "[00:01.000]Words";
+    openSongEditor(track.id);
+    await settle();
+    const press = (key, options = {}) => {
+      let prevented = false;
+      windowEvents.dispatch("keydown", {
+        target: viewport, key, code: key, stopImmediatePropagation() {},
+        preventDefault() { prevented = true; }, ...options,
+      });
+      return prevented;
+    };
+
+    element("shift-forward").click();
+    assert.match(element("lines-content").innerHTML, /00:01\.100/);
+    assert.equal(press("z", { ctrlKey: true }), true);
+    assert.match(element("lines-content").innerHTML, /00:01\.000/);
+    assert.equal(press("Z", { ctrlKey: true, shiftKey: true }), true);
+    assert.match(element("lines-content").innerHTML, /00:01\.100/);
+    assert.equal(press("z", { ctrlKey: true, target: new HTMLInputElement() }), false);
+
+    press("v");
+    assert.equal(element("selection").hidden, false);
+    press("Escape");
+    assert.equal(element("selection").hidden, true);
+    assert.equal(modal.hidden, false);
+    element("timing-toggle").click();
+    press("Escape");
+    assert.equal(element("timing-controls").hidden, true);
+    assert.equal(modal.hidden, false);
+
+    assert.equal(press("s", { ctrlKey: true }), true);
+    await settle();
+    assert.equal(state.saves.length, 1);
+    assert.equal(element("save").disabled, true);
+    assert.equal(modal.hidden, false);
+    press("Escape", { repeat: true });
+    assert.equal(modal.hidden, false);
+    assert.equal(press("Escape"), true);
     assert.equal(modal.hidden, true);
   });
 
@@ -1347,8 +1412,6 @@ test("song editor timeline navigation and lyric selection", async (t) => {
       key: "Escape", preventDefault() { prevented = true; }, stopImmediatePropagation() {},
     });
     assert.equal(prevented, true);
-    assert.equal(dialog.open, false);
-    element("close").dispatch("click");
     assert.equal(dialog.open, true);
     prevented = false;
     dialog.dispatch("cancel", { preventDefault() { prevented = true; } });

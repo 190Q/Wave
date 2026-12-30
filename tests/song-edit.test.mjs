@@ -158,7 +158,7 @@ test("audio editor shortcuts share the settings reference", async () => {
   const groups = KEYBIND_GROUPS.filter((entry) => entry.title.startsWith("Audio & lyrics editor"));
   for (const keys of [
     ";", "j / k", "h / l", "dd / dt", "u / U", "v", "x / X",
-    "Space , / Space .", "Ctrl + scroll", "Shift + scroll", "Ctrl+S", "Shift+`",
+    "Space , / Space .", "Ctrl + scroll", "Shift + scroll", "Ctrl+S", "Ctrl+Z / Ctrl+Shift+Z", "Escape", "Shift+`",
   ]) {
     assert.ok(groups.some((group) => group.binds.some((bind) => bind.keys === keys)));
   }

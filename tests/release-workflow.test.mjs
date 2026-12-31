@@ -14,6 +14,7 @@ const androidConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.androi
 const windowsConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.windows.conf.json", import.meta.url), "utf8"));
 const linuxConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.linux.conf.json", import.meta.url), "utf8"));
 const slimConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.slim.conf.json", import.meta.url), "utf8"));
+const slimLinuxConfig = JSON.parse(readFileSync(new URL("../src-tauri/tauri.slim.linux.conf.json", import.meta.url), "utf8"));
 
 test("Windows updates preserve the app data holding streaming sessions", () => {
   const installer = readFileSync(new URL("../src-tauri/nsis/installer.nsi", import.meta.url), "utf8").replaceAll("\r\n", "\n");
@@ -114,18 +115,27 @@ test("Linux RPMs use fast compression and retain the full and slim package conte
     assert.equal(linuxConfig.bundle.resources[`tools/${tool}`], `tools/${tool}`);
   }
   for (const provider of ["tools/bgutil/", "tools/yt-dlp-plugins/"]) {
-    assert.equal(linuxConfig.bundle.resources[provider], provider);
     assert.equal(windowsConfig.bundle.resources[provider], provider);
+  }
+  assert.equal(linuxConfig.bundle.resources["tools/yt-dlp-plugins/"], "tools/yt-dlp-plugins/");
+  assert.equal(linuxConfig.bundle.resources["tools/bgutil/"], undefined);
+  for (const format of ["deb", "rpm", "appimage"]) {
+    assert.equal(linuxConfig.bundle.linux[format].files["/usr/libexec/Wave/tools/bgutil"], "tools/bgutil/");
   }
   assert.deepEqual(slimConfig.bundle.resources, [
     "third-party-licenses/spotapi.txt",
     "tools/bgutil/",
     "tools/yt-dlp-plugins/",
   ]);
+  assert.deepEqual(slimLinuxConfig.bundle.resources, [
+    "third-party-licenses/spotapi.txt",
+    "tools/yt-dlp-plugins/",
+  ]);
   assert.deepEqual(phoneConfig.bundle.resources, ["third-party-licenses/spotapi.txt"]);
   assert.deepEqual(androidConfig.bundle.resources, ["third-party-licenses/spotapi.txt"]);
   assert.match(workflow, /name: Verify Linux RPM packages[\s\S]*rpm --checksig "\$full" "\$slim"/);
   assert.match(workflow, /%\{PAYLOADCOMPRESSOR\}/);
+  assert.match(workflow, /name: Verify AppImages start offline[\s\S]*-slim\.AppImage[\s\S]*unshare --net[\s\S]*appimage-offline-test\.sh/);
 });
 
 test("phone tests run only manually on ARM Alpine", () => {

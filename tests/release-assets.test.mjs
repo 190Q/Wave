@@ -93,6 +93,7 @@ test("slim bundling reuses the compiled binary and preserves full installers", (
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(readFileSync(join(root, "arguments.json"), "utf8")), [
     "tauri", "bundle", "--config", "src-tauri/tauri.slim.conf.json",
+    ...(process.platform === "linux" ? ["--config", "src-tauri/tauri.slim.linux.conf.json"] : []),
   ]);
   assert.equal(readFileSync(full, "utf8"), "full");
   assert.equal(readFileSync(join(bundle, "Wave_1.2.3_x64-setup-slim.exe"), "utf8"), "slim");

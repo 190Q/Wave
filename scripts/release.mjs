@@ -68,6 +68,7 @@ const WORKFLOW = join(root, ".github", "workflows", "release.yml");
 
 // Passed to the CLI, which reads it from the repo root.
 const SLIM_CONFIG = "src-tauri/tauri.slim.conf.json";
+const SLIM_LINUX_CONFIG = "src-tauri/tauri.slim.linux.conf.json";
 // The phone config uses a phone-sized window and Alpine's native download tools.
 const PHONE_CONFIG = "src-tauri/tauri.phone.conf.json";
 
@@ -665,8 +666,9 @@ function commandSlim(reuseBuild = false) {
       saved.push({ path, backup });
     }
     const command = reuseBuild ? "bundle" : "build";
+    const linuxConfig = process.platform === "linux" ? ` --config ${SLIM_LINUX_CONFIG}` : "";
     const produced = freshAssets(version, () =>
-      shell(`npx tauri ${command} --config ${SLIM_CONFIG}`),
+      shell(`npx tauri ${command} --config ${SLIM_CONFIG}${linuxConfig}`),
     );
     if (produced.length === 0) throw new Error("the slim build produced no installers");
     for (const path of produced) renameSync(path, slimName(path));

@@ -7,11 +7,13 @@
       "tools/ffmpeg": "tools/ffmpeg",
       "tools/ffprobe": "tools/ffprobe",
       "tools/deno": "tools/deno",
-      "tools/bgutil/": "tools/bgutil/",
       "tools/yt-dlp-plugins/": "tools/yt-dlp-plugins/"
     },
     "linux": {
       "deb": {
+        "files": {
+          "/usr/libexec/Wave/tools/bgutil": "tools/bgutil/"
+        },
         "depends": [
           "gstreamer1.0-plugins-base",
           "gstreamer1.0-plugins-good",
@@ -19,6 +21,9 @@
         ]
       },
       "rpm": {
+        "files": {
+          "/usr/libexec/Wave/tools/bgutil": "tools/bgutil/"
+        },
         "compression": {
           "type": "zstd",
           "level": 3
@@ -30,6 +35,9 @@
         ]
       },
       "appimage": {
+        "files": {
+          "/usr/libexec/Wave/tools/bgutil": "tools/bgutil/"
+        },
         "bundleMediaFramework": true
       }
     }

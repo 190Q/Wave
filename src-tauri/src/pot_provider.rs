@@ -73,6 +73,47 @@ mod tests {
 
         assert!(from_bundle(Some(&tools), Some(&deno)).is_none());
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn finds_the_provider_outside_the_appimage_library_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let usr = temp.path().join("usr");
+        let tools = usr.join("lib/Wave/tools");
+        let provider = usr.join("libexec/Wave/tools/bgutil");
+        let server = provider.join("server");
+        let plugin = tools.join("yt-dlp-plugins");
+        let deno = tools.join("deno");
+        fs::create_dir_all(server.join("src")).unwrap();
+        fs::create_dir_all(server.join("node_modules")).unwrap();
+        fs::create_dir_all(&plugin).unwrap();
+        fs::write(provider.join("VERSION"), "2.0.2\n").unwrap();
+        fs::write(server.join("src/main.ts"), "").unwrap();
+        fs::write(plugin.join(POT_PLUGIN), "").unwrap();
+        fs::write(&deno, "").unwrap();
+
+        let found = from_bundle(Some(&tools), Some(&deno)).unwrap();
+        assert_eq!(found.key.server, server);
+        assert_eq!(found.plugin_dir(), plugin);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn keeps_user_library_paths_outside_the_appimage() {
+        let appdir = Path::new("/tmp/.mount_wave");
+        let paths =
+            std::ffi::OsStr::new("/tmp/.mount_wave/usr/lib:/opt/custom/lib:/tmp/.mount_wave-other");
+        assert_eq!(
+            provider_library_path(appdir, paths),
+            Some(std::ffi::OsString::from(
+                "/opt/custom/lib:/tmp/.mount_wave-other"
+            ))
+        );
+        assert_eq!(
+            provider_library_path(appdir, std::ffi::OsStr::new("/tmp/.mount_wave/usr/lib")),
+            None
+        );
+    }
 }
 
 pub struct Provider {
@@ -83,10 +124,32 @@ pub struct Provider {
 
 static PROVIDERS: OnceLock<Mutex<HashMap<Key, Weak<Provider>>>> = OnceLock::new();
 
+#[cfg(target_os = "linux")]
+fn provider_library_path(appdir: &Path, paths: &std::ffi::OsStr) -> Option<std::ffi::OsString> {
+    let paths: Vec<_> = std::env::split_paths(paths)
+        .filter(|path| !path.starts_with(appdir))
+        .collect();
+    if paths.is_empty() {
+        None
+    } else {
+        std::env::join_paths(paths).ok()
+    }
+}
+
 pub fn from_bundle(bundled: Option<&Path>, deno: Option<&Path>) -> Option<Arc<Provider>> {
     let bundled = bundled?;
     let deno = deno?;
     let provider = bundled.join("bgutil");
+    #[cfg(target_os = "linux")]
+    let provider = if provider.is_dir() {
+        provider
+    } else {
+        bundled
+            .parent()?
+            .parent()?
+            .parent()?
+            .join("libexec/Wave/tools/bgutil")
+    };
     let server = provider.join("server");
     let node_modules = server.join("node_modules");
     let plugin = bundled.join("yt-dlp-plugins");
@@ -198,6 +261,24 @@ impl Provider {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        // AppImage desktop libraries can conflict with canvas's private libraries.
+        #[cfg(target_os = "linux")]
+        if let (Some(appdir), Some(paths)) = (
+            std::env::var_os("APPDIR"),
+            std::env::var_os("LD_LIBRARY_PATH"),
+        ) {
+            let appdir = Path::new(&appdir);
+            if appdir.is_absolute() {
+                match provider_library_path(appdir, &paths) {
+                    Some(paths) => {
+                        command.env("LD_LIBRARY_PATH", paths);
+                    }
+                    None => {
+                        command.env_remove("LD_LIBRARY_PATH");
+                    }
+                }
+            }
+        }
         crate::tools::hide_console(&mut command);
 
         let client = reqwest::blocking::Client::builder()

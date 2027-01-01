@@ -66,6 +66,7 @@ const mocks = {
   "./modal-duplicates": "export const openDuplicateReview = () => { globalThis.__librarySelectionTest.duplicateChecks += 1; };",
   "./path-links": 'export const pathLinkHtml = () => "";',
   "./popup-seek-time": "export const openSeekTime = () => {};",
+  "./popup-share": "export const openShare = (anchor, id) => { globalThis.__librarySelectionTest.share = { anchor, id }; };",
   "./page-song-editor": "export const openSongEditor = (id) => globalThis.__librarySelectionTest.edited.push(id);",
 };
 
@@ -132,6 +133,7 @@ class FakeElement {
     if (selector === "[data-check-duplicates]" && this.dataset.checkDuplicates !== undefined) return this;
     if (selector === "[data-menu]" && this.dataset.menu) return this;
     if (selector === "[data-download]" && this.dataset.download) return this;
+    if (selector === "[data-share]" && this.dataset.share) return this;
     if (selector === "[data-book-chapter]" && this.dataset.bookChapter !== undefined) return this;
     return null;
   }
@@ -167,6 +169,7 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
   context.touch = touch;
   context.duplicateChecks = 0;
   context.menu = null;
+  context.share = null;
   context.liked = [];
   context.played = [];
   context.playedCollections = [];
@@ -323,8 +326,26 @@ test("audiobook collections display chapters and play the chosen entry", async (
   assert.match(pane.innerHTML, /2 chapters/);
   assert.match(pane.innerHTML, /A &lt;new&gt; chapter/);
   assert.doesNotMatch(pane.innerHTML, /data-shuffle/);
+  assert.match(pane.innerHTML, /data-share="audiobook:one"/);
   list.dispatch("click", new FakeElement({ bookChapter: "1" }));
   assert.deepEqual(context.playedChapters, [{ id: book.id, index: 1 }]);
+});
+
+test("collection headers show and open the share action", () => {
+  const { list, pane } = setup();
+  assert.match(pane.innerHTML, /data-shuffle="playlist"[\s\S]*data-share="playlist"/);
+  const button = new FakeElement({ share: "playlist" });
+  list.dispatch("click", button);
+  assert.deepEqual(context.share, { anchor: button, id: "playlist" });
+
+  const generated = setup({ kind: "generated", pending: true });
+  assert.match(generated.pane.innerHTML, /data-download="playlist"[\s\S]*data-share="playlist"/);
+  const empty = setup();
+  context.state.collections[0].entries = [];
+  context.state.collections[0].trackIds = [];
+  context.state.collectionsRevision += 1;
+  context.render();
+  assert.match(empty.pane.innerHTML, /data-share="playlist"[^>]* disabled/);
 });
 
 test("audiobook chapter highlighting follows playback and only slides between visible rows", async () => {

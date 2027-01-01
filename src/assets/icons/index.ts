@@ -43,6 +43,7 @@ import restore from "./restore.svg?raw";
 import rewind from "./rewind.svg?raw";
 import search from "./search.svg?raw";
 import settings from "./settings.svg?raw";
+import share from "./share.svg?raw";
 import shuffle from "./shuffle.svg?raw";
 import swell from "./swell.svg?raw";
 import theme from "./theme.svg?raw";
@@ -93,6 +94,7 @@ export const icons = {
   rewind,
   search,
   settings,
+  share,
   shuffle,
   swell,
   theme,

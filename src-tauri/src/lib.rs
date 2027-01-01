@@ -55,6 +55,8 @@ mod recommend;
 #[cfg(any(target_os = "linux", test))]
 mod screen;
 mod search;
+#[cfg(target_os = "android")]
+mod share;
 mod song_editor;
 mod source;
 mod spotify;
@@ -367,6 +369,7 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_fs::init());
     let builder = builder.plugin(tauri_plugin_secure_storage::init());
 
@@ -376,6 +379,7 @@ pub fn run() {
         .plugin(library_work::init())
         .plugin(music_library::init())
         .plugin(apk::init())
+        .plugin(share::init())
         .plugin(spotify_web_auth::android_plugin());
 
     let app = builder
@@ -585,6 +589,10 @@ pub fn run() {
             import::import_phone_folder,
             transfer::export_wavelist,
             transfer::import_wavelist,
+            #[cfg(target_os = "android")]
+            share::share_text,
+            #[cfg(target_os = "android")]
+            share::share_wavelist,
             playlists::create_playlist,
             playlists::rename_playlist,
             playlists::delete_playlist,

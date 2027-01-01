@@ -189,6 +189,7 @@ export interface AppState {
   lyricsLoading: boolean;
   /** Transient message shown in the status strip. */
   notice: string | null;
+  noticeOverLibrary: boolean;
   folderImport: string | null;
   localImportResult: string | null;
   /** What the import dialog shows about the Spotify credentials. */
@@ -614,6 +615,7 @@ const state: AppState = {
   lyricsTrackId: null,
   lyricsLoading: false,
   notice: null,
+  noticeOverLibrary: false,
   folderImport: null,
   localImportResult: null,
   spotify: null,
@@ -2992,7 +2994,7 @@ export async function importWaveList(choose: () => Promise<boolean | null>): Pro
 
 let exporting = false;
 
-export async function exportCollection(collectionId: string): Promise<void> {
+export async function exportCollection(collectionId: string, showInLibrary = false): Promise<void> {
   const collection = collectionById(collectionId);
   if (!collection || !collection.entries.length || exporting) {
     return;
@@ -3002,10 +3004,10 @@ export async function exportCollection(collectionId: string): Promise<void> {
     const playlistId = collection.kind === "playlist" || collection.kind === "generated" ? collection.id : null;
     const count = await ipc.exportWaveList(collection.name, collection.entries, playlistId);
     if (count !== null) {
-      setNotice(`Exported ${plural(count, "song")} to a Wave playlist.`);
+      setNotice(`Exported ${plural(count, "song")} to a Wave playlist.`, showInLibrary);
     }
   } catch (error) {
-    setNotice(`Could not finish exporting the playlist: ${describe(error)}`);
+    setNotice(`Could not finish exporting the playlist: ${describe(error)}`, showInLibrary);
   } finally {
     exporting = false;
   }
@@ -3678,8 +3680,9 @@ export function toggleQueue(open?: boolean): void {
   emit();
 }
 
-export function setNotice(notice: string | null): void {
+export function setNotice(notice: string | null, showInLibrary = false): void {
   state.notice = notice;
+  state.noticeOverLibrary = notice !== null && showInLibrary;
   emit();
 }
 

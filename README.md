@@ -32,8 +32,9 @@ profiles.
   listening history, using Deezer's catalogue. Taste-based mixes need enough
   listening history; new suggestions can be checked against YouTube before
   they are added, and matched videos are saved for later downloads.
-- **Playlist transfers:** Export playlists on desktop for import into another
-  Wave installation, with song details, timed lyrics and audio edited in Wave.
+- **Playlist and collection sharing:** Share a song list as text or an
+  importable Wave playlist on Android and desktop. Wave playlists include song
+  details, available lyrics and audio edited in Wave.
 - **Playback:** Use the queue, shuffle and repeat, and resume where you left
   off. Use system media controls and media keys, including notification and
   lock-screen controls on Android.

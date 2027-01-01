@@ -78,6 +78,7 @@ import { fillIcons } from "./icons";
 import { highlightHtml } from "./highlight";
 import { openImport } from "./modal-import";
 import { openMenu, type MenuItem, type MenuPoint } from "./popup-menu";
+import { openShare } from "./popup-share";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { paintMovingHighlight } from "./moving-highlight";
 import { openSeekTime } from "./popup-seek-time";
@@ -548,6 +549,12 @@ export function mountLibrary(): void {
     const shuffleButton = target.closest<HTMLElement>("[data-shuffle]");
     if (shuffleButton?.dataset.shuffle) {
       shuffleCollection(shuffleButton.dataset.shuffle);
+      return;
+    }
+
+    const shareButton = target.closest<HTMLElement>("[data-share]");
+    if (shareButton?.dataset.share) {
+      openShare(shareButton, shareButton.dataset.share);
       return;
     }
 
@@ -1470,6 +1477,9 @@ function detailActions(collection: Collection, pendingCount: number): string {
   const menu = isEditable(collection)
     ? `<button class="pill icon-only" type="button" data-menu="${id}" aria-label="Playlist actions">...</button>`
     : "";
+  const share = `<button class="pill icon-only" type="button" data-share="${id}" aria-label="Share ${escapeHtml(collection.name)}" title="${collection.entries.length ? "Share" : "Nothing to share"}"${collection.entries.length ? "" : " disabled"}>
+              <span class="btn-icon" data-icon="share"></span>
+            </button>`;
 
   if (collection.kind === "generated" && pendingCount > 0 && device() !== "android") {
     return `
@@ -1477,6 +1487,7 @@ function detailActions(collection: Collection, pendingCount: number): string {
               <span class="btn-icon" data-icon="import"></span>
               <span>Download ${plural(pendingCount, "song")}</span>
             </button>
+            ${share}
             ${menu}`;
   }
 
@@ -1489,6 +1500,7 @@ function detailActions(collection: Collection, pendingCount: number): string {
               <span class="btn-icon" data-icon="shuffle"></span>
               <span>Shuffle</span>
             </button>` : ""}
+            ${share}
             ${pendingCount > 0 ? `
             <button class="pill" type="button" data-download="${id}">
               <span class="btn-icon" data-icon="import"></span>

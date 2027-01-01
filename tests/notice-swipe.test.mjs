@@ -32,6 +32,14 @@ const { listenForSwipeUp } = await vite.ssrLoadModule("/src/ui/swipe-dismiss.ts"
 
 class Element {
   listeners = new Map();
+  classList = {
+    classes: new Set(),
+    toggle(name, enabled) {
+      if (enabled) this.classes.add(name);
+      else this.classes.delete(name);
+    },
+    contains(name) { return this.classes.has(name); },
+  };
   hidden = false;
   textContent = "";
   scrollTop = 0;
@@ -81,7 +89,7 @@ test("swiping status messages clears notices and hides ongoing progress until it
   assert.ok(start >= 0 && end > start);
 
   const status = new Element();
-  const state = { notice: "Saved", folderImport: null, scanning: false, analysing: null, ready: true, tracks: [{}] };
+  const state = { notice: "Saved", noticeOverLibrary: true, folderImport: null, scanning: false, analysing: null, ready: true, tracks: [{}] };
   let render;
   let nextTimer = 0;
   const timers = new Map();
@@ -96,14 +104,16 @@ test("swiping status messages clears notices and hides ongoing progress until it
     SKELETON_PREVIEW: false,
     getState: () => state,
     subscribe: (callback) => { render = callback; },
-    setNotice: (notice) => { state.notice = notice; render(); },
+    setNotice: (notice) => { state.notice = notice; state.noticeOverLibrary = false; render(); },
     listenForSwipeUp,
   });
 
   assert.equal(status.textContent, "Saved");
+  assert.equal(status.classList.contains("is-over-library"), true);
   assert.equal(timers.size, 1);
   assert.equal(swipe(status), true);
   assert.equal(state.notice, null);
+  assert.equal(status.classList.contains("is-over-library"), false);
   assert.equal(status.hidden, true);
   assert.equal(timers.size, 0);
 

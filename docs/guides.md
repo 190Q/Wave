@@ -66,9 +66,17 @@ to cut audio and lyrics. `Ctrl+S` saves, `U` or `Ctrl+Z` undoes an edit, and
 
 ## Moving playlists and music
 
-On desktop, open **Settings → Library → Export playlist**, select a collection
-and choose **Export**. On the other device, open **Import → Import Wave
-playlist** and choose whether to create a playlist or import only its songs.
+Open a playlist or collection and select its share button. **Plain text**
+shares the collection name and its ordered song list, including songs waiting
+to be downloaded. On desktop and Linux phones this copies the text; on Android
+it opens the system share sheet. Android also offers **Copy text** directly.
+
+Choose **Wave playlist** to share an importable `.wavelist`: Android opens the
+system share sheet, while desktop and Linux phones offer a save dialogue. You
+can also export from **Settings → Library → Export playlist** on desktop. On
+the other device, open **Import → Import Wave playlist** and choose whether
+to create a playlist or import only its songs. The apps available for Android
+sharing depend on the device. Wave playlists support up to 10,000 songs.
 
 A `.wavelist` contains an ordered song list, metadata, available timed
 lyrics and copies of audio edited in Wave. For cut songs it includes the

@@ -16,6 +16,7 @@
     "core:window:allow-is-maximized",
     "opener:default",
     "dialog:default",
+    "clipboard-manager:allow-write-text",
     "fs:default"
   ]
 }

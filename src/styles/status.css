@@ -19,6 +19,10 @@
   overscroll-behavior: contain;
 }
 
+.status.is-over-library {
+  z-index: 401;
+}
+
 .status[hidden] {
   display: none;
 }

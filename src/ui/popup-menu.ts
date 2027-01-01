@@ -8,6 +8,7 @@ export interface MenuItem {
   label: string;
   action: () => void;
   icon?: IconName;
+  hint?: string;
   /** Rendered in the warning colour, for destructive entries. */
   danger?: boolean;
   disabled?: boolean;
@@ -40,7 +41,7 @@ export function openMenu(
   if (claimOverlay(closeMenu, "popup", open !== null) === "blocked") return;
 
   const menu = document.createElement("div");
-  menu.className = "menu";
+  menu.className = items.some((item) => !!item.hint) ? "menu has-hints" : "menu";
   menu.setAttribute("role", "menu");
   const phoneSheet = device() !== "desktop" && (options?.phoneSheet === true || !anchor.closest("#sheet"));
   menu.innerHTML = (options?.title ? `<p class="menu-title">${escapeHtml(options.title)}</p>` : "") + items
@@ -54,7 +55,10 @@ export function openMenu(
       }
       const picker = phoneSheet && options?.picker;
       const icon = phoneSheet && item.icon ? `<span class="menu-item-icon" aria-hidden="true">${iconMarkup(item.icon)}</span>` : "";
-      return `<button type="button" role="${picker ? "menuitemradio" : "menuitem"}" class="${classes.join(" ")}" data-index="${index}"${picker ? ` aria-checked="${item.active === true}"` : ""}${item.disabled ? " disabled" : ""}>${icon}${escapeHtml(item.label)}</button>`;
+      const text = item.hint
+        ? `<span class="menu-item-text"><span>${escapeHtml(item.label)}</span><span class="menu-item-hint">${escapeHtml(item.hint)}</span></span>`
+        : escapeHtml(item.label);
+      return `<button type="button" role="${picker ? "menuitemradio" : "menuitem"}" class="${classes.join(" ")}" data-index="${index}"${picker ? ` aria-checked="${item.active === true}"` : ""}${item.disabled ? " disabled" : ""}>${icon}${text}</button>`;
     })
     .join("");
 

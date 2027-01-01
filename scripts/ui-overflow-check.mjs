@@ -18,6 +18,39 @@ const viewports = [
   { name: "Linux phone small", device: "linuxPhone", width: 320, height: 640 },
 ];
 
+test("collection sharing fits and confirms copying on desktop and phones", async (t) => {
+  for (const viewport of [viewports[0], viewports[3], viewports[5]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: viewport.device !== "desktop", timeout: 20000 });
+      try {
+        await page.locator("#library-open").click();
+        await page.locator('#library-rows [data-collection="all"]').click();
+        const share = page.locator('[data-share="all"]');
+        assert.equal((await share.innerText()).trim(), "");
+        assert.match(await share.getAttribute("aria-label"), /^Share /);
+        assert.equal(await share.locator("svg").count(), 1);
+        await share.click();
+        const menu = page.locator(".menu:visible");
+        assert.equal(await menu.getByRole("menuitem").count(), viewport.device === "android" ? 3 : 2);
+        assert.match(await menu.innerText(), /edited audio/);
+        const bounds = await menu.boundingBox();
+        assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= viewport.width + 1);
+        assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= viewport.height + 1);
+        await menu.getByRole("menuitem", { name: viewport.device === "android" ? /^Copy text/ : /^Plain text/ }).click();
+        const status = page.locator("#status");
+        await status.waitFor({ state: "visible" });
+        assert.match(await status.innerText(), /copied to the clipboard/);
+        assert.equal(await status.evaluate((element) => {
+          const rect = element.getBoundingClientRect();
+          return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+        }), true);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("audiobook bookmarks can be saved, opened and edited without losing the browser state", async (t) => {
   for (const viewport of [viewports[0], { ...viewports[3], hasTouch: true }]) {
     await t.test(viewport.name, async () => {
@@ -204,7 +237,7 @@ async function openApp(viewport) {
       : undefined),
   });
   const page = await context.newPage();
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(viewport.timeout ?? 5000);
   await page.addInitScript((logPath) => {
     let internals;
     Object.defineProperty(window, "__TAURI_INTERNALS__", {

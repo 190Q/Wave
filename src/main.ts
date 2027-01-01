@@ -165,7 +165,8 @@ function mountStatus(): void {
       status.hidden = true;
       return;
     }
-    const { analysing, folderImport, notice, ready, scanning, tracks } = getState();
+    const { analysing, folderImport, notice, noticeOverLibrary, ready, scanning, tracks } = getState();
+    status.classList.toggle("is-over-library", noticeOverLibrary);
 
     standing = folderImport !== null ? "folderImport"
       : scanning ? "scanning"

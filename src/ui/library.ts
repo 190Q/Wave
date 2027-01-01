@@ -46,10 +46,8 @@ import {
   sprintSeries,
   sprintTotal,
   swellAxis,
-  swellHasEnough,
   swellHeading,
   swellPeriodLabel,
-  swellProgress,
   swellWindow,
   tickLabel,
   type SwellLoad,
@@ -1582,6 +1580,7 @@ function paintSwell(
   const signature = [
     period,
     summary ? `${summary.listens}:${summary.msListened}` : "none",
+    load ? `${load.status.enough}:${load.status.note}` : "none",
     reading ? "reading" : "settled",
     error ?? "",
     String(state.settings.analyticsEnabled),
@@ -1639,10 +1638,10 @@ function swellHtml(
       <p class="empty">${reading ? "Reading your listening..." : "Nothing in this window yet."}</p>${closing}`;
   }
 
-  if (!swellHasEnough(summary)) {
+  if (load && !load.status.enough) {
     return `${opening}
       ${summary.msListened > 0 ? listeningTimeBlock(summary, window) : ""}
-      <p class="empty">Not enough here yet — ${escapeHtml(swellProgress(summary))}. Keep listening, or try a longer window.</p>${closing}`;
+      <p class="empty">Not enough here yet — ${escapeHtml(load.status.note)} across your listening record. Keep listening.</p>${closing}`;
   }
 
   return `${opening}${swellBody(summary, window)}${closing}`;

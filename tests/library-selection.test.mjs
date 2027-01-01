@@ -7,7 +7,15 @@ const context = {};
 globalThis.__librarySelectionTest = context;
 
 const mocks = {
-  "swell-ipc": "export const analyticsSwell = async () => globalThis.__librarySelectionTest.swellSummary;",
+  "swell-ipc": `
+    const context = globalThis.__librarySelectionTest;
+    export const analyticsSwell = async (from, _to, bucket) =>
+      context.swellSummaries?.[from === 0 ? "all" : bucket === "day" ? "month" : "year"] ?? context.swellSummary;
+    export const recommendStatus = async () => context.swellStatus ?? {
+      enough: context.swellSummary.plays >= 20 || context.swellSummary.msListened >= 30 * 60_000,
+      note: "",
+    };
+  `,
   "../lib/device": `
     export const device = () => globalThis.__librarySelectionTest.touch ? "android" : "desktop";
     export const isTouch = () => globalThis.__librarySelectionTest.touch;
@@ -130,6 +138,7 @@ class FakeElement {
   closest(selector) {
     if (selector === "[data-track]" && this.dataset.track) return this;
     if (selector === "[data-collection]" && this.dataset.collection) return this;
+    if (selector === "[data-swell-period]" && this.dataset.swellPeriod) return this;
     if (selector === "[data-check-duplicates]" && this.dataset.checkDuplicates !== undefined) return this;
     if (selector === "[data-menu]" && this.dataset.menu) return this;
     if (selector === "[data-download]" && this.dataset.download) return this;
@@ -186,6 +195,8 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
   context.edited = [];
   context.chapterPicks = [];
   context.playedChapters = [];
+  context.swellSummaries = null;
+  context.swellStatus = null;
   context.loadChapters = async () => [];
   context.player = {
     currentId: null,
@@ -280,6 +291,45 @@ test("listening time shows the listen count for all media", async () => {
   assert.match(pane.innerHTML, /class="swell-figure">5 min<\/p>/);
   assert.match(pane.innerHTML, /class="swell-note">32 listens<\/p>/);
   assert.doesNotMatch(pane.innerHTML, /of music|of audiobooks|of podcasts/);
+});
+
+test("Wave Swell checks the whole listening record rather than the selected period", async () => {
+  const { list, pane } = setup({ touch: true, open: false });
+  context.state.settings.analyticsEnabled = true;
+  const summary = (minutes, plays = 1) => ({
+    msListened: minutes * 60_000, plays, listens: plays, uniqueArtists: 1,
+    topSongs: [], topArtists: [], artistSprint: [], topGenres: [], genresExplored: 0, topAlbums: [], listeningTime: [],
+  });
+  context.swellSummaries = {
+    month: summary(12), year: summary(12), all: summary(19 * 60 + 25, 30),
+  };
+  context.swellStatus = { enough: true, note: "" };
+
+  list.dispatch("click", new FakeElement({ collection: "swell" }));
+  await new Promise((resolve) => setImmediate(resolve));
+  for (const period of ["month", "year", "all"]) {
+    list.dispatch("click", new FakeElement({ swellPeriod: period }));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.doesNotMatch(pane.innerHTML, /Not enough here yet/);
+    assert.match(pane.innerHTML, period === "all" ? /19 hr 25 min/ : /12 min/);
+    assert.match(pane.innerHTML, /Time listened/);
+  }
+
+  context.swellStatus = { enough: false, note: "26 of 30 minutes" };
+  context.swellSummaries.all = summary(26);
+  context.state.analyticsRevision = 1;
+  context.render();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(pane.innerHTML, /Not enough here yet.*26 of 30 minutes/);
+  assert.doesNotMatch(pane.innerHTML, /try a longer window/);
+
+  context.swellStatus = { enough: true, note: "" };
+  context.swellSummaries.all = summary(30);
+  context.state.analyticsRevision = 2;
+  context.render();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.doesNotMatch(pane.innerHTML, /Not enough here yet/);
+  assert.match(pane.innerHTML, /12 min/);
 });
 
 test("generates by an entered artist on desktop and phone, and respects cancellation", async () => {

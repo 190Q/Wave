@@ -379,7 +379,17 @@ const handlers: Record<string, Handler> = {
     return snapshot();
   },
 
-  recommend_status: () => null,
+  recommend_status: () => {
+    const ranked = rankedPlays();
+    const plays = ranked.reduce((total, entry) => total + entry.plays, 0);
+    const ms = ranked.reduce((total, entry) => total + entry.plays * entry.track.durationMs, 0);
+    const enough = plays >= 20 || ms >= 30 * 60_000;
+    const artists = new Set(ranked.map((entry) => entry.track.artist).filter(Boolean)).size;
+    const note = enough ? "" : plays / 20 >= ms / (30 * 60_000)
+      ? `${plays} of 20 plays`
+      : `${Math.round(ms / 60_000)} of 30 minutes`;
+    return { enough, plays, artists, note };
+  },
 
   generate_playlist: ({ mode, genre, artist }) => {
     const selected = text(mode);

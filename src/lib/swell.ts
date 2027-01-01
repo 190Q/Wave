@@ -1,5 +1,5 @@
-import { analyticsSwell } from "./ipc";
-import type { ArtistSprint, SwellBucket, SwellPeriod, SwellSummary } from "../types";
+import { analyticsSwell, recommendStatus } from "./ipc";
+import type { ArtistSprint, RecommendStatus, SwellBucket, SwellPeriod, SwellSummary } from "../types";
 
 /** What the feature is called. */
 export const SWELL_NAME = "Wave Swell";
@@ -25,6 +25,7 @@ export interface SwellWindow {
 
 export interface SwellLoad {
   summaries: Partial<Record<SwellPeriod, SwellSummary>>;
+  status: RecommendStatus;
   /** The shortest period that has enough to show, or `year` when none has. */
   period: SwellPeriod;
 }
@@ -85,17 +86,6 @@ export function swellHasEnough(summary: SwellSummary): boolean {
   return summary.plays >= SWELL_MIN_STREAMS || summary.msListened >= SWELL_MIN_MS;
 }
 
-/** How far off a window is, measured whichever way is nearer to the mark. */
-export function swellProgress(summary: SwellSummary): string {
-  const byPlays = summary.plays / SWELL_MIN_STREAMS;
-  const byTime = summary.msListened / SWELL_MIN_MS;
-  if (byPlays >= byTime) {
-    return `${summary.plays} of ${SWELL_MIN_STREAMS} plays`;
-  }
-  const minutes = Math.round(summary.msListened / 60_000);
-  return `${minutes} of ${Math.round(SWELL_MIN_MS / 60_000)} minutes`;
-}
-
 /**
  * Reads the windows the pane opens on. All time is left until it is asked for:
  * it is the one that reads the whole record, and the pane rarely opens on it.
@@ -104,9 +94,10 @@ export async function loadSwell(now: Date = new Date()): Promise<SwellLoad> {
   const windows = SWELL_PERIODS.filter((period) => period !== "all").map((period) =>
     swellWindow(period, now),
   );
-  const summaries = await Promise.all(
-    windows.map((window) => analyticsSwell(window.from, window.to, window.bucket, window.timeBucket)),
-  );
+  const [summaries, status] = await Promise.all([
+    Promise.all(windows.map((window) => analyticsSwell(window.from, window.to, window.bucket, window.timeBucket))),
+    recommendStatus(),
+  ]);
 
   const loaded: Partial<Record<SwellPeriod, SwellSummary>> = {};
   windows.forEach((window, index) => {
@@ -118,7 +109,7 @@ export async function loadSwell(now: Date = new Date()): Promise<SwellLoad> {
     return summary !== undefined && swellHasEnough(summary);
   });
 
-  return { summaries: loaded, period: ready ?? "year" };
+  return { summaries: loaded, status, period: ready ?? "year" };
 }
 
 /** Reads one window on its own, for a period the pane is not holding yet. */

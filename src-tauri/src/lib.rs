@@ -85,6 +85,21 @@ use tauri::Manager;
 
 struct FrontendHealth(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
+static STARTUP_CLOCK: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+fn trace_startup(app: &tauri::AppHandle, stage: &'static str) {
+    if let (Some(started), Some(diagnostics)) =
+        (STARTUP_CLOCK.get(), app.try_state::<diagnostics::Diagnostics>())
+    {
+        diagnostics.record_event(|| serde_json::json!({
+            "type": "startup_native",
+            "stage": stage,
+            "elapsed_ms": started.elapsed().as_secs_f64() * 1000.0,
+            "at_ms": diagnostics_metrics::timestamp_ms(),
+        }));
+    }
+}
+
 #[cfg(desktop)]
 static MAIN_WINDOW_REVEALED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -187,6 +202,8 @@ fn reveal_main_window(app: &tauri::AppHandle) {
     if window.show().is_err() {
         #[cfg(desktop)]
         MAIN_WINDOW_REVEALED.store(false, std::sync::atomic::Ordering::Release);
+    } else {
+        trace_startup(app, "window_shown");
     }
 }
 
@@ -194,14 +211,18 @@ fn reveal_main_window(app: &tauri::AppHandle) {
 /// command line both work from.
 fn prepare(app: &tauri::AppHandle) -> Result<(), String> {
     app.manage(profiles::Registry::load(app)?);
+    trace_startup(app, "profiles_loaded");
     #[cfg(desktop)]
     let _profile_lock = profiles::lock_profile_initialisation(app, &profiles::active_id(app))?;
     app.manage(state::Store::load(app)?);
+    trace_startup(app, "state_loaded");
 
     app.manage(open_analytics(app)?);
+    trace_startup(app, "analytics_loaded");
 
     // Last, because the upgrade renumbers both of the above.
     app.manage(open_catalog(app)?);
+    trace_startup(app, "catalogue_loaded");
     Ok(())
 }
 
@@ -342,6 +363,7 @@ mod desktop_identity_tests {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    STARTUP_CLOCK.get_or_init(std::time::Instant::now);
     #[cfg(target_os = "android")]
     install_tls_provider();
 
@@ -393,11 +415,13 @@ pub fn run() {
                     eprintln!("diagnostics could not start: {error}");
                 }
             }
+            trace_startup(app.handle(), "setup_started");
             prepare(app.handle()).map_err(|error| {
                 #[cfg(windows)]
                 show_startup_error(&error);
                 std::io::Error::other(error)
             })?;
+            trace_startup(app.handle(), "prepare_finished");
 
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
@@ -477,6 +501,7 @@ pub fn run() {
                 std::thread::sleep(std::time::Duration::from_secs(6));
                 reveal_main_window(&handle);
             });
+            trace_startup(app.handle(), "setup_finished");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -524,6 +549,7 @@ pub fn run() {
             diagnostics::diagnostic_delete,
             diagnostics::diagnostic_export,
             diagnostics::diagnostic_frontend,
+            diagnostics::diagnostic_startup,
             #[cfg(target_os = "linux")]
             screen::screen_blanked,
             state::get_state,
@@ -557,7 +583,6 @@ pub fn run() {
             update::install_update,
             library::scan_library,
             chapters::audiobook_chapters,
-            #[cfg(target_os = "android")]
             library::cached_library,
             library::reread_tags,
             library::edit_track,

@@ -86,12 +86,17 @@ let backend;
 let scannedTracks = tracks;
 let scanErrors = [];
 let cachedTracks = null;
+let cachedGate = null;
+let cacheStarted = false;
 let scanGate = null;
 let scanCalls = 0;
 let scanFull = false;
 let failCachedApply = false;
 let rejectNextState = false;
+let libraryInfoGate = null;
+let libraryInfoStarted = false;
 const writes = [];
+const ipcListeners = new Map();
 const profileMetadata = {
   activeId: "default",
   profiles: [{ id: "default", name: "Default" }, { id: "other", name: "Other" }],
@@ -111,15 +116,26 @@ globalThis.__recoveryIpc = new Proxy({
   audioStreamBase: async () => "http://127.0.0.1:1234",
   cachedLibrary: async () => {
     if (!cachedTracks) throw new Error("Catalogue unavailable");
+    const cached = clone(cachedTracks);
+    cacheStarted = true;
+    if (cachedGate) await cachedGate;
     rejectNextState = failCachedApply;
-    return { changed: clone(cachedTracks), removed: [], root: "", skipped: 0, errors: [] };
+    return { changed: cached, removed: [], root: "", skipped: 0, errors: [] };
   },
   scanLibrary: async (full) => {
     scanCalls += 1;
     scanFull = full;
     return scanGate ?? { changed: clone(scannedTracks), removed: [], root: "", skipped: 0, errors: [...scanErrors] };
   },
-  libraryInfo: async () => ({ tracks: scannedTracks.length }),
+  libraryInfo: async () => {
+    const gate = libraryInfoGate;
+    if (gate) {
+      libraryInfoGate = null;
+      libraryInfoStarted = true;
+      await gate;
+    }
+    return { tracks: scannedTracks.length };
+  },
   analyticsPlayCounts: async () => ({}),
   saveSession: async (session) => {
     writes.push(clone(session));
@@ -127,7 +143,10 @@ globalThis.__recoveryIpc = new Proxy({
     return clone(backend);
   },
 }, { get: (target, name) => target[name] ?? (async () => null) });
-globalThis.__recoveryListen = async () => () => {};
+globalThis.__recoveryListen = async (name, callback) => {
+  ipcListeners.set(name, callback);
+  return () => ipcListeners.delete(name);
+};
 
 const ipcFile = await readFile(new URL("../src/lib/ipc.ts", import.meta.url), "utf8");
 const ipcNames = [...ipcFile.matchAll(/export (?:async )?function (\w+)\(/g)].map((match) => match[1]);
@@ -185,6 +204,8 @@ async function boot(saved, resumeOnLaunch = true, settings = {}, playlists = [])
   timeouts.clear();
   doc.listeners.clear();
   win.listeners.clear();
+  ipcListeners.clear();
+  cacheStarted = false;
   doc.hidden = false;
   setDevice("android");
   const app = await vite.ssrLoadModule(`/src/lib/state.ts?boot=${++bootNumber}`);
@@ -340,6 +361,32 @@ test("Android opens the cached library before a scan and preserves a new queue d
   }
 });
 
+test("startup reconciliation preserves a saved queue and adds only newly discovered songs", async () => {
+  const saved = session(46, 1, 42000);
+  saved.playback.sourceOrder = ["a", "b"];
+  saved.playback.order = ["a", "b"];
+  saved.playback.shuffle = false;
+  const added = { ...tracks[0], id: "d", title: "d", path: "d" };
+  try {
+    for (const [cached, scanned, expected] of [
+      [tracks, tracks, ["a", "b"]],
+      [tracks, [...tracks, added], ["a", "b", "d"]],
+      [null, tracks, ["a", "b"]],
+    ]) {
+      values.clear();
+      cachedTracks = cached;
+      scannedTracks = scanned;
+      const app = await boot(saved);
+      await app.reconcileAfterStartup();
+      assert.deepEqual(app.player.snapshot().order, expected);
+      assert.equal(app.player.currentId, "b");
+    }
+  } finally {
+    cachedTracks = null;
+    scannedTracks = tracks;
+  }
+});
+
 test("a cached catalogue missing the saved song keeps its queue through a failed scan", async () => {
   values.clear();
   cachedTracks = tracks.filter((track) => track.id !== "b");
@@ -403,7 +450,11 @@ test("a partially applied cached catalogue falls back to a full scan", async () 
   cachedTracks = tracks;
   failCachedApply = true;
   try {
+    const before = scanCalls;
     const app = await boot(session(49, 1, 1000));
+    app.reconcileAfterStartup();
+    while (app.getState().scanning) await tick();
+    assert.equal(scanCalls, before + 1);
     assert.equal(scanFull, true);
     assert.equal(app.getState().ready, true);
     assert.equal(app.player.currentId, "b");
@@ -411,6 +462,92 @@ test("a partially applied cached catalogue falls back to a full scan", async () 
     cachedTracks = null;
     failCachedApply = false;
     rejectNextState = false;
+  }
+});
+
+test("newer library events survive a delayed cache read and an older full scan", async () => {
+  values.clear();
+  cachedTracks = tracks;
+  let releaseCache;
+  cachedGate = new Promise((resolve) => { releaseCache = resolve; });
+  try {
+    const starting = boot(session(49, 1, 1000));
+    while (!cacheStarted) await tick();
+    const updated = { ...tracks[0], title: "Updated title" };
+    ipcListeners.get("library-changed")({ payload: {
+      changed: [updated], removed: [], root: "", skipped: 0, errors: [],
+    } });
+    releaseCache();
+    const app = await starting;
+    assert.equal(app.getState().tracksById.get("a").title, "Updated title");
+
+    let releaseScan;
+    scanGate = new Promise((resolve) => { releaseScan = resolve; });
+    const scanning = app.rescan(true);
+    ipcListeners.get("library-changed")({ payload: {
+      changed: [], removed: ["b"], root: "", skipped: 0, errors: [],
+    } });
+    releaseScan({ changed: clone(tracks), removed: [], root: "", skipped: 0, errors: [] });
+    await scanning;
+    assert.equal(app.getState().tracksById.has("b"), false);
+    assert.equal(app.player.snapshot().order.includes("b"), false);
+  } finally {
+    cachedTracks = null;
+    cachedGate = null;
+    scanGate = null;
+  }
+});
+
+test("a newer library event keeps a song removed by an older scan", async () => {
+  values.clear();
+  cachedTracks = tracks;
+  try {
+    const app = await boot(session(49, 1, 1000));
+    let releaseInfo;
+    libraryInfoStarted = false;
+    libraryInfoGate = new Promise((resolve) => { releaseInfo = resolve; });
+    scanGate = Promise.resolve({ changed: [], removed: ["a"], root: "", skipped: 0, errors: [] });
+    const scanning = app.reconcileAfterStartup();
+    while (!libraryInfoStarted) await tick();
+    ipcListeners.get("library-changed")({ payload: {
+      changed: [clone(tracks[0])], removed: [], root: "", skipped: 0, errors: [],
+    } });
+    await tick();
+    releaseInfo();
+    await scanning;
+    assert.equal(app.getState().tracksById.has("a"), true);
+    assert.deepEqual(app.player.snapshot().order, ["c", "b", "a"]);
+  } finally {
+    cachedTracks = null;
+    scanGate = null;
+    libraryInfoGate = null;
+  }
+});
+
+test("a partial library event cannot discard a pending saved queue", async () => {
+  values.clear();
+  cachedTracks = tracks.filter((track) => track.id !== "b");
+  let releaseScan;
+  scanGate = new Promise((resolve) => { releaseScan = resolve; });
+  try {
+    const saved = session(49, 1, 42000);
+    const app = await boot(saved);
+    const scanning = app.reconcileAfterStartup();
+    ipcListeners.get("library-changed")({ payload: {
+      changed: [], removed: ["unrelated"], root: "", skipped: 0, errors: [],
+    } });
+    await tick();
+    doc.hidden = true;
+    doc.dispatch("visibilitychange");
+    assert.deepEqual(readSessionRecovery(storage).playback, saved.playback);
+    releaseScan({ changed: clone(tracks), removed: [], root: "", skipped: 0, errors: [] });
+    await scanning;
+    assert.equal(app.player.currentId, "b");
+    assert.equal(app.player.positionMs, 42000);
+    assert.deepEqual(app.player.snapshot().order, saved.playback.order);
+  } finally {
+    cachedTracks = null;
+    scanGate = null;
   }
 });
 

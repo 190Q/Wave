@@ -86,6 +86,7 @@ import { MAX_VOLUME, MIN_VOLUME, Player, easeOutCubic } from "./player";
 import { acknowledgeProfileSwitch, activeProfileId, currentProfiles, loadProfiles, profileStorageKey } from "./profiles";
 import { newestSession, readSessionRecovery, SESSION_RECOVERY_KEY } from "./session-recovery";
 import { editedTime, sourceTime } from "./song-edit";
+import { startupMark } from "./startup-timing";
 import { PROFILE_TRANSITION_KEY, showProfileTransition, showProfileTransitionError, showProfileTransitionRetry } from "../ui/startup";
 
 /** Follows whatever the current artwork produced. */
@@ -1114,9 +1115,18 @@ if (nativeAudio) {
     const eqChanged = snapshot.eqActive !== nativeSnapshot?.eqActive ||
       snapshot.eqPreampDb !== nativeSnapshot?.eqPreampDb;
     nativeSnapshot = snapshot;
+    if (pendingPlayback && player.snapshot().queueRevision === pendingQueueRevision && snapshot.playback?.order.length) {
+      const cursor = snapshot.currentId && snapshot.playback.order[snapshot.playback.cursor] !== snapshot.currentId
+        ? snapshot.playback.order.indexOf(snapshot.currentId) : snapshot.playback.cursor;
+      pendingPlayback = {
+        ...snapshot.playback,
+        cursor: cursor < 0 ? snapshot.playback.cursor : cursor,
+        positionMs: snapshot.positionMs,
+      };
+    }
     const track = snapshot.currentId ? state.tracksById.get(snapshot.currentId) : undefined;
     if (state.ready && track && track.path === snapshot.path) {
-      if (snapshot.playback?.order?.length && !sameNativeOrder(player.snapshot().order, snapshot.playback.order)) {
+      if (!pendingPlayback && snapshot.playback?.order?.length && !sameNativeOrder(player.snapshot().order, snapshot.playback.order)) {
         restorePlayback(snapshot.playback, { playing: snapshot.playing }, true);
       }
       player.followNative(track.id, snapshot.playing, snapshot.cursor);
@@ -1349,6 +1359,7 @@ export function syncNativeQueue(): void {
 function syncAndroidNativeQueue(): void {
   if (!nativeAudio || !state.ready) return;
   const snapshot = player.snapshot();
+  if (pendingPlayback && snapshot.queueRevision === pendingQueueRevision) return;
   if (!snapshot.currentId && nativeSnapshot?.available) return;
   const playback = {
     sourceId: snapshot.sourceId,
@@ -1520,6 +1531,38 @@ function syncLinuxNativePlayback(): void {
     return;
   }
   const snapshot = player.snapshot();
+  if (pendingPlayback && snapshot.queueRevision === pendingQueueRevision) {
+    const native = linuxNativeAudio.status;
+    if (!native?.active || !snapshot.currentId || native.report.currentId !== snapshot.currentId) return;
+    const report = {
+      ...native.report,
+      playing: snapshot.playing,
+      shuffle: snapshot.shuffle,
+      repeat: snapshot.repeat,
+      volume: snapshot.volume,
+      muted: snapshot.muted,
+    };
+    const previous = native.report;
+    const command = previous.playing !== report.playing ? linuxCommand(report.playing ? "play" : "pause")
+      : previous.shuffle !== report.shuffle ? linuxCommand("shuffle", { flag: report.shuffle })
+        : previous.repeat !== report.repeat ? linuxCommand("repeat", { text: report.repeat })
+          : previous.volume !== report.volume ? linuxCommand("volume", { value: report.volume })
+            : previous.muted !== report.muted ? linuxCommand("mute", { flag: report.muted })
+              : null;
+    if (!command) return;
+    const key = `recovery:${linuxControlKey(report)}`;
+    if (linuxNativePending === key) return;
+    linuxNativePending = key;
+    linuxNativeIntent = report;
+    void linuxNativeAudio.command(command).then(() => {
+      if (linuxNativePending === key) linuxNativePending = "";
+      syncLinuxNativePlayback();
+    }).catch(() => {
+      if (linuxNativePending === key) linuxNativePending = "";
+      linuxNativeIntent = null;
+    });
+    return;
+  }
   if (!snapshot.currentId && !linuxNativeAudio.active && !linuxNativeAudio.pending) {
     return;
   }
@@ -1723,13 +1766,16 @@ function applyLinuxNativeStatus(status: LinuxNativePlaybackStatus): void {
         linuxNativeIntent = null;
       }
       const preserveIntent = linuxNativeIntent !== null;
+      if (!preserveIntent && playback && pendingPlayback && before.queueRevision === pendingQueueRevision) {
+        pendingPlayback = playback;
+      }
       if (!preserveIntent && status.report.order?.length === 0 &&
           needsLinuxRestore(before, status.report, true)) {
         player.setQueue(status.report.sourceId, status.report.sourceName, []);
         player.setShuffle(status.report.shuffle);
         player.setRepeat(status.report.repeat === "all" ? "all" : "off");
         if (player.snapshot().muted !== status.report.muted) player.toggleMute();
-      } else if (playback && playback.order.every((id) => state.tracksById.has(id)) &&
+      } else if (!pendingPlayback && playback && playback.order.every((id) => state.tracksById.has(id)) &&
           needsLinuxRestore(before, status.report, hasLinuxQueueTransition(status)) && !preserveIntent) {
         player.restore(playback, { playing: status.report.playing });
       } else if (!preserveIntent && status.report.currentId) {
@@ -2321,14 +2367,20 @@ function scheduleEmit(): void {
 }
 
 let startupScanPending = false;
+let startupScanFull = false;
+let startupScanTask: Promise<void> | null = null;
 
-export function reconcileAfterStartup(): void {
-  if (!startupScanPending) return;
+export function reconcileAfterStartup(): Promise<void> {
+  if (!startupScanPending) return startupScanTask ?? Promise.resolve();
   startupScanPending = false;
-  void rescan(false, false, true);
+  const full = startupScanFull;
+  startupScanFull = false;
+  startupMark("scan_started");
+  startupScanTask = rescan(full, false, true).finally(() => startupMark("scan_finished"));
+  return startupScanTask;
 }
 
-export async function init(): Promise<string | null> {
+export async function init(onStateLoaded?: () => void): Promise<string | null> {
   watchSettings();
   watchSources();
   watchLoudness();
@@ -2345,28 +2397,51 @@ export async function init(): Promise<string | null> {
   });
   let startupError: string | null = null;
   try {
-    const profiles = await loadProfiles();
-    await readAppVersion();
-    if (nativeAudio) nativeSnapshot = await nativeAudio.connect();
-    if (linuxNativeAudio) linuxNativeStatus = await linuxNativeAudio.connect();
+    const [profiles, , , , streamBase, persisted] = await Promise.all([
+      loadProfiles(),
+      readAppVersion(),
+      nativeAudio?.connect().then((snapshot) => { nativeSnapshot ??= snapshot; }) ?? Promise.resolve(),
+      linuxNativeAudio?.connect().then((status) => { linuxNativeStatus ??= status; }) ?? Promise.resolve(),
+      isAndroidPlatform || isWebKitGtk
+        ? ipc.audioStreamBase().catch((error) => {
+          setNotice(`Could not start audio streaming: ${describe(error)}`);
+          return null;
+        })
+        : Promise.resolve(null),
+      ipc.loadState(),
+    ]);
+    audioStreamBase = streamBase;
     if (profiles.restoreOnSwitch) {
       nativeSnapshot = null;
       linuxNativeStatus = null;
     }
-    if (isAndroidPlatform || isWebKitGtk) {
-      try {
-        audioStreamBase = await ipc.audioStreamBase();
-      } catch (error) {
-        setNotice(`Could not start audio streaming: ${describe(error)}`);
-      }
-    }
-    const persisted = await ipc.loadState();
     const recovery = phoneRecoveryStorage();
     const session = newestSession(persisted.session, recovery ? readSessionRecovery(recovery, profiles.activeId) : null);
     lastSessionSavedAt = Math.max(persisted.session?.savedAt ?? 0, session?.savedAt ?? 0);
     applyPersisted(persisted, true, true, true, true);
     applySession(session);
+    emit();
+    startupMark("settings_loaded");
+    onStateLoaded?.();
     if (!nativeSnapshot?.live && !linuxNativeStatus?.active) player.setVolume(state.settings.volume);
+    const cacheSequence = scanSequence;
+    const cacheChanges = new Map<string, Track | null>();
+    const cacheLoudness = new Map<string, { lufs: number; peak: number | null }>();
+    changesDuringScan = cacheChanges;
+    loudnessDuringScan = cacheLoudness;
+    try {
+      const cached = await ipc.cachedLibrary();
+      if (cacheSequence !== scanSequence) throw new Error("The library changed while loading.");
+      mergeScanChanges(cached, cacheChanges, cacheLoudness);
+      changesDuringScan = null;
+      loudnessDuringScan = null;
+      await applyScan(cached, true, cacheSequence, true);
+    } catch {
+      startupScanFull = true;
+    } finally {
+      if (changesDuringScan === cacheChanges) changesDuringScan = null;
+      if (loudnessDuringScan === cacheLoudness) loudnessDuringScan = null;
+    }
     const linuxPlayback = linuxNativeStatus?.active
       ? playbackFromNativeReport(linuxNativeStatus.report)
       : null;
@@ -2374,17 +2449,6 @@ export async function init(): Promise<string | null> {
       ? nativeSnapshot.playback
       : session?.playback);
     const nativeLive = nativeSnapshot?.live === true || linuxNativeStatus?.active === true;
-    const deferQueueRepair = (state.settings.resumeOnLaunch || nativeLive || profiles.restoreOnSwitch) &&
-      (resumable?.order.length ?? 0) > 0;
-    const scanPending = isAndroidPlatform;
-    if (isAndroidPlatform) {
-      try {
-        await applyScan(await ipc.cachedLibrary(), true, undefined, true);
-      } catch {
-        // The background scan can recover a catalogue that could not be read.
-      }
-    }
-    if (!isAndroidPlatform) await rescan(false, deferQueueRepair);
     if (state.settings.resumeOnLaunch || nativeLive || profiles.restoreOnSwitch) {
       const native = nativeSnapshot?.available ? nativeSnapshot : null;
       const nativeCurrentId = linuxNativeStatus?.active
@@ -2403,7 +2467,7 @@ export async function init(): Promise<string | null> {
         ? { ...resumable, cursor: index, positionMs: nativePositionMs }
         : resumable;
       const currentId = playback?.order[playback.cursor];
-      const incomplete = playback && (scanPending || state.scanErrors.length > 0) &&
+      const incomplete = playback &&
         [...playback.order, ...playback.sourceOrder].some((id) => !state.tracksById.has(id));
       if (incomplete) {
         if (currentId && state.tracksById.has(currentId)) {
@@ -2415,7 +2479,7 @@ export async function init(): Promise<string | null> {
         restorePlayback(playback, nativePlaying);
       }
     }
-    if (deferQueueRepair && !player.currentId && !pendingPlayback) {
+    if (!player.currentId && !pendingPlayback) {
       repairQueue();
     }
     if (nativeSnapshot?.live) player.setVolume(state.settings.volume);
@@ -2435,16 +2499,23 @@ export async function init(): Promise<string | null> {
       syncLinuxNativePlayback();
     }
     applyEqualiser();
-    startupScanPending = scanPending;
+    startupScanPending = true;
     profileReady = true;
-    if (profiles.restoreOnSwitch && state.scanErrors.length === 0 && !pendingPlayback) {
-      await acknowledgeProfileSwitch();
-    }
+    startupMark("player_ready");
   } catch (error) {
     startupError = describe(error);
     state.notice = startupError;
     state.ready = true;
   }
+  emit();
+  return startupError ?? state.scanErrors[0] ?? null;
+}
+
+let backgroundServicesStarted = false;
+
+export function startBackgroundServices(): void {
+  if (backgroundServicesStarted) return;
+  backgroundServicesStarted = true;
   void refreshSpotifyStatus();
   void refreshTidalStatus();
   void refreshTidalAuthStatus();
@@ -2455,8 +2526,6 @@ export async function init(): Promise<string | null> {
   void refreshRecommendStatus();
   void loadPlayCounts();
   void startUpdater();
-  emit();
-  return startupError ?? state.scanErrors[0] ?? null;
 }
 
 /** The version the binary reports, which is what a release is compared against. */
@@ -2539,8 +2608,31 @@ export async function cancelLibraryUpdate(): Promise<void> {
 }
 
 let scanSequence = 0;
+let activeScanSequence = 0;
 let loudnessDuringScan: Map<string, { lufs: number; peak: number | null }> | null = null;
-let landedDuringScan: Map<string, Track> | null = null;
+let changesDuringScan: Map<string, Track | null> | null = null;
+
+function mergeScanChanges(
+  summary: ScanSummary,
+  changes: Map<string, Track | null>,
+  loudness: Map<string, { lufs: number; peak: number | null }>,
+): void {
+  summary.changed = [
+    ...summary.changed.filter((track) => !changes.has(track.id)),
+    ...[...changes.values()].filter((track): track is Track => track !== null),
+  ];
+  summary.removed = [
+    ...summary.removed.filter((id) => !changes.has(id)),
+    ...[...changes.entries()].filter(([, track]) => track === null).map(([id]) => id),
+  ];
+  for (const track of summary.changed) {
+    const reading = loudness.get(track.id);
+    if (reading) {
+      track.lufs = reading.lufs;
+      track.peak = reading.peak;
+    }
+  }
+}
 
 export async function rescan(
   forceFull = false,
@@ -2548,8 +2640,9 @@ export async function rescan(
   background = false,
 ): Promise<void> {
   const sequence = ++scanSequence;
+  activeScanSequence = sequence;
   loudnessDuringScan = new Map();
-  landedDuringScan = new Map();
+  changesDuringScan = new Map();
   state.scanning = true;
   emit();
 
@@ -2559,26 +2652,13 @@ export async function rescan(
       forceFull || state.tracksById.size === 0 || (known !== undefined && state.tracksById.size !== known);
     const summary = await ipc.scanLibrary(full, background);
     if (sequence !== scanSequence) {
+      if (activeScanSequence === sequence) return rescan(true, deferQueueRepair, background);
       return;
     }
-    for (const track of summary.changed) {
-      const reading = loudnessDuringScan?.get(track.id);
-      if (reading) {
-        track.lufs = reading.lufs;
-        track.peak = reading.peak;
-      }
-    }
-    if (landedDuringScan?.size) {
-      const landed = landedDuringScan;
-      summary.changed = [
-        ...summary.changed.filter((track) => !landed.has(track.id)),
-        ...landed.values(),
-      ];
-      summary.removed = summary.removed.filter((id) => !landed.has(id));
-    }
+    mergeScanChanges(summary, changesDuringScan ?? new Map(), loudnessDuringScan ?? new Map());
     loudnessDuringScan = null;
-    landedDuringScan = null;
-    await applyScan(summary, full, sequence, deferQueueRepair);
+    changesDuringScan = null;
+    await applyScan(summary, full, sequence, deferQueueRepair, background);
   } catch (error) {
     if (sequence === scanSequence) {
       state.scanErrors = [describe(error)];
@@ -2586,12 +2666,17 @@ export async function rescan(
   }
 
   if (sequence !== scanSequence) {
+    if (activeScanSequence === sequence) return rescan(true, deferQueueRepair, background);
     return;
   }
+  activeScanSequence = 0;
   loudnessDuringScan = null;
-  landedDuringScan = null;
+  changesDuringScan = null;
   state.scanning = false;
   emit();
+  if (background && state.scanErrors.length > 0) {
+    setNotice(`Could not finish scanning the library: ${state.scanErrors[0]}`);
+  }
 
   if (profileReady && currentProfiles()?.restoreOnSwitch && state.scanErrors.length === 0 && !pendingPlayback) {
     try {
@@ -2615,8 +2700,14 @@ async function applyScan(
   full = false,
   sequence?: number,
   deferQueueRepair = false,
+  startupReconciliation = false,
 ): Promise<void> {
   const previousCurrent = currentTrack();
+  const discovered = startupReconciliation
+    ? new Set(state.tracksById.size > 0
+      ? summary.changed.filter((track) => !state.tracksById.has(track.id)).map((track) => track.id)
+      : [])
+    : undefined;
   // Only what moved is merged in, so a scan that changed nothing does not have
   // to rebuild the whole listing.
   if (full || summary.changed.length > 0 || summary.removed.length > 0) {
@@ -2658,12 +2749,14 @@ async function applyScan(
     return;
   }
   refreshCollections();
-  if (pendingPlayback && summary.errors.length === 0) {
+  if (pendingPlayback && sequence !== undefined && summary.errors.length === 0) {
     const snapshot = player.snapshot();
     const playback = currentSession().playback;
     pendingPlayback = undefined;
     pendingQueueRevision = null;
-    restorePlayback(playback, null, true);
+    const native = linuxNativeStatus?.active ? { playing: linuxNativeStatus.report.playing }
+      : nativeSnapshot?.live ? { playing: nativeSnapshot.playing } : null;
+    restorePlayback(playback, native, true);
     if (snapshot.playing && snapshot.currentId === player.currentId) {
       player.play();
     }
@@ -2672,13 +2765,15 @@ async function applyScan(
     if (currentId && state.tracksById.has(currentId)) {
       // restore() increments the queue revision before notifying listeners.
       pendingQueueRevision = player.snapshot().queueRevision + 1;
-      restorePlayback(pendingPlayback);
+      const native = linuxNativeStatus?.active ? { playing: linuxNativeStatus.report.playing }
+        : nativeSnapshot?.live ? { playing: nativeSnapshot.playing } : null;
+      restorePlayback(pendingPlayback, native);
       pendingQueueRevision = player.snapshot().queueRevision;
     }
   }
   if (!pendingPlayback) {
     for (const id of summary.removed) {
-      player.removeFromQueue(id);
+      if (!state.tracksById.has(id)) player.removeFromQueue(id);
     }
   }
   if (!deferQueueRepair && !pendingPlayback) {
@@ -2694,7 +2789,7 @@ async function applyScan(
   }
   applyReadState(persisted, token);
   if (!pendingPlayback) {
-    adoptSource();
+    adoptSource(discovered);
   }
 }
 
@@ -3768,8 +3863,7 @@ export function playCollection(id: string): void {
   const playback = collection && saved ? {
     ...saved, sourceId: id, sourceName: collection.name, repeat: snapshot.repeat, muted: snapshot.muted,
   } : undefined;
-  const incomplete = playback && (state.scanErrors.length > 0 ||
-    (isAndroidPlatform && (startupScanPending || state.scanning))) &&
+  const incomplete = playback && (state.scanErrors.length > 0 || startupScanPending || state.scanning) &&
     [...playback.order, ...playback.sourceOrder].some((trackId) => !state.tracksById.has(trackId));
   const currentId = playback?.order[playback.cursor];
   if (incomplete && currentId && !state.tracksById.has(currentId)) {
@@ -4385,7 +4479,7 @@ function mergeLanded(landed: Track[]): void {
   const arrived = new Set(landed.map((track) => track.id));
   for (const track of landed) {
     state.tracksById.set(track.id, track);
-    landedDuringScan?.set(track.id, track);
+    changesDuringScan?.set(track.id, track);
   }
   invalidateNativeQueueTracks();
 
@@ -4442,6 +4536,8 @@ function watchExternalChanges(): void {
   }).catch(() => {});
 
   void listen<ScanSummary>(LIBRARY_CHANGED_EVENT, (event) => {
+    for (const id of event.payload.removed) changesDuringScan?.set(id, null);
+    for (const track of event.payload.changed) changesDuringScan?.set(track.id, track);
     void applyScan(event.payload)
       .then(() => emit())
       .catch(() => {
@@ -4845,11 +4941,17 @@ function repairQueue(): void {
 }
 
 /** Adds songs the collection a queue came from has gained, without interrupting it. */
-function adoptSource(): void {
-  const { sourceId } = player.snapshot();
+function adoptSource(discovered?: ReadonlySet<string>): void {
+  const { sourceId, sourceOrder } = player.snapshot();
   const source = sourceId ? findCollection(state.collections, sourceId) : undefined;
   if (source) {
-    player.adoptSource(queueOrder(source));
+    const order = queueOrder(source);
+    if (discovered) {
+      const held = new Set(sourceOrder);
+      player.adoptSource(order.filter((id) => held.has(id) || discovered.has(id)));
+    } else {
+      player.adoptSource(order);
+    }
   }
 }
 
@@ -5033,6 +5135,12 @@ async function autosave(): Promise<void> {
 
 function currentPlayback(): Playback {
   const snapshot = player.snapshot();
+  const nativeCurrent = linuxNativeStatus?.active ? linuxNativeStatus.report.currentId
+    : nativeSnapshot?.live ? nativeSnapshot.currentId : null;
+  if (pendingPlayback && snapshot.queueRevision === pendingQueueRevision &&
+      nativeCurrent && nativeCurrent !== snapshot.currentId) {
+    return { ...pendingPlayback, positionMs: Math.round(engine.positionMs) };
+  }
   let pendingCursor = -1;
   if (snapshot.currentId && pendingPlayback) {
     let occurrence = snapshot.order.slice(0, snapshot.cursor + 1)

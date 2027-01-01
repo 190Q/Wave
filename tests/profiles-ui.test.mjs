@@ -31,7 +31,7 @@ after(async () => {
   await server?.close();
 });
 
-test("Android profile controls wait for startup artwork", async () => {
+test("Android controls become usable while startup artwork is still loading", async () => {
   const context = await browser.newContext({ viewport: { width: 320, height: 844 }, reducedMotion: "reduce" });
   const page = await context.newPage();
   await page.addInitScript(() => {
@@ -59,14 +59,62 @@ test("Android profile controls wait for startup artwork", async () => {
   try {
     await page.goto(`${baseUrl}/profile-test.html?device=android`);
     await page.waitForFunction(() => window.__artworkBlocked === true);
-    assert.equal(await page.locator("#profile-open").isVisible(), false);
-    const waiting = waitForApp(page);
-    const completed = await Promise.race([waiting.then(() => true), page.waitForTimeout(500).then(() => false)]);
-    assert.equal(completed, false);
-    await page.evaluate(() => window.__releaseArtwork());
-    await waiting;
+    await waitForApp(page);
+    assert.equal(await page.locator("#profile-open").isVisible(), true);
     await page.locator("#profile-open").click();
     assert.equal(await page.getByRole("button", { name: "New profile" }).isVisible(), true);
+    await page.evaluate(() => window.__releaseArtwork());
+  } finally {
+    await context.close();
+  }
+});
+
+test("desktop restores the cached player before its background scan completes", async () => {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 800 }, reducedMotion: "reduce" });
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    let internals;
+    let releaseCache;
+    let releaseScan;
+    const cache = new Promise((resolve) => { releaseCache = resolve; });
+    const scan = new Promise((resolve) => { releaseScan = resolve; });
+    window.__desktopStartup = { cacheStarted: false, scanStarted: false, releaseCache, releaseScan };
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      configurable: true,
+      get: () => internals,
+      set(value) {
+        const invoke = value.invoke;
+        value.invoke = async (command, args, ...rest) => {
+          if (command === "cached_library") {
+            window.__desktopStartup.cacheStarted = true;
+            await cache;
+          }
+          if (command === "scan_library") {
+            window.__desktopStartup.scanStarted = true;
+            await scan;
+          }
+          const result = await invoke(command, args, ...rest);
+          if (command === "cached_library" || command === "scan_library") {
+            for (const track of result.changed) track.artworkPath = null;
+          }
+          return result;
+        };
+        internals = value;
+      },
+    });
+  });
+  await page.route("**/profile-test.html?*", (route) => route.fulfill({ contentType: "text/html", body: html }));
+  try {
+    await page.goto(`${baseUrl}/profile-test.html?device=desktop`);
+    await page.waitForFunction(() => window.__desktopStartup.cacheStarted);
+    assert.equal(await page.locator("#profile-open").evaluate((button) => button.closest("[inert]") !== null), true);
+    await page.evaluate(() => window.__desktopStartup.releaseCache());
+    await waitForApp(page);
+    await page.waitForFunction(() => window.__desktopStartup.scanStarted);
+    assert.equal(await page.locator("#profile-open").evaluate((button) => button.closest("[inert]") !== null), false);
+    assert.ok(await page.evaluate(async () => (await import("/src/lib/state.ts")).player.snapshot().order.length > 0));
+    await page.evaluate(() => window.__desktopStartup.releaseScan());
+    await waitForModule(page, "/src/lib/state.ts", (app) => !app.getState().scanning);
   } finally {
     await context.close();
   }
@@ -268,8 +316,7 @@ for (const device of ["desktop", "android"]) {
             if (command === "scan_library" || command === "cached_library") {
               for (const track of result.changed) track.artworkPath = null;
             }
-            if (command === "scan_library" && sessionStorage.getItem("wave:profile-transition") === "1" &&
-                sessionStorage.getItem("profile-test-scan-error") === "1") {
+            if (command === "scan_library" && sessionStorage.getItem("profile-test-scan-error") === "1") {
               sessionStorage.removeItem("profile-test-scan-error");
               result.errors = ["A song could not be scanned"];
             }
@@ -440,6 +487,7 @@ for (const device of ["desktop", "android"]) {
       await page.waitForFunction(() => sessionStorage.getItem("profile-test-window-finished") === "1");
       if (device === "desktop") {
         await page.locator(".startup").waitFor({ state: "hidden" });
+        await waitForModule(page, "/src/lib/state.ts", (app) => app.getState().scanErrors.length > 0);
         assert.deepEqual(await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().scanErrors),
           ["A song could not be scanned"]);
       }

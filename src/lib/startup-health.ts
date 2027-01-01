@@ -7,7 +7,7 @@ export async function reportInitialization(
   try {
     const error = await initialize();
     if (error) throw new Error(error);
-    await waitForArtwork();
+    void Promise.resolve().then(waitForArtwork).catch(() => {});
     void report(true, device()).catch(() => {});
     return null;
   } catch (error) {

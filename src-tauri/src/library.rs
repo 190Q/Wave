@@ -1245,7 +1245,6 @@ pub fn scan_library(
     Ok(summary)
 }
 
-#[cfg(target_os = "android")]
 #[tauri::command(async)]
 pub fn cached_library(
     app: AppHandle,

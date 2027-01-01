@@ -391,7 +391,6 @@ impl Diagnostics {
         self.status()
     }
 
-    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn record_event(&self, value: impl FnOnce() -> Value) {
         let mut recording = self
             .recording
@@ -622,6 +621,37 @@ pub(crate) fn diagnostic_frontend(report: FrontendReport, diagnostics: State<'_,
         &json!({ "type": "frontend", "at_ms": timestamp_ms(), "report": report }),
         false,
     );
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum StartupStage {
+    FrontendLoaded,
+    UiMounted,
+    SettingsLoaded,
+    ShellFrame,
+    PlayerReady,
+    ArtworkFinished,
+    ScanStarted,
+    ScanFinished,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StartupMark {
+    stage: StartupStage,
+    elapsed_ms: f64,
+    time_origin_ms: f64,
+}
+
+#[tauri::command]
+pub(crate) fn diagnostic_startup(mark: StartupMark, diagnostics: State<'_, Diagnostics>) {
+    if !mark.elapsed_ms.is_finite() || mark.elapsed_ms < 0.0
+        || !mark.time_origin_ms.is_finite() || mark.time_origin_ms < 0.0
+    {
+        return;
+    }
+    diagnostics.record_event(|| json!({ "type": "startup_frontend", "mark": mark }));
 }
 
 #[cfg(test)]

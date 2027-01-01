@@ -5,6 +5,7 @@ import { uiActive } from "./activity";
 import { device, type DeviceKind } from "./device";
 import * as ipc from "./ipc";
 import { getState, jobRunning, player, usesNativePlayback } from "./state";
+import { enableStartupTiming } from "./startup-timing";
 
 export interface DiagnosticStatus {
   active: boolean;
@@ -211,7 +212,10 @@ function sample(): void {
 export function mountDiagnostics(): Promise<void> {
   if (mounted) return mounted;
   mounted = (async () => {
-    if (!isTauri()) return;
+    if (!isTauri()) {
+      enableStartupTiming(false);
+      return;
+    }
     const subscriptions = await Promise.all([
       listen<boolean>("diagnostics-mode", (event) => {
         if (typeof event.payload !== "boolean") return;
@@ -226,6 +230,7 @@ export function mountDiagnostics(): Promise<void> {
     setMode(modeActive);
     notify();
     await refreshDiagnosticStatus();
+    enableStartupTiming(status?.active === true);
   })();
   return mounted;
 }

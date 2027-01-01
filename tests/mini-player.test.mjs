@@ -579,7 +579,7 @@ test("mini-player shortcuts cannot change pinning or resize the window", async (
   const script = ts.transpile(source.slice(start, end));
   const handlers = new Map();
   const calls = [];
-  const state = { settings: { shortcutSlots: [] }, windowSlots: [] };
+  const state = { ready: true, settings: { shortcutSlots: [] }, windowSlots: [] };
   let mini = false;
   let editor = null;
   let modal = null;

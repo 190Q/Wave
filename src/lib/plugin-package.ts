@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import { BlobReader, ZipReader } from "@zip.js/zip.js";
 import type { PluginManifest, PluginPreview, PluginSetting, PluginVerification } from "./plugin-contract";
 
 const PACKAGE_LIMIT = 64 * 1024 * 1024;
@@ -90,6 +89,7 @@ export function validateManifest(value: unknown, files?: Record<string, Uint8Arr
 
 async function unzip(blob: Blob, outer: boolean): Promise<Record<string, Uint8Array>> {
   if (!blob.size || blob.size > PACKAGE_LIMIT) throw new Error("The plugin package must be smaller than 64 MiB.");
+  const { BlobReader, ZipReader } = await import("@zip.js/zip.js");
   const files: Record<string, Uint8Array> = Object.create(null) as Record<string, Uint8Array>;
   const names = new Set<string>();
   const reader = new ZipReader(new BlobReader(blob), { useWebWorkers: false });

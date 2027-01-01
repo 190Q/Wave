@@ -2,6 +2,7 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
 import type { DiagnosticReport, DiagnosticStatus } from "./diagnostics";
+import type { StartupMark } from "./startup-timing";
 import type {
   ApiCommand,
   AnalyticsEvent,
@@ -276,6 +277,10 @@ export function diagnosticExport(path: string): Promise<void> {
 
 export function diagnosticFrontend(report: DiagnosticReport): Promise<void> {
   return invoke("diagnostic_frontend", { report });
+}
+
+export function diagnosticStartup(mark: StartupMark): Promise<void> {
+  return invoke("diagnostic_startup", { mark });
 }
 
 export async function pickDiagnosticExport(): Promise<string | null> {

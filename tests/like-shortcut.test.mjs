@@ -20,6 +20,7 @@ test("l activates the current song's like control in normal and mini mode", asyn
   let track = { id: "first" };
   let mini = false;
   let switchingProfile = false;
+  let ready = true;
   const root = { classList: { contains: () => mini, add() {}, remove() {} } };
   runInNewContext(`${ts.transpile(source.slice(start, end))}\nmountShortcuts();`, {
     document: { documentElement: root },
@@ -33,6 +34,7 @@ test("l activates the current song's like control in normal and mini mode", asyn
     HTMLTextAreaElement: TextArea,
     HTMLElement: class {},
     isTouch: () => false,
+    getState: () => ({ ready }),
     profileSwitchInProgress: () => switchingProfile,
     toggleCurrentLike: () => {
       if (!track) return;
@@ -53,6 +55,10 @@ test("l activates the current song's like control in normal and mini mode", asyn
     return event.defaultPrevented;
   };
 
+  ready = false;
+  assert.equal(press("l"), false);
+  assert.deepEqual(calls, []);
+  ready = true;
   switchingProfile = true;
   assert.equal(press("l"), false);
   assert.deepEqual(calls, []);

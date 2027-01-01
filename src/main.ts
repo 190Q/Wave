@@ -12,6 +12,7 @@ import { mountMotion } from "./lib/motion";
 import { mountPresence } from "./lib/presence";
 import { startPluginSystem } from "./lib/plugins";
 import { reportInitialization } from "./lib/startup-health";
+import { startupMark } from "./lib/startup-timing";
 import {
   getState,
   init,
@@ -20,6 +21,7 @@ import {
   profileSwitchInProgress,
   reconcileAfterStartup,
   setNotice,
+  startBackgroundServices,
   stepTrack,
   subscribe,
   toggleAlwaysOnTop,
@@ -61,13 +63,21 @@ import { mountDuplicates } from "./ui/modal-duplicates";
 import { mountUpdate } from "./ui/modal-update";
 
 const NOTICE_TIMEOUT_MS = 6000;
+startupMark("frontend_loaded");
 
 function mount(switchingProfile: boolean): void {
   initDevice();
   mountTouch();
   const root = document.documentElement;
+  let previousReady: boolean | undefined;
   const syncSkeletonLoading = (): void => {
-    root.classList.toggle("is-skeleton-loading", SKELETON_PREVIEW || !getState().ready);
+    const ready = getState().ready;
+    if (ready === previousReady) return;
+    previousReady = ready;
+    root.classList.toggle("is-skeleton-loading", SKELETON_PREVIEW || !ready);
+    for (const child of document.getElementById("stage")?.children ?? []) {
+      if (child instanceof HTMLElement && !child.classList.contains("titlebar")) child.inert = !ready;
+    }
   };
   syncSkeletonLoading();
   subscribe(syncSkeletonLoading);
@@ -77,7 +87,9 @@ function mount(switchingProfile: boolean): void {
   if (device() === "desktop" && !switchingProfile) {
     document.documentElement.classList.remove("is-starting");
   } else {
-    void showMainWindow().catch(() => {});
+    void showMainWindow().then(() => {
+      requestAnimationFrame(() => requestAnimationFrame(() => startupMark("shell_frame")));
+    }).catch(() => {});
   }
   mountIcons();
   mountPathLinks();
@@ -111,12 +123,24 @@ function mount(switchingProfile: boolean): void {
   mountPresence();
   mountStatus();
   mountShortcuts();
+  startupMark("ui_mounted");
   revealWhenReady(stopStartup, switchingProfile, startPluginSettings);
 }
 
-/** The window stays hidden until the theme and current song are applied. */
 function revealWhenReady(stopStartup: () => void, switchingProfile: boolean, startPluginSettings?: (profileSwitch?: boolean) => void): void {
-  void reportInitialization(init, whenArtworkReady, device, reportFrontendStartup)
+  let shellShown = false;
+  const showShell = (): void => {
+    if (shellShown) return;
+    shellShown = true;
+    stopStartup();
+    document.documentElement.classList.remove("is-starting");
+    void showMainWindow().then(() => {
+      requestAnimationFrame(() => requestAnimationFrame(() => startupMark("shell_frame")));
+    }).catch(() => {});
+  };
+  void reportInitialization(() => init(() => {
+    if (!switchingProfile) showShell();
+  }), () => whenArtworkReady().finally(() => startupMark("artwork_finished")), device, reportFrontendStartup)
     .then(async (error) => {
       if (error && switchingProfile && !profileInitialised()) {
         showProfileTransitionRetry(error);
@@ -130,19 +154,22 @@ function revealWhenReady(stopStartup: () => void, switchingProfile: boolean, sta
           return;
         }
       }
-      stopStartup();
-      document.documentElement.classList.remove("is-starting");
+      showShell();
       window.sessionStorage.removeItem(PROFILE_TRANSITION_KEY);
-      void showMainWindow();
-      window.setTimeout(reconcileAfterStartup, 0);
-      if (!error) {
-        void startPluginSystem().catch((pluginError) => {
-          console.error("Could not start plugins:", pluginError);
-          setNotice(`Could not start plugins: ${String(pluginError)}`);
-        }).finally(() => startPluginSettings?.(switchingProfile));
-      } else {
-        startPluginSettings?.(switchingProfile);
-      }
+      window.setTimeout(() => {
+        const reconciliation = reconcileAfterStartup();
+        startBackgroundServices();
+        if (!error) {
+          void reconciliation.then(() => {
+            if (getState().scanErrors.length === 0) return startPluginSystem();
+          }).catch((pluginError) => {
+            console.error("Could not start plugins:", pluginError);
+            setNotice(`Could not start plugins: ${String(pluginError)}`);
+          }).finally(() => startPluginSettings?.(switchingProfile));
+        } else {
+          startPluginSettings?.(switchingProfile);
+        }
+      }, 0);
     });
 }
 
@@ -252,7 +279,7 @@ function mountShortcuts(): void {
   ];
 
   window.addEventListener("keydown", (event) => {
-    if (profileSwitchInProgress()) return;
+    if (!getState().ready || profileSwitchInProgress()) return;
     const target = event.target;
     if (miniHeld && /^Digit[12]$/.test(event.code)) {
       const editor = document.getElementById("song-editor-modal");
@@ -299,7 +326,7 @@ function mountShortcuts(): void {
   });
 
   window.addEventListener("keydown", (event) => {
-    if (profileSwitchInProgress()) return;
+    if (!getState().ready || profileSwitchInProgress()) return;
     const target = event.target;
     // Never steal keys from a field the user is typing in.
     if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) {

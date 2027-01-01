@@ -116,6 +116,10 @@ globalThis.__linuxNativeIpc = new Proxy({
     if (command.action === "seek") nativeStatus.report.positionMs = command.value;
     if (command.action === "pause") nativeStatus.report.playing = false;
     if (command.action === "play") nativeStatus.report.playing = true;
+    if (command.action === "volume") nativeStatus.report.volume = command.value;
+    if (command.action === "shuffle") nativeStatus.report.shuffle = command.flag;
+    if (command.action === "repeat") nativeStatus.report.repeat = command.text;
+    if (command.action === "mute") nativeStatus.report.muted = command.flag;
     nativeStatus.revision += 1;
     return clone(nativeStatus);
   },
@@ -137,8 +141,8 @@ const vite = await createServer({
       if (source === "@tauri-apps/api/app") return "\0linux-native-app";
       if (source === "@tauri-apps/api/core") return "\0linux-native-core";
       if (source === "./ipc" && /[\\/]src[\\/]lib[\\/]/.test(importer ?? "")) return "\0linux-native-ipc";
-      if (source === "./analytics" && /[\\/]state\.ts$/.test(importer ?? "")) return "\0linux-native-analytics";
-      if (source === "./audio-watchdog" && /[\\/]state\.ts$/.test(importer ?? "")) return "\0linux-native-watchdog";
+      if (source === "./analytics" && /[\\/]state\.ts(?:\?.*)?$/.test(importer ?? "")) return "\0linux-native-analytics";
+      if (source === "./audio-watchdog" && /[\\/]state\.ts(?:\?.*)?$/.test(importer ?? "")) return "\0linux-native-watchdog";
     },
     load(id) {
       if (id === "\0linux-native-events") {
@@ -422,6 +426,168 @@ test("native connection keeps a newer event when the initial state reply is stal
   } finally {
     globalThis.__linuxNativeIpc.linuxNativePlaybackState = originalState;
     listeners.set("linux-native-playback-state", originalListener);
+  }
+});
+
+test("an incomplete startup cache preserves the live native queue and transport controls", async () => {
+  const oldStatus = clone(nativeStatus);
+  const oldBackend = backend;
+  const oldListeners = new Map(listeners);
+  const oldCache = globalThis.__linuxNativeIpc.cachedLibrary;
+  const oldScan = globalThis.__linuxNativeIpc.scanLibrary;
+  let releaseScan;
+  const scan = new Promise((resolve) => { releaseScan = resolve; });
+  try {
+    nativeStatus = {
+      active: true, reason: null, revision: 1000,
+      report: {
+        command: null, currentId: "one", sourceId: "all", sourceName: "All songs",
+        order: ["one", "two"], sourceOrder: ["one", "two"], cursor: 0,
+        positionMs: 20000, durationMs: 120000, playing: true,
+        shuffle: false, repeat: "off", volume: 70, muted: false,
+      },
+    };
+    globalThis.__linuxNativeIpc.cachedLibrary = async () => ({
+      changed: [clone(tracks[0])], removed: [], root: "", skipped: 0, errors: [],
+    });
+    globalThis.__linuxNativeIpc.scanLibrary = async () => scan;
+    const fresh = await vite.ssrLoadModule("/src/lib/state.ts?startup-native-recovery");
+    backend = {
+      settings: { ...clone(fresh.getState().settings), autoUpdate: false },
+      likes: [], playlists: [], windowSlots: [], recentImports: [], artworkColours: {},
+    };
+    const initialSyncs = syncs.length;
+    await fresh.init();
+    await tick();
+    assert.equal(syncs.length, initialSyncs);
+    assert.equal(nativeStatus.active, true);
+    assert.deepEqual(nativeStatus.report.order, ["one", "two"]);
+    assert.equal(fresh.player.currentId, "one");
+
+    const scanning = fresh.reconcileAfterStartup();
+    fresh.player.pause();
+    await tick();
+    await tick();
+    assert.equal(nativeStatus.report.playing, false);
+    fresh.setVolume(38);
+    await tick();
+    await tick();
+    assert.equal(nativeStatus.report.volume, 38);
+    assert.equal(syncs.length, initialSyncs);
+
+    nativeStatus = {
+      ...nativeStatus,
+      report: { ...nativeStatus.report, currentId: "two", cursor: 1, positionMs: 12000, playing: true },
+      revision: nativeStatus.revision + 1,
+    };
+    listeners.get("linux-native-playback-state")({ payload: clone(nativeStatus) });
+    releaseScan({ changed: clone(tracks.slice(0, 2)), removed: [], root: "", skipped: 0, errors: [] });
+    await scanning;
+    assert.deepEqual(fresh.player.snapshot().order, ["one", "two"]);
+    assert.equal(fresh.player.currentId, "two");
+    assert.equal(fresh.player.snapshot().playing, true);
+  } finally {
+    nativeStatus = oldStatus;
+    backend = oldBackend;
+    globalThis.__linuxNativeIpc.cachedLibrary = oldCache;
+    globalThis.__linuxNativeIpc.scanLibrary = oldScan;
+    listeners.clear();
+    for (const [name, callback] of oldListeners) listeners.set(name, callback);
+  }
+});
+
+test("an unavailable cached current song does not stop live native playback", async () => {
+  const oldStatus = clone(nativeStatus);
+  const oldBackend = backend;
+  const oldListeners = new Map(listeners);
+  const oldCache = globalThis.__linuxNativeIpc.cachedLibrary;
+  try {
+    nativeStatus = {
+      active: true, reason: null, revision: 1500,
+      report: {
+        command: null, currentId: "one", sourceId: "all", sourceName: "All songs",
+        order: ["one", "two"], sourceOrder: ["one", "two"], cursor: 0,
+        positionMs: 9000, durationMs: 120000, playing: true,
+        shuffle: false, repeat: "off", volume: 70, muted: false,
+      },
+    };
+    globalThis.__linuxNativeIpc.cachedLibrary = async () => ({
+      changed: [], removed: [], root: "", skipped: 0, errors: [],
+    });
+    const fresh = await vite.ssrLoadModule("/src/lib/state.ts?startup-native-missing");
+    backend = {
+      settings: { ...clone(fresh.getState().settings), autoUpdate: false },
+      likes: [], playlists: [], windowSlots: [], recentImports: [], artworkColours: {},
+    };
+    const initialSyncs = syncs.length;
+    const initialCommands = commands.length;
+    await fresh.init();
+    await tick();
+    assert.equal(fresh.player.currentId, null);
+    assert.equal(nativeStatus.active, true);
+    assert.deepEqual(nativeStatus.report.order, ["one", "two"]);
+    assert.equal(syncs.length, initialSyncs);
+    assert.equal(commands.length, initialCommands);
+  } finally {
+    nativeStatus = oldStatus;
+    backend = oldBackend;
+    globalThis.__linuxNativeIpc.cachedLibrary = oldCache;
+    listeners.clear();
+    for (const [name, callback] of oldListeners) listeners.set(name, callback);
+  }
+});
+
+test("startup keeps native playback changes received while persisted state is loading", async () => {
+  const oldStatus = clone(nativeStatus);
+  const oldBackend = backend;
+  const oldListeners = new Map(listeners);
+  const oldCache = globalThis.__linuxNativeIpc.cachedLibrary;
+  const oldLoad = globalThis.__linuxNativeIpc.loadState;
+  let releaseState;
+  const stateGate = new Promise((resolve) => { releaseState = resolve; });
+  try {
+    nativeStatus = {
+      active: true, reason: null, revision: 2000,
+      report: {
+        command: null, currentId: "one", sourceId: "all", sourceName: "All songs",
+        order: ["one", "two"], sourceOrder: ["one", "two"], cursor: 0,
+        positionMs: 5000, durationMs: 120000, playing: true,
+        shuffle: false, repeat: "off", volume: 70, muted: false,
+      },
+    };
+    globalThis.__linuxNativeIpc.cachedLibrary = async () => ({
+      changed: clone(tracks.slice(0, 2)), removed: [], root: "", skipped: 0, errors: [],
+    });
+    globalThis.__linuxNativeIpc.loadState = async () => {
+      await stateGate;
+      return clone(backend);
+    };
+    const fresh = await vite.ssrLoadModule("/src/lib/state.ts?startup-native-event");
+    backend = {
+      settings: { ...clone(fresh.getState().settings), autoUpdate: false },
+      likes: [], playlists: [], windowSlots: [], recentImports: [], artworkColours: {},
+    };
+    const starting = fresh.init();
+    await tick();
+    await tick();
+    nativeStatus = {
+      ...nativeStatus,
+      report: { ...nativeStatus.report, currentId: "two", cursor: 1, positionMs: 18000 },
+      revision: nativeStatus.revision + 1,
+    };
+    listeners.get("linux-native-playback-state")({ payload: clone(nativeStatus) });
+    releaseState();
+    await starting;
+    assert.equal(fresh.player.currentId, "two");
+    assert.equal(fresh.player.snapshot().playing, true);
+    assert.deepEqual(fresh.player.snapshot().order, ["one", "two"]);
+  } finally {
+    nativeStatus = oldStatus;
+    backend = oldBackend;
+    globalThis.__linuxNativeIpc.cachedLibrary = oldCache;
+    globalThis.__linuxNativeIpc.loadState = oldLoad;
+    listeners.clear();
+    for (const [name, callback] of oldListeners) listeners.set(name, callback);
   }
 });
 

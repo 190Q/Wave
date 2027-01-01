@@ -29,11 +29,19 @@ test("startup failures are never reported as ready", async () => {
   assert.equal(artworkCalls, 0);
   assert.deepEqual(reports, [{ ready: false, detail: "Error: library unavailable" }]);
   reports.length = 0;
-  await reportInitialization(async () => null, async () => { throw new Error("artwork failed"); }, () => "linuxPhone", report);
-  assert.deepEqual(reports, [{ ready: false, detail: "Error: artwork failed" }]);
+  assert.equal(await reportInitialization(async () => null, async () => { throw new Error("artwork failed"); }, () => "linuxPhone", report), null);
+  assert.deepEqual(reports, [{ ready: true, detail: "linuxPhone" }]);
   reports.length = 0;
   assert.equal(await reportInitialization(async () => null, artwork, () => "linuxPhone", report), null);
   assert.deepEqual(reports, [{ ready: true, detail: "linuxPhone" }]);
+});
+
+test("slow artwork does not hold up startup", async () => {
+  const reports = [];
+  const artwork = new Promise(() => {});
+  assert.equal(await reportInitialization(async () => null, () => artwork, () => "desktop",
+    async (ready, detail) => reports.push({ ready, detail })), null);
+  assert.deepEqual(reports, [{ ready: true, detail: "desktop" }]);
 });
 
 test("early frontend failures are reported to the backend when available", async () => {

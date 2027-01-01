@@ -1,7 +1,8 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::path::Path;
 use tauri::{AppHandle, Manager};
 
 use crate::analytics::Analytics;
@@ -99,6 +100,16 @@ fn rows<T>(
     map: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
 ) -> rusqlite::Result<Vec<T>> {
     conn.prepare(sql)?.query_map([], map)?.collect()
+}
+
+fn window_rows<T>(
+    conn: &Connection,
+    sql: &str,
+    from: i64,
+    to: i64,
+    map: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
+) -> rusqlite::Result<Vec<T>> {
+    conn.prepare(sql)?.query_map(params![from, to], map)?.collect()
 }
 
 fn read_track(row: &Row<'_>, offset: usize) -> rusqlite::Result<Track> {
@@ -242,6 +253,112 @@ pub(crate) fn snapshot(analytics: &Analytics) -> Result<Backup, String> {
     };
     let backup = read().map_err(|e| format!("Could not read the listening record: {e}"))?;
     tx.commit().map_err(|e| format!("Could not read the listening record: {e}"))?;
+    Ok(backup)
+}
+
+pub(crate) fn snapshot_window_bytes(
+    analytics: &Analytics,
+    from: i64,
+    to: i64,
+    cache: &Path,
+) -> Result<Vec<u8>, String> {
+    let backup = snapshot_window(analytics, from, to)?;
+    fs::create_dir_all(cache).map_err(|e| format!("Could not prepare the analytics database: {e}"))?;
+    let directory = tempfile::Builder::new().prefix("swell-db-").tempdir_in(cache)
+        .map_err(|e| format!("Could not prepare the analytics database: {e}"))?;
+    let exported = Analytics::open_dir(directory.path())?;
+    replace_record(&exported, &backup)?;
+    {
+        let conn = exported.guard();
+        let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+            .map_err(|e| format!("Could not finish the analytics database: {e}"))?;
+        if busy != 0 {
+            return Err("Could not finish the analytics database.".into());
+        }
+        conn.query_row("PRAGMA journal_mode = DELETE", [], |_| Ok(()))
+            .map_err(|e| format!("Could not finish the analytics database: {e}"))?;
+    }
+    let path = exported.path();
+    drop(exported);
+    fs::read(path).map_err(|e| format!("Could not read the analytics database: {e}"))
+}
+
+fn snapshot_window(
+    analytics: &Analytics,
+    from: i64,
+    to: i64,
+) -> Result<Backup, String> {
+    let mut conn = analytics.guard();
+    let tx = conn.transaction()
+        .map_err(|e| format!("Could not read the listening record: {e}"))?;
+    let read = || -> rusqlite::Result<Backup> {
+        Ok(Backup {
+            format: "wave-analytics".into(),
+            version: 1,
+            tracks: window_rows(
+                &tx,
+                "SELECT track_id, title, artist, album, album_artist, genre, year, duration_ms, media_type, codec, first_seen_at, last_seen_at \
+                 FROM tracks WHERE track_id IN ( \
+                     SELECT track_id FROM plays WHERE started_at >= ?1 AND started_at < ?2 \
+                     UNION SELECT track_id FROM events WHERE at >= ?1 AND at < ?2 \
+                 )",
+                from,
+                to,
+                |r| read_track(r, 0),
+            )?,
+            sessions: Vec::new(),
+            plays: window_rows(
+                &tx,
+                "SELECT listen_id, track_id, started_at, ended_at, ms_played, duration_ms, completed, reason, source_id, source_name, source_kind, shuffle, repeat, session_id \
+                 FROM plays WHERE started_at >= ?1 AND started_at < ?2",
+                from,
+                to,
+                |r| read_play(r, 0),
+            )?,
+            events: window_rows(
+                &tx,
+                "SELECT id, at, kind, track_id, playlist_id, value FROM events WHERE at >= ?1 AND at < ?2",
+                from,
+                to,
+                |r| {
+                    Ok(Event {
+                        id: r.get(0)?,
+                        at: r.get(1)?,
+                        kind: r.get(2)?,
+                        track_id: r.get(3)?,
+                        playlist_id: r.get(4)?,
+                        value: r.get(5)?,
+                    })
+                },
+            )?,
+        })
+    };
+    let mut backup = read().map_err(|e| format!("Could not read the listening record: {e}"))?;
+    tx.commit().map_err(|e| format!("Could not read the listening record: {e}"))?;
+
+    for track in &mut backup.tracks {
+        track.first_seen_at = track.first_seen_at.filter(|at| *at >= from && *at < to);
+        track.last_seen_at = track.last_seen_at.filter(|at| *at >= from && *at < to);
+    }
+    let mut sessions = BTreeMap::new();
+    for play in &backup.plays {
+        if let Some(id) = play.session_id {
+            let end = play.ended_at.unwrap_or(play.started_at).max(play.started_at);
+            let session = sessions.entry(id).or_insert(Session {
+                id,
+                started_at: play.started_at,
+                ended_at: end,
+                plays: 0,
+                ms_played: 0,
+            });
+            session.started_at = session.started_at.min(play.started_at);
+            session.ended_at = session.ended_at.max(end);
+            session.plays += 1;
+            session.ms_played = session.ms_played.checked_add(play.ms_played)
+                .ok_or("Could not read the listening record: session duration is too large.")?;
+        }
+    }
+    backup.sessions = sessions.into_values().collect();
     Ok(backup)
 }
 
@@ -532,6 +649,10 @@ fn restore(analytics: &Analytics, catalog: &Catalog, bytes: &[u8]) -> Result<(),
         return Err("The listening record export contains invalid data.".into());
     }
     match_tracks(&mut backup, catalog, false)?;
+    replace_record(analytics, &backup)
+}
+
+fn replace_record(analytics: &Analytics, backup: &Backup) -> Result<(), String> {
     let mut conn = analytics.guard();
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let write = || -> rusqlite::Result<()> {
@@ -631,6 +752,33 @@ pub async fn export_analytics(app: AppHandle, path: String) -> Result<(), String
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+pub async fn export_analytics_window(
+    app: AppHandle,
+    path: String,
+    from: i64,
+    to: i64,
+) -> Result<(), String> {
+    let work = crate::profiles::Work::try_start()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
+        let analytics = app.state::<Analytics>();
+        if !analytics.path().as_os_str().is_empty()
+            && fs::canonicalize(&path)
+                .ok()
+                .zip(fs::canonicalize(analytics.path()).ok())
+                .is_some_and(|(target, database)| target == database)
+        {
+            return Err("Choose a different file from the listening database.".into());
+        }
+        let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+        let bytes = snapshot_window_bytes(&analytics, from, to, &cache)?;
+        transfer::write_bytes(&app, &path, &bytes)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -644,6 +792,102 @@ mod tests {
             INSERT INTO events VALUES (5, 2000, 'like', 'song', NULL, NULL);
         ").unwrap();
         analytics
+    }
+
+    fn open_window_database(bytes: &[u8]) -> (tempfile::TempDir, Analytics) {
+        assert!(bytes.starts_with(b"SQLite format 3\0"));
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("analytics.db");
+        fs::write(&path, bytes).unwrap();
+        let conn = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let integrity: String = conn.query_row("PRAGMA integrity_check", [], |row| row.get(0)).unwrap();
+        assert_eq!(integrity, "ok");
+        drop(conn);
+        let analytics = Analytics::open_dir(directory.path()).unwrap();
+        (directory, analytics)
+    }
+
+    fn schema(conn: &Connection) -> (i64, Vec<(String, String, Option<String>)>) {
+        let version = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        let objects = rows(conn, "SELECT type, name, sql FROM sqlite_master ORDER BY type, name", |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        }).unwrap();
+        (version, objects)
+    }
+
+    #[test]
+    fn window_database_filters_and_matches_swell() {
+        let source = Analytics::in_memory();
+        source.guard().execute_batch("
+            INSERT INTO tracks (track_id, title, artist, genre, first_seen_at, last_seen_at) VALUES
+                ('song', 'Song', 'Artist', 'Rock', 99999, 200000),
+                ('event-only', 'Event', NULL, NULL, 100000, 199999),
+                ('partial', 'Partial', NULL, NULL, 100000, 200000),
+                ('outside', 'Outside', NULL, NULL, 1, 2);
+            INSERT INTO sessions VALUES
+                (7, 99999, 310000, 4, 201000),
+                (8, 90000, 130000, 2, 20000),
+                (9, 1, 2, 1, 1);
+            INSERT INTO plays (listen_id, track_id, started_at, ended_at, ms_played, duration_ms, completed, reason, session_id) VALUES
+                ('before', 'outside', 99999, 110000, 10000, 180000, 0, 'skipped', 7),
+                ('start', 'song', 100000, 130000, 30000, 180000, 0, 'skipped', 7),
+                ('cross', 'song', 199999, 260000, 61000, 180000, 1, 'ended', 7),
+                ('end', 'outside', 200000, 310000, 100000, 180000, 1, 'ended', 7),
+                ('open', 'missing', 120000, NULL, 10000, 180000, 0, 'open', 8),
+                ('detached', 'partial', 150000, 155000, 5000, 180000, 0, 'skipped', NULL),
+                ('unrelated', 'outside', 1, 2, 1, 180000, 0, 'skipped', 9);
+            INSERT INTO events (id, at, kind, track_id) VALUES
+                (1, 99999, 'like', 'outside'),
+                (2, 100000, 'like', 'event-only'),
+                (3, 100001, 'edit', NULL),
+                (4, 199999, 'like', 'missing'),
+                (5, 200000, 'unlike', 'outside');
+        ").unwrap();
+
+        let full_before = serde_json::to_value(snapshot(&source).unwrap()).unwrap();
+        let bytes = snapshot_window_bytes(&source, 100000, 200000, &std::env::temp_dir()).unwrap();
+        assert!(!bytes.windows(b"unrelated".len()).any(|value| value == b"unrelated"));
+        let (_directory, target) = open_window_database(&bytes);
+        assert_eq!(schema(&source.guard()), schema(&target.guard()));
+        let backup = snapshot(&target).unwrap();
+        let ids: HashSet<_> = backup.plays.iter().map(|play| play.listen_id.as_str()).collect();
+        assert_eq!(ids, HashSet::from(["start", "cross", "open", "detached"]));
+        let cross = backup.plays.iter().find(|play| play.listen_id == "cross").unwrap();
+        assert_eq!((cross.ended_at, cross.ms_played, cross.duration_ms), (Some(260000), 61000, 180000));
+        assert_eq!(backup.events.iter().map(|event| event.id).collect::<HashSet<_>>(), HashSet::from([2, 3, 4]));
+
+        let tracks: HashMap<_, _> = backup.tracks.iter().map(|track| (track.id.as_str(), track)).collect();
+        assert_eq!(tracks.len(), 3);
+        assert_eq!((tracks["song"].first_seen_at, tracks["song"].last_seen_at), (None, None));
+        assert_eq!((tracks["event-only"].first_seen_at, tracks["event-only"].last_seen_at), (Some(100000), Some(199999)));
+        assert_eq!((tracks["partial"].first_seen_at, tracks["partial"].last_seen_at), (Some(100000), None));
+
+        assert_eq!(backup.sessions.len(), 2);
+        let session = &backup.sessions[0];
+        assert_eq!((session.id, session.started_at, session.ended_at, session.plays, session.ms_played), (7, 100000, 260000, 2, 91000));
+        let session = &backup.sessions[1];
+        assert_eq!((session.id, session.started_at, session.ended_at, session.plays, session.ms_played), (8, 120000, 120000, 1, 10000));
+        assert_eq!(serde_json::to_value(snapshot(&source).unwrap()).unwrap(), full_before);
+
+        assert_eq!(
+            serde_json::to_value(source.swell(100000, 200000, "day").unwrap()).unwrap(),
+            serde_json::to_value(target.swell(100000, 200000, "day").unwrap()).unwrap()
+        );
+        let summary = target.swell(100000, 200000, "day").unwrap();
+        assert_eq!((summary.listens, summary.plays, summary.ms_listened), (4, 2, 106000));
+        assert_eq!(serde_json::to_value(snapshot(&target).unwrap()).unwrap(), serde_json::to_value(backup).unwrap());
+    }
+
+    #[test]
+    fn empty_window_snapshot_has_no_unreferenced_rows() {
+        let analytics = populated();
+        let bytes = snapshot_window_bytes(&analytics, 1000, 1000, &std::env::temp_dir()).unwrap();
+        let (_directory, target) = open_window_database(&bytes);
+        let backup = snapshot(&target).unwrap();
+        assert!(backup.tracks.is_empty());
+        assert!(backup.sessions.is_empty());
+        assert!(backup.plays.is_empty());
+        assert!(backup.events.is_empty());
     }
 
     #[test]
@@ -931,9 +1175,11 @@ mod tests {
             for index in 0..100 {
                 let mut conn = writer.guard();
                 let tx = conn.transaction().unwrap();
+                let track_id = format!("track-{index}");
+                tx.execute("INSERT INTO tracks (track_id) VALUES (?1)", params![track_id]).unwrap();
                 tx.execute(
-                    "INSERT INTO plays (listen_id, track_id, started_at, ms_played, session_id) VALUES (?1, 'song', ?2, 1000, 7)",
-                    params![format!("concurrent-{index}"), 70_000 + index],
+                    "INSERT INTO plays (listen_id, track_id, started_at, ms_played, session_id) VALUES (?1, ?2, ?3, 1000, 7)",
+                    params![format!("concurrent-{index}"), track_id, 70_000 + index],
                 ).unwrap();
                 tx.execute("UPDATE sessions SET plays = plays + 1, ms_played = ms_played + 1000 WHERE id = 7", []).unwrap();
                 tx.commit().unwrap();
@@ -945,6 +1191,11 @@ mod tests {
             let backup = snapshot(&reader).unwrap();
             assert_eq!(backup.sessions[0].plays, backup.plays.len() as i64);
             assert_eq!(backup.sessions[0].ms_played, backup.plays.iter().map(|play| play.ms_played).sum::<i64>());
+            let window = snapshot_window(&reader, 0, 1_000_000).unwrap();
+            assert_eq!(window.sessions[0].plays, window.plays.len() as i64);
+            assert_eq!(window.sessions[0].ms_played, window.plays.iter().map(|play| play.ms_played).sum::<i64>());
+            let tracks: HashSet<_> = window.tracks.iter().map(|track| track.id.as_str()).collect();
+            assert!(window.plays.iter().all(|play| tracks.contains(play.track_id.as_str())));
             std::thread::yield_now();
         }
         thread.join().unwrap();

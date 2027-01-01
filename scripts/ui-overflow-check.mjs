@@ -18,6 +18,61 @@ const viewports = [
   { name: "Linux phone small", device: "linuxPhone", width: 320, height: 640 },
 ];
 
+test("Wave Swell sharing fits on desktop and phones", async (t) => {
+  for (const viewport of [viewports[0], viewports[3], viewports[5]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: viewport.device !== "desktop", timeout: 20000 });
+      try {
+        await page.locator("#library-open").click();
+        await page.locator('#library-rows [data-collection="swell"]').click();
+        await page.locator('[data-swell-period="month"]').click();
+        const share = page.locator("[data-swell-share]");
+        await share.waitFor({ state: "visible" });
+        await page.waitForFunction(() => !document.querySelector("[data-swell-share]")?.disabled);
+        assert.equal((await share.innerText()).trim(), "");
+        assert.equal(await share.locator("svg").count(), 1);
+        assert.equal(await share.evaluate((button) => button.previousElementSibling?.dataset.swellPeriod), "all");
+        await share.click();
+        const menu = page.locator(".menu:visible");
+        assert.equal(await menu.getByRole("menuitem").count(), viewport.device === "android" ? 4 : 3);
+        assert.match(await menu.innerText(), /Listening history for the selected period, without audio/);
+        const bounds = await menu.boundingBox();
+        assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= viewport.width + 1);
+        assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= viewport.height + 1);
+        await menu.getByRole("menuitem", { name: viewport.device === "android" ? /^Copy text/ : /^Plain text/ }).click();
+        await page.locator("#status").waitFor({ state: "visible" });
+        assert.match(await page.locator("#status").innerText(), /copied to the clipboard/);
+
+        if (viewport.device === "android") {
+          await page.evaluate(() => {
+            const internals = window.__TAURI_INTERNALS__;
+            const invoke = internals.invoke;
+            internals.invoke = (command, args, ...rest) => {
+              if (command === "copy_swell_image") {
+                window.__swellImage = args.data;
+                return Promise.resolve();
+              }
+              return invoke(command, args, ...rest);
+            };
+          });
+          await share.click();
+          await page.locator(".menu:visible").getByRole("menuitem", { name: /^Image/ }).click();
+          await page.waitForFunction(() => window.__swellImage?.startsWith("data:image/png;base64,"));
+          const dimensions = await page.evaluate(async () => {
+            const image = new Image();
+            image.src = window.__swellImage;
+            await image.decode();
+            return [image.naturalWidth, image.naturalHeight];
+          });
+          assert.deepEqual(dimensions, [1080, 1920]);
+        }
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("collection sharing fits and confirms copying on desktop and phones", async (t) => {
   for (const viewport of [viewports[0], viewports[3], viewports[5]]) {
     await t.test(viewport.name, async () => {

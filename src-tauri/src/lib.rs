@@ -64,6 +64,7 @@ mod spotify_import;
 mod spotify_web;
 mod spotify_web_auth;
 mod state;
+mod swell_share;
 mod tidal;
 mod tidal_account;
 mod tidal_auth;
@@ -593,6 +594,12 @@ pub fn run() {
             share::share_text,
             #[cfg(target_os = "android")]
             share::share_wavelist,
+            #[cfg(target_os = "android")]
+            share::share_analytics_window,
+            #[cfg(target_os = "android")]
+            share::copy_swell_image,
+            #[cfg(desktop)]
+            swell_share::copy_swell_image,
             playlists::create_playlist,
             playlists::rename_playlist,
             playlists::delete_playlist,
@@ -645,6 +652,7 @@ pub fn run() {
             analytics::analytics_stats,
             analytics::analytics_clear,
             analytics_transfer::export_analytics,
+            analytics_transfer::export_analytics_window,
             analytics_transfer::import_analytics,
         ])
         .build(context)

@@ -77,6 +77,7 @@ const mocks = {
   "./path-links": 'export const pathLinkHtml = () => "";',
   "./popup-seek-time": "export const openSeekTime = () => {};",
   "./popup-share": "export const openShare = (anchor, id) => { globalThis.__librarySelectionTest.share = { anchor, id }; };",
+  "./popup-swell-share": "export const openSwellShare = (anchor, period, summary) => { globalThis.__librarySelectionTest.swellShare = { anchor, period, summary }; };",
   "./page-song-editor": "export const openSongEditor = (id) => globalThis.__librarySelectionTest.edited.push(id);",
 };
 
@@ -145,6 +146,7 @@ class FakeElement {
     if (selector === "[data-swell-year]" && this.dataset.swellYear) return this;
     if (selector === "[data-swell-now]" && this.dataset.swellNow !== undefined) return this;
     if (selector === "[data-swell-period]" && this.dataset.swellPeriod) return this;
+    if (selector === "[data-swell-share]" && this.dataset.swellShare !== undefined) return this;
     if (selector === "[data-check-duplicates]" && this.dataset.checkDuplicates !== undefined) return this;
     if (selector === "[data-menu]" && this.dataset.menu) return this;
     if (selector === "[data-download]" && this.dataset.download) return this;
@@ -185,6 +187,7 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
   context.duplicateChecks = 0;
   context.menu = null;
   context.share = null;
+  context.swellShare = null;
   context.liked = [];
   context.played = [];
   context.playedCollections = [];
@@ -298,6 +301,25 @@ test("listening time shows the listen count for all media", async () => {
   assert.match(pane.innerHTML, /class="swell-figure">5 min<\/p>/);
   assert.match(pane.innerHTML, /class="swell-note">32 listens<\/p>/);
   assert.doesNotMatch(pane.innerHTML, /of music|of audiobooks|of podcasts/);
+});
+
+test("Wave Swell shares the selected loaded period", async () => {
+  const { list, pane } = setup({ open: false });
+  context.state.settings.analyticsEnabled = true;
+  context.swellSummary = {
+    from: new Date(2026, 9, 1).getTime(), to: new Date(2026, 10, 1).getTime(),
+    msListened: 60_000, plays: 1, listens: 1, uniqueArtists: 1,
+    topSongs: [], topArtists: [], artistSprint: [], topGenres: [], genresExplored: 0, topAlbums: [], listeningTime: [],
+  };
+  list.dispatch("click", new FakeElement({ collection: "swell" }));
+  assert.match(pane.innerHTML, /data-swell-share[^>]* disabled/);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(pane.innerHTML, /data-swell-period="all"[\s\S]*data-swell-share/);
+  assert.doesNotMatch(pane.innerHTML, /data-swell-share[^>]* disabled/);
+  const button = new FakeElement({ swellShare: "" });
+  list.dispatch("click", button);
+  assert.equal(context.swellShare.anchor, button);
+  assert.equal(context.swellShare.summary, context.swellSummary);
 });
 
 test("Wave Swell checks the whole listening record rather than the selected period", async () => {

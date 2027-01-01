@@ -673,8 +673,11 @@ impl Analytics {
         bucket: &str,
         time_bucket: &str,
     ) -> Result<SwellSummary, String> {
-        let conn = self.guard();
-        swell_with_buckets(&conn, from, to, bucket, time_bucket).map_err(db_error)
+        let mut conn = self.guard();
+        let tx = conn.transaction().map_err(db_error)?;
+        let summary = swell_with_buckets(&tx, from, to, bucket, time_bucket).map_err(db_error)?;
+        tx.commit().map_err(db_error)?;
+        Ok(summary)
     }
 
     /// The three numbers `recommend_status` reads, without building a whole

@@ -60,7 +60,8 @@ const profileWorkCommands = new Set([
   "import_wavelist", "export_wavelist", "share_wavelist", "generate_playlist", "download_playlist", "fetch_lyrics",
   "playlist_import_actions", "plan_playlist_refresh", "apply_playlist_refresh",
   "fetch_covers", "fetch_genres", "edit_track", "save_song_edit", "render_editor_cuts", "trailing_silence_end",
-  "replace_cover", "delete_tracks", "import_analytics", "export_analytics", "spotify_connect",
+  "replace_cover", "delete_tracks", "import_analytics", "export_analytics", "export_analytics_window",
+  "share_analytics_window", "copy_swell_image", "spotify_connect",
 ]);
 let profileWork = 0;
 let profileTransition = false;
@@ -83,6 +84,18 @@ let invoke: typeof tauriInvoke = guardedInvoke;
 
 export function profileWorkInProgress(): boolean {
   return profileWork > 0;
+}
+
+export async function withProfileWork<T>(work: () => Promise<T>): Promise<T> {
+  if (profileTransition || profileQuiesced) {
+    throw new Error("A profile switch is in progress.");
+  }
+  profileWork += 1;
+  try {
+    return await work();
+  } finally {
+    profileWork -= 1;
+  }
 }
 
 export function blockProfileWork(blocked: boolean): void {
@@ -643,6 +656,26 @@ export function shareWaveList(name: string, trackIds: string[], playlistId: stri
   return invoke("share_wavelist", { name, trackIds, playlistId });
 }
 
+export function shareAnalyticsWindow(name: string, from: number, to: number): Promise<void> {
+  return invoke("share_analytics_window", { name, from, to });
+}
+
+export function copySwellImage(data: string): Promise<void> {
+  return invoke("copy_swell_image", { data });
+}
+
+export function pickSwellAnalytics(name: string): Promise<string | null> {
+  return save({
+    title: "Export the analytics database",
+    defaultPath: `${safeSwellName(name)}.db`,
+    filters: [{ name: "SQLite database", extensions: ["db"] }],
+  });
+}
+
+function safeSwellName(name: string): string {
+  return name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "") || "Wave Swell";
+}
+
 /** Looks lyrics up for the given songs and files them with the library. */
 export function fetchLyrics(trackIds: string[]): Promise<LyricsOutcome> {
   return invoke("fetch_lyrics", { trackIds });
@@ -811,6 +844,10 @@ export function importAnalytics(path: string): Promise<void> {
 
 export function exportAnalytics(path: string): Promise<void> {
   return invoke("export_analytics", { path });
+}
+
+export function exportAnalyticsWindow(path: string, from: number, to: number): Promise<void> {
+  return invoke("export_analytics_window", { path, from, to });
 }
 
 /**

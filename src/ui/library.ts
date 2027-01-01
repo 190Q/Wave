@@ -78,6 +78,7 @@ import { highlightHtml } from "./highlight";
 import { openImport } from "./modal-import";
 import { openMenu, type MenuItem, type MenuPoint } from "./popup-menu";
 import { openShare } from "./popup-share";
+import { openSwellShare } from "./popup-swell-share";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { paintMovingHighlight } from "./moving-highlight";
 import { openSeekTime } from "./popup-seek-time";
@@ -668,6 +669,13 @@ export function mountLibrary(): void {
       swellError = null;
       render();
       void readSwellPeriod(swellPeriod);
+      return;
+    }
+
+    const swellShare = target.closest<HTMLButtonElement>("[data-swell-share]");
+    if (swellShare && !swellShare.disabled) {
+      const summary = swellLoad?.summaries[swellPeriod];
+      if (summary) openSwellShare(swellShare, swellPeriod, summary);
       return;
     }
 
@@ -1759,19 +1767,24 @@ function paintSwell(
   const date = at ?? new Date();
   const window = swellWindow(period, period === "all" ? new Date() : date);
   const head = swellHeadHtml(state, window, summary, date, picker.open, load !== null);
-  const periods = swellPeriodsHtml(period, at !== null);
+  const canShare = state.settings.analyticsEnabled && !reading && !error && summary !== null;
+  const periods = swellPeriodsHtml(period, at !== null, canShare);
   const content = swellContentHtml(state, load, summary, window, reading, error);
   const oldHead = list.querySelector<HTMLElement>(".swell .detail-head");
   const oldPeriods = list.querySelector<HTMLElement>(".swell-periods");
   const oldContent = list.querySelector<HTMLElement>(".swell-content");
-  const periodsSignature = `${period}:${at !== null}`;
+  const periodsSignature = `${period}:${at !== null}:${canShare}`;
   if (oldHead && oldPeriods && oldContent) {
     const headFocused = oldHead.contains(document.activeElement);
     const periodFocused = oldPeriods.contains(document.activeElement);
+    const shareFocused = document.activeElement?.hasAttribute("data-swell-share") === true;
     oldHead.outerHTML = head;
     if (list.dataset.swellPeriods !== periodsSignature) {
       oldPeriods.innerHTML = periods;
-      if (periodFocused) oldPeriods.querySelector<HTMLElement>(`[data-swell-period="${period}"]`)?.focus();
+      if (periodFocused) {
+        oldPeriods.querySelector<HTMLElement>(shareFocused && canShare
+          ? "[data-swell-share]" : `[data-swell-period="${period}"]`)?.focus();
+      }
     }
     oldContent.innerHTML = content;
     if (headFocused) list.querySelector<HTMLElement>("[data-swell-picker]")?.focus();
@@ -1810,11 +1823,14 @@ function swellHeadHtml(
     </div>`;
 }
 
-function swellPeriodsHtml(period: SwellPeriod, historical: boolean): string {
+function swellPeriodsHtml(period: SwellPeriod, historical: boolean, canShare: boolean): string {
   return SWELL_PERIODS.map(
     (option) => `
       <button class="pill${option === period ? " is-on" : ""}" type="button" data-swell-period="${option}" aria-pressed="${option === period}">${escapeHtml(swellPeriodLabel(option, historical))}</button>`,
-  ).join("");
+  ).join("") + `
+      <button class="pill icon-only" type="button" data-swell-share aria-label="Share Wave Swell" title="Share Wave Swell"${canShare ? "" : " disabled"}>
+        <span class="btn-icon" data-icon="share"></span>
+      </button>`;
 }
 
 function swellContentHtml(

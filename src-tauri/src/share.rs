@@ -69,6 +69,59 @@ pub async fn share_wavelist(
     }).await.map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+pub async fn share_analytics_window(
+    app: AppHandle,
+    name: String,
+    from: i64,
+    to: i64,
+) -> Result<(), String> {
+    let work = crate::profiles::Work::try_start()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
+        let analytics = app.state::<crate::analytics::Analytics>();
+        let cache = app.path().app_cache_dir().map_err(|error| error.to_string())?;
+        let bytes = crate::analytics_transfer::snapshot_window_bytes(&analytics, from, to, &cache)?;
+        share_bytes(&app, &name, "db", &bytes)
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn copy_swell_image(app: AppHandle, data: String) -> Result<(), String> {
+    let work = crate::profiles::Work::try_start()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
+        let bytes = crate::swell_share::png_bytes(&data)?;
+        let root = app.path().app_cache_dir().map_err(|error| error.to_string())?.join("wave-clipboard");
+        fs::create_dir_all(&root).map_err(|error| format!("Could not copy the image: {error}"))?;
+        let dir = tempfile::Builder::new().prefix("swell-").tempdir_in(&root)
+            .map_err(|error| format!("Could not copy the image: {error}"))?;
+        let path = dir.path().join("Wave Swell.png");
+        fs::write(&path, bytes).map_err(|error| format!("Could not copy the image: {error}"))?;
+        let path = path.to_string_lossy();
+        app.state::<AndroidShare>().0.run_mobile_plugin::<serde_json::Value>("copyImage", File { path: &path })
+            .map_err(|error| error.to_string())?;
+        let _ = dir.keep();
+        clean_old_shares(&root);
+        Ok(())
+    }).await.map_err(|error| error.to_string())?
+}
+
+fn share_bytes(app: &AppHandle, name: &str, extension: &str, bytes: &[u8]) -> Result<(), String> {
+    let root = app.path().app_cache_dir().map_err(|error| error.to_string())?.join("wave-shares");
+    fs::create_dir_all(&root).map_err(|error| format!("Could not prepare the share: {error}"))?;
+    clean_old_shares(&root);
+    let dir = tempfile::Builder::new().prefix("swell-").tempdir_in(&root)
+        .map_err(|error| format!("Could not prepare the share: {error}"))?;
+    let path = dir.path().join(format!("{}.{}", safe_name(name), extension));
+    fs::write(&path, bytes).map_err(|error| format!("Could not prepare the share: {error}"))?;
+    let path = path.to_string_lossy();
+    app.state::<AndroidShare>().0.run_mobile_plugin::<serde_json::Value>("shareFile", File { path: &path })
+        .map_err(|error| error.to_string())?;
+    let _ = dir.keep();
+    Ok(())
+}
+
 fn clean_old_shares(root: &Path) {
     let Ok(entries) = fs::read_dir(root) else { return };
     for entry in entries.flatten() {

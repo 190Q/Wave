@@ -640,6 +640,10 @@ const handlers: Record<string, Handler> = {
   analytics_clear: () => undefined,
   import_analytics: () => undefined,
   export_analytics: () => undefined,
+  export_analytics_window: () => undefined,
+  share_analytics_window: () => undefined,
+  copy_swell_image: () => undefined,
+  share_text: () => undefined,
 
   check_update: () => {
     persisted.update = updateAvailable ? offeredUpdate() : null;

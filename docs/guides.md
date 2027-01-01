@@ -156,6 +156,21 @@ Wave is visible, so their widget controls also open the app.
 
 ## Moving listening history
 
+Open **Wave Swell**, select a month, year or **All time**, and choose the share
+button next to the period controls. **Plain text** shares a recap with rankings
+and percentages; the percentages are the share of all streams in that period.
+**Image** copies a portrait image of the recap to the clipboard. Android opens
+the system share sheet for text and also offers **Copy text**; desktop and
+Linux phones copy the text directly.
+
+**Analytics database** shares a standalone SQLite `.db` file in the same
+format as Wave's analytics database. It contains the selected period's detailed
+listening activity, including timestamps and playlist or source names, but no
+audio. A listen is counted in the period when it started, even if it finishes
+outside that period. Sharing does not replace or remove anything from your
+listening record. The Settings importer accepts `.waveanalytics` backups, not
+these `.db` files; use the Settings export below for a complete backup.
+
 Import the songs first. Then use **Settings → Wave Swell → Export** on the
 source device and **Import** on the destination. Importing a `.waveanalytics`
 backup replaces the destination's listening record after confirmation. It

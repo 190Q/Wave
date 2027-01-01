@@ -602,6 +602,43 @@ test("song editor timeline navigation and lyric selection", async (t) => {
       .map((match) => match[1]);
     const texts = () => [...element("lines-content").innerHTML.matchAll(/data-lyric-text=\"\d+\"[^>]*value=\"([^\"]*)\"/g)]
       .map((match) => match[1]);
+    const lyricTrack = element("lyric-track");
+    let chipHtml = lyricTrack.innerHTML;
+    let chipRenders = 0;
+    Object.defineProperty(lyricTrack, "innerHTML", {
+      configurable: true,
+      get: () => chipHtml,
+      set(value) { chipHtml = value; chipRenders += 1; },
+    });
+    lyricTrack.querySelector = (selector) => {
+      const match = /^\[data-chip="(\d+)"\]$/.exec(selector);
+      if (!match) return null;
+      const pattern = new RegExp(`(<button type="button" class=")([^"]*)("[^>]*data-chip="${match[1]}")`);
+      if (!pattern.test(chipHtml)) return null;
+      return {
+        classList: {
+          toggle(name, selected) {
+            chipHtml = chipHtml.replace(pattern, (_, before, classes, after) => {
+              const names = classes.split(" ").filter((entry) => entry !== name);
+              if (selected) names.splice(1, 0, name);
+              return before + names.join(" ") + after;
+            });
+          },
+        },
+      };
+    };
+    const lineElements = [0, 1, 2].map(() => {
+      const row = new Element();
+      const button = new Element();
+      button.setAttribute = (name, value) => { button[name] = value; };
+      row.querySelector = () => button;
+      row.button = button;
+      return row;
+    });
+    element("lines").querySelector = (selector) => {
+      const match = /^\[data-line="(\d+)"\]$/.exec(selector);
+      return match ? lineElements[Number(match[1])] : null;
+    };
 
     state.audio.currentTime = 10;
     assert.equal(press("h"), true);
@@ -619,11 +656,42 @@ test("song editor timeline navigation and lyric selection", async (t) => {
 
     audio.currentTime = 0;
     audio.dispatch("timeupdate");
+    press(" ", { code: "Space" });
+    press("c");
+    element("lines").scrollTop = 75;
+    press("j");
+    assert.equal(selected(), "0");
+    press("w");
+    assert.equal(selected(), null);
+    assert.equal(element("lower").dataset.tab, "cuts");
+    assert.equal(element("lines").scrollTop, 75);
+    assert.equal(element("select-mode").classList.contains("is-on"), true);
+    press("j");
+    press("q");
     press("k");
     assert.equal(selected(), "0");
+    assert.equal(lineElements[0].classList.contains("is-selected"), true);
+    const rendersBeforeNavigation = chipRenders;
     press("j");
-    flushTimers(400);
     assert.equal(selected(), "1");
+    assert.equal(lineElements[0].classList.contains("is-selected"), false);
+    assert.equal(lineElements[0].button["aria-pressed"], "false");
+    assert.equal(lineElements[1].classList.contains("is-selected"), true);
+    assert.equal(lineElements[1].button["aria-pressed"], "true");
+    assert.equal(chipRenders, rendersBeforeNavigation);
+    press("j", { repeat: true });
+    assert.equal(selected(), "2");
+    press("k");
+    assert.equal(selected(), "1");
+    press("j");
+    assert.equal(selected(), "2");
+    press("w");
+    assert.equal(selected(), "1");
+    assert.equal(element("select-mode").classList.contains("is-on"), true);
+    press("j");
+    press("q");
+    assert.equal(selected(), "1");
+    assert.equal(element("select-mode").classList.contains("is-on"), false);
     press("g");
     press("g");
     assert.equal(selected(), "0");
@@ -644,7 +712,9 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     press("g");
     press("g");
     press("j");
+    assert.equal(selected(), "1");
     flushTimers(400);
+    assert.equal(selected(), "1");
     press("g");
     press(",", { code: "Comma" });
     assert.deepEqual(times(), ["00:01.000", "00:01.900", "00:02.900"]);
@@ -669,7 +739,6 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     press("g");
     press("g");
     press("j");
-    flushTimers(400);
     audio.currentTime = 10;
     press("f");
     assert.equal(times()[1], "00:10.000");
@@ -701,6 +770,10 @@ test("song editor timeline navigation and lyric selection", async (t) => {
     element("save").dispatch("click");
     await settle();
     assert.equal(modal.hidden, true);
+    delete lyricTrack.querySelector;
+    delete lyricTrack.innerHTML;
+    lyricTrack.innerHTML = chipHtml;
+    delete element("lines").querySelector;
   });
 
   await t.test("Range mode follows and cuts the selected range", async () => {

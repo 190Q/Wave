@@ -186,6 +186,7 @@ function mountSongEditor(): void {
   let transportTimer: number | null = null;
   let pendingSequence: string | null = null;
   let sequenceTimer: number | null = null;
+  let sequenceLine: { line: number | null; tab: "lyrics" | "cuts"; scroll: number } | null = null;
   let groupShiftScope: { kind: "line" | "all"; from: number } | null = null;
   let typedJ: { input: HTMLInputElement; time: number } | null = null;
   let selectingRange = false;
@@ -267,6 +268,7 @@ function mountSongEditor(): void {
     if (sequenceTimer !== null) window.clearTimeout(sequenceTimer);
     sequenceTimer = null;
     pendingSequence = null;
+    sequenceLine = null;
   };
   const setPendingSequence = (prefix: string, timeout = 400, onTimeout?: () => void): void => {
     clearPendingSequence();
@@ -274,6 +276,7 @@ function mountSongEditor(): void {
     sequenceTimer = window.setTimeout(() => {
       sequenceTimer = null;
       pendingSequence = null;
+      sequenceLine = null;
       onTimeout?.();
     }, timeout);
   };
@@ -640,6 +643,17 @@ function mountSongEditor(): void {
         title="${escapeHtml(line.text)}">${escapeHtml(line.text || "(empty)")}</button>`;
     }).join("");
     paintPreview();
+  };
+
+  const paintSelectedLine = (previous: number | null): void => {
+    updateShiftFrom();
+    for (const [index, selected] of [[previous, false], [selectedLine, true]] as const) {
+      if (index === null) continue;
+      const row = lines.querySelector<HTMLElement>(`[data-line="${index}"]`);
+      row?.classList.toggle("is-selected", selected);
+      row?.querySelector<HTMLButtonElement>("[data-lyric-select]")?.setAttribute("aria-pressed", String(selected));
+      lyricTrack.querySelector<HTMLElement>(`[data-chip="${index}"]`)?.classList.toggle("is-selected", selected);
+    }
   };
 
   const paintLines = (): void => {
@@ -1117,10 +1131,11 @@ function mountSongEditor(): void {
   }, true);
   const selectLine = (index: number): void => {
     if (!lyrics.lines.length) return;
+    const previous = selectedLine;
     selectedLine = Math.max(0, Math.min(index, lyrics.lines.length - 1));
     setTab("lyrics");
     history?.endGroup();
-    paintChips();
+    paintSelectedLine(previous);
     lines.querySelector<HTMLElement>(`[data-line="${selectedLine}"]`)?.scrollIntoView?.({ block: "nearest" });
     lyricsPanel.focus({ preventScroll: true });
   };
@@ -1483,8 +1498,9 @@ function mountSongEditor(): void {
 
     if (pendingSequence) {
       const prefix = pendingSequence;
+      const previousLine = sequenceLine;
       clearPendingSequence();
-      if (event.repeat) { consume(); return; }
+      if (event.repeat && !(prefix === "normal-j" && key === "j")) { consume(); return; }
       if (prefix === "space") {
         consume();
         if (event.shiftKey && !comma && !period && event.code !== "Slash") return;
@@ -1527,12 +1543,16 @@ function mountSongEditor(): void {
           return;
         }
       } else if (prefix === "normal-j") {
-        if (key === "w" && !event.shiftKey) {
+        if (key === "w" && !event.shiftKey && previousLine) {
           consume();
+          const previous = selectedLine;
+          selectedLine = previousLine.line;
+          paintSelectedLine(previous);
+          setTab(previousLine.tab);
+          lines.scrollTo({ top: previousLine.scroll, behavior: "instant" });
           enterRangeMode(false);
           return;
         }
-        stepLine(1);
       } else if (prefix === "range-j") {
         if (key === "k" && !event.shiftKey) {
           consume();
@@ -1570,12 +1590,19 @@ function mountSongEditor(): void {
       setPendingSequence("normal-z");
       return;
     }
-    if (!event.shiftKey && !event.repeat && key === "j") {
+    if (!event.shiftKey && key === "j") {
       consume();
       if (editorMode === "normal") {
         groupShiftScope = null;
-        setPendingSequence("normal-j", 400, () => stepLine(1));
-      } else {
+        const previous = {
+          line: selectedLine, tab: lower.dataset.tab === "cuts" ? "cuts" : "lyrics", scroll: lines.scrollTop,
+        } as const;
+        stepLine(1);
+        if (!event.repeat) {
+          setPendingSequence("normal-j");
+          sequenceLine = previous;
+        }
+      } else if (!event.repeat) {
         setPendingSequence("range-j");
       }
       return;

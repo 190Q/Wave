@@ -281,8 +281,8 @@ after(async () => {
   await server?.close();
 });
 
-async function openApp(viewport) {
-  const context = await browser.newContext({
+async function openApp(viewport, appBrowser = browser) {
+  const context = await appBrowser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
     deviceScaleFactor: viewport.deviceScaleFactor ?? 1,
     hasTouch: viewport.hasTouch ?? false,
@@ -2071,6 +2071,67 @@ test("scrollbars appear while scrolling and fade independently", async () => {
     assert.deepEqual(await page.evaluate(() => window.scrollbarChanges), ["rgba(255, 255, 255, 0.16)", ""]);
   } finally {
     await context.close();
+  }
+});
+
+test("scrollbars appear when their tracks are hovered", async () => {
+  const hoverBrowser = await chromium.launch({
+    executablePath: process.env.WAVE_TEST_BROWSER || undefined,
+    headless: true,
+    ignoreDefaultArgs: ["--hide-scrollbars"],
+  });
+  try {
+    const { context, page } = await openApp(viewports[0], hoverBrowser);
+    try {
+      await page.evaluate(() => {
+        const parent = document.createElement("div");
+        parent.id = "scrollbar-hover-parent";
+        parent.style.cssText = "position: fixed; top: 50px; left: 50px; z-index: 1000; width: 220px; height: 220px; overflow: auto; background: black";
+        parent.innerHTML = '<div style="width: 440px; height: 440px"><div id="scrollbar-hover-child" style="width: 100px; height: 100px; overflow: auto"><div style="width: 400px; height: 400px"></div></div></div>';
+        document.body.append(parent);
+      });
+
+      const child = page.locator("#scrollbar-hover-child");
+      const parent = page.locator("#scrollbar-hover-parent");
+      const bounds = await child.boundingBox();
+      const colour = (element) => getComputedStyle(element).scrollbarColor;
+      assert.equal(await child.evaluate((element) => element.offsetWidth > element.clientWidth), true);
+      await page.mouse.move(bounds.x + 30, bounds.y + 30);
+      const hidden = await child.evaluate(colour);
+      const before = await child.screenshot();
+
+      await page.mouse.move(bounds.x + bounds.width - 5, bounds.y + 70);
+      assert.match(await child.evaluate(colour), /rgba\(255, 255, 255, 0\.16\)/);
+      assert.equal(await parent.evaluate(colour), hidden);
+      assert.equal(before.equals(await child.screenshot()), false);
+
+      await child.evaluate((element) => { element.scrollTop = 40; });
+      await page.waitForFunction(() => document.querySelector("#scrollbar-hover-child").style.getPropertyValue("--scrollbar-thumb") !== "");
+      await page.waitForFunction(() => document.querySelector("#scrollbar-hover-child").style.getPropertyValue("--scrollbar-thumb") === "");
+      assert.match(await child.evaluate(colour), /rgba\(255, 255, 255, 0\.16\)/);
+
+      await page.mouse.move(bounds.x + bounds.width - 5, bounds.y + 20);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x + bounds.width - 5, bounds.y + 55, { steps: 4 });
+      await page.mouse.up();
+      assert.ok(await child.evaluate((element) => element.scrollTop) > 40);
+      await page.waitForFunction(() => document.querySelector("#scrollbar-hover-child").style.getPropertyValue("--scrollbar-thumb") === "");
+
+      await page.mouse.move(bounds.x + 70, bounds.y + bounds.height - 5);
+      assert.match(await child.evaluate(colour), /rgba\(255, 255, 255, 0\.16\)/);
+      await page.mouse.move(bounds.x + 30, bounds.y + 30);
+      assert.equal(await child.evaluate(colour), hidden);
+      await child.dispatchEvent("pointermove", {
+        pointerType: "touch",
+        clientX: bounds.x + bounds.width - 5,
+        clientY: bounds.y + 70,
+      });
+      assert.equal(await child.evaluate(colour), hidden);
+    } finally {
+      await context.close();
+    }
+  } finally {
+    await hoverBrowser.close();
   }
 });
 

@@ -1,5 +1,5 @@
 import { analyticsSwell, recommendStatus } from "./ipc";
-import type { ArtistSprint, RecommendStatus, SwellBucket, SwellPeriod, SwellSummary } from "../types";
+import type { ArtistSprint, RecommendStatus, SwellBucket, SwellPeriod, SwellSummary, SwellTimePoint } from "../types";
 
 /** What the feature is called. */
 export const SWELL_NAME = "Wave Swell";
@@ -59,12 +59,12 @@ export function swellWindow(period: SwellPeriod, now: Date = new Date()): SwellW
   }
 }
 
-export function swellPeriodLabel(period: SwellPeriod): string {
+export function swellPeriodLabel(period: SwellPeriod, historical = false): string {
   switch (period) {
     case "month":
-      return "This month";
+      return historical ? "Month" : "This month";
     case "year":
-      return "This year";
+      return historical ? "Year" : "This year";
     default:
       return "All time";
   }
@@ -117,8 +117,13 @@ export async function loadSwellPeriod(
   period: SwellPeriod,
   now: Date = new Date(),
 ): Promise<SwellSummary> {
-  const window = swellWindow(period, now);
+  const window = swellWindow(period, period === "all" ? new Date() : now);
   return analyticsSwell(window.from, window.to, window.bucket, window.timeBucket);
+}
+
+export async function loadSwellHistory(): Promise<SwellTimePoint[]> {
+  const summary = await analyticsSwell(0, Date.now() + 1, "month", "month");
+  return summary.listeningTime;
 }
 
 export function swellAxis(

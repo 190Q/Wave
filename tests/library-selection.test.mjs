@@ -9,8 +9,10 @@ globalThis.__librarySelectionTest = context;
 const mocks = {
   "swell-ipc": `
     const context = globalThis.__librarySelectionTest;
-    export const analyticsSwell = async (from, _to, bucket) =>
-      context.swellSummaries?.[from === 0 ? "all" : bucket === "day" ? "month" : "year"] ?? context.swellSummary;
+    export const analyticsSwell = async (from, to, bucket, timeBucket) =>
+      context.swellHandler
+        ? context.swellHandler({ from, to, bucket, timeBucket })
+        : context.swellSummaries?.[from === 0 ? "all" : bucket === "day" ? "month" : "year"] ?? context.swellSummary;
     export const recommendStatus = async () => context.swellStatus ?? {
       enough: context.swellSummary.plays >= 20 || context.swellSummary.msListened >= 30 * 60_000,
       note: "",
@@ -138,6 +140,10 @@ class FakeElement {
   closest(selector) {
     if (selector === "[data-track]" && this.dataset.track) return this;
     if (selector === "[data-collection]" && this.dataset.collection) return this;
+    if (selector === "[data-swell-picker]" && this.dataset.swellPicker !== undefined) return this;
+    if (selector === "[data-swell-step]" && this.dataset.swellStep) return this;
+    if (selector === "[data-swell-year]" && this.dataset.swellYear) return this;
+    if (selector === "[data-swell-now]" && this.dataset.swellNow !== undefined) return this;
     if (selector === "[data-swell-period]" && this.dataset.swellPeriod) return this;
     if (selector === "[data-check-duplicates]" && this.dataset.checkDuplicates !== undefined) return this;
     if (selector === "[data-menu]" && this.dataset.menu) return this;
@@ -197,6 +203,7 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
   context.playedChapters = [];
   context.swellSummaries = null;
   context.swellStatus = null;
+  context.swellHandler = null;
   context.loadChapters = async () => [];
   context.player = {
     currentId: null,
@@ -330,6 +337,85 @@ test("Wave Swell checks the whole listening record rather than the selected peri
   await new Promise((resolve) => setImmediate(resolve));
   assert.doesNotMatch(pane.innerHTML, /Not enough here yet/);
   assert.match(pane.innerHTML, /12 min/);
+});
+
+test("past Swells keep their dates through period changes and ignore older requests", async () => {
+  const { list, pane } = setup({ open: false });
+  context.state.settings.analyticsEnabled = true;
+  const year = new Date().getFullYear() - 2;
+  const january = new Date(year, 0, 1).getTime();
+  const february = new Date(year, 1, 1).getTime();
+  const summary = (minutes) => ({
+    msListened: minutes * 60_000, plays: 30, listens: 30, uniqueArtists: 1,
+    topSongs: [], topArtists: [], artistSprint: [], topGenres: [], genresExplored: 0, topAlbums: [], listeningTime: [],
+  });
+  context.swellSummary = summary(40);
+  context.swellStatus = { enough: true, note: "" };
+  const calls = [];
+  let finishJanuary;
+  context.swellHandler = ({ from, to, bucket, timeBucket }) => {
+    calls.push({ from, to, bucket, timeBucket });
+    if (from === 0 && timeBucket === "month") {
+      return { ...summary(40), listeningTime: [
+        { key: `${year}-01`, ms: 60_000 }, { key: `${year}-02`, ms: 120_000 },
+      ] };
+    }
+    if (from === january && bucket === "day") {
+      return new Promise((resolve) => { finishJanuary = () => resolve(summary(11)); });
+    }
+    if (from === february && bucket === "day") return summary(23);
+    if (from === january && bucket === "month") return summary(70);
+    if (from === 0) return summary(300);
+    return summary(40);
+  };
+  const wait = () => new Promise((resolve) => setImmediate(resolve));
+  const click = (dataset) => list.dispatch("click", new FakeElement(dataset));
+
+  click({ collection: "swell" });
+  await wait();
+  click({ swellPeriod: "month" });
+  click({ swellPicker: "" });
+  await wait();
+  click({ swellYear: String(year), swellMonth: "0" });
+  click({ swellPicker: "" });
+  click({ swellYear: String(year), swellMonth: "1" });
+  finishJanuary();
+  await wait();
+  await wait();
+  assert.match(pane.innerHTML, new RegExp(`February ${year}`));
+  assert.match(pane.innerHTML, /23 min/);
+  assert.doesNotMatch(pane.innerHTML, /11 min/);
+
+  context.state.analyticsRevision = 1;
+  context.render();
+  await wait();
+  assert.match(pane.innerHTML, new RegExp(`February ${year}`));
+  assert.match(pane.innerHTML, /23 min/);
+
+  click({ swellPeriod: "year" });
+  await wait();
+  assert.match(pane.innerHTML, /1 hr 10 min/);
+  click({ swellPeriod: "all" });
+  await wait();
+  assert.match(pane.innerHTML, /5 hr/);
+  assert.ok(calls.some((call) => call.from === 0 && call.timeBucket === "year" && call.to >= Date.now() - 1000));
+
+  click({ swellPeriod: "year" });
+  click({ swellPicker: "" });
+  await wait();
+  click({ swellYear: String(year), swellMonth: "-1" });
+  await wait();
+  assert.match(pane.innerHTML, /1 hr 10 min/);
+  click({ swellPeriod: "month" });
+  await wait();
+  assert.match(pane.innerHTML, new RegExp(`February ${year}`));
+  assert.match(pane.innerHTML, /23 min/);
+  click({ swellPicker: "" });
+  click({ swellNow: "" });
+  await wait();
+  assert.match(pane.innerHTML, /This month/);
+  const current = new Date().toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  assert.ok(pane.innerHTML.includes(`aria-label="Choose a month, ${current}"`));
 });
 
 test("generates by an entered artist on desktop and phone, and respects cancellation", async () => {

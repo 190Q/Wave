@@ -42,6 +42,7 @@ import {
   bucketLabel,
   listeningTimeAxis,
   loadSwell,
+  loadSwellHistory,
   loadSwellPeriod,
   sprintSeries,
   sprintTotal,
@@ -97,6 +98,14 @@ const SORT_LABELS: Record<CollectionSort, string> = {
 /** The pseudo-collection the Wave Swell pane is filed under. */
 const SWELL_ID = "swell";
 
+interface SwellPicker {
+  open: boolean;
+  year: number;
+  months: Map<string, number> | null;
+  reading: boolean;
+  error: string | null;
+}
+
 /** Set while the sheet is mounted, so a shortcut can open Wave Swell. */
 let openSwellPane: (() => void) | null = null;
 let openLibraryCollectionAction: ((id: string) => void) | null = null;
@@ -143,6 +152,18 @@ export function mountLibrary(): void {
   let directlyOpenedCollectionId: string | null = null;
   let analyticsRevision = getState().analyticsRevision;
   let swellRefreshPending = false;
+  let swellAt: Date | null = null;
+  let swellVersion = 0;
+  let swellHistoryVersion = 0;
+  let swellChoosePeriod = false;
+  let swellPeriodTouched = false;
+  const swellPicker: SwellPicker = {
+    open: false,
+    year: new Date().getFullYear(),
+    months: null,
+    reading: false,
+    error: null,
+  };
   let view: string | null = null;
   let dragIds: string[] | null = null;
   let dropAt: { index: number; after: boolean } | null = null;
@@ -337,22 +358,68 @@ export function mountLibrary(): void {
     }
   };
 
+  const syncSwellPicker = (content = false): void => {
+    const panel = listPane.querySelector<HTMLElement>(".swell-picker");
+    const trigger = listPane.querySelector<HTMLButtonElement>("[data-swell-picker]");
+    if (content) {
+      const inner = panel?.querySelector<HTMLElement>(".swell-picker-inner");
+      if (inner) inner.innerHTML = swellPickerHtml(swellPicker, swellPeriod, swellAt);
+    }
+    panel?.classList.toggle("is-open", swellPicker.open);
+    panel?.toggleAttribute("inert", !swellPicker.open);
+    panel?.setAttribute("aria-hidden", String(!swellPicker.open));
+    trigger?.setAttribute("aria-expanded", String(swellPicker.open));
+  };
+
+  const readSwellHistory = async (): Promise<void> => {
+    if (swellPicker.reading || swellPicker.months) return;
+    const version = swellHistoryVersion;
+    swellPicker.reading = true;
+    swellPicker.error = null;
+    syncSwellPicker(true);
+    try {
+      const points = await loadSwellHistory();
+      if (version === swellHistoryVersion) {
+        swellPicker.months = new Map(points.map((point) => [point.key, point.ms]));
+      }
+    } catch (error) {
+      if (version === swellHistoryVersion) {
+        swellPicker.error = error instanceof Error ? error.message : String(error);
+      }
+    }
+    swellPicker.reading = false;
+    if (version !== swellHistoryVersion && swellPicker.open) {
+      void readSwellHistory();
+    } else if (swellPicker.open) {
+      syncSwellPicker(true);
+    }
+  };
+
   /** Reads the windows the pane opens on, so the switcher rarely waits. */
   const readSwell = async (): Promise<void> => {
     if (swellReading) {
+      swellRefreshPending = true;
       return;
     }
+    const version = swellVersion;
+    const at = swellAt ?? new Date();
+    const choosePeriod = swellChoosePeriod;
+    swellChoosePeriod = false;
     swellReading = true;
     swellError = null;
     render();
 
     try {
-      const load = await loadSwell();
-      swellLoad = load;
-      swellPeriod = load.period;
+      const load = await loadSwell(at);
+      if (version === swellVersion) {
+        swellLoad = load;
+        if (choosePeriod && !swellPeriodTouched) swellPeriod = load.period;
+      }
     } catch (error) {
-      swellLoad = null;
-      swellError = error instanceof Error ? error.message : String(error);
+      if (version === swellVersion) {
+        swellLoad = null;
+        swellError = error instanceof Error ? error.message : String(error);
+      }
     }
 
     swellReading = false;
@@ -374,15 +441,21 @@ export function mountLibrary(): void {
       return;
     }
 
+    const version = swellVersion;
+    const at = swellAt ?? new Date();
     swellReading = true;
     swellError = null;
     render();
 
     try {
-      const summary = await loadSwellPeriod(period);
-      swellLoad = { ...swellLoad, summaries: { ...swellLoad.summaries, [period]: summary } };
+      const summary = await loadSwellPeriod(period, at);
+      if (version === swellVersion && swellLoad) {
+        swellLoad = { ...swellLoad, summaries: { ...swellLoad.summaries, [period]: summary } };
+      }
     } catch (error) {
-      swellError = error instanceof Error ? error.message : String(error);
+      if (version === swellVersion && period === swellPeriod) {
+        swellError = error instanceof Error ? error.message : String(error);
+      }
     }
 
     swellReading = false;
@@ -392,6 +465,9 @@ export function mountLibrary(): void {
       return;
     }
     render();
+    if (version !== swellVersion || period !== swellPeriod) {
+      void readSwellPeriod(swellPeriod);
+    }
   };
 
   openSwellPane = () => {
@@ -406,6 +482,14 @@ export function mountLibrary(): void {
     renaming = null;
     creating = false;
     resetSelection();
+    if (id === SWELL_ID) {
+      swellAt = null;
+      swellLoad = null;
+      swellVersion += 1;
+      swellChoosePeriod = true;
+      swellPeriodTouched = false;
+      swellPicker.open = false;
+    }
     render();
     if (id === SWELL_ID) {
       void readSwell();
@@ -422,6 +506,7 @@ export function mountLibrary(): void {
 
   element("sheet-close")?.addEventListener("click", () => toggleLibrary(false));
   const backToLibrary = (): void => {
+    swellPicker.open = false;
     openCollectionId = null;
     directlyOpenedCollectionId = null;
     bookDetails = null;
@@ -518,9 +603,69 @@ export function mountLibrary(): void {
       return;
     }
 
+    const pickerTrigger = target.closest<HTMLElement>("[data-swell-picker]");
+    if (pickerTrigger) {
+      swellPicker.open = !swellPicker.open;
+      if (swellPicker.open) {
+        swellPicker.year = (swellAt ?? new Date()).getFullYear();
+        syncSwellPicker(true);
+        void readSwellHistory();
+      } else {
+        syncSwellPicker();
+      }
+      return;
+    }
+
+    const pickerStep = target.closest<HTMLElement>("[data-swell-step]");
+    if (pickerStep?.dataset.swellStep) {
+      swellPicker.year += Number(pickerStep.dataset.swellStep);
+      syncSwellPicker(true);
+      listPane.querySelector<HTMLElement>(`[data-swell-step="${pickerStep.dataset.swellStep}"]:not(:disabled)`)?.focus();
+      return;
+    }
+
+    if (target.closest("[data-swell-history-retry]")) {
+      void readSwellHistory();
+      return;
+    }
+
+    const pickerChoice = target.closest<HTMLElement>("[data-swell-year]");
+    const backToNow = target.closest<HTMLElement>("[data-swell-now]");
+    if (pickerChoice?.dataset.swellYear || backToNow) {
+      const now = new Date();
+      let at: Date | null = null;
+      if (pickerChoice?.dataset.swellYear) {
+        const year = Number(pickerChoice.dataset.swellYear);
+        let month = Number(pickerChoice.dataset.swellMonth);
+        if (month < 0) {
+          month = 11;
+          while (month > 0 && !swellPicker.months?.get(swellMonthKey(year, month))) month -= 1;
+        }
+        if (year !== now.getFullYear() || (swellPeriod === "month" && month !== now.getMonth())) {
+          at = new Date(year, month, 1);
+        }
+      }
+      swellPicker.open = false;
+      syncSwellPicker();
+      swellAt = at;
+      swellVersion += 1;
+      swellError = null;
+      if (swellLoad) {
+        swellLoad = { ...swellLoad, summaries: { all: swellLoad.summaries.all } };
+      }
+      render();
+      listPane.querySelector<HTMLElement>("[data-swell-picker]")?.focus();
+      void readSwellPeriod(swellPeriod);
+      return;
+    }
+
     const period = target.closest<HTMLElement>("[data-swell-period]");
     if (period?.dataset.swellPeriod) {
+      swellPicker.open = false;
+      syncSwellPicker();
+      swellPeriodTouched = true;
       swellPeriod = period.dataset.swellPeriod as SwellPeriod;
+      swellError = null;
       render();
       void readSwellPeriod(swellPeriod);
       return;
@@ -823,6 +968,13 @@ export function mountLibrary(): void {
   });
 
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && swellPicker.open && getState().libraryOpen && openCollectionId === SWELL_ID) {
+      event.preventDefault();
+      swellPicker.open = false;
+      syncSwellPicker();
+      listPane.querySelector<HTMLElement>("[data-swell-picker]")?.focus();
+      return;
+    }
     if (event.key !== "Escape" || selection.size === 0 ||
         document.documentElement.classList.contains("is-mini-player")) {
       return;
@@ -1033,7 +1185,7 @@ export function mountLibrary(): void {
         detailWindow?.destroy();
         detailWindow = null;
         shownIds = [];
-        paintSwell(listPane, state, swellLoad, swellPeriod, swellReading, swellError);
+        paintSwell(listPane, state, swellLoad, swellPeriod, swellReading, swellError, swellAt, swellPicker);
       } else {
         paintDetail(collectionById(openCollectionId));
         syncChapterHighlight(player.positionMs, wasOpen, !wasOpen);
@@ -1125,10 +1277,19 @@ export function mountLibrary(): void {
     const revision = getState().analyticsRevision;
     if (revision !== analyticsRevision) {
       analyticsRevision = revision;
+      swellVersion += 1;
+      swellHistoryVersion += 1;
+      swellPicker.months = null;
+      swellPicker.error = null;
       swellLoad = null;
+      if (!swellAt) {
+        swellChoosePeriod = true;
+        swellPeriodTouched = false;
+      }
       if (openCollectionId === SWELL_ID) {
         if (swellReading) swellRefreshPending = true;
         else void readSwell();
+        if (swellPicker.open) void readSwellHistory();
       }
     }
     render();
@@ -1575,10 +1736,13 @@ function paintSwell(
   period: SwellPeriod,
   reading: boolean,
   error: string | null,
+  at: Date | null,
+  picker: SwellPicker,
 ): void {
   const summary = load?.summaries[period] ?? null;
   const signature = [
     period,
+    at?.getTime() ?? "now",
     summary ? `${summary.listens}:${summary.msListened}` : "none",
     load ? `${load.status.enough}:${load.status.note}` : "none",
     reading ? "reading" : "settled",
@@ -1592,59 +1756,159 @@ function paintSwell(
 
   delete list.dataset.detail;
   list.dataset.swell = signature;
-  list.innerHTML = swellHtml(state, load, period, reading, error);
+  const date = at ?? new Date();
+  const window = swellWindow(period, period === "all" ? new Date() : date);
+  const head = swellHeadHtml(state, window, summary, date, picker.open, load !== null);
+  const periods = swellPeriodsHtml(period, at !== null);
+  const content = swellContentHtml(state, load, summary, window, reading, error);
+  const oldHead = list.querySelector<HTMLElement>(".swell .detail-head");
+  const oldPeriods = list.querySelector<HTMLElement>(".swell-periods");
+  const oldContent = list.querySelector<HTMLElement>(".swell-content");
+  const periodsSignature = `${period}:${at !== null}`;
+  if (oldHead && oldPeriods && oldContent) {
+    const headFocused = oldHead.contains(document.activeElement);
+    const periodFocused = oldPeriods.contains(document.activeElement);
+    oldHead.outerHTML = head;
+    if (list.dataset.swellPeriods !== periodsSignature) {
+      oldPeriods.innerHTML = periods;
+      if (periodFocused) oldPeriods.querySelector<HTMLElement>(`[data-swell-period="${period}"]`)?.focus();
+    }
+    oldContent.innerHTML = content;
+    if (headFocused) list.querySelector<HTMLElement>("[data-swell-picker]")?.focus();
+  } else {
+    list.innerHTML = `<div class="detail swell">${head}<div class="swell-controls">
+      <div class="swell-periods">${periods}</div>
+      <div class="swell-picker${picker.open ? " is-open" : ""}" id="swell-picker" aria-hidden="${!picker.open}"${picker.open ? "" : " inert"}>
+        <div class="swell-picker-inner">${swellPickerHtml(picker, period, at)}</div>
+      </div>
+    </div><div class="swell-content">${content}</div></div>`;
+  }
+  list.dataset.swellPeriods = periodsSignature;
   fillIcons(list);
 }
 
-function swellHtml(
+function swellHeadHtml(
   state: AppState,
-  load: SwellLoad | null,
-  period: SwellPeriod,
-  reading: boolean,
-  error: string | null,
+  window: SwellWindow,
+  summary: SwellSummary | null,
+  date: Date,
+  open: boolean,
+  loaded: boolean,
 ): string {
-  const window = swellWindow(period);
-  const summary = load?.summaries[period] ?? null;
-
-  const head = `
+  const heading = escapeHtml(swellHeading(window, date));
+  const title = window.period !== "all" && state.settings.analyticsEnabled && loaded
+    ? `<button class="swell-picker-trigger" type="button" data-swell-picker aria-expanded="${open}" aria-controls="swell-picker" aria-label="Choose a ${window.period}, ${heading}">${heading}<span class="sort-chevron" aria-hidden="true"></span></button>`
+    : heading;
+  return `
     <div class="detail-head">
       <span class="detail-cover swell-cover"><span class="btn-icon" data-icon="swell"></span></span>
       <div class="detail-meta">
         <p class="detail-kind">${escapeHtml(SWELL_NAME)}</p>
-        <h3 class="detail-name">${escapeHtml(swellHeading(window))}</h3>
+        <h3 class="detail-name">${title}</h3>
         <p class="detail-sub">${escapeHtml(swellHeadline(summary))}</p>
       </div>
     </div>`;
+}
 
-  const periods = `<div class="swell-periods">${SWELL_PERIODS.map(
+function swellPeriodsHtml(period: SwellPeriod, historical: boolean): string {
+  return SWELL_PERIODS.map(
     (option) => `
-      <button class="pill${option === period ? " is-on" : ""}" type="button" data-swell-period="${option}" aria-pressed="${option === period}">${escapeHtml(swellPeriodLabel(option))}</button>`,
-  ).join("")}</div>`;
+      <button class="pill${option === period ? " is-on" : ""}" type="button" data-swell-period="${option}" aria-pressed="${option === period}">${escapeHtml(swellPeriodLabel(option, historical))}</button>`,
+  ).join("");
+}
 
-  const opening = `<div class="detail swell">${head}${periods}`;
-  const closing = `</div>`;
-
+function swellContentHtml(
+  state: AppState,
+  load: SwellLoad | null,
+  summary: SwellSummary | null,
+  window: SwellWindow,
+  reading: boolean,
+  error: string | null,
+): string {
   if (!state.settings.analyticsEnabled) {
-    return `${opening}
-      <p class="empty">The listening record is switched off, so there is nothing to show. It can be turned back on in Settings.</p>${closing}`;
+    return `<p class="empty">The listening record is switched off, so there is nothing to show. It can be turned back on in Settings.</p>`;
   }
 
   if (error) {
-    return `${opening}<p class="empty">${escapeHtml(error)}</p>${closing}`;
+    return `<p class="empty">${escapeHtml(error)}</p>`;
   }
 
   if (!summary) {
-    return `${opening}
-      <p class="empty">${reading ? "Reading your listening..." : "Nothing in this window yet."}</p>${closing}`;
+    return `<p class="empty">${reading ? "Reading your listening..." : "Nothing in this window yet."}</p>`;
   }
 
   if (load && !load.status.enough) {
-    return `${opening}
+    return `
       ${summary.msListened > 0 ? listeningTimeBlock(summary, window) : ""}
-      <p class="empty">Not enough here yet — ${escapeHtml(load.status.note)} across your listening record. Keep listening.</p>${closing}`;
+      <p class="empty">Not enough here yet — ${escapeHtml(load.status.note)} across your listening record. Keep listening.</p>`;
   }
 
-  return `${opening}${swellBody(summary, window)}${closing}`;
+  return swellBody(summary, window);
+}
+
+function swellMonthKey(year: number, month: number): string {
+  return `${year}-${String(month + 1).padStart(2, "0")}`;
+}
+
+function swellPickerHtml(picker: SwellPicker, period: SwellPeriod, at: Date | null): string {
+  const now = new Date();
+  const selected = at ?? now;
+  const back = at ? `<button class="swell-picker-now" type="button" data-swell-now>Back to now</button>` : "";
+  let content: string;
+
+  if (picker.reading || (!picker.months && !picker.error)) {
+    content = `<p class="swell-picker-message" role="status">Reading your listening history...</p>`;
+  } else if (picker.error) {
+    content = `<p class="swell-picker-message" role="alert">${escapeHtml(picker.error)}</p>
+      <button class="swell-picker-now" type="button" data-swell-history-retry>Try again</button>`;
+  } else {
+    const months = picker.months ?? new Map<string, number>();
+    const years = [...new Set([...months.keys()]
+      .filter((key) => /^\d{4}-(0[1-9]|1[0-2])$/.test(key))
+      .map((key) => Number(key.slice(0, 4)))
+      .filter((year) => year <= now.getFullYear())
+      .concat(now.getFullYear()))].sort((left, right) => right - left);
+    const yearMs = (year: number): number => {
+      let total = 0;
+      for (let month = 0; month < 12; month += 1) total += months.get(swellMonthKey(year, month)) ?? 0;
+      return total;
+    };
+    const cell = (label: string, fullLabel: string, ms: number, max: number, on: boolean, year: number, month: number): string => {
+      const duration = ms > 0 ? listeningDuration(ms) : "No plays";
+      const shortDuration = ms >= 3_600_000 ? `${Math.round(ms / 3_600_000)} h` : duration;
+      return `<button class="swell-picker-cell${on ? " is-on" : ""}" type="button" data-swell-year="${year}" data-swell-month="${month}"
+        aria-label="${escapeHtml(`${fullLabel}, ${duration}`)}" aria-pressed="${on}" style="--heat: ${Math.round(ms / max * 55)}%"${ms > 0 ? "" : " disabled"}>
+        <b>${escapeHtml(label)}</b><small>${escapeHtml(shortDuration)}</small></button>`;
+    };
+
+    if (period === "year") {
+      const max = Math.max(1, ...years.map(yearMs));
+      content = `<div class="swell-picker-grid">${years.map((year) =>
+        cell(String(year), String(year), yearMs(year), max, year === selected.getFullYear(), year, -1),
+      ).join("")}</div>`;
+    } else {
+      const max = Math.max(1, ...months.values());
+      const arrow = (step: number, label: string, disabled: boolean): string =>
+        `<button class="swell-picker-arrow" type="button" data-swell-step="${step}" aria-label="${label}"${disabled ? " disabled" : ""}>${step < 0 ? "&#8249;" : "&#8250;"}</button>`;
+      const firstYear = Math.min(...years);
+      const cells = Array.from({ length: 12 }, (_, month) => {
+        const date = new Date(picker.year, month, 1);
+        return cell(
+          date.toLocaleDateString(undefined, { month: "short" }),
+          date.toLocaleDateString(undefined, { month: "long", year: "numeric" }),
+          months.get(swellMonthKey(picker.year, month)) ?? 0,
+          max,
+          picker.year === selected.getFullYear() && month === selected.getMonth(),
+          picker.year,
+          month,
+        );
+      }).join("");
+      content = `<div class="swell-picker-year">${arrow(-1, "Previous year", picker.year <= firstYear)}<span>${picker.year}</span>${arrow(1, "Next year", picker.year >= now.getFullYear())}</div>
+        <div class="swell-picker-grid">${cells}</div>`;
+    }
+  }
+
+  return `<div class="swell-picker-panel">${content}${back}</div>`;
 }
 
 function swellBody(summary: SwellSummary, window: SwellWindow): string {

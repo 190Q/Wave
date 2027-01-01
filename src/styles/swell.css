@@ -39,6 +39,140 @@
   gap: 0.35rem;
 }
 
+.swell-picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.swell-picker-trigger .sort-chevron {
+  flex: none;
+  transition: transform 0.4s var(--ease);
+}
+
+.swell-picker-trigger[aria-expanded="true"] .sort-chevron {
+  transform: translateY(0.1rem) rotate(225deg);
+}
+
+.swell-picker {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.4s var(--ease), opacity 0.3s var(--ease);
+}
+
+.swell-picker.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.swell-picker-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.swell-picker-panel {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+  padding: 0.6rem;
+  border-radius: 0.8rem;
+  background: var(--raise);
+}
+
+.swell-picker-year {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 700;
+}
+
+.swell-picker-arrow,
+.swell-picker-now {
+  padding: 0.2rem 0.7rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.swell-picker-arrow {
+  font-size: 1.4rem;
+  line-height: 1;
+}
+
+.swell-picker-now,
+.swell-picker-message {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.swell-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.3rem;
+}
+
+.swell-picker-cell {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+  padding: 0.45rem 0.2rem;
+  border: 0.0625rem solid transparent;
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--accent) var(--heat), transparent);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.swell-picker-cell small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.65rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swell-picker-cell.is-on {
+  border-color: var(--text);
+}
+
+.swell-picker-panel button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+:where(:root:not([data-touch="true"])) .swell-picker-panel button:not([data-swell-now]):hover:not(:disabled),
+.swell-picker-panel button:focus-visible {
+  outline: 0.0625rem solid var(--text);
+}
+
+:where(:root:not([data-touch="true"])) .swell-picker-now[data-swell-now]:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+:root.is-reduced-motion .swell-picker,
+:root.is-reduced-motion .swell-picker-trigger .sort-chevron {
+  transition: none;
+}
+
+.swell-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
 /* The two headline figures sit side by side, and stack when there is no room. */
 .swell-grid {
   display: grid;

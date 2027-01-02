@@ -135,6 +135,18 @@ function parseJson(bytes: Uint8Array | undefined): unknown {
   catch { throw new Error("The plugin metadata is not valid UTF-8 JSON."); }
 }
 
+function unwrapPluginFolder(files: Record<string, Uint8Array>): Record<string, Uint8Array> {
+  if (files["manifest.json"]) return files;
+  const paths = Object.keys(files);
+  const slash = paths[0]?.indexOf("/") ?? -1;
+  if (slash < 1) return files;
+  const prefix = paths[0].slice(0, slash + 1);
+  if (!files[`${prefix}manifest.json`] || paths.some((path) => !path.startsWith(prefix))) return files;
+  const unwrapped: Record<string, Uint8Array> = Object.create(null) as Record<string, Uint8Array>;
+  for (const path of paths) unwrapped[path.slice(prefix.length)] = files[path];
+  return unwrapped;
+}
+
 export async function readPluginPackage(blob: Blob): Promise<PluginPackage> {
   if (!blob.size || blob.size > PACKAGE_LIMIT) throw new Error("The plugin package must be smaller than 64 MiB.");
   const fingerprint = await sha256(blob);
@@ -158,6 +170,7 @@ export async function readPluginPackage(blob: Blob): Promise<PluginPackage> {
     }
     files = await unzip(new Blob([payload.slice().buffer]), false);
   }
+  files = unwrapPluginFolder(files);
   const manifest = validateManifest(parseJson(files["manifest.json"]), files);
   return { manifest, verification, files, raw: blob, fingerprint };
 }

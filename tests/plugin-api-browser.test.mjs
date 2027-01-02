@@ -20,6 +20,8 @@ let browser;
 let baseUrl;
 let cacheDir;
 let packageBytes;
+let nestedPackageBytes;
+let mixedPackageBytes;
 let requestOpened;
 let requestClosed;
 const pendingResponses = new Set();
@@ -40,22 +42,34 @@ async function within(promise, milliseconds) {
 before(async () => {
   const manifest = {
     id: pluginId, name: "API test plugin", description: "Disposable API integration fixture",
-    author: "Test", version: "1.0.0", apiVersion: 1, frontend: "frontend.js",
+    author: "Test", version: "1.0.0", apiVersion: 1, frontend: "frontend.js", backend: "backend.js",
     settings: [{ key: "greeting", label: "Greeting", type: "text", default: "hello" }],
   };
-  const zip = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false });
-  await zip.add("manifest.json", new TextReader(JSON.stringify(manifest)));
-  await zip.add("frontend.js", new TextReader(`
+  const frontend = `
     export function activate(api) {
       window.__pluginApi = api;
+      window.__pluginSettingsChanges = [];
+      api.settings.onChange((key, value) => window.__pluginSettingsChanges.push({ key, value }));
       return () => { window.__pluginCleaned = true; };
     }
     //# sourceMappingURL=frontend.js.map
-  `));
-  await zip.add("frontend.js.map", new TextReader(JSON.stringify({
+  `;
+  const sourceMap = JSON.stringify({
     version: 3, sources: ["src/frontend.ts"], sourcesContent: ["export const fixture = true;"], names: [], mappings: "",
-  })));
-  packageBytes = Array.from(await zip.close());
+  });
+  const makePackage = async (prefix = "", mixed = false) => {
+    const zip = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false });
+    if (prefix) await zip.add(prefix, undefined, { directory: true });
+    await zip.add(`${prefix}manifest.json`, new TextReader(JSON.stringify(manifest)));
+    await zip.add(`${prefix}frontend.js`, new TextReader(frontend));
+    await zip.add(`${prefix}backend.js`, new TextReader("export function activate() {}"));
+    await zip.add(`${prefix}frontend.js.map`, new TextReader(sourceMap));
+    if (mixed) await zip.add("extra.txt", new TextReader("Outside the plugin folder"));
+    return Array.from(await zip.close());
+  };
+  packageBytes = await makePackage();
+  nestedPackageBytes = await makePackage("plugin/");
+  mixedPackageBytes = await makePackage("plugin/", true);
 
   cacheDir = await mkdtemp(path.join(os.tmpdir(), "wave-plugin-api-test-"));
   server = await createTestServer({
@@ -92,7 +106,7 @@ after(async () => {
   if (cacheDir) await rm(cacheDir, { recursive: true, force: true });
 });
 
-async function openFixture() {
+async function openFixture(bytes = packageBytes) {
   const context = await browser.newContext({ viewport: { width: 1200, height: 800 }, reducedMotion: "reduce" });
   const page = await context.newPage();
   const debuggerSession = await context.newCDPSession(page);
@@ -103,7 +117,7 @@ async function openFixture() {
   await page.addInitScript(() => {
     let internals;
     window.__pluginNative = {
-      calls: [], failStop: false, openPath: "C:/picked/input.txt", savePath: "C:/picked/output.txt",
+      calls: [], backendSettings: {}, failStop: false, openPath: "C:/picked/input.txt", savePath: "C:/picked/output.txt",
     };
     Object.defineProperty(window, "__TAURI_INTERNALS__", {
       configurable: true,
@@ -113,8 +127,16 @@ async function openFixture() {
         value.invoke = async (command, args, ...rest) => {
           const fixture = window.__pluginNative;
           if (["plugin:dialog|open", "plugin:dialog|save", "plugin_read_text", "plugin_write_text",
-            "plugin_stop", "switch_profile"].includes(command)) {
+            "plugin_start", "plugin_setting_change", "plugin_stop", "switch_profile"].includes(command)) {
             fixture.calls.push({ command, args: structuredClone(args) });
+          }
+          if (command === "plugin_start") {
+            fixture.backendSettings[args.id] = structuredClone(args.settings);
+            return null;
+          }
+          if (command === "plugin_setting_change") {
+            fixture.backendSettings[args.id][args.key] = args.value;
+            return null;
           }
           if (command === "plugin:dialog|open") return fixture.openPath;
           if (command === "plugin:dialog|save") return fixture.savePath;
@@ -139,12 +161,34 @@ async function openFixture() {
     const record = (await plugins.listInstalled()).find((item) => item.manifest.id === id);
     if (!record || record.enabled) throw new Error("The test package should be installed disabled.");
     window.__pluginEnable = plugins.setEnabled(id, true, record.approvalToken);
-  }, { bytes: packageBytes, id: pluginId });
+  }, { bytes, id: pluginId });
   const prompt = page.locator('body > dialog[aria-modal="true"]').filter({ hasText: "Start plugins?" });
   await prompt.getByRole("button", { name: "Start plugins", exact: true }).click();
   await page.evaluate(() => window.__pluginEnable);
   return { context, page, parsedScripts };
 }
+
+test("a ZIP containing one plugin folder can be installed and enabled", async () => {
+  const { context, page } = await openFixture(nestedPackageBytes);
+  try {
+    const result = await page.evaluate(async (bytes) => {
+      const { plugins } = await import("/src/lib/plugins.ts");
+      let mixedError = "";
+      try { await plugins.inspectPackage(new File([new Uint8Array(bytes)], "mixed.zip")); }
+      catch (error) { mixedError = String(error); }
+      return {
+        value: await window.__pluginApi.settings.get("greeting"),
+        status: (await plugins.listInstalled())[0].status,
+        mixedError,
+      };
+    }, mixedPackageBytes);
+    assert.equal(result.value, "hello");
+    assert.equal(result.status, "running");
+    assert.match(result.mixedError, /metadata is missing/);
+  } finally {
+    await context.close();
+  }
+});
 
 test("plugin API controls playback, edits the library, and releases requests on disable", async () => {
   const { context, page, parsedScripts } = await openFixture();
@@ -225,17 +269,37 @@ test("plugin API controls playback, edits the library, and releases requests on 
       await editing;
       const edited = getState().tracksById.get(id).title;
       const initialSetting = await api.settings.get("greeting");
+      const missingSetting = await api.settings.get("missing");
+      const ignored = [];
+      const off = api.settings.onChange((key, value) => ignored.push({ key, value }));
+      off();
       await plugins.setSetting(api.id, "greeting", "good afternoon");
       const savedSetting = await api.settings.get("greeting");
       api.ui.notify("A plugin notice");
-      return { edited, initialSetting, savedSetting, notice: getState().notice,
+      return { edited, initialSetting, missingSetting, savedSetting, ignored,
+        changes: window.__pluginSettingsChanges, backendSettings: window.__pluginNative.backendSettings[api.id],
+        startSettings: window.__pluginNative.calls.find((call) => call.command === "plugin_start").args.settings,
+        notice: getState().notice,
         response: await (await api.network.fetch("/plugin-api-ok")).text() };
     }, a);
     assert.deepEqual(result, {
-      edited: "Edited by a plugin", initialSetting: "hello", savedSetting: "good afternoon",
+      edited: "Edited by a plugin", initialSetting: "hello", missingSetting: null, savedSetting: "good afternoon", ignored: [],
+      changes: [{ key: "greeting", value: "good afternoon" }], backendSettings: { greeting: "good afternoon" },
+      startSettings: { greeting: "hello" },
       notice: "A plugin notice", response: "network fixture",
     });
     assert.equal(await page.locator("#status").innerText(), "A plugin notice");
+
+    await page.locator("#settings-open").click();
+    await page.locator('[data-category="plugins"]').click();
+    await page.locator('[data-plugin-action="installed"]').click();
+    const details = page.locator("#plugin-dialog");
+    await details.getByLabel("Greeting").fill("changed in Wave");
+    await details.getByLabel("Greeting").press("Tab");
+    await page.waitForFunction(() => window.__pluginSettingsChanges.at(-1)?.value === "changed in Wave");
+    assert.equal(await page.evaluate(() => window.__pluginNative.backendSettings[window.__pluginApi.id].greeting), "changed in Wave");
+    await details.locator("[data-plugin-close]").click();
+    await page.locator("#settings-close").click();
 
     const files = await page.evaluate(async () => {
       const api = window.__pluginApi;
@@ -267,16 +331,67 @@ test("plugin API controls playback, edits the library, and releases requests on 
     const disabled = await page.evaluate(async () => {
       const { plugins } = await import("/src/lib/plugins.ts");
       await plugins.setEnabled(window.__pluginApi.id, false);
+      await plugins.setSetting(window.__pluginApi.id, "greeting", "later");
       let stale = "";
       try { window.__pluginApi.player.snapshot(); } catch (error) { stale = String(error); }
       return { fetch: await window.__fetchResult, cleaned: window.__pluginCleaned, stale,
+        changes: window.__pluginSettingsChanges,
         record: (await plugins.listInstalled())[0] };
     });
     assert.equal(disabled.fetch, "AbortError");
     assert.equal(disabled.cleaned, true);
+    assert.deepEqual(disabled.changes, [
+      { key: "greeting", value: "good afternoon" }, { key: "greeting", value: "changed in Wave" },
+    ]);
     assert.match(disabled.stale, /no longer running/);
     assert.equal(disabled.record.enabled, false);
     await within(closed, 5000);
+  } finally {
+    await context.close();
+  }
+});
+
+test("plugin settings persist independently across profile switches", async () => {
+  const { context, page } = await openFixture();
+  try {
+    await page.waitForFunction(async () => !(await import("/src/lib/state.ts")).profileWorkInProgress());
+    const otherProfile = await page.evaluate(async () => {
+      const { plugins } = await import("/src/lib/plugins.ts");
+      const profiles = await import("/src/lib/profiles.ts");
+      await plugins.setSetting(window.__pluginApi.id, "greeting", "default profile");
+      await plugins.reload(window.__pluginApi.id);
+      const starts = window.__pluginNative.calls.filter((call) => call.command === "plugin_start");
+      if (starts.at(-1).args.settings.greeting !== "default profile") throw new Error("Reload lost the saved setting");
+      await profiles.createProfile("Other profile");
+      return profiles.currentProfiles().profiles.find((profile) => profile.name === "Other profile").id;
+    });
+    const switchTo = async (id) => {
+      await page.waitForFunction(async () => !(await import("/src/lib/state.ts")).profileWorkInProgress());
+      const loaded = page.waitForEvent("load");
+      await page.evaluate(async (profile) => {
+        const { switchProfile } = await import("/src/lib/state.ts");
+        void switchProfile(profile);
+      }, id);
+      await loaded;
+      await waitForApp(page);
+      await page.waitForFunction(async (profile) => (await import("/src/lib/profiles.ts")).activeProfileId() === profile, id);
+    };
+    await switchTo(otherProfile);
+    const other = await page.evaluate(async (id) => {
+      const { plugins, startPluginSystem } = await import("/src/lib/plugins.ts");
+      await startPluginSystem();
+      const initial = await plugins.getSettings(id);
+      await plugins.setSetting(id, "greeting", "other profile");
+      return { initial, saved: await plugins.getSettings(id) };
+    }, pluginId);
+    assert.deepEqual(other, { initial: { greeting: "hello" }, saved: { greeting: "other profile" } });
+    await switchTo("default");
+    const prompt = page.locator('body > dialog[aria-modal="true"]').filter({ hasText: "Start plugins?" });
+    await prompt.getByRole("button", { name: "Start plugins", exact: true }).click();
+    await page.waitForFunction(() => window.__pluginApi);
+    assert.equal(await page.evaluate(() => window.__pluginApi.settings.get("greeting")), "default profile");
+    const starts = await page.evaluate(() => window.__pluginNative.calls.filter((call) => call.command === "plugin_start"));
+    assert.deepEqual(starts.at(-1).args.settings, { greeting: "default profile" });
   } finally {
     await context.close();
   }

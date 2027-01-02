@@ -52,6 +52,7 @@ interface Running {
   live: boolean;
   pending: Set<Promise<unknown>>;
   requests: Set<AbortController>;
+  settingsListeners: Set<(key: string, value: PluginValue) => void>;
 }
 
 let started = false;
@@ -298,7 +299,7 @@ function makeApi(pkg: PluginPackage, active: Running): PluginApi {
   return {
     id,
     apiVersion: 1,
-    supports: (feature) => ["player", "queue", "library", "ui", "backend", "storage", "settings", "network", "files"].includes(feature),
+    supports: (feature) => ["player", "queue", "library", "ui", "backend", "storage", "settings", "settings.onChange", "network", "files"].includes(feature),
     log: (...values) => log(id, "info", ...values),
     player: {
       snapshot: () => { checkLive(); const snapshot = player.snapshot(); return { ...snapshot, order: [...snapshot.order], sourceOrder: [...snapshot.sourceOrder] }; },
@@ -374,7 +375,21 @@ function makeApi(pkg: PluginPackage, active: Running): PluginApi {
       catch (error) { log(id, "error", error); throw error; }
     } },
     storage,
-    settings: { get: (key) => pending(async () => (await plugins.getSettings(id))[key] ?? null) },
+    settings: {
+      get: (key) => pending(async () => {
+        const values = await plugins.getSettings(id);
+        checkLive();
+        return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : null;
+      }),
+      onChange(listener) {
+        checkLive();
+        if (typeof listener !== "function") throw new Error("The settings listener is invalid.");
+        active.settingsListeners.add(listener);
+        const off = () => { active.settingsListeners.delete(listener); };
+        active.cleanups.push(off);
+        return off;
+      },
+    },
     assets: { url: (path) => { checkLive(); return assetUrl(pkg, active, path); } },
     on(event, listener) {
       checkLive();
@@ -436,11 +451,16 @@ async function activate(pkg: PluginPackage): Promise<void> {
   const existing = running.get(id);
   if (existing?.failedStop) throw new Error("The previous plugin backend has not stopped; restart Wave.");
   if (existing) return;
-  const active: Running = { cleanups: [], urls: new Map(), failedStop: false, live: true, pending: new Set(), requests: new Set() };
+  const active: Running = {
+    cleanups: [], urls: new Map(), failedStop: false, live: true,
+    pending: new Set(), requests: new Set(), settingsListeners: new Set(),
+  };
   running.set(id, active);
   try {
     if (pkg.manifest.backend) {
-      await invoke("plugin_start", { id, source: decodePluginText(pkg.files[pkg.manifest.backend]) });
+      await invoke("plugin_start", {
+        id, source: decodePluginText(pkg.files[pkg.manifest.backend]), settings: await plugins.getSettings(id),
+      });
     }
     for (const path of pkg.manifest.styles ?? []) {
       let css = decodePluginText(pkg.files[path]);
@@ -684,19 +704,40 @@ export const plugins: PluginManager = {
     const repo = await readRepo();
     const item = repo.packages.find((candidate) => candidate.package.manifest.id === id);
     if (!item) throw new Error("The plugin is not installed.");
-    const defaults = Object.fromEntries((item.package.manifest.settings ?? []).map((setting) => [setting.key, setting.default]));
-    return { ...defaults, ...profilePlugin(repo, activeProfileId(), id).settings };
+    const saved = profilePlugin(repo, activeProfileId(), id).settings;
+    return Object.fromEntries((item.package.manifest.settings ?? []).map((setting) => {
+      const value = Object.prototype.hasOwnProperty.call(saved, setting.key) ? saved[setting.key] : undefined;
+      const expected = setting.type === "text" ? "string" : setting.type;
+      return [setting.key, value !== undefined && typeof value === expected && (typeof value !== "number" || Number.isFinite(value))
+        ? value : setting.default];
+    }));
   },
   async setSetting(id, key, value) {
     await loadProfiles();
     const profile = activeProfileId();
-    await queued(() => changeRepo((repo) => {
-      requireWritable(profile);
-      const setting = repo.packages.find((item) => item.package.manifest.id === id)?.package.manifest.settings?.find((item) => item.key === key);
-      if (!setting || typeof value !== (setting.type === "text" ? "string" : setting.type) ||
-          (typeof value === "number" && !Number.isFinite(value))) throw new Error("The plugin setting is invalid.");
-      profilePlugin(repo, profile, id).settings = { ...profilePlugin(repo, profile, id).settings, [key]: value };
-    }));
+    await queued(async () => {
+      let hasBackend = false;
+      await changeRepo((repo) => {
+        requireWritable(profile);
+        const manifest = repo.packages.find((item) => item.package.manifest.id === id)?.package.manifest;
+        const setting = manifest?.settings?.find((item) => item.key === key);
+        if (!setting || typeof value !== (setting.type === "text" ? "string" : setting.type) ||
+            (typeof value === "number" && !Number.isFinite(value))) throw new Error("The plugin setting is invalid.");
+        hasBackend = Boolean(manifest?.backend);
+        profilePlugin(repo, profile, id).settings = { ...profilePlugin(repo, profile, id).settings, [key]: value };
+      });
+      const active = running.get(id);
+      if (!active?.live || activeProfileId() !== profile) return;
+      if (hasBackend) {
+        try { await invoke("plugin_setting_change", { id, key, value }); }
+        catch (error) { log(id, "error", error); }
+      }
+      if (!active.live || activeProfileId() !== profile) return;
+      for (const listener of active.settingsListeners) {
+        try { void Promise.resolve(listener(key, value)).catch((error) => log(id, "error", error)); }
+        catch (error) { log(id, "error", error); }
+      }
+    });
     notify();
   },
   async logs(id) { return [...(logEntries.get(id) ?? [])]; },

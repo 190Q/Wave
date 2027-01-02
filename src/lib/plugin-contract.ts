@@ -108,6 +108,7 @@ export interface PluginApi {
   };
   settings: {
     get(key: string): Promise<PluginValue | null>;
+    onChange(listener: (key: string, value: PluginValue) => void): () => void;
   };
   assets: {
     url(path: string): string;

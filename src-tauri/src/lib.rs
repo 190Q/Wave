@@ -519,6 +519,7 @@ pub fn run() {
             plugin_runtime::plugin_start,
             plugin_runtime::plugin_stop,
             plugin_runtime::plugin_call,
+            plugin_runtime::plugin_setting_change,
             plugin_runtime::plugin_event,
             plugin_runtime::plugin_storage_get,
             plugin_runtime::plugin_storage_set,

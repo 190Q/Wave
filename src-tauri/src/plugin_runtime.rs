@@ -20,6 +20,7 @@ const STORAGE_LIMIT: usize = 1024 * 1024;
 const SOURCE_LIMIT: usize = 32 * 1024 * 1024;
 const BOOTSTRAP: &str = r#"
 globalThis.__waveStorage = Object.create(null);
+globalThis.__waveSettings = Object.create(null);
 globalThis.__waveChanges = [];
 globalThis.__waveCommands = Object.create(null);
 globalThis.__waveEvents = Object.create(null);
@@ -36,6 +37,12 @@ globalThis.__waveApi = {
   registerHook(name, handler) {
     if (typeof name !== "string" || typeof handler !== "function") throw new Error("Invalid hook");
     (__waveHooks[name] ??= []).push(handler);
+  },
+  settings: {
+    get(key) {
+      if (typeof key !== "string") throw new Error("Invalid setting key");
+      return Object.hasOwn(__waveSettings, key) ? __waveSettings[key] : null;
+    }
   },
   storage: {
     get(key) {
@@ -56,6 +63,11 @@ globalThis.__waveApi = {
   }
 };
 globalThis.__waveDispatch = async (kind, name, payload) => {
+  if (kind === "setting") {
+    __waveSettings[payload.key] = payload.value;
+    kind = "event";
+    name = "settings";
+  }
   if (kind === "command") {
     const handler = __waveCommands[name];
     if (!handler) throw new Error("Plugin command not found: " + name);
@@ -364,11 +376,15 @@ fn save_changes(context: &mut Context, path: &Path, storage: &Mutex<()>, active:
     write_storage(path, &values)
 }
 
-fn start_engine(source: &str, path: &Path, storage: &Mutex<()>, active: &AtomicBool) -> Result<Context, String> {
+fn start_engine(source: &str, settings: Map<String, Value>, path: &Path, storage: &Mutex<()>, active: &AtomicBool) -> Result<Context, String> {
     let mut context = Context::default();
     context.runtime_limits_mut().set_loop_iteration_limit(1_000_000);
     context.runtime_limits_mut().set_recursion_limit(256);
     context.eval(Source::from_bytes(BOOTSTRAP)).map_err(|error| error.to_string())?;
+    let values = JsValue::from_json(&Value::Object(settings), &mut context).map_err(|error| error.to_string())?;
+    context.global_object().set(js_string!("__waveSettings"), values, true, &mut context).map_err(|error| error.to_string())?;
+    context.eval(Source::from_bytes("__waveSettings = Object.assign(Object.create(null), __waveSettings)"))
+        .map_err(|error| error.to_string())?;
     load_storage(&mut context, path, storage)?;
     let module = Module::parse(Source::from_bytes(source), None, &mut context).map_err(|error| error.to_string())?;
     let promise = module.load_link_evaluate(&mut context);
@@ -403,8 +419,8 @@ fn dispatch(context: &mut Context, path: &Path, storage: &Mutex<()>, active: &At
     Ok(result)
 }
 
-fn worker(source: String, path: PathBuf, storage: Arc<Mutex<()>>, active: Arc<AtomicBool>, receiver: mpsc::Receiver<Request>, ready: Reply) {
-    let mut context = match start_engine(&source, &path, &storage, &active) {
+fn worker(source: String, settings: Map<String, Value>, path: PathBuf, storage: Arc<Mutex<()>>, active: Arc<AtomicBool>, receiver: mpsc::Receiver<Request>, ready: Reply) {
+    let mut context = match start_engine(&source, settings, &path, &storage, &active) {
         Ok(context) => { let _ = ready.send(Ok(Value::Null)); context }
         Err(error) => { let _ = ready.send(Err(error)); return; }
     };
@@ -434,7 +450,7 @@ fn worker(source: String, path: PathBuf, storage: Arc<Mutex<()>>, active: Arc<At
 }
 
 #[tauri::command(async)]
-pub(crate) fn plugin_start(app: AppHandle, runtime: State<'_, PluginRuntime>, id: String, source: String) -> Result<(), String> {
+pub(crate) fn plugin_start(app: AppHandle, runtime: State<'_, PluginRuntime>, id: String, source: String, settings: Map<String, Value>) -> Result<(), String> {
     let held = runtime.host_lock.lock().map_err(|error| error.to_string())?;
     if held.is_none() { return Err("The plugin host is not active.".into()); }
     if source.len() > SOURCE_LIMIT { return Err("The backend entry is too large.".into()); }
@@ -448,7 +464,7 @@ pub(crate) fn plugin_start(app: AppHandle, runtime: State<'_, PluginRuntime>, id
     let mut workers = runtime.workers.lock().map_err(|error| error.to_string())?;
     if workers.contains_key(&id) { return Err("The plugin backend is already running.".into()); }
     std::thread::Builder::new().name(format!("plugin-{id}"))
-        .spawn(move || worker(source, path, thread_storage, thread_active, receiver, ready)).map_err(|error| error.to_string())?;
+        .spawn(move || worker(source, settings, path, thread_storage, thread_active, receiver, ready)).map_err(|error| error.to_string())?;
     let entry = Worker { sender, active, storage };
     match result.recv_timeout(TIMEOUT) {
         Ok(Ok(_)) => {}
@@ -504,6 +520,14 @@ pub(crate) fn plugin_call(runtime: State<'_, PluginRuntime>, id: String, command
     request(&worker, "command", &command, payload, TIMEOUT)
 }
 
+#[tauri::command(async)]
+pub(crate) fn plugin_setting_change(runtime: State<'_, PluginRuntime>, id: String, key: String, value: Value) -> Result<(), String> {
+    let worker = runtime.workers.lock().map_err(|error| error.to_string())?.get(&id).cloned()
+        .ok_or("The plugin backend is not running.")?;
+    request(&worker, "setting", "settings", serde_json::json!({ "key": key, "value": value }), TIMEOUT)?;
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) fn plugin_event(runtime: State<'_, PluginRuntime>, event: String, payload: Value) {
     if let Ok(workers) = runtime.workers.lock() {
@@ -549,10 +573,32 @@ mod tests {
                 });
                 api.registerHook("lyrics", ({trackId}) => api.storage.get(trackId));
             }
-        "#, &path, &storage, &active).unwrap();
+        "#, Map::new(), &path, &storage, &active).unwrap();
         assert_eq!(dispatch(&mut context, &path, &storage, &active, "command", "save", json!({"key":"song","value":"words"})).unwrap(), json!("words"));
         assert_eq!(dispatch(&mut context, &path, &storage, &active, "hook", "lyrics", json!({"trackId":"song"})).unwrap(), json!("words"));
         assert_eq!(read_storage(&path).unwrap().get("song"), Some(&json!("words")));
+    }
+
+    #[test]
+    fn backend_settings_are_available_at_start_and_change_per_plugin() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("storage.json");
+        let storage = Mutex::new(());
+        let active = AtomicBool::new(true);
+        let source = r#"
+            export function activate(api) {
+                api.registerCommand("read", () => api.settings.get("greeting"));
+                api.on("settings", ({key, value}) => api.storage.set(key, value));
+            }
+        "#;
+        let settings = json!({"greeting": "hello"}).as_object().unwrap().clone();
+        let mut first = start_engine(source, settings.clone(), &path, &storage, &active).unwrap();
+        let mut second = start_engine(source, settings, &path, &storage, &active).unwrap();
+        assert_eq!(dispatch(&mut first, &path, &storage, &active, "command", "read", Value::Null).unwrap(), json!("hello"));
+        dispatch(&mut first, &path, &storage, &active, "setting", "settings", json!({"key": "greeting", "value": "hi"})).unwrap();
+        assert_eq!(dispatch(&mut first, &path, &storage, &active, "command", "read", Value::Null).unwrap(), json!("hi"));
+        assert_eq!(dispatch(&mut second, &path, &storage, &active, "command", "read", Value::Null).unwrap(), json!("hello"));
+        assert_eq!(read_storage(&path).unwrap().get("greeting"), Some(&json!("hi")));
     }
 
     #[test]

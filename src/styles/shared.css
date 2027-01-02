@@ -85,13 +85,17 @@
   transition: background 0.2s, color 0.2s;
 }
 
-:where(:root:not([data-touch="true"])) .pill:hover:not(:disabled) {
+:where(:root:not([data-touch="true"])) .pill:not(:where(.is-on)):hover:not(:disabled) {
   background: var(--raise-strong);
 }
 
 .pill.is-on {
   color: var(--accent-ink);
   background: var(--accent);
+}
+
+:where(:root:not([data-touch="true"])) .pill.is-on:not(.icon-pill):hover:not(:disabled) {
+  filter: brightness(1.08);
 }
 
 .pill-strong {

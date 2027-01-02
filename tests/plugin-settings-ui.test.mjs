@@ -49,6 +49,7 @@ async function openPlugins(page, device) {
       settings: [
         { key: "showNotes", label: "Show notes", type: "boolean", default: true },
         { key: "limit", label: "Note limit", type: "number", default: 10 },
+        { key: "heading", label: "Note heading", type: "text", default: "Notes" },
       ],
     };
     const queue = {
@@ -466,6 +467,16 @@ test("plugin list, quick actions and review retain their behaviour", async () =>
     await openPlugins(page, "desktop");
     const panel = page.locator("[data-plugin-settings]");
     const overlay = page.locator("#plugin-dialog");
+    const assertAccentHover = async (name) => {
+      const button = overlay.getByRole("button", { name, exact: true });
+      await page.mouse.move(0, 0);
+      const background = await button.evaluate((element) => getComputedStyle(element).backgroundColor);
+      await button.hover();
+      assert.deepEqual(await button.evaluate((element) => ({
+        background: getComputedStyle(element).backgroundColor,
+        filter: getComputedStyle(element).filter,
+      })), { background, filter: "brightness(1.08)" });
+    };
     assert.equal(await panel.locator(".plugin-card").count(), 3);
     const chooser = page.waitForEvent("filechooser");
     await panel.getByRole("button", { name: "Import plugin" }).click();
@@ -501,6 +512,12 @@ test("plugin list, quick actions and review retain their behaviour", async () =>
     await page.waitForFunction(() => window.__pluginSettingsFixture.settings.showNotes === false);
     assert.equal(await overlay.getByRole("switch", { name: "Show notes" }).getAttribute("aria-checked"), "false");
     assert.equal(await overlay.getByRole("switch", { name: "Show notes" }).evaluate((button) => document.activeElement === button), true);
+    await overlay.getByLabel("Note limit").fill("25");
+    await overlay.getByLabel("Note limit").press("Tab");
+    await page.waitForFunction(() => window.__pluginSettingsFixture.settings.limit === 25);
+    await overlay.getByLabel("Note heading").fill("Favourite notes");
+    await overlay.getByLabel("Note heading").press("Tab");
+    await page.waitForFunction(() => window.__pluginSettingsFixture.settings.heading === "Favourite notes");
     await overlay.getByRole("switch", { name: "Enable Song notes" }).click();
     await page.waitForFunction(() => !window.__pluginSettingsFixture.records[0].enabled);
     await overlay.getByRole("switch", { name: "Enable Song notes" }).click();
@@ -519,6 +536,7 @@ test("plugin list, quick actions and review retain their behaviour", async () =>
     await overlay.getByRole("heading", { name: "Review update: Song notes" }).waitFor();
     assert.match(await overlay.innerText(), /Changed capabilities/i);
     assert.equal(await overlay.getByRole("button", { name: "Cancel", exact: true }).count(), 0);
+    await assertAccentHover("Confirm update");
     await overlay.locator("[data-plugin-close]").click();
     await overlay.getByRole("heading", { name: "Song notes", exact: true }).waitFor();
     await overlay.getByRole("button", { name: "Review update", exact: true }).click();
@@ -533,6 +551,24 @@ test("plugin list, quick actions and review retain their behaviour", async () =>
     assert.match(await overlay.innerText(), /trusted code/);
     assert.match(await overlay.innerText(), /Unverified/);
     assert.equal(await overlay.getByRole("button", { name: "Cancel", exact: true }).count(), 0);
+    await assertAccentHover("Install disabled");
+    const hoverGuards = await overlay.getByRole("button", { name: "Install disabled" }).evaluate((button) => {
+      const root = document.documentElement;
+      const touch = root.getAttribute("data-touch");
+      button.disabled = true;
+      const disabled = getComputedStyle(button).filter;
+      button.disabled = false;
+      root.setAttribute("data-touch", "true");
+      const touchFilter = getComputedStyle(button).filter;
+      if (touch === null) root.removeAttribute("data-touch");
+      else root.setAttribute("data-touch", touch);
+      return { disabled, touch: touchFilter };
+    });
+    assert.deepEqual(hoverGuards, { disabled: "none", touch: "none" });
+    const close = overlay.locator("[data-plugin-close]");
+    const closeBackground = await close.evaluate((button) => getComputedStyle(button).backgroundColor);
+    await close.hover();
+    assert.notEqual(await close.evaluate((button) => getComputedStyle(button).backgroundColor), closeBackground);
     await overlay.locator("[data-plugin-close]").click();
     await page.waitForFunction(() => !document.querySelector("#plugin-dialog").open);
     await panel.getByRole("button", { name: "Review installation of Queue markers" }).click();

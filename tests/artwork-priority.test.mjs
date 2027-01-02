@@ -56,6 +56,8 @@ const { nearbyArtwork } = await vite.ssrLoadModule("/src/lib/artwork-priority.ts
 const {
   artworkReady,
   artworkUrlFor,
+  cachedCoverUrl,
+  coverUrl,
   getState,
   mayRevealArtwork,
   prefetchArtwork,
@@ -66,7 +68,7 @@ const {
   whenArtworkReady,
 } = await vite.ssrLoadModule("/src/lib/state.ts");
 const { setDevice } = await vite.ssrLoadModule("/src/lib/device.ts");
-const { loadingCoverStyle, mosaicHtml } = await vite.ssrLoadModule("/src/ui/artwork.ts");
+const { collectionCoverHtml, loadingCoverStyle, mosaicHtml, resultCoverHtml } = await vite.ssrLoadModule("/src/ui/artwork.ts");
 
 function tracks(prefix, count) {
   const ids = Array.from({ length: count }, (_, index) => `${prefix}-${index}`);
@@ -346,6 +348,44 @@ test("phone collection mosaics wait for their composed covers", () => {
   const html = mosaicHtml(order, getState().tracksById);
   assert.match(html, /data-cover="mosaic-0\|mosaic-1\|mosaic-2\|mosaic-3"/);
   assert.deepEqual(started, []);
+});
+
+test("playlist mosaics pass later and pending covers to the composer", () => {
+  const order = tracks("mosaic-candidates", 6);
+  getState().tracksById.get(order[1]).artworkPath = order[0];
+  getState().tracksById.get(order[2]).artworkPath = null;
+  const pending = new Map([["pending", { coverPath: "pending-cover" }]]);
+  const collection = {
+    kind: "generated", trackIds: order, entries: [...order, "pending"],
+  };
+  const expected = /data-cover="mosaic-candidates-0\|mosaic-candidates-3\|mosaic-candidates-4\|mosaic-candidates-5\|pending-cover"/;
+  assert.match(collectionCoverHtml(collection, getState().tracksById, "background", pending), expected);
+  assert.match(resultCoverHtml(collection, getState().tracksById, pending), expected);
+  const three = mosaicHtml(order.slice(3), getState().tracksById);
+  assert.match(three, /class="mosaic triple"/);
+  assert.equal((three.match(/class="mosaic-cell"/g) ?? []).length, 3);
+  assert.deepEqual(started, []);
+});
+
+test("composed cover requests and cache keys retain candidates after the fourth", async () => {
+  const original = window.__TAURI_INTERNALS__.invoke;
+  const requests = [];
+  window.__TAURI_INTERNALS__.invoke = (command, args) => {
+    assert.equal(command, "cover_bytes");
+    requests.push(args.paths);
+    return Promise.resolve(new Uint8Array([1]).buffer);
+  };
+  try {
+    const first = ["a", "b", "c", "d", "e"];
+    const second = ["a", "b", "c", "d", "f"];
+    const firstUrl = await coverUrl(first);
+    assert.equal(cachedCoverUrl(first), firstUrl);
+    assert.equal(cachedCoverUrl(second), null);
+    await coverUrl(second);
+    assert.deepEqual(requests, [first, second]);
+  } finally {
+    window.__TAURI_INTERNALS__.invoke = original;
+  }
 });
 
 test("loading cover colour is available without revealing artwork", () => {

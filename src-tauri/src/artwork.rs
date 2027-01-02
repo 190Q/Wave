@@ -330,7 +330,7 @@ pub fn cover_bytes(app: AppHandle, paths: Vec<String>) -> Result<tauri::ipc::Res
 }
 
 fn cover_signature(paths: &[String]) -> String {
-    paths.iter().take(4).cloned().collect::<Vec<_>>().join("|")
+    format!("unique-v2|{}", paths.join("|"))
 }
 
 fn file_key(path: &str) -> String {
@@ -365,32 +365,75 @@ fn square_thumb(cache: Option<&Path>, path: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+type CoverFingerprint = (image::RgbImage, image_hasher::ImageHash);
+
+fn similar_cover(left: &CoverFingerprint, right: &CoverFingerprint) -> bool {
+    let difference: u64 = left.0.as_raw().iter().zip(right.0.as_raw())
+        .map(|(a, b)| u64::from(a.abs_diff(*b)))
+        .sum();
+    let channels = left.0.as_raw().len() as u64;
+    if difference <= channels * 6 {
+        return true;
+    }
+    if difference > channels * 24 || left.1.dist(&right.1) > 6 {
+        return false;
+    }
+    let mut colour = [0_i64; 3];
+    for (a, b) in left.0.pixels().zip(right.0.pixels()) {
+        for (index, total) in colour.iter_mut().enumerate() {
+            *total += i64::from(a[index]) - i64::from(b[index]);
+        }
+    }
+    colour.iter().all(|channel| channel.unsigned_abs() <= (channels / 3) * 16)
+}
+
 fn compose_cover(cache: Option<&Path>, paths: &[String]) -> Option<Vec<u8>> {
-    let cells: Vec<image::DynamicImage> = paths
-        .iter()
-        .take(4)
-        .filter_map(|path| square_thumb(cache, path))
-        .filter_map(|bytes| image::load_from_memory(&bytes).ok())
-        .collect();
+    let mut cells = Vec::new();
+    let mut fingerprints: Vec<CoverFingerprint> = Vec::new();
+    let hasher = image_hasher::HasherConfig::new().to_hasher();
+    let mut seen = std::collections::HashSet::new();
+    for path in paths {
+        if !seen.insert(path) {
+            continue;
+        }
+        let Some(cell) = square_thumb(cache, path)
+            .and_then(|bytes| image::load_from_memory(&bytes).ok())
+            .map(|image| image.to_rgb8())
+        else {
+            continue;
+        };
+        let small = image::imageops::resize(&cell, 32, 32, image::imageops::FilterType::Triangle);
+        let hash = hasher.hash_image(&small);
+        let fingerprint = (small, hash);
+        if fingerprints.iter().any(|other| similar_cover(&fingerprint, other)) {
+            continue;
+        }
+        cells.push(cell);
+        fingerprints.push(fingerprint);
+        if cells.len() == 4 {
+            break;
+        }
+    }
 
     if cells.is_empty() {
         return None;
     }
 
-    let (columns, order): (u32, Vec<usize>) = match cells.len() {
-        1 => (1, vec![0]),
-        2 => (2, vec![0, 1]),
-        3 => (2, vec![0, 1, 2, 0]),
-        _ => (2, vec![0, 1, 2, 3]),
+    let half = COVER_CELL;
+    let full = half * 2;
+    let (size, positions) = match cells.len() {
+        1 => (half, vec![(0, 0, half, half)]),
+        2 => (full, vec![(0, 0, half, full), (half, 0, half, full)]),
+        3 => (full, vec![(0, 0, half, half), (half, 0, half, half), (0, half, full, half)]),
+        _ => (full, vec![(0, 0, half, half), (half, 0, half, half),
+                         (0, half, half, half), (half, half, half, half)]),
     };
-    let rows = (order.len() as u32).div_ceil(columns);
+    let mut canvas = image::RgbImage::new(size, size);
 
-    let mut canvas = image::RgbImage::new(columns * COVER_CELL, rows * COVER_CELL);
-
-    for (position, index) in order.iter().enumerate() {
-        let filled = cells[*index].to_rgb8();
-        let x = (position as u32 % columns) * COVER_CELL;
-        let y = (position as u32 / columns) * COVER_CELL;
+    for (cell, (x, y, width, height)) in cells.into_iter().zip(positions) {
+        let filled = image::DynamicImage::ImageRgb8(cell)
+            .resize_to_fill(width, height, image::imageops::FilterType::Triangle)
+            .to_rgb8();
         image::imageops::replace(&mut canvas, &filled, i64::from(x), i64::from(y));
     }
 
@@ -531,5 +574,99 @@ mod tests {
         let decoded = image::load_from_memory(&composed.unwrap()).unwrap();
         assert_eq!(decoded.width(), COVER_CELL * 2);
         assert_eq!(decoded.height(), COVER_CELL * 2);
+    }
+
+    #[test]
+    fn skips_duplicate_and_missing_covers_before_selecting_later_images() {
+        let dir = scratch("unique-covers");
+        let red = test_image(&dir, "red.png", [220, 20, 20]);
+        let duplicate = test_image(&dir, "red-copy.jpg", [220, 20, 20]);
+        let green = test_image(&dir, "green.png", [20, 220, 20]);
+        let blue = test_image(&dir, "blue.png", [20, 20, 220]);
+        let yellow = test_image(&dir, "yellow.png", [220, 220, 20]);
+        let paths = vec![
+            red.clone(), duplicate.clone(), red, duplicate, dir.join("missing.png").to_string_lossy().into_owned(),
+            green, blue, yellow,
+        ];
+        let image = image::load_from_memory(&compose_cover(Some(&dir), &paths).unwrap()).unwrap().to_rgb8();
+        let expected = [
+            (128, 128, [220_u8, 20, 20]),
+            (384, 128, [20, 220, 20]),
+            (128, 384, [20, 20, 220]),
+            (384, 384, [220, 220, 20]),
+        ];
+        for (x, y, colour) in expected {
+            assert!(image.get_pixel(x, y).0.iter().zip(colour).all(|(actual, expected)| actual.abs_diff(expected) < 10));
+        }
+        assert_ne!(cover_signature(&paths[..4]), cover_signature(&paths));
+    }
+
+    #[test]
+    fn fills_three_cover_layout_without_repeating_an_image() {
+        let dir = scratch("three-covers");
+        let paths = vec![
+            test_image(&dir, "red.png", [220, 20, 20]),
+            test_image(&dir, "green.png", [20, 220, 20]),
+            test_image(&dir, "blue.png", [20, 20, 220]),
+        ];
+        let image = image::load_from_memory(&compose_cover(None, &paths).unwrap()).unwrap().to_rgb8();
+        for (x, y, colour) in [
+            (128, 128, [220_u8, 20, 20]),
+            (384, 128, [20, 220, 20]),
+            (128, 384, [20, 20, 220]),
+            (384, 384, [20, 20, 220]),
+        ] {
+            assert!(image.get_pixel(x, y).0.iter().zip(colour).all(|(actual, expected)| actual.abs_diff(expected) < 10));
+        }
+    }
+
+    #[test]
+    fn recognises_resized_and_reencoded_artwork() {
+        let dir = scratch("similar-covers");
+        let mut original = image::RgbImage::new(96, 96);
+        for (x, y, pixel) in original.enumerate_pixels_mut() {
+            *pixel = image::Rgb([(x * 2) as u8, (y * 2) as u8, ((x + y) % 192) as u8]);
+        }
+        let first = dir.join("original.png");
+        let second = dir.join("larger.jpg");
+        original.save(&first).unwrap();
+        image::imageops::resize(&original, 192, 192, image::imageops::FilterType::Triangle).save(&second).unwrap();
+        let paths = vec![first.to_string_lossy().into_owned(), second.to_string_lossy().into_owned()];
+        let image = image::load_from_memory(&compose_cover(None, &paths).unwrap()).unwrap();
+        assert_eq!((image.width(), image.height()), (COVER_CELL, COVER_CELL));
+    }
+
+    #[test]
+    fn recognises_shifted_cover_editions_without_merging_different_artwork() {
+        let hasher = image_hasher::HasherConfig::new().to_hasher();
+        let fingerprint = |image: &image::RgbImage| {
+            let small = image::imageops::resize(image, 32, 32, image::imageops::FilterType::Triangle);
+            let hash = hasher.hash_image(&small);
+            (small, hash)
+        };
+        let original = image::RgbImage::from_fn(96, 96, |x, y| {
+            let block = if (15..45).contains(&x) && (20..60).contains(&y) { 80 } else { 0 };
+            image::Rgb([(x + block) as u8, (y + block) as u8, ((x + y) / 2 + block) as u8])
+        });
+        let edition = image::RgbImage::from_fn(96, 96, |x, y| {
+            let source = original.get_pixel((x + 1).min(95), (y + 1).min(95));
+            image::Rgb(source.0.map(|channel| channel.saturating_add(10)))
+        });
+        let different = image::imageops::flip_horizontal(&original);
+        assert!(similar_cover(&fingerprint(&original), &fingerprint(&edition)));
+        assert!(!similar_cover(&fingerprint(&original), &fingerprint(&different)));
+
+        let dir = scratch("shifted-covers");
+        let first = dir.join("original.png");
+        let second = dir.join("edition.png");
+        original.save(&first).unwrap();
+        edition.save(&second).unwrap();
+        let paths = vec![first.to_string_lossy().into_owned(), second.to_string_lossy().into_owned()];
+        let composed = image::load_from_memory(&compose_cover(None, &paths).unwrap()).unwrap();
+        assert_eq!((composed.width(), composed.height()), (COVER_CELL, COVER_CELL));
+
+        let dark = image::RgbImage::from_pixel(96, 96, image::Rgb([20, 90, 200]));
+        let lighter = image::RgbImage::from_pixel(96, 96, image::Rgb([60, 90, 200]));
+        assert!(!similar_cover(&fingerprint(&dark), &fingerprint(&lighter)));
     }
 }

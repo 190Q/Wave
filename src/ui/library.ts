@@ -1799,43 +1799,12 @@ function detailActions(collection: Collection, pendingCount: number): string {
 
 /** A collection's cover, from its library songs or from the picks still to download. */
 function collectionCover(state: AppState, collection: Collection): string {
-  if (collection.kind !== "generated" || collection.trackIds.length > 0) {
-    return collectionCoverHtml(collection, state.tracksById);
-  }
-
-  return pendingMosaicHtml(pendingCoverPaths(state, collection));
-}
-
-/**
- * The covers of the first few entries the catalogue still has to fetch, one per
- * record. Three songs off the same album would otherwise fill the mosaic with
- * the same picture three times over.
- */
-function pendingCoverPaths(state: AppState, collection: Collection): string[] {
-  const paths: string[] = [];
-  for (const id of collection.entries) {
-    const path = state.pendingById.get(id)?.coverPath;
-    if (path && !paths.includes(path)) {
-      paths.push(path);
-    }
-    if (paths.length === 4) {
-      break;
-    }
-  }
-  return paths;
-}
-
-/** The same mosaic a collection of library songs gets, from covers on disk. */
-function pendingMosaicHtml(paths: string[]): string {
-  if (paths.length === 0) {
+  if (collection.kind === "generated" && collection.trackIds.length === 0 &&
+      !collection.entries.some((id) => state.pendingById.get(id)?.coverPath)) {
     return `<span class="generated-cover"><span class="btn-icon" data-icon="import"></span></span>`;
   }
 
-  const cells = paths.length === 3 ? [...paths, paths[0]] : paths;
-  const layout = cells.length === 1 ? "mosaic single" : cells.length === 2 ? "mosaic pair" : "mosaic";
-  const tiles = cells.map(() => `<span class="mosaic-cell"></span>`).join("");
-
-  return `<span class="${layout}" data-cover="${escapeHtml(paths.join("|"))}">${tiles}</span>`;
+  return collectionCoverHtml(collection, state.tracksById, "background", state.pendingById);
 }
 
 /** A playlist the user can rename and delete; a generated one included. */

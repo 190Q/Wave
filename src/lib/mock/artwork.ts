@@ -12,7 +12,7 @@ export function artworkJpeg(path: string): Promise<ArrayBuffer> {
 
 /** A drawn cover for a collection, from up to four of its songs' artwork. */
 export function coverJpeg(paths: string[]): Promise<ArrayBuffer> {
-  const tiles = paths.filter(Boolean).slice(0, 4);
+  const tiles = [...new Set(paths.filter(Boolean))].slice(0, 4);
   return draw(`many:${tiles.join("|")}`, (ctx) => paintMany(ctx, tiles));
 }
 
@@ -77,29 +77,31 @@ function paintMany(ctx: CanvasRenderingContext2D, paths: string[]): void {
   }
 
   const half = SIZE / 2;
-  const tiles: { x: number; y: number; size: number }[] =
+  const tiles: { x: number; y: number; width: number; height: number }[] =
     paths.length === 2
-      ? [{ x: 0, y: 0, size: half }, { x: half, y: 0, size: half }]
+      ? [{ x: 0, y: 0, width: half, height: SIZE }, { x: half, y: 0, width: half, height: SIZE }]
       : paths.length === 3
         ? [
-            { x: 0, y: 0, size: half },
-            { x: half, y: 0, size: half },
-            { x: 0, y: half, size: SIZE },
+            { x: 0, y: 0, width: half, height: half },
+            { x: half, y: 0, width: half, height: half },
+            { x: 0, y: half, width: SIZE, height: half },
           ]
         : [
-            { x: 0, y: 0, size: half },
-            { x: half, y: 0, size: half },
-            { x: 0, y: half, size: half },
-            { x: half, y: half, size: half },
+            { x: 0, y: 0, width: half, height: half },
+            { x: half, y: 0, width: half, height: half },
+            { x: 0, y: half, width: half, height: half },
+            { x: half, y: half, width: half, height: half },
           ];
 
   tiles.forEach((tile, at) => {
     ctx.save();
     ctx.translate(tile.x, tile.y);
     ctx.beginPath();
-    ctx.rect(0, 0, tile.size, tile.size);
+    ctx.rect(0, 0, tile.width, tile.height);
     ctx.clip();
-    ctx.scale(tile.size / SIZE, tile.size / SIZE);
+    const size = Math.max(tile.width, tile.height);
+    ctx.translate((tile.width - size) / 2, (tile.height - size) / 2);
+    ctx.scale(size / SIZE, size / SIZE);
     paintOne(ctx, paths[at] ?? "wave");
     ctx.restore();
   });

@@ -152,7 +152,7 @@ export function mountTopbar(): void {
             (collection) => `
             <div class="crate" data-collection="${escapeHtml(collection.id)}">
               <span class="crate-cover">
-                ${collectionCoverHtml(collection, state.tracksById)}
+                ${collectionCoverHtml(collection, state.tracksById, "background", state.pendingById)}
                 ${collection.trackIds.length > 0
                   ? coverPlayHtml(collection, playback.playing && playback.sourceId === collection.id)
                   : ""}

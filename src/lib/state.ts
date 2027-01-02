@@ -2203,7 +2203,7 @@ let coversRunning = 0;
 const COVER_CONCURRENCY = 1;
 
 export function cachedCoverUrl(paths: string[]): string | null {
-  const usable = paths.filter(Boolean).slice(0, 4);
+  const usable = paths.filter(Boolean);
   if (usable.length === 0) {
     return null;
   }
@@ -2211,7 +2211,7 @@ export function cachedCoverUrl(paths: string[]): string | null {
 }
 
 export function coverUrl(paths: string[]): Promise<string | null> {
-  const usable = paths.filter(Boolean).slice(0, 4);
+  const usable = paths.filter(Boolean);
   if (usable.length === 0) {
     return Promise.resolve(null);
   }

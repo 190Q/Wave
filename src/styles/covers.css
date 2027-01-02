@@ -22,6 +22,10 @@
   grid-template-rows: 1fr;
 }
 
+.mosaic.triple .mosaic-cell:last-child {
+  grid-column: 1 / -1;
+}
+
 .mosaic-cell {
   background-size: cover;
   background-position: center;

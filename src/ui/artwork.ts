@@ -3,7 +3,7 @@ import { isUnknownCollection } from "../lib/collections";
 import { isAndroidPlatform } from "../lib/device";
 import { escapeHtml } from "../lib/format";
 import { artworkUrlFor, colourFor, type ArtworkTier } from "../lib/state";
-import type { Collection, Track } from "../types";
+import type { Collection, PendingTrack, Track } from "../types";
 
 export function coverStyle(track: Track, tier: ArtworkTier = "background", reveal = true): string {
   const colour = colourFor(track);
@@ -32,20 +32,24 @@ export function collectionCoverHtml(
   collection: Collection,
   tracksById: Map<string, Track>,
   tier: ArtworkTier = "background",
+  pendingById?: Map<string, PendingTrack>,
 ): string {
   const ids = collection.kind === "album" && !isUnknownCollection(collection)
     ? collection.trackIds.slice(0, 1)
-    : collection.trackIds;
-  return mosaicHtml(ids, tracksById, tier);
+    : collection.kind === "playlist" || collection.kind === "generated"
+      ? collection.entries
+      : collection.trackIds;
+  return mosaicHtml(ids, tracksById, tier, pendingById);
 }
 
 export function mosaicHtml(
   trackIds: string[],
   tracksById: Map<string, Track>,
   tier: ArtworkTier = "background",
+  pendingById?: Map<string, PendingTrack>,
 ): string {
-  const { tracks, marker } = mosaicTracks(trackIds, tracksById);
-  return buildMosaic(tracks, marker, isAndroidPlatform
+  const { tracks, marker, multiple } = mosaicTracks(trackIds, tracksById, pendingById);
+  return buildMosaic(tracks, marker, isAndroidPlatform || multiple
     ? (track) => {
         const colour = colourFor(track);
         return `background-color: ${colour}; background-image: ${cardGradient(colour)};`;
@@ -53,51 +57,53 @@ export function mosaicHtml(
     : (track) => plainCoverStyle(track, tier));
 }
 
-export function resultCoverHtml(collection: Collection, tracksById: Map<string, Track>): string {
+export function resultCoverHtml(
+  collection: Collection,
+  tracksById: Map<string, Track>,
+  pendingById?: Map<string, PendingTrack>,
+): string {
   const ids = collection.kind === "album" && !isUnknownCollection(collection)
     ? collection.trackIds.slice(0, 1)
-    : collection.trackIds;
-  const { tracks, marker } = mosaicTracks(ids, tracksById);
+    : collection.kind === "playlist" || collection.kind === "generated"
+      ? collection.entries
+      : collection.trackIds;
+  const { tracks, marker } = mosaicTracks(ids, tracksById, pendingById);
   return buildMosaic(tracks, marker, colourCoverStyle);
 }
 
 function mosaicTracks(
   trackIds: string[],
   tracksById: Map<string, Track>,
-): { tracks: Track[]; marker: string } {
-  const tracks: Track[] = [];
+  pendingById?: Map<string, PendingTrack>,
+): { tracks: (Track | undefined)[]; marker: string; multiple: boolean } {
+  const tracks: (Track | undefined)[] = [];
+  const fallback: Track[] = [];
+  const paths = new Set<string>();
   for (const id of trackIds) {
     const track = tracksById.get(id);
-    if (track) {
-      tracks.push(track);
+    if (track && fallback.length < 4) {
+      fallback.push(track);
     }
-    if (tracks.length === 4) {
-      break;
-    }
+    const path = track?.artworkPath ?? pendingById?.get(id)?.coverPath;
+    if (!path || paths.has(path)) continue;
+    paths.add(path);
+    if (tracks.length < 4) tracks.push(track);
   }
 
-  const paths = tracks
-    .map((track) => track.artworkPath)
-    .filter((path): path is string => Boolean(path))
-    .slice(0, 4);
-  const marker = paths.length > 0 ? ` data-cover="${escapeHtml(paths.join("|"))}"` : "";
+  const marker = paths.size > 0 ? ` data-cover="${escapeHtml([...paths].join("|"))}"` : "";
 
-  return { tracks, marker };
+  return { tracks: paths.size > 0 ? tracks : fallback, marker, multiple: paths.size > 1 };
 }
 
-function buildMosaic(tracks: Track[], marker: string, styleOf: (track: Track) => string): string {
+function buildMosaic(tracks: (Track | undefined)[], marker: string, styleOf: (track: Track) => string): string {
   if (tracks.length === 0) {
     return `<span class="mosaic mosaic-empty"></span>`;
   }
 
-  const cells = [...tracks];
-  if (cells.length === 3) {
-    cells.push(cells[0]);
-  }
-
-  const layout = cells.length === 1 ? "mosaic single" : cells.length === 2 ? "mosaic pair" : "mosaic";
-  const tiles = cells
-    .map((track) => `<span class="mosaic-cell" style="${styleOf(track)}"></span>`)
+  const layout = tracks.length === 1 ? "mosaic single" : tracks.length === 2 ? "mosaic pair"
+    : tracks.length === 3 ? "mosaic triple" : "mosaic";
+  const tiles = tracks
+    .map((track) => `<span class="mosaic-cell"${track ? ` style="${styleOf(track)}"` : ""}></span>`)
     .join("");
 
   return `<span class="${layout}"${marker}>${tiles}</span>`;

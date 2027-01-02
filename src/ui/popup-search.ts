@@ -331,7 +331,7 @@ function collectionResultHtml(
 ): string {
   return `
     <button class="result result-collection" type="button" data-collection="${escapeHtml(collection.id)}">
-      <span class="result-cover">${resultCoverHtml(collection, state.tracksById)}</span>
+      <span class="result-cover">${resultCoverHtml(collection, state.tracksById, state.pendingById)}</span>
       <span class="result-text">
         <span class="result-title">${highlightHtml(collection.name, query, algorithm)}</span>
         <span class="result-sub">${escapeHtml(collection.subtitle)}</span>

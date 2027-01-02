@@ -179,6 +179,83 @@ test("plugin filters slide the same thumb as Appearance", async () => {
   }
 });
 
+test("plugin trust disclosure animates and preserves its state", async () => {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 800 }, reducedMotion: "no-preference" });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  try {
+    await openPlugins(page, "desktop");
+    const panel = page.locator("[data-plugin-settings]");
+    const toggle = panel.locator("[data-plugin-trust-toggle]");
+    assert.equal(await panel.getByRole("button", { name: "Plugins run as trusted code" }).count(), 1);
+    const content = panel.locator(".plugin-trust-content");
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(await content.getAttribute("aria-hidden"), "true");
+    const animate = async () => toggle.evaluate(async (button) => {
+      const notice = button.closest(".plugin-trust");
+      const content = notice.querySelector(".plugin-trust-content");
+      const chevron = notice.querySelector(".settings-category-chevron");
+      content.getBoundingClientRect();
+      chevron.getBoundingClientRect();
+      button.click();
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return {
+        content: content.getAnimations().some((animation) => animation.transitionProperty === "grid-template-rows"),
+        chevron: chevron.getAnimations().some((animation) => animation.transitionProperty === "transform"),
+      };
+    });
+    assert.deepEqual(await animate(), { content: true, chevron: true });
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(await content.getAttribute("aria-hidden"), "false");
+    await page.waitForTimeout(450);
+    assert.ok(await content.evaluate((element) => element.getBoundingClientRect().height) > 0);
+    assert.deepEqual(await animate(), { content: true, chevron: true });
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(await content.getAttribute("aria-hidden"), "true");
+    await page.waitForTimeout(450);
+    assert.equal(await content.evaluate((element) => element.getBoundingClientRect().height), 0);
+
+    await toggle.focus();
+    await toggle.press("Enter");
+    await panel.locator("[data-plugin-search]").fill("notes");
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    await panel.locator('[data-plugin-action="installed"]').click();
+    const overlay = page.locator("#plugin-dialog");
+    const detailToggle = overlay.getByRole("button", { name: "Plugins run as trusted code" });
+    assert.equal(await detailToggle.getAttribute("aria-expanded"), "true");
+    assert.notEqual(await toggle.getAttribute("aria-controls"), await detailToggle.getAttribute("aria-controls"));
+    await detailToggle.press("Space");
+    assert.equal(await detailToggle.getAttribute("aria-expanded"), "false");
+    await overlay.locator("[data-plugin-close]").click();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+
+    await page.evaluate(() => document.documentElement.classList.add("is-reduced-motion"));
+    assert.deepEqual(await animate(), { content: false, chevron: false });
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  } finally {
+    await context.close();
+  }
+});
+
+test("plugin trust disclosure respects the system reduced-motion preference", async () => {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 800 }, reducedMotion: "reduce" });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  try {
+    await openPlugins(page, "desktop");
+    const panel = page.locator("[data-plugin-settings]");
+    await panel.locator('[data-plugin-action="installed"]').click();
+    const overlay = page.locator("#plugin-dialog");
+    const toggle = overlay.getByRole("button", { name: "Plugins run as trusted code" });
+    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(await overlay.locator(".plugin-trust-content").evaluate((element) => getComputedStyle(element).transitionDuration), "0s");
+    assert.equal(await overlay.locator(".settings-category-chevron").evaluate((element) => getComputedStyle(element).transitionDuration), "0s");
+  } finally {
+    await context.close();
+  }
+});
+
 test("plugin search and filters stay compact", async (t) => {
   for (const device of ["desktop", "android", "linuxPhone"]) {
     await t.test(device, async () => {
@@ -330,10 +407,10 @@ test("plugin list, quick actions and review retain their behaviour", async () =>
     const chooser = page.waitForEvent("filechooser");
     await panel.getByRole("button", { name: "Import plugin" }).click();
     await (await chooser).setFiles([]);
-    await panel.locator(".plugin-trust summary").click();
+    await panel.getByRole("button", { name: "Plugins run as trusted code" }).click();
     await panel.locator("[data-plugin-search]").fill("notes");
     assert.equal(await panel.locator(".plugin-card").count(), 2);
-    assert.equal(await panel.locator(".plugin-trust").evaluate((details) => details.open), true);
+    assert.equal(await panel.getByRole("button", { name: "Plugins run as trusted code" }).getAttribute("aria-expanded"), "true");
     await panel.getByRole("button", { name: "Clear search" }).click();
     assert.equal(await panel.locator(".plugin-card").count(), 3);
     assert.equal(await panel.locator("[data-plugin-search]").evaluate((input) => document.activeElement === input), true);

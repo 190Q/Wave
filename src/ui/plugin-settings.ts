@@ -189,10 +189,14 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
   const findEntry = (id: string): PluginCatalogueEntry | undefined => catalogue?.plugins.find((entry) => entry.manifest.id === id);
   const panel = (): HTMLElement | null => body.querySelector<HTMLElement>("[data-plugin-settings]");
 
-  const trustNotice = (): string => `<details class="plugin-trust" data-plugin-trust${trustOpen ? " open" : ""}>
-    <summary><span>Plugins run as trusted code</span><span class="settings-category-chevron" aria-hidden="true"></span></summary>
-    <p>${escapeHtml(TRUST_WARNING)}</p>
-  </details>`;
+  const trustNotice = (view: "list" | "detail"): string => `<div class="plugin-trust${trustOpen ? " is-open" : ""}" data-plugin-trust>
+    <button class="plugin-trust-toggle" type="button" data-plugin-trust-toggle aria-expanded="${trustOpen}" aria-controls="plugin-trust-${view}">
+      <span>Plugins run as trusted code</span><span class="settings-category-chevron" aria-hidden="true"></span>
+    </button>
+    <div class="plugin-trust-content" id="plugin-trust-${view}" aria-hidden="${!trustOpen}"><div class="plugin-trust-inner">
+      <p>${escapeHtml(TRUST_WARNING)}</p>
+    </div></div>
+  </div>`;
 
   const resultsHtml = (): string => {
     const search = query.trim().toLocaleLowerCase();
@@ -247,7 +251,7 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
       ${iconAction("import", "Import plugin", "import", "", busy || !started)}${iconAction("refresh", "Check for updates", "refresh", "", busy || !started)}
     </div>
     ${segmentedHtml("Show plugins", "plugin-filter", filter, filters, "plugin-filters")}
-    ${trustNotice()}<div data-plugin-results aria-live="polite">${resultsHtml()}</div>`;
+    ${trustNotice("list")}<div data-plugin-results aria-live="polite">${resultsHtml()}</div>`;
   };
 
   const open = (): void => placeSegmentThumb(panel()?.querySelector<HTMLElement>(".plugin-filters") ?? null, false);
@@ -296,7 +300,7 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
       : "Official catalogue · Package not yet verified";
     return `<div class="plugin-hero">${monogram(manifest)}<div class="plugin-card-text"><h3 data-plugin-heading tabindex="-1">${escapeHtml(manifest.name)}</h3><p class="settings-hint">${escapeHtml(manifest.description)}</p></div></div>
       <div class="plugin-actions plugin-control-bar">${controls}</div>
-      ${trustNotice()}
+      ${trustNotice("detail")}
       ${record && record.verification !== "official" ? `<p class="plugin-warning" role="note">${escapeHtml(trustText(record.verification))}. Only enable this plugin if you trust its source.</p>` : ""}
       ${record ? section("Settings", settingsHtml(record)) : ""}
       ${section("Declared capabilities", `${capabilitiesHtml(manifest)}<p class="settings-hint">These describe intent; trusted code is not restricted to this list.</p>`)}
@@ -400,8 +404,6 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
   const render = (): void => {
     const root = panel();
     if (!root) return;
-    const trust = (pluginDialog.open && selection ? detailBody : root).querySelector<HTMLDetailsElement>("[data-plugin-trust]");
-    if (trust) trustOpen = trust.open;
     const showingDetail = !!selection || !!review;
     const status = `${error ? `<p class="plugin-error" role="alert">${escapeHtml(error)}</p>` : ""}${message ? `<p class="settings-hint plugin-message" role="status">${escapeHtml(message)}</p>` : ""}${!started ? '<p class="settings-hint" role="status">Preparing plugins...</p>' : busy ? '<p class="settings-hint" role="status">Working...</p>' : ""}`;
     renderRoot(root, `${showingDetail ? "" : status}${listHtml()}`);
@@ -600,6 +602,15 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
   });
 
   const onClick = (event: Event): void => {
+    const trustButton = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-plugin-trust-toggle]");
+    if (trustButton && (panel()?.contains(trustButton) || detailBody.contains(trustButton))) {
+      const trust = trustButton.closest<HTMLElement>("[data-plugin-trust]");
+      trustOpen = !trustOpen;
+      trustButton.setAttribute("aria-expanded", String(trustOpen));
+      trust?.classList.toggle("is-open", trustOpen);
+      trust?.querySelector<HTMLElement>(".plugin-trust-content")?.setAttribute("aria-hidden", String(!trustOpen));
+      return;
+    }
     const filterButton = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-plugin-filter]");
     if (filterButton && panel()?.contains(filterButton) && !busy) {
       const value = filterButton.dataset.pluginFilter;
@@ -730,6 +741,13 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
   };
   body.addEventListener("click", onClick);
   detailBody.addEventListener("click", onClick);
+  const onTrustKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === " " && event.target instanceof HTMLButtonElement && event.target.hasAttribute("data-plugin-trust-toggle")) {
+      event.stopPropagation();
+    }
+  };
+  body.addEventListener("keydown", onTrustKeyDown);
+  detailBody.addEventListener("keydown", onTrustKeyDown);
 
   plugins.subscribe(() => {
     if (!started || busy) return;

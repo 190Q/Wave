@@ -789,34 +789,63 @@
   font-size: 0.78rem;
 }
 
-.plugin-trust summary {
+.plugin-trust-toggle {
   display: flex;
   align-items: center;
   gap: 0.75rem;
+  width: 100%;
   min-height: 2.5rem;
-  list-style: none;
-  cursor: pointer;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
 }
 
-.plugin-trust summary::-webkit-details-marker {
-  display: none;
-}
-
-.plugin-trust summary > span:first-child {
+.plugin-trust-toggle > span:first-child {
   flex: 1;
 }
 
 .plugin-trust .settings-category-chevron {
   display: block;
+  transition: transform 0.4s var(--ease);
 }
 
-.plugin-trust[open] .settings-category-chevron {
+.plugin-trust.is-open .settings-category-chevron {
   transform: rotate(45deg);
+}
+
+.plugin-trust-content {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.4s var(--ease), opacity 0.3s var(--ease);
+}
+
+.plugin-trust.is-open .plugin-trust-content {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.plugin-trust-inner {
+  min-height: 0;
+  overflow: hidden;
 }
 
 .plugin-trust p {
   padding: 0 0 0.6rem;
   line-height: 1.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plugin-trust-content,
+  .plugin-trust .settings-category-chevron {
+    transition: none;
+  }
+}
+
+:root.is-reduced-motion .plugin-trust-content,
+:root.is-reduced-motion .plugin-trust .settings-category-chevron {
+  transition: none;
 }
 
 .plugin-notice,

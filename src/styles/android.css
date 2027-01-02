@@ -652,12 +652,15 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
 }
 
 [data-touch="true"] .swell-periods [data-swell-period] {
+  align-self: center;
+  min-height: 0;
   padding-inline: 0.65rem;
 }
 
 [data-touch="true"] .swell-periods .icon-only {
-  width: 2.5rem;
-  height: 2.5rem;
+  width: calc(1.4em + 0.8rem);
+  height: calc(1.4em + 0.8rem);
+  min-height: 0;
 }
 
 /* A full width row is the easiest thing to hit, so the rows get taller. */

@@ -428,15 +428,29 @@ test("Wave Swell sharing fits on desktop and phones", async (t) => {
         assert.equal(await share.locator("svg").getAttribute("fill"), "currentColor");
         assert.equal(await share.evaluate((button) => button.previousElementSibling?.dataset.swellPeriod), "all");
         if (viewport.device !== "desktop") {
-          const buttons = await page.locator(".swell-periods button").evaluateAll((elements) =>
-            elements.map((element) => {
-              const { height, top } = element.getBoundingClientRect();
-              return { height, top };
-            }));
-          assert.equal(buttons.length, 4);
-          for (const button of buttons) {
-            assert.equal(button.height, 40);
-            assert.equal(button.top, buttons[0].top);
+          const sizes = await page.locator(".swell-periods").evaluate((row) => {
+            const share = row.querySelector("[data-swell-share]");
+            const periods = [...row.querySelectorAll("[data-swell-period]")];
+            const bounds = (element) => {
+              const rect = element.getBoundingClientRect();
+              return { width: rect.width, height: rect.height, centre: rect.top + rect.height / 2 };
+            };
+            const shareBounds = bounds(share);
+            const icon = bounds(share.querySelector("svg"));
+            const before = periods.map(bounds);
+            share.hidden = true;
+            const withoutShare = periods.map(bounds);
+            share.hidden = false;
+            return { share: shareBounds, icon, before, withoutShare };
+          });
+          assert.equal(sizes.share.width, sizes.share.height);
+          assert.equal(sizes.icon.width, 16);
+          assert.equal(sizes.icon.height, 16);
+          assert.equal(sizes.before.length, 3);
+          for (const [index, period] of sizes.before.entries()) {
+            assert.ok(Math.abs(period.height - sizes.share.height) < 0.1, JSON.stringify(sizes));
+            assert.equal(period.height, sizes.withoutShare[index].height);
+            assert.ok(Math.abs(period.centre - sizes.share.centre) < 1, JSON.stringify(sizes));
           }
         }
         await share.click();

@@ -32,7 +32,7 @@ export function openMenu(
   anchor: HTMLElement,
   items: MenuItem[],
   at?: MenuPoint,
-  options?: { fitViewport?: boolean; onClose?: () => void; phoneSheet?: boolean; title?: string; picker?: boolean },
+  options?: { fitViewport?: boolean; onClose?: () => void; phoneSheet?: boolean; title?: string; picker?: boolean; wrap?: boolean },
 ): void {
   if (items.length === 0) {
     closeMenu();
@@ -50,8 +50,9 @@ export function openMenu(
 
   const host = anchor.closest<HTMLDialogElement>("dialog[open]") ?? document.body;
   host.appendChild(menu);
+  const wrapCount = options?.wrap && device() === "desktop" ? items.length : 0;
   if (!phoneSheet) {
-    position(menu, anchor, at, options?.fitViewport === true);
+    position(menu, anchor, at, options?.fitViewport === true, wrapCount);
   } else {
     scrim = openMenuSheet(menu, host, options?.picker === true, closeMenu);
   }
@@ -243,7 +244,7 @@ export function openMenu(
   };
   const onRestore = () => {
     if (!phoneSheet && menu.isConnected && anchor.isConnected) {
-      position(menu, anchor, at, options?.fitViewport === true);
+      position(menu, anchor, at, options?.fitViewport === true, wrapCount);
       if (submenu && submenuParent) positionSubmenu(submenu, menu, submenuParent, anchor);
     }
   };
@@ -314,13 +315,19 @@ function menuItemsHtml(items: MenuItem[], phoneSheet: boolean, picker: boolean):
   }).join("");
 }
 
-function position(menu: HTMLElement, anchor: HTMLElement, at: MenuPoint | undefined, fitViewport: boolean): void {
+function position(menu: HTMLElement, anchor: HTMLElement, at: MenuPoint | undefined, fitViewport: boolean, wrapCount: number): void {
   const touchFit = fitViewport && isTouch();
   const margin = touchFit ? 4 : 8;
   const safe = touchFit ? insets() : ZERO_INSETS;
   const frame = anchor.closest<HTMLDialogElement>("dialog[open]")?.getBoundingClientRect();
 
-  if (touchFit || frame) {
+  if (wrapCount) {
+    const width = Math.max(0, Math.min(window.innerWidth - margin - safe.right, (frame?.right ?? window.innerWidth) - margin) -
+      Math.max(margin + safe.left, (frame?.left ?? 0) + margin));
+    const height = Math.max(0, Math.min(window.innerHeight - margin - safe.bottom, (frame?.bottom ?? window.innerHeight) - margin) -
+      Math.max(margin + safe.top, (frame?.top ?? 0) + margin));
+    wrapMenu(menu, wrapCount, width, height);
+  } else if (touchFit || frame) {
     menu.style.maxWidth = `${Math.max(0, Math.min(window.innerWidth - safe.left - safe.right, frame?.width ?? window.innerWidth) - margin * 2)}px`;
     menu.style.maxHeight = `${Math.max(0, Math.min(window.innerHeight - safe.top - safe.bottom, frame?.height ?? window.innerHeight) - margin * 2)}px`;
   }
@@ -348,6 +355,29 @@ function position(menu: HTMLElement, anchor: HTMLElement, at: MenuPoint | undefi
   menu.style.top = `${Math.round(top)}px`;
 }
 
+function wrapMenu(menu: HTMLElement, count: number, maxWidth: number, maxHeight: number): void {
+  menu.style.display = "";
+  menu.style.width = "";
+  menu.style.gridTemplateRows = "";
+  menu.style.maxWidth = `${maxWidth}px`;
+  menu.style.maxHeight = "none";
+  menu.style.overflow = "visible";
+
+  const width = menu.offsetWidth;
+  const height = menu.offsetHeight;
+  if (height <= maxHeight) return;
+
+  menu.style.display = "grid";
+  menu.style.gridAutoFlow = "column";
+  menu.style.gridAutoColumns = "minmax(0, 1fr)";
+  const initialRows = Math.max(1, Math.min(count - 1, Math.floor(count * maxHeight / height)));
+  for (let rows = initialRows; rows > 0; rows -= 1) {
+    menu.style.gridTemplateRows = `repeat(${rows}, auto)`;
+    menu.style.width = `${Math.min(maxWidth, width * Math.ceil(count / rows))}px`;
+    if (menu.offsetHeight <= maxHeight) break;
+  }
+}
+
 function positionSubmenu(menu: HTMLElement, parent: HTMLElement, button: HTMLElement, anchor: HTMLElement): void {
   const touchFit = isTouch();
   const margin = touchFit ? 4 : 8;
@@ -359,7 +389,8 @@ function positionSubmenu(menu: HTMLElement, parent: HTMLElement, button: HTMLEle
   const bottomEdge = Math.min(window.innerHeight - margin - safe.bottom, (frame?.bottom ?? window.innerHeight) - margin);
   menu.style.maxWidth = `${Math.max(0, rightEdge - leftEdge)}px`;
   menu.style.maxHeight = `min(20rem, ${Math.max(0, bottomEdge - topEdge)}px)`;
-  const rect = parent.getBoundingClientRect();
+  const buttonRect = button.getBoundingClientRect();
+  const rect = parent.style.display === "grid" ? buttonRect : parent.getBoundingClientRect();
   let width = menu.offsetWidth;
   const available = Math.max(rightEdge - rect.right + 1, rect.left - leftEdge + 1);
   if (width > available && available >= parseFloat(getComputedStyle(menu).minWidth)) {
@@ -367,7 +398,6 @@ function positionSubmenu(menu: HTMLElement, parent: HTMLElement, button: HTMLEle
     width = menu.offsetWidth;
   }
   const height = menu.offsetHeight;
-  const buttonRect = button.getBoundingClientRect();
   const right = rect.right - 1;
   const left = rect.left - width + 1;
   const preferred = right + width <= rightEdge ? right : left >= leftEdge ? left : right;

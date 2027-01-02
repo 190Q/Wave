@@ -40,7 +40,11 @@ class Menu {
   naturalWidth = 220;
   naturalHeight = 420;
   get offsetWidth() { return Math.min(this.naturalWidth, parseFloat(this.style.maxWidth) || Infinity); }
-  get offsetHeight() { return Math.min(this.naturalHeight, parseFloat(this.style.maxHeight) || 320); }
+  get offsetHeight() {
+    return this.style.maxHeight === "none"
+      ? this.naturalHeight
+      : Math.min(this.naturalHeight, parseFloat(this.style.maxHeight) || 320);
+  }
   setAttribute() {}
   addEventListener() {}
   querySelectorAll() { return []; }
@@ -103,7 +107,7 @@ test("touch song menus remain reachable on a short screen", () => {
   closeMenu();
 });
 
-test("other menus and desktop song menus keep the existing height limit", () => {
+test("other menus keep the existing height limit", () => {
   context.touch = true;
   window.innerHeight = 720;
   openMenu(anchor, items, { x: 100, y: 100 });
@@ -115,5 +119,17 @@ test("other menus and desktop song menus keep the existing height limit", () => 
   openMenu(anchor, items, { x: 100, y: 100 }, { fitViewport: true });
   assert.equal(context.menu.style.maxHeight, undefined);
   assert.equal(context.menu.offsetHeight, 320);
+  closeMenu();
+});
+
+test("desktop song menus use the available viewport rather than the fixed height limit", () => {
+  context.touch = false;
+  window.innerWidth = 800;
+  window.innerHeight = 720;
+  openMenu(anchor, items, { x: 700, y: 700 }, { fitViewport: true, wrap: true });
+  assert.equal(context.menu.style.maxHeight, "none");
+  assert.equal(context.menu.style.overflow, "visible");
+  assert.equal(context.menu.offsetHeight, context.menu.naturalHeight);
+  assert.equal(context.menu.style.top, "280px");
   closeMenu();
 });

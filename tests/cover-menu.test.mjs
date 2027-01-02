@@ -112,14 +112,14 @@ test("the action is not offered for missing or multiple songs", () => {
   closeMenu();
 });
 
-test("phone menus offer jumping only for the current song", () => {
+test("song menus offer jumping only for the current song on every device", () => {
   getState().tracksById.set("other", { id: "other", title: "Other", path: "other.flac" });
   player.order = ["song", "other"];
   player.cursor = 0;
   for (const device of ["android", "linuxPhone", "desktop"]) {
     setDevice(device);
     openTrackMenu(row, null, ["song"], { x: 100, y: 100 });
-    assert.equal(menu.innerHTML.includes(">Jump to time</button>"), device !== "desktop");
+    assert.match(menu.innerHTML, />Jump to time<\/button>/);
     closeMenu();
     openTrackMenu(row, null, ["other"], { x: 100, y: 100 });
     assert.doesNotMatch(menu.innerHTML, />Jump to time<\/button>/);

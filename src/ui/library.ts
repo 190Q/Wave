@@ -889,16 +889,14 @@ export function mountLibrary(): void {
     }
     event.preventDefault();
 
-    if (!selection.has(trackId) && (!isTouch() || selection.size > 0)) {
+    if (!selection.has(trackId)) {
       selectOnly(trackId);
     }
 
-    const ids = isTouch() && selection.size === 0 ? [trackId] : selectedTrackIds();
-    openTrackMenu(row, openCollectionId, ids, { x: event.clientX, y: event.clientY },
-      isTouch() ? {
-        selectAll,
-        clear: selection.size > 0 ? clearSelection : undefined,
-      } : undefined);
+    openTrackMenu(row, openCollectionId, selectedTrackIds(), { x: event.clientX, y: event.clientY }, {
+      selectAll,
+      clear: clearSelection,
+    });
   });
 
   list.addEventListener("keydown", (event) => {
@@ -2307,7 +2305,7 @@ export function openTrackMenu(
   collectionId: string | null,
   trackIds: string[],
   at: MenuPoint,
-  touch?: { selectAll?: () => void; clear?: () => void; play?: () => void },
+  actions?: { selectAll?: () => void; clear?: () => void; play?: () => void },
   context?: { queueItem?: boolean },
 ): void {
   const state = getState();
@@ -2345,10 +2343,10 @@ export function openTrackMenu(
     }
   }
 
-  if (isTouch() && trackIds.length === 1 && everyHeld && queue.currentId !== trackIds[0]) {
+  if (trackIds.length === 1 && everyHeld && queue.currentId !== trackIds[0]) {
     items.push({
       label: "Play",
-      action: touch?.play ?? (() => {
+      action: actions?.play ?? (() => {
         if (collectionId) {
           playFromCollection(collectionId, trackIds[0]);
         } else {
@@ -2358,7 +2356,7 @@ export function openTrackMenu(
     });
   }
 
-  if (device() !== "desktop" && !many && everyHeld && player.snapshot().currentId === trackIds[0]) {
+  if (!many && everyHeld && queue.currentId === trackIds[0]) {
     items.push({
       label: "Jump to time",
       action: () => {
@@ -2423,10 +2421,10 @@ export function openTrackMenu(
     items.push(...trackPluginActions(trackIds));
   }
 
-  if (touch?.selectAll) {
-    items.push({ label: "Select all", action: touch.selectAll });
-    if (touch.clear) {
-      items.push({ label: "Clear selection", action: touch.clear });
+  if (actions?.selectAll) {
+    items.push({ label: "Select all", action: actions.selectAll });
+    if (actions.clear) {
+      items.push({ label: "Clear selection", action: actions.clear });
     }
   }
 
@@ -2445,7 +2443,7 @@ export function openTrackMenu(
     });
   }
 
-  openMenu(row, items, at, { fitViewport: true, phoneSheet: true });
+  openMenu(row, items, at, { fitViewport: true, phoneSheet: true, wrap: true });
 }
 
 /** The menu the New playlist button opens. */

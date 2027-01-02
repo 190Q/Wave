@@ -873,7 +873,7 @@ test("desktop song selection never adds a toolbar and keeps the context menu", a
   assert.equal(event.defaultPrevented, true);
   assert.equal(rows[0].classes.has("is-selected"), true);
   assert.deepEqual(context.menu.at, { x: 30, y: 40 });
-  assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true });
+  assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true, wrap: true });
   const labels = context.menu.items.map(({ label }) => label);
   for (const label of ["Like", "Add to playlist", "Share", "Edit metadata", "Edit audio & lyrics", "Remove from this playlist", "Delete song"]) {
     assert.ok(labels.includes(label));
@@ -890,7 +890,8 @@ test("desktop song selection never adds a toolbar and keeps the context menu", a
   list.dispatch("click", rows[1], { ctrlKey: true });
   rightClick(list, rows[0]);
   assert.deepEqual(context.menu.items.map(({ label }) => label), [
-    "Like 2 songs", "Add to playlist", "Remove 2 songs from this playlist", "Delete 2 songs from the library",
+    "Like 2 songs", "Add to playlist", "Remove 2 songs from this playlist",
+    "Select all", "Clear selection", "Delete 2 songs from the library",
   ]);
   context.menu.items[0].action();
   assert.deepEqual(context.liked, [{ ids: ["one", "two"], liked: true }]);
@@ -899,7 +900,7 @@ test("desktop song selection never adds a toolbar and keeps the context menu", a
   rightClick(list, rows[2]);
   assert.equal(rows[0].classes.has("is-selected"), false);
   assert.equal(rows[2].classes.has("is-selected"), true);
-  assert.equal(context.menu.items[0].label, "Like");
+  assert.equal(context.menu.items[0].label, "Play");
 
   list.dispatch("click", rows[0], { shiftKey: true });
   assert.ok(rows.every((row) => row.classes.has("is-selected")));
@@ -944,46 +945,77 @@ test("playlist download progress explains songs already in the library", () => {
   assert.match(progress.innerHTML, /0 of 7 - Downloading 5 of 7 songs\. 2 already in your library\./);
 });
 
-test("touch selection retains Select all and Clear selection in the menu", () => {
-  const { list, pane, rows } = setup({ touch: true, kind: "generated" });
-  rightClick(list, rows[0]);
-  assert.ok(context.menu.items.some(({ label }) => label === "Edit audio & lyrics"));
-  assert.deepEqual(context.menu.items.slice(-2).map(({ label }) => label), ["Share", "Delete song"]);
-  assert.equal(context.menu.items.find(({ label }) => label === "Share").icon, undefined);
-  assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true });
-  context.menu.items.find(({ label }) => label === "Select all").action();
-  assert.ok(rows.every((row) => row.classes.has("is-selected")));
-  assert.doesNotMatch(pane.innerHTML, /selection-bar|data-select=/);
+for (const touch of [false, true]) {
+  test(`${touch ? "touch" : "desktop"} selection offers Select all and Clear selection`, () => {
+    const { list, pane, rows } = setup({ touch, kind: "generated" });
+    rightClick(list, rows[0]);
+    assert.ok(context.menu.items.some(({ label }) => label === "Edit audio & lyrics"));
+    assert.deepEqual(context.menu.items.slice(-2).map(({ label }) => label), ["Share", "Delete song"]);
+    assert.equal(context.menu.items.find(({ label }) => label === "Share").icon, undefined);
+    assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true, wrap: true });
+    context.menu.items.find(({ label }) => label === "Select all").action();
+    assert.ok(rows.every((row) => row.classes.has("is-selected")));
+    assert.doesNotMatch(pane.innerHTML, /selection-bar|data-select=/);
 
-  rightClick(list, rows[0]);
-  assert.equal(context.menu.items[0].label, "Like 3 songs");
-  context.menu.items.find(({ label }) => label === "Clear selection").action();
-  assert.ok(rows.every((row) => !row.classes.has("is-selected")));
+    rightClick(list, rows[0]);
+    assert.equal(context.menu.items[0].label, "Like 3 songs");
+    context.menu.items.find(({ label }) => label === "Clear selection").action();
+    assert.ok(rows.every((row) => !row.classes.has("is-selected")));
 
-  list.dispatch("click", rows[0]);
-  list.dispatch("click", rows[0]);
-  assert.deepEqual(context.played, [{ collectionId: "playlist", id: "one" }]);
+    list.dispatch("click", rows[0]);
+    list.dispatch("click", rows[0]);
+    assert.deepEqual(context.played, [{ collectionId: "playlist", id: "one" }]);
+  });
+}
+
+test("desktop and touch song menus share the desktop order", () => {
+  const labels = (touch, scenario) => {
+    const { list, rows } = setup({ touch, pending: scenario === "pending" });
+    if (scenario === "current") {
+      context.player.currentId = "one";
+      context.player.order = ["one", "two"];
+      context.player.cursor = 0;
+    } else if (scenario === "multiple") {
+      list.dispatch("click", rows[0]);
+      list.dispatch("click", rows[1], { ctrlKey: true });
+    } else if (scenario === "audiobook") {
+      context.state.tracksById.get("one").path = "book.m4b";
+      context.state.settings.audiobookChaptersEnabled = true;
+    }
+    rightClick(list, rows[scenario === "pending" ? 3 : 0]);
+    return context.menu.items.map(({ label }) => label);
+  };
+
+  assert.deepEqual(labels(false, "single"), [
+    "Play", "Like", "Add to playlist", "Edit metadata", "Edit audio & lyrics", "Replace cover",
+    "Remove from this playlist", "Select all", "Clear selection", "Share", "Delete song",
+  ]);
+  for (const scenario of ["single", "current", "multiple", "pending", "audiobook"]) {
+    assert.deepEqual(labels(true, scenario), labels(false, scenario), scenario);
+  }
 });
 
-test("touch song menus hide Play for the current song", () => {
-  const { list, rows } = setup({ touch: true });
-  context.player.currentId = "one";
-  context.player.order = ["one", "two"];
-  context.player.cursor = 0;
-  context.player.playing = true;
+for (const touch of [false, true]) {
+  test(`${touch ? "touch" : "desktop"} song menus play other songs but not the current song`, () => {
+    const { list, rows } = setup({ touch });
+    context.player.currentId = "one";
+    context.player.order = ["one", "two"];
+    context.player.cursor = 0;
+    context.player.playing = true;
 
-  rightClick(list, rows[0]);
-  assert.equal(context.menu.items.some(({ label }) => label === "Play"), false);
-  assert.ok(context.menu.items.some(({ label }) => label === "Like"));
+    rightClick(list, rows[0]);
+    assert.equal(context.menu.items.some(({ label }) => label === "Play"), false);
+    assert.ok(context.menu.items.some(({ label }) => label === "Like"));
 
-  rightClick(list, rows[1]);
-  context.menu.items.find(({ label }) => label === "Play").action();
-  assert.deepEqual(context.played, [{ collectionId: "playlist", id: "two" }]);
+    rightClick(list, rows[1]);
+    context.menu.items.find(({ label }) => label === "Play").action();
+    assert.deepEqual(context.played, [{ collectionId: "playlist", id: "two" }]);
 
-  context.player.playing = false;
-  rightClick(list, rows[0]);
-  assert.equal(context.menu.items.some(({ label }) => label === "Play"), false);
-});
+    context.player.playing = false;
+    rightClick(list, rows[0]);
+    assert.equal(context.menu.items.some(({ label }) => label === "Play"), false);
+  });
+}
 
 test("long pressing an unselected song never acts on a previous selection", async () => {
   const { list, rows } = setup({ touch: true });
@@ -994,7 +1026,7 @@ test("long pressing an unselected song never acts on a previous selection", asyn
   assert.equal(rows[1].classes.has("is-selected"), true);
   assert.equal(context.menu.items.length, 11);
   assert.ok(!context.menu.items.some(({ label }) => label === "Automix override"));
-  assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true });
+  assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true, wrap: true });
 
   context.state.settings.automix = { enabled: true };
   rightClick(list, rows[1]);
@@ -1034,7 +1066,7 @@ test("off-screen selections persist until the collection changes", () => {
   context.state.collectionsRevision += 1;
   context.render();
   rightClick(list, rows[0]);
-  assert.equal(context.menu.items[0].label, "Like");
+  assert.equal(context.menu.items[0].label, "Play");
 });
 
 test("playlist detail rename focuses its visible editor and saves or cancels", () => {

@@ -1297,6 +1297,102 @@ test("phone notices dismiss on an upward swipe while long messages can scroll", 
   }
 });
 
+test("notices animate from the top and phone drags follow the finger", async (t) => {
+  for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const phone = viewport.device !== "desktop";
+      const { context, page } = await openApp({ ...viewport, hasTouch: phone, reducedMotion: "no-preference" });
+      try {
+        const status = page.locator("#status");
+        await status.waitFor({ state: "hidden" });
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).setNotice("Animated notice"));
+        await page.waitForFunction(() => document.querySelector("#status").getAnimations().length > 0);
+        const entrance = await status.evaluate((element) => {
+          const animations = element.getAnimations();
+          animations.forEach((animation) => { animation.pause(); animation.currentTime = 0; });
+          const style = getComputedStyle(element);
+          const result = {
+            bottom: element.getBoundingClientRect().bottom,
+            top: style.top,
+            transform: style.transform,
+            noticeTop: style.getPropertyValue("--notice-top"),
+            frames: animations.map((animation) => animation.effect.getKeyframes()),
+          };
+          animations.forEach((animation) => animation.finish());
+          return result;
+        });
+        assert.ok(entrance.bottom <= 1, `Notice should enter from above the window: ${JSON.stringify(entrance)}`);
+
+        const session = phone ? await context.newCDPSession(page) : null;
+        if (session) {
+          const box = await status.boundingBox();
+          const x = box.x + box.width / 2;
+          const y = box.y + box.height / 2;
+          await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+          await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - 25 }] });
+          const dragged = await status.evaluate((element) => ({
+            top: element.getBoundingClientRect().top,
+            dragging: element.classList.contains("is-notice-dragging"),
+          }));
+          assert.equal(dragged.dragging, true);
+          assert.ok(Math.abs(dragged.top - (box.y - 25)) < 1);
+          await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          await page.waitForFunction(() => document.querySelector("#status").getAnimations().length > 0);
+          await status.evaluate((element) => element.getAnimations().forEach((animation) => animation.finish()));
+          assert.equal(await status.isVisible(), true);
+          assert.ok(Math.abs((await status.boundingBox()).y - box.y) < 1);
+
+          await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+          await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - 50 }] });
+          await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        } else {
+          await page.evaluate(async () => (await import("/src/lib/state.ts")).setNotice(null));
+        }
+
+        assert.equal(await status.evaluate((element) => element.classList.contains("is-notice-offscreen") && element.inert), true);
+        await status.waitFor({ state: "hidden" });
+
+        await page.evaluate(async () => {
+          const { getState, setNotice } = await import("/src/lib/state.ts");
+          getState().update = { version: "99.0.0", features: [], automatic: false, assetName: "", url: "" };
+          setNotice(null);
+        });
+        const toast = page.locator("#update-toast");
+        await page.waitForFunction(() => document.querySelector("#update-toast").getAnimations().length > 0);
+        const toastEntrance = await toast.evaluate((element) => {
+          const animations = element.getAnimations();
+          animations.forEach((animation) => { animation.pause(); animation.currentTime = 0; });
+          const bottom = element.getBoundingClientRect().bottom;
+          animations.forEach((animation) => animation.finish());
+          return bottom;
+        });
+        assert.ok(toastEntrance <= 1, `Update notice should enter from above the window: ${toastEntrance}`);
+        if (session) {
+          const box = await page.locator("#update-toast-open").boundingBox();
+          const x = box.x + box.width / 2;
+          const y = box.y + box.height / 2;
+          await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+          await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - 50 }] });
+          await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          assert.equal(await page.locator("#update-dialog").evaluate((dialog) => dialog.open), false);
+        } else {
+          await page.locator("#update-toast-close").evaluate((button) => button.click());
+        }
+        assert.equal(await toast.evaluate((element) => element.classList.contains("is-notice-offscreen") && element.inert), true);
+        await toast.waitFor({ state: "hidden" });
+
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).setNotice("Reduced motion"));
+        assert.equal(await status.evaluate((element) => getComputedStyle(element).transitionDuration), "0s");
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).setNotice(null));
+        assert.equal(await status.isHidden(), true);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("history only plays from its cover button", async (t) => {
   for (const viewport of [viewports[0], { ...viewports[0], name: "touch desktop", hasTouch: true }]) {
     await t.test(viewport.name, async () => {
@@ -6506,7 +6602,7 @@ test("phone notices stay below overlays and above the playback bar", async (t) =
           const dock = document.querySelector("#dock").getBoundingClientRect();
           return { top: notice.top, bottom: notice.bottom, topbarBottom: topbar.bottom, dockTop: dock.top };
         });
-        assert.ok(Math.abs(position.top - position.topbarBottom - 8) < 1);
+        assert.ok(Math.abs(position.top - position.topbarBottom - 8) < 1, JSON.stringify(position));
         assert.ok(position.bottom < position.dockTop);
         const expectOverlayAboveNotice = async (selector) => {
           await page.evaluate(async (overlay) =>

@@ -36,7 +36,7 @@ const vite = await createServer({
     name: "update-test-mocks",
     enforce: "pre",
     resolveId(source, importer) {
-      if (importer && /[\\/]src[\\/]ui[\\/](modal-update|swipe-dismiss)\.ts$/.test(importer) && source in mocks) {
+      if (importer && /[\\/]src[\\/]ui[\\/](modal-update|swipe-dismiss|notice-visibility)\.ts$/.test(importer) && source in mocks) {
         return `\0update-test:${source}`;
       }
     },
@@ -55,6 +55,8 @@ class Element {
   textContent = "";
   offsetWidth = 100;
   open = false;
+  inert = false;
+  style = { setProperty() {}, removeProperty() {} };
   classes = new Set();
   classList = {
     add: (name) => this.classes.add(name),
@@ -73,12 +75,14 @@ function setup(device = "android") {
     "update-dialog", "update-close", "update-body", "update-release", "update-install",
     "update-toast", "update-toast-text", "update-toast-open", "update-toast-close",
   ].map((id) => [id, new Element()]));
+  elements["update-toast"].hidden = true;
   globalThis.document = {
     getElementById: (id) => elements[id] ?? null,
   };
   globalThis.window = { setTimeout, clearTimeout };
   const context = {
     device,
+    reducedMotion: true,
     checks: 0,
     installs: 0,
     state: {
@@ -188,7 +192,7 @@ test("an Android update found in the background stays in the in-app notice", () 
   context.reducedMotion = true;
   context.state.update = { version: "0.3.0", features: [] };
   context.notify();
-  assert.equal(elements["update-toast"].classList.contains("is-static"), true);
+  assert.equal(elements["update-toast"].classList.contains("is-notice-offscreen"), false);
   assert.equal(elements["update-dialog"].open, false);
   assert.equal(elements["update-toast"].hidden, false);
 });

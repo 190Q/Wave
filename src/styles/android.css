@@ -528,6 +528,11 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
   top: calc(var(--phone-topbar, 4.5rem) + 0.5rem);
 }
 
+:is([data-device="android"], [data-device="linuxPhone"]) :is(.status, .update-toast) {
+  --notice-x: 0px;
+  --notice-top: calc(var(--phone-topbar, 4.5rem) + 0.5rem);
+}
+
 :is([data-device="android"], [data-device="linuxPhone"]) .status {
   position: fixed;
   top: calc(var(--phone-topbar, 4.5rem) + 0.5rem);
@@ -539,7 +544,6 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
   padding: 0.75rem 1rem;
   border: 0;
   background: #34343f;
-  transform: none;
 }
 
 :is([data-device="android"], [data-device="linuxPhone"]) .search-modal {

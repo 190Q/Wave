@@ -45,6 +45,7 @@ import { mountImportDialog, openImport } from "./ui/modal-import";
 import { mountAndroidKeyboard } from "./ui/keyboard";
 import { mountLibrary } from "./ui/library";
 import { mountMiniPlayer } from "./ui/mini-player";
+import { createNoticeVisibility } from "./ui/notice-visibility";
 import { mountQueue } from "./ui/queue";
 import { mountScrollbars } from "./ui/scrollbars";
 import { mountPathLinks } from "./ui/path-links";
@@ -181,6 +182,7 @@ function mountStatus(): void {
   }
 
   status.setAttribute("role", "status");
+  const setVisible = createNoticeVisibility(status);
 
   let shown: string | null = null;
   let timer: number | null = null;
@@ -190,11 +192,10 @@ function mountStatus(): void {
   const render = (): void => {
     if (SKELETON_PREVIEW) {
       status.textContent = "";
-      status.hidden = true;
+      setVisible(false, false);
       return;
     }
     const { analysing, folderImport, notice, noticeOverLibrary, ready, scanning, tracks } = getState();
-    status.classList.toggle("is-over-library", noticeOverLibrary);
 
     standing = folderImport !== null ? "folderImport"
       : scanning ? "scanning"
@@ -231,8 +232,12 @@ function mountStatus(): void {
       }
     }
 
-    status.textContent = message ?? "";
-    status.hidden = message === null || (notice === null && standing !== null && standing === dismissedStanding);
+    const show = message !== null && !(notice === null && standing !== null && standing === dismissedStanding);
+    if (show) {
+      status.classList.toggle("is-over-library", noticeOverLibrary);
+      status.textContent = message;
+    }
+    setVisible(show);
   };
 
   listenForSwipeUp(status, () => {

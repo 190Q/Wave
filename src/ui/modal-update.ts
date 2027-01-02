@@ -2,9 +2,9 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { device } from "../lib/device";
 import { escapeHtml } from "../lib/format";
-import { reduceMotionActive } from "../lib/motion";
 import { getState, installUpdate, setNotice, subscribe } from "../lib/state";
 import type { UpdateInfo, UpdateProgress } from "../types";
+import { createNoticeVisibility } from "./notice-visibility";
 import { claimOverlay, listenForBackdropPress, releaseOverlay } from "./overlay-coordinator";
 import { listenForSwipeUp } from "./swipe-dismiss";
 
@@ -48,6 +48,7 @@ export function mountUpdate(): void {
   let dismissed = "";
   let closeTimer: number | null = null;
   let scrollTop = 0;
+  const setToastVisible = createNoticeVisibility(toast);
 
   /** The popup's contents for whatever is known right now. */
   const render = (): void => {
@@ -130,15 +131,10 @@ export function mountUpdate(): void {
   const paintNotice = (): void => {
     const { update } = getState();
     const show = update !== null && update.version !== dismissed;
-    if (show && toast.hidden && device() === "android" && reduceMotionActive()) {
-      toast.classList.add("is-static");
-    } else if (!show) {
-      toast.classList.remove("is-static");
-    }
-    toast.hidden = !show;
     if (show && update) {
       toastText.textContent = `Wave ${update.version} is available.`;
     }
+    setToastVisible(show);
   };
 
   subscribe(() => {

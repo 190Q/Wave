@@ -14,14 +14,7 @@
   background: rgb(0 0 0 / 0.75);
   backdrop-filter: blur(0.75rem);
   box-shadow: 0 0.75rem 2rem rgb(0 0 0 / 0.5);
-  animation: update-toast-in 0.3s var(--ease) both;
-}
-
-@keyframes update-toast-in {
-  from {
-    opacity: 0;
-    transform: translateY(-0.5rem);
-  }
+  --notice-top: 3.6rem;
 }
 
 .update-toast-text {
@@ -48,20 +41,6 @@
 :where(:root:not([data-touch="true"])) .update-toast-close:hover {
   color: var(--text);
   background: var(--raise);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .update-toast {
-    animation: none;
-  }
-}
-
-:root.is-reduced-motion .update-toast {
-  animation: none;
-}
-
-.update-toast.is-static {
-  animation: none;
 }
 
 .update-dialog {

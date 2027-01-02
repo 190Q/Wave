@@ -2,7 +2,8 @@
   position: absolute;
   left: 50%;
   top: 3.4rem;
-  transform: translateX(-50%);
+  --notice-x: -50%;
+  --notice-top: 3.4rem;
   z-index: 350;
   width: max-content;
   max-width: min(28rem, calc(100% - 2rem));
@@ -25,4 +26,20 @@
 
 .status[hidden] {
   display: none;
+}
+
+:is(.status, .update-toast) {
+  transform: translate(var(--notice-x, 0px), var(--notice-drag-y, 0px));
+  transition: transform 0.3s var(--ease), opacity 0.3s var(--ease);
+}
+
+:is(.status, .update-toast).is-notice-offscreen {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(var(--notice-x, 0px), calc(-100% - var(--notice-top)));
+}
+
+:is(.status, .update-toast).is-notice-dragging:not(.is-notice-offscreen),
+:root.is-reduced-motion :is(.status, .update-toast) {
+  transition: none;
 }

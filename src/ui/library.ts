@@ -107,6 +107,14 @@ interface SwellPicker {
   error: string | null;
 }
 
+interface SwellView {
+  load: SwellLoad;
+  period: SwellPeriod;
+  at: Date | null;
+}
+
+const swellPainted = new WeakMap<HTMLElement, { head: string; content: string }>();
+
 /** Set while the sheet is mounted, so a shortcut can open Wave Swell. */
 let openSwellPane: (() => void) | null = null;
 let openLibraryCollectionAction: ((id: string) => void) | null = null;
@@ -154,6 +162,7 @@ export function mountLibrary(): void {
   let analyticsRevision = getState().analyticsRevision;
   let swellRefreshPending = false;
   let swellAt: Date | null = null;
+  let swellView: SwellView | null = null;
   let swellVersion = 0;
   let swellHistoryVersion = 0;
   let swellChoosePeriod = false;
@@ -486,6 +495,7 @@ export function mountLibrary(): void {
     if (id === SWELL_ID) {
       swellAt = null;
       swellLoad = null;
+      swellView = null;
       swellVersion += 1;
       swellChoosePeriod = true;
       swellPeriodTouched = false;
@@ -1193,7 +1203,10 @@ export function mountLibrary(): void {
         detailWindow?.destroy();
         detailWindow = null;
         shownIds = [];
-        paintSwell(listPane, state, swellLoad, swellPeriod, swellReading, swellError, swellAt, swellPicker);
+        if (swellLoad?.summaries[swellPeriod] && !swellError) {
+          swellView = { load: swellLoad, period: swellPeriod, at: swellAt };
+        }
+        paintSwell(listPane, state, swellLoad, swellPeriod, swellReading, swellError, swellAt, swellPicker, swellView);
       } else {
         paintDetail(collectionById(openCollectionId));
         syncChapterHighlight(player.positionMs, wasOpen, !wasOpen);
@@ -1746,8 +1759,15 @@ function paintSwell(
   error: string | null,
   at: Date | null,
   picker: SwellPicker,
+  previous: SwellView | null,
 ): void {
   const summary = load?.summaries[period] ?? null;
+  const pending = state.settings.analyticsEnabled && !summary && !error;
+  const shown = pending ? previous : null;
+  const shownLoad = shown?.load ?? load;
+  const shownPeriod = shown?.period ?? period;
+  const shownAt = shown ? shown.at : at;
+  const shownSummary = shownLoad?.summaries[shownPeriod] ?? null;
   const signature = [
     period,
     at?.getTime() ?? "now",
@@ -1764,30 +1784,41 @@ function paintSwell(
 
   delete list.dataset.detail;
   list.dataset.swell = signature;
-  const date = at ?? new Date();
-  const window = swellWindow(period, period === "all" ? new Date() : date);
-  const head = swellHeadHtml(state, window, summary, date, picker.open, load !== null);
+  const date = shownAt ?? new Date();
+  const window = swellWindow(shownPeriod, shownPeriod === "all" ? new Date() : date);
+  const head = swellHeadHtml(state, window, shownSummary, date, shownLoad !== null, error);
   const canShare = state.settings.analyticsEnabled && !reading && !error && summary !== null;
-  const periods = swellPeriodsHtml(period, at !== null, canShare);
-  const content = swellContentHtml(state, load, summary, window, reading, error);
+  const periods = swellPeriodsHtml(period, at !== null, canShare, pending);
+  const content = swellContentHtml(state, shownLoad, shownSummary, window, reading, error);
   const oldHead = list.querySelector<HTMLElement>(".swell .detail-head");
   const oldPeriods = list.querySelector<HTMLElement>(".swell-periods");
   const oldContent = list.querySelector<HTMLElement>(".swell-content");
-  const periodsSignature = `${period}:${at !== null}:${canShare}`;
+  const painted = swellPainted.get(list);
   if (oldHead && oldPeriods && oldContent) {
     const headFocused = oldHead.contains(document.activeElement);
-    const periodFocused = oldPeriods.contains(document.activeElement);
     const shareFocused = document.activeElement?.hasAttribute("data-swell-share") === true;
-    oldHead.outerHTML = head;
-    if (list.dataset.swellPeriods !== periodsSignature) {
-      oldPeriods.innerHTML = periods;
-      if (periodFocused) {
-        oldPeriods.querySelector<HTMLElement>(shareFocused && canShare
-          ? "[data-swell-share]" : `[data-swell-period="${period}"]`)?.focus();
-      }
+    if (painted?.head !== head) {
+      oldHead.outerHTML = head;
+      const nextHead = list.querySelector<HTMLElement>(".swell .detail-head");
+      if (nextHead) fillIcons(nextHead);
+      if (headFocused) list.querySelector<HTMLElement>("[data-swell-picker]")?.focus();
     }
-    oldContent.innerHTML = content;
-    if (headFocused) list.querySelector<HTMLElement>("[data-swell-picker]")?.focus();
+    for (const button of oldPeriods.querySelectorAll<HTMLButtonElement>("[data-swell-period]")) {
+      const option = button.dataset.swellPeriod as SwellPeriod;
+      const selected = option === period;
+      const label = swellPeriodLabel(option, at !== null);
+      button.classList.toggle("is-on", selected);
+      button.setAttribute("aria-pressed", String(selected));
+      if (selected && pending) button.setAttribute("aria-busy", "true");
+      else button.removeAttribute("aria-busy");
+      if (button.textContent !== label) button.textContent = label;
+    }
+    const share = oldPeriods.querySelector<HTMLButtonElement>("[data-swell-share]");
+    if (share) {
+      share.disabled = !canShare;
+      if (shareFocused && !canShare) oldPeriods.querySelector<HTMLElement>(`[data-swell-period="${period}"]`)?.focus();
+    }
+    if (painted?.content !== content) oldContent.innerHTML = content;
   } else {
     list.innerHTML = `<div class="detail swell">${head}<div class="swell-controls">
       <div class="swell-periods">${periods}</div>
@@ -1795,9 +1826,14 @@ function paintSwell(
         <div class="swell-picker-inner">${swellPickerHtml(picker, period, at)}</div>
       </div>
     </div><div class="swell-content">${content}</div></div>`;
+    fillIcons(list);
   }
-  list.dataset.swellPeriods = periodsSignature;
-  fillIcons(list);
+  const trigger = list.querySelector<HTMLButtonElement>("[data-swell-picker]");
+  if (trigger) {
+    trigger.disabled = !!shown && shown.period !== period;
+    trigger.setAttribute("aria-expanded", String(picker.open));
+  }
+  swellPainted.set(list, { head, content });
 }
 
 function swellHeadHtml(
@@ -1805,28 +1841,33 @@ function swellHeadHtml(
   window: SwellWindow,
   summary: SwellSummary | null,
   date: Date,
-  open: boolean,
   loaded: boolean,
+  error: string | null,
 ): string {
   const heading = escapeHtml(swellHeading(window, date));
   const title = window.period !== "all" && state.settings.analyticsEnabled && loaded
-    ? `<button class="swell-picker-trigger" type="button" data-swell-picker aria-expanded="${open}" aria-controls="swell-picker" aria-label="Choose a ${window.period}, ${heading}">${heading}<span class="sort-chevron" aria-hidden="true"></span></button>`
+    ? `<button class="swell-picker-trigger" type="button" data-swell-picker aria-expanded="false" aria-controls="swell-picker" aria-label="Choose a ${window.period}, ${heading}">${heading}<span class="sort-chevron" aria-hidden="true"></span></button>`
     : heading;
+  const headline = !state.settings.analyticsEnabled
+    ? "Listening record switched off"
+    : summary ? escapeHtml(swellHeadline(summary))
+    : error ? "Could not read your listening"
+    : `<span class="swell-headline-loading skeleton-shape" role="status" aria-label="Reading your listening"></span>`;
   return `
     <div class="detail-head">
       <span class="detail-cover swell-cover"><span class="btn-icon" data-icon="swell"></span></span>
       <div class="detail-meta">
         <p class="detail-kind">${escapeHtml(SWELL_NAME)}</p>
         <h3 class="detail-name">${title}</h3>
-        <p class="detail-sub">${escapeHtml(swellHeadline(summary))}</p>
+        <p class="detail-sub">${headline}</p>
       </div>
     </div>`;
 }
 
-function swellPeriodsHtml(period: SwellPeriod, historical: boolean, canShare: boolean): string {
+function swellPeriodsHtml(period: SwellPeriod, historical: boolean, canShare: boolean, pending: boolean): string {
   return SWELL_PERIODS.map(
     (option) => `
-      <button class="pill${option === period ? " is-on" : ""}" type="button" data-swell-period="${option}" aria-pressed="${option === period}">${escapeHtml(swellPeriodLabel(option, historical))}</button>`,
+      <button class="pill${option === period ? " is-on" : ""}" type="button" data-swell-period="${option}" aria-pressed="${option === period}"${option === period && pending ? ' aria-busy="true"' : ""}>${escapeHtml(swellPeriodLabel(option, historical))}</button>`,
   ).join("") + `
       <button class="pill icon-only" type="button" data-swell-share aria-label="Share Wave Swell" title="Share Wave Swell"${canShare ? "" : " disabled"}>
         <span class="btn-icon" data-icon="share"></span>
@@ -2097,8 +2138,8 @@ function sprintAxis(axis: string[], bucket: SwellBucket): string {
   </div>`;
 }
 
-function swellHeadline(summary: SwellSummary | null): string {
-  if (!summary || summary.listens === 0) {
+function swellHeadline(summary: SwellSummary): string {
+  if (summary.listens === 0) {
     return "Nothing here yet";
   }
 

@@ -18,6 +18,98 @@ const viewports = [
   { name: "Linux phone small", device: "linuxPhone", width: 320, height: 640 },
 ];
 
+test("Wave Swell keeps its rendered statistics while another period loads", async (t) => {
+  for (const viewport of [viewports[0], viewports[3]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: viewport.device !== "desktop" });
+      try {
+        const year = await page.evaluate(() => {
+          const previous = new Date().getFullYear() - 1;
+          const january = new Date(previous, 0, 1).getTime();
+          const internals = window.__TAURI_INTERNALS__;
+          const invoke = internals.invoke;
+          internals.invoke = (command, args, ...rest) => {
+            const result = invoke(command, args, ...rest);
+            if (command !== "analytics_swell") return result;
+            if (args.from === 0 && args.timeBucket === "month") {
+              return result.then((summary) => ({
+                ...summary,
+                listeningTime: [{ key: `${previous}-01`, ms: 3_600_000 }],
+              }));
+            }
+            if ((args.from === 0 && args.timeBucket === "year") || (args.from === january && args.bucket === "day")) {
+              return new Promise((resolve) => {
+                window.__releaseSwell = () => result.then((summary) => resolve({
+                  ...summary, msListened: 23 * 60_000, listens: 30, plays: 30, uniqueArtists: 1,
+                }));
+              });
+            }
+            return result;
+          };
+          return previous;
+        });
+        await invoke(page, "library", "openSwell");
+        await page.waitForFunction(() => {
+          const share = document.querySelector("[data-swell-share]");
+          return share && !share.disabled;
+        });
+        await page.locator('[data-swell-period="month"]').click();
+
+        const remember = () => page.evaluate(() => {
+          const head = document.querySelector(".swell .detail-head");
+          const content = document.querySelector(".swell-content");
+          window.__swellBefore = {
+            head, content, first: content.firstElementChild,
+            heading: head.querySelector(".detail-name").textContent,
+            headline: head.querySelector(".detail-sub").textContent,
+            html: content.innerHTML,
+            button: document.querySelector('[data-swell-period="month"]'),
+          };
+        });
+        const assertUnchanged = async () => assert.deepEqual(await page.evaluate(() => {
+          const before = window.__swellBefore;
+          const head = document.querySelector(".swell .detail-head");
+          const content = document.querySelector(".swell-content");
+          return {
+            head: head === before.head,
+            content: content === before.content && content.firstElementChild === before.first,
+            text: head.querySelector(".detail-name").textContent === before.heading &&
+              head.querySelector(".detail-sub").textContent === before.headline && content.innerHTML === before.html,
+            button: document.querySelector('[data-swell-period="month"]') === before.button,
+          };
+        }), { head: true, content: true, text: true, button: true });
+
+        await remember();
+        await page.locator('[data-swell-period="all"]').click();
+        await page.waitForFunction(() => typeof window.__releaseSwell === "function");
+        await assertUnchanged();
+        assert.equal(await page.locator('[data-swell-period="all"]').getAttribute("aria-busy"), "true");
+        assert.equal(await page.locator("[data-swell-share]").isDisabled(), true);
+        assert.equal(await page.locator("[data-swell-picker]").isDisabled(), true);
+        await page.evaluate(() => { const release = window.__releaseSwell; delete window.__releaseSwell; release(); });
+        await page.waitForFunction(() => document.querySelector(".swell .detail-name")?.textContent === "All time");
+        assert.match(await page.locator(".swell .detail-sub").innerText(), /23 min, 30 streams, 1 artist/);
+
+        await page.locator('[data-swell-period="month"]').click();
+        await page.locator("[data-swell-picker]").click();
+        await page.locator('[data-swell-step="-1"]').click();
+        const january = page.locator(`[data-swell-year="${year}"][data-swell-month="0"]`);
+        await january.waitFor({ state: "visible" });
+        await remember();
+        await january.click();
+        await page.waitForFunction(() => typeof window.__releaseSwell === "function");
+        await assertUnchanged();
+        assert.equal(await page.locator("[data-swell-picker]").isDisabled(), false);
+        await page.evaluate(() => { const release = window.__releaseSwell; delete window.__releaseSwell; release(); });
+        await page.waitForFunction((year) => document.querySelector(".swell .detail-name")?.textContent.includes(`January ${year}`), year);
+        assert.match(await page.locator(".swell .detail-sub").innerText(), /23 min, 30 streams, 1 artist/);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("Wave Swell picker separates hover from the selected period", async (t) => {
   for (const viewport of [viewports[0], viewports[3], viewports[5]]) {
     await t.test(viewport.name, async () => {

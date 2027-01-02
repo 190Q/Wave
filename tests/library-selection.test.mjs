@@ -361,6 +361,80 @@ test("Wave Swell checks the whole listening record rather than the selected peri
   assert.match(pane.innerHTML, /12 min/);
 });
 
+test("Wave Swell keeps the previous view until the selected period is ready", async () => {
+  const { list, pane } = setup({ open: false });
+  context.state.settings.analyticsEnabled = true;
+  const year = new Date().getFullYear() - 2;
+  const january = new Date(year, 0, 1).getTime();
+  const summary = (minutes, plays = 30) => ({
+    msListened: minutes * 60_000, plays, listens: plays, uniqueArtists: plays ? 1 : 0,
+    topSongs: [], topArtists: [], artistSprint: [], topGenres: [], genresExplored: 0, topAlbums: [], listeningTime: [],
+  });
+  context.swellSummary = summary(40);
+  context.swellStatus = { enough: true, note: "" };
+  let finishAll;
+  let finishJanuary;
+  context.swellHandler = ({ from, bucket, timeBucket }) => {
+    if (from === 0 && timeBucket === "year") {
+      return new Promise((resolve) => { finishAll = () => resolve(summary(0, 0)); });
+    }
+    if (from === 0 && timeBucket === "month") {
+      return { ...summary(40), listeningTime: [{ key: `${year}-01`, ms: 60_000 }] };
+    }
+    if (from === january && bucket === "day") {
+      return new Promise((resolve) => { finishJanuary = () => resolve(summary(23)); });
+    }
+    if (from === january && bucket === "month") throw new Error("Could not load this year");
+    return summary(40);
+  };
+  const wait = () => new Promise((resolve) => setImmediate(resolve));
+  const click = (dataset) => list.dispatch("click", new FakeElement(dataset));
+  const assertLoading = () => {
+    assert.match(pane.innerHTML, /swell-headline-loading skeleton-shape" role="status" aria-label="Reading your listening"/);
+    assert.doesNotMatch(pane.innerHTML, /Nothing here yet/);
+  };
+  const assertPreviousView = () => {
+    const current = new Date().toLocaleDateString(undefined, { month: "long", year: "numeric" });
+    assert.ok(pane.innerHTML.includes(`aria-label="Choose a month, ${current}"`));
+    assert.match(pane.innerHTML, /class="detail-sub">40 min, 30 streams, 1 artist/);
+    assert.match(pane.innerHTML, /class="swell-figure">40 min/);
+    assert.doesNotMatch(pane.innerHTML, /swell-headline-loading|<p class="empty">Reading your listening|class="detail-sub">Nothing here yet/);
+    assert.match(pane.innerHTML, /aria-busy="true"/);
+    assert.match(pane.innerHTML, /data-swell-share[^>]* disabled/);
+  };
+
+  click({ collection: "swell" });
+  assertLoading();
+  await wait();
+  assert.match(pane.innerHTML, /class="detail-sub">40 min, 30 streams, 1 artist/);
+
+  click({ swellPeriod: "all" });
+  assertPreviousView();
+  click({ swellPeriod: "month" });
+  assert.match(pane.innerHTML, /class="detail-sub">40 min, 30 streams, 1 artist/);
+  finishAll();
+  await wait();
+  click({ swellPeriod: "all" });
+  assert.match(pane.innerHTML, /class="detail-sub">Nothing here yet/);
+
+  click({ swellPeriod: "month" });
+  click({ swellPicker: "" });
+  await wait();
+  click({ swellYear: String(year), swellMonth: "0" });
+  assertPreviousView();
+  finishJanuary();
+  await wait();
+  assert.match(pane.innerHTML, /class="detail-sub">23 min, 30 streams, 1 artist/);
+
+  click({ swellPeriod: "year" });
+  await wait();
+  assert.match(pane.innerHTML, /class="detail-sub">Could not read your listening/);
+  assert.match(pane.innerHTML, /Could not load this year/);
+  context.state.settings.analyticsEnabled = false;
+  context.render();
+  assert.match(pane.innerHTML, /class="detail-sub">Listening record switched off/);
+});
+
 test("past Swells keep their dates through period changes and ignore older requests", async () => {
   const { list, pane } = setup({ open: false });
   context.state.settings.analyticsEnabled = true;

@@ -743,8 +743,8 @@
   flex: 1;
   width: 100%;
   min-width: 0;
-  min-height: 2rem;
-  padding: 0.3rem 0;
+  min-height: 1.5rem;
+  padding: 0.2rem 0;
   border: 0;
   background: none;
   font-size: 0.78rem;
@@ -763,6 +763,11 @@
   min-height: 2rem;
 }
 
+:is([data-plugin-settings], [data-plugin-detail]) .plugin-search-wrap .plugin-icon-action {
+  width: 1.5rem;
+  min-height: 1.5rem;
+}
+
 .plugin-icon-action.is-danger {
   color: var(--danger);
 }
@@ -775,6 +780,7 @@
 .plugin-filters .segment {
   flex: 1;
   min-width: 0;
+  padding: 0.125rem 0.6rem;
 }
 
 .plugin-trust {
@@ -1059,15 +1065,23 @@
 }
 
 :is([data-touch="true"], [data-device="linuxPhone"]) :is([data-plugin-settings], [data-plugin-detail]) .settings-action-button,
-:is([data-touch="true"], [data-device="linuxPhone"]) .plugin-search,
 :is([data-touch="true"], [data-device="linuxPhone"]) .plugin-setting-input,
-:is([data-touch="true"], [data-device="linuxPhone"]) .plugin-card-open,
-:is([data-touch="true"], [data-device="linuxPhone"]) .plugin-filters .segment {
+:is([data-touch="true"], [data-device="linuxPhone"]) .plugin-card-open {
   min-height: 2.75rem;
+}
+
+:is([data-touch="true"], [data-device="linuxPhone"]) .plugin-search,
+:is([data-touch="true"], [data-device="linuxPhone"]) .plugin-filters .segment {
+  min-height: 2.25rem;
 }
 
 :is([data-touch="true"], [data-device="linuxPhone"]) :is([data-plugin-settings], [data-plugin-detail]) .plugin-icon-action {
   width: 2.75rem;
+}
+
+:is([data-touch="true"], [data-device="linuxPhone"]) :is([data-plugin-settings], [data-plugin-detail]) .plugin-search-wrap .plugin-icon-action {
+  width: 2.25rem;
+  min-height: 2.25rem;
 }
 
 @container (min-width: 30rem) {

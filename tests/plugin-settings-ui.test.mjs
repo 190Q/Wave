@@ -179,6 +179,36 @@ test("plugin filters slide the same thumb as Appearance", async () => {
   }
 });
 
+test("plugin search and filters stay compact", async (t) => {
+  for (const device of ["desktop", "android", "linuxPhone"]) {
+    await t.test(device, async () => {
+      const mobile = device !== "desktop";
+      const context = await browser.newContext({
+        viewport: mobile ? { width: 320, height: 800 } : { width: 1000, height: 800 },
+        hasTouch: mobile,
+        reducedMotion: "reduce",
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      try {
+        await openPlugins(page, device);
+        const panel = page.locator("[data-plugin-settings]");
+        const search = panel.locator(".plugin-search-wrap");
+        const searchHeight = await search.evaluate((element) => element.getBoundingClientRect().height);
+        const filterHeight = await panel.locator(".plugin-filters").evaluate((element) => element.getBoundingClientRect().height);
+        const maxHeight = mobile ? 42 : 28;
+        assert.ok(searchHeight <= maxHeight, `Search height: ${searchHeight}`);
+        assert.ok(filterHeight <= maxHeight, `Filter height: ${filterHeight}`);
+        await panel.locator("[data-plugin-search]").fill("notes");
+        assert.equal(await search.evaluate((element) => element.getBoundingClientRect().height), searchHeight);
+        assert.equal(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth), true);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("profile reload reuses the catalogue without a new download", async () => {
   const context = await browser.newContext({ viewport: { width: 1000, height: 800 }, reducedMotion: "reduce" });
   const page = await context.newPage();

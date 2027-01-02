@@ -60,7 +60,7 @@ let stopping = false;
 let hostHeld = false;
 let recoveryError: string | null = null;
 let safeMode = false;
-let safetyChoice: Promise<boolean> | null = null;
+let startupCheck: Promise<boolean> | null = null;
 let stopEvents: (() => void)[] = [];
 let startupTimer: number | undefined;
 let serial = Promise.resolve();
@@ -180,54 +180,32 @@ function inspectEntry(entry: PluginCatalogueEntry): Promise<PluginPackage> {
   return result;
 }
 
-function safePrompt(failed: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const overlay = document.createElement("dialog");
-    overlay.setAttribute("aria-modal", "true");
-    overlay.style.cssText = "position:fixed;inset:0;max-width:none;max-height:none;width:100%;height:100%;box-sizing:border-box;border:0;margin:0;background:#111;color:#fff;padding:24px;font:16px system-ui";
-    const panel = document.createElement("div");
-    panel.style.cssText = "max-width:520px;line-height:1.5;margin:10vh auto";
-    const title = document.createElement("h2");
-    title.textContent = failed ? "Start Wave in safe mode?" : "Start plugins?";
-    const text = document.createElement("p");
-    text.textContent = failed
-      ? "A previous plugin startup did not finish. Safe mode prevents every plugin from running so you can disable or remove it."
-      : "Plugins can change Wave and access your data. Start in safe mode if a plugin caused Wave to freeze or stop working.";
-    const safe = document.createElement("button");
-    safe.textContent = "Start in safe mode";
-    const normal = document.createElement("button");
-    normal.textContent = "Start plugins";
-    for (const button of [safe, normal]) button.style.cssText = "font:inherit;padding:12px;margin:8px 12px 0 0;cursor:pointer";
-    const finish = (normalStart: boolean): void => { overlay.close(); overlay.remove(); resolve(normalStart); };
-    safe.onclick = () => finish(false);
-    normal.onclick = () => finish(true);
-    overlay.oncancel = (event) => { event.preventDefault(); finish(false); };
-    panel.append(title, text, safe, normal);
-    overlay.append(panel);
-    document.body.append(overlay);
-    try { overlay.showModal(); safe.focus(); }
-    catch { overlay.remove(); resolve(false); }
-  });
-}
-
-async function chooseSafety(): Promise<boolean> {
-  if (safetyChoice) return safetyChoice;
-  safetyChoice = (async () => {
+async function checkStartup(): Promise<boolean> {
+  if (safeMode) return false;
+  if (startupCheck) return startupCheck;
+  startupCheck = (async () => {
     let failed: number;
     try {
       failed = await invoke<number>("plugin_startup_mark");
     } catch {
       safeMode = true;
+      setNotice("Could not check plugin startup. Plugins are paused.");
+      notify();
       return false;
     }
-    const normal = await safePrompt(failed);
-    safeMode = !normal;
-    if (!normal) await invoke("plugin_startup_clear").catch(() => {});
-    else startupTimer = window.setTimeout(() => { void invoke("plugin_startup_clear").catch(() => {}); }, 15000);
+    if (failed) {
+      safeMode = true;
+      await set(`safe-mode:${activeProfileId()}`, true, store);
+      await invoke("plugin_startup_clear").catch(() => {});
+      setNotice("A plugin startup did not finish. Plugins are paused in safe mode.");
+      notify();
+      return false;
+    }
+    startupTimer = window.setTimeout(() => { void invoke("plugin_startup_clear").catch(() => {}); }, 15000);
     notify();
-    return normal;
+    return true;
   })();
-  return safetyChoice;
+  return startupCheck;
 }
 
 function mime(path: string): string {
@@ -445,7 +423,7 @@ async function deactivate(id: string): Promise<void> {
 }
 
 async function activate(pkg: PluginPackage): Promise<void> {
-  if (!started || !await chooseSafety()) throw new Error("Plugins are disabled in safe mode.");
+  if (!started || !await checkStartup()) throw new Error("Plugins are disabled in safe mode.");
   compatible(pkg);
   const id = pkg.manifest.id;
   const existing = running.get(id);
@@ -632,7 +610,8 @@ export const plugins: PluginManager = {
       const item = repo.packages.find((candidate) => candidate.package.manifest.id === id);
       if (!item) throw new Error("The plugin is not installed.");
       if (enabled) {
-        if (!started || safeMode) throw new Error("Restart Wave normally before enabling plugins.");
+        if (!started) throw new Error("The plugin host is not available. Restart Wave.");
+        if (safeMode) throw new Error("Plugins are paused in safe mode. Check plugin settings and restart Wave before enabling them.");
         const pkg = await inspectStored(item.package);
         if (!expectedToken || expectedToken !== approvalToken(profile, pkg) || activeProfileId() !== profile) {
           throw new Error("The plugin or profile changed; review it again before enabling.");
@@ -699,6 +678,14 @@ export const plugins: PluginManager = {
       notify();
     });
   },
+  async getSafeMode() {
+    await loadProfiles();
+    return await get<boolean>(`safe-mode:${activeProfileId()}`, store) === true;
+  },
+  async setSafeMode(enabled) {
+    await loadProfiles();
+    await set(`safe-mode:${activeProfileId()}`, enabled, store);
+  },
   async getSettings(id) {
     await loadProfiles();
     const repo = await readRepo();
@@ -763,7 +750,8 @@ async function startPluginSystemOnce(): Promise<void> {
     hostHeld = true;
     await recoverPendingUpdate();
     recoveryError = null;
-    safeMode = false;
+    safeMode = await plugins.getSafeMode();
+    if (safeMode) await invoke("plugin_startup_clear").catch(() => {});
   } catch (error) {
     recoveryError = `Plugin recovery could not complete: ${String(error)}`;
     safeMode = true;
@@ -775,7 +763,7 @@ async function startPluginSystemOnce(): Promise<void> {
   const repo = await readRepo();
   const enabled = repo.profiles[activeProfileId()]?.filter((item) => item.enabled) ?? [];
   if (!enabled.length) return;
-  if (!await chooseSafety()) return;
+  if (!await checkStartup()) return;
   if (stopping) return;
   for (const setting of enabled) {
     const item = repo.packages.find((candidate) => candidate.package.manifest.id === setting.id);
@@ -809,7 +797,7 @@ export async function stopPluginSystem(): Promise<void> {
   if (startupTimer !== undefined) window.clearTimeout(startupTimer);
   await invoke("plugin_startup_clear").catch(() => {});
   startupTimer = undefined;
-  safetyChoice = null;
+  startupCheck = null;
   safeMode = false;
   recoveryError = null;
   notify();

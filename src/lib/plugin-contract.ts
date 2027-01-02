@@ -126,6 +126,8 @@ export interface PluginManager {
   setEnabled(id: string, enabled: boolean, expectedToken?: string): Promise<void>;
   remove(id: string, removeData: boolean): Promise<void>;
   reload(id: string): Promise<void>;
+  getSafeMode(): Promise<boolean>;
+  setSafeMode(enabled: boolean): Promise<void>;
   getSettings(id: string): Promise<Record<string, PluginValue>>;
   setSetting(id: string, key: string, value: PluginValue): Promise<void>;
   logs(id: string): Promise<PluginLog[]>;

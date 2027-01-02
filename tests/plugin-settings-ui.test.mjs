@@ -92,6 +92,13 @@ async function openPlugins(page, device) {
         record.enabled = enabled;
         record.status = enabled ? "running" : "disabled";
       },
+      getSafeMode: async () => fixture.safeMode === true,
+      setSafeMode: async (enabled) => {
+        fixture.safeModeRequested = enabled;
+        fixture.safeModeSaveCalls = (fixture.safeModeSaveCalls ?? 0) + 1;
+        await fixture.safeModeWait;
+        fixture.safeMode = enabled;
+      },
       getSettings: async () => structuredClone(fixture.settings),
       setSetting: async (_id, key, value) => { fixture.settings[key] = value; },
       logs: async () => [],
@@ -137,6 +144,81 @@ test("plugin inventory loads at startup and refreshes only on request", async ()
     await page.getByRole("button", { name: "Check for updates" }).click();
     await page.waitForFunction(() => window.__pluginSettingsFixture.catalogueCalls.length === 2 && window.__pluginSettingsFixture.listCalls === 2);
     assert.deepEqual(await page.evaluate(() => window.__pluginSettingsFixture.catalogueCalls), [true, true]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("the safe mode switch does not move or rebuild plugin settings while saving", async () => {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 800 }, reducedMotion: "no-preference" });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  try {
+    await openPlugins(page, "desktop");
+    const safeMode = page.getByRole("switch", { name: "Safe mode" });
+    await safeMode.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(500);
+    for (const enabled of [true, false]) {
+      const before = await page.evaluate(() => {
+        const fixture = window.__pluginSettingsFixture;
+        fixture.safeModeRequested = null;
+        fixture.safeModeWait = new Promise((resolve) => { fixture.finishSafeMode = resolve; });
+        const panel = document.querySelector("[data-plugin-settings]");
+        fixture.safeModeButton = panel.querySelector('[data-plugin-action="safe-mode"]');
+        return {
+          search: panel.querySelector(".plugin-tools").getBoundingClientRect().top,
+          setting: fixture.safeModeButton.getBoundingClientRect().top,
+          results: panel.querySelector("[data-plugin-results]").getBoundingClientRect().top,
+          scroll: document.querySelector("#settings-body").scrollTop,
+        };
+      });
+      await safeMode.click();
+      await page.waitForFunction((value) => window.__pluginSettingsFixture.safeModeRequested === value, enabled);
+      const during = await page.evaluate(() => {
+        const panel = document.querySelector("[data-plugin-settings]");
+        return {
+          search: panel.querySelector(".plugin-tools").getBoundingClientRect().top,
+          setting: panel.querySelector('[data-plugin-action="safe-mode"]').getBoundingClientRect().top,
+          results: panel.querySelector("[data-plugin-results]").getBoundingClientRect().top,
+          scroll: document.querySelector("#settings-body").scrollTop,
+          sameButton: window.__pluginSettingsFixture.safeModeButton === panel.querySelector('[data-plugin-action="safe-mode"]'),
+        };
+      });
+      assert.deepEqual(during, { ...before, sameButton: true });
+      assert.equal(await safeMode.getAttribute("aria-checked"), String(enabled));
+      assert.equal(await safeMode.getAttribute("aria-busy"), "true");
+      await safeMode.evaluate((button) => button.click());
+      assert.equal(await page.evaluate(() => window.__pluginSettingsFixture.safeModeSaveCalls), enabled ? 1 : 2);
+      await page.evaluate(() => window.__pluginSettingsFixture.finishSafeMode());
+      await page.waitForFunction((value) => window.__pluginSettingsFixture.safeMode === value, enabled);
+      await page.waitForFunction(() => document.querySelector('[data-plugin-action="safe-mode"]').getAttribute("aria-busy") !== "true");
+      const after = await page.evaluate(() => {
+        const panel = document.querySelector("[data-plugin-settings]");
+        return {
+          search: panel.querySelector(".plugin-tools").getBoundingClientRect().top,
+          setting: panel.querySelector('[data-plugin-action="safe-mode"]').getBoundingClientRect().top,
+          results: panel.querySelector("[data-plugin-results]").getBoundingClientRect().top,
+          scroll: document.querySelector("#settings-body").scrollTop,
+          sameButton: window.__pluginSettingsFixture.safeModeButton === panel.querySelector('[data-plugin-action="safe-mode"]'),
+        };
+      });
+      assert.deepEqual(after, { ...before, sameButton: true });
+    }
+
+    await page.evaluate(() => {
+      const fixture = window.__pluginSettingsFixture;
+      fixture.safeModeWait = new Promise((_resolve, reject) => { fixture.failSafeMode = reject; });
+    });
+    await safeMode.click();
+    assert.equal(await safeMode.getAttribute("aria-checked"), "true");
+    await page.evaluate(() => window.__pluginSettingsFixture.failSafeMode(new Error("Could not save safe mode.")));
+    await page.getByRole("alert").getByText("Could not save safe mode.").waitFor();
+    assert.equal(await safeMode.getAttribute("aria-checked"), "false");
+    await page.evaluate(() => { window.__pluginSettingsFixture.safeModeWait = null; });
+    await safeMode.click();
+    await page.waitForFunction(() => window.__pluginSettingsFixture.safeMode === true);
+    await page.waitForFunction(() => !document.querySelector("[data-plugin-settings] [role=alert]"));
+    assert.equal(await safeMode.getAttribute("aria-checked"), "true");
   } finally {
     await context.close();
   }

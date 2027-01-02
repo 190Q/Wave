@@ -16,6 +16,7 @@ import type {
 import type { ConfirmOptions } from "./popup-confirm";
 import { claimOverlay, listenForBackdropPress, releaseOverlay, withOverlayOpen } from "./overlay-coordinator";
 import { paintChoice, placeSegmentThumb, segmentedHtml } from "./segmented";
+import { paintSwitch } from "./switch";
 
 interface PluginSettingsOptions {
   confirm(options: ConfirmOptions): Promise<boolean>;
@@ -156,6 +157,8 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
   let message = "";
   let error = "";
   let settings: Record<string, PluginValue> = {};
+  let safeMode = false;
+  let safeModeSavingProfile: string | null | undefined;
   let logs: PluginLog[] = [];
   let detailReady = false;
   let currentProfile = options.profileId();
@@ -253,6 +256,10 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
     </div>
     ${segmentedHtml("Show plugins", "plugin-filter", filter, filters, "plugin-filters")}
     ${trustNotice("list")}
+    ${section("Startup", `<div class="settings-row"><div class="settings-text">
+      <span class="settings-label">Safe mode</span>
+      <span class="settings-hint">Pause plugins in this profile on startup. Changes take effect after restarting Wave.</span>
+    </div><button class="switch${safeMode ? " is-on" : ""}" type="button" role="switch" aria-checked="${safeMode}" aria-label="Safe mode" data-plugin-action="safe-mode"${safeModeSavingProfile !== undefined ? ' aria-busy="true" aria-disabled="true"' : ""}${busy || !started ? " disabled" : ""}><span class="switch-knob"></span></button></div>`)}
     ${refreshingList ? '<div class="refresh-indicator" role="status" aria-label="Refreshing plugins"><span class="refresh-spinner" aria-hidden="true"></span></div>' : ""}
     <div data-plugin-results aria-live="polite">${resultsHtml()}</div>`;
   };
@@ -438,8 +445,11 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
 
   const loadInstalled = async (): Promise<void> => {
     const sequence = ++listSequence;
-    const records = await plugins.listInstalled();
-    if (sequence === listSequence) installed = records;
+    const [records, savedSafeMode] = await Promise.all([plugins.listInstalled(), plugins.getSafeMode()]);
+    if (sequence === listSequence) {
+      installed = records;
+      if (safeModeSavingProfile !== currentProfile) safeMode = savedSafeMode;
+    }
   };
 
   const loadCatalogue = async (refresh = false, cacheOnly = false): Promise<void> => {
@@ -639,6 +649,34 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
       query = "";
       render();
       panel()?.querySelector<HTMLInputElement>("[data-plugin-search]")?.focus({ preventScroll: true });
+    } else if (name === "safe-mode" && currentProfile === renderedProfile && safeModeSavingProfile === undefined) {
+      const profile = currentProfile;
+      const previous = safeMode;
+      const previousError = error;
+      safeMode = !safeMode;
+      const next = safeMode;
+      safeModeSavingProfile = profile;
+      paintSwitch(button, next);
+      button.setAttribute("aria-busy", "true");
+      button.setAttribute("aria-disabled", "true");
+      void plugins.setSafeMode(next).then(() => {
+        if (currentProfile === profile) safeMode = next;
+        if (previousError && error === previousError) {
+          error = "";
+          render();
+        }
+      }).catch((reason: unknown) => {
+        if (currentProfile === profile) safeMode = previous;
+        error = reason instanceof Error ? reason.message : String(reason);
+        message = "";
+        render();
+      }).finally(() => {
+        safeModeSavingProfile = undefined;
+        const current = panel()?.querySelector<HTMLButtonElement>('[data-plugin-action="safe-mode"]');
+        paintSwitch(current ?? null, safeMode);
+        current?.removeAttribute("aria-busy");
+        current?.removeAttribute("aria-disabled");
+      });
     } else if (name === "setting-toggle" && currentProfile === renderedProfile && selection?.kind === "installed") {
       const pluginId = selection.id;
       const declaration = findInstalled(pluginId)?.manifest.settings?.find((setting) => setting.key === id && setting.type === "boolean");

@@ -138,6 +138,8 @@ async function openFixture(bytes = packageBytes) {
             fixture.backendSettings[args.id][args.key] = args.value;
             return null;
           }
+          if (command === "plugin_startup_mark" && localStorage.getItem("test-plugin-startup-failed") === "1") return 1;
+          if (command === "plugin_startup_clear") localStorage.removeItem("test-plugin-startup-failed");
           if (command === "plugin:dialog|open") return fixture.openPath;
           if (command === "plugin:dialog|save") return fixture.savePath;
           if (command === "plugin_read_text") return "picked text";
@@ -160,13 +162,69 @@ async function openFixture(bytes = packageBytes) {
     await plugins.importPackage(file);
     const record = (await plugins.listInstalled()).find((item) => item.manifest.id === id);
     if (!record || record.enabled) throw new Error("The test package should be installed disabled.");
-    window.__pluginEnable = plugins.setEnabled(id, true, record.approvalToken);
+    await plugins.setEnabled(id, true, record.approvalToken);
   }, { bytes, id: pluginId });
-  const prompt = page.locator('body > dialog[aria-modal="true"]').filter({ hasText: "Start plugins?" });
-  await prompt.getByRole("button", { name: "Start plugins", exact: true }).click();
-  await page.evaluate(() => window.__pluginEnable);
   return { context, page, parsedScripts };
 }
+
+test("safe mode is controlled in plugin settings and applies on restart", async () => {
+  const { context, page } = await openFixture();
+  try {
+    await page.locator("#settings-open").click();
+    await page.locator('[data-category="plugins"]').click();
+    const safeMode = page.getByRole("switch", { name: "Safe mode" });
+    await safeMode.waitFor();
+    assert.equal(await safeMode.getAttribute("aria-checked"), "false");
+    await safeMode.click();
+    await page.waitForFunction(() => document.querySelector('[data-plugin-action="safe-mode"]')?.getAttribute("aria-checked") === "true");
+    await page.waitForFunction(() => document.querySelector('[data-plugin-action="safe-mode"]')?.getAttribute("aria-busy") !== "true");
+    assert.equal(await safeMode.getAttribute("aria-checked"), "true");
+    assert.equal(await page.evaluate(() => !!window.__pluginApi), true);
+
+    await page.evaluate(() => localStorage.setItem("test-plugin-startup-failed", "1"));
+    await page.reload();
+    await waitForApp(page);
+    await page.locator("#settings-open").click();
+    await page.locator('[data-category="plugins"]').click();
+    await page.waitForFunction(async () => (await import("/src/lib/plugins.ts")).plugins.listInstalled()
+      .then((records) => records[0]?.status === "safe-mode"));
+    await page.waitForFunction(() => document.querySelector('[data-plugin-action="safe-mode"]')?.getAttribute("aria-checked") === "true");
+    assert.equal(await page.evaluate(() => !!window.__pluginApi), false);
+    assert.equal(await page.evaluate(() => localStorage.getItem("test-plugin-startup-failed")), null);
+    assert.equal(await page.locator('body > dialog[aria-modal="true"]').count(), 0);
+    await safeMode.click();
+    await page.waitForFunction(() => document.querySelector('[data-plugin-action="safe-mode"]')?.getAttribute("aria-checked") === "false");
+    await page.waitForFunction(() => document.querySelector('[data-plugin-action="safe-mode"]')?.getAttribute("aria-busy") !== "true");
+
+    await page.reload();
+    await waitForApp(page);
+    await page.waitForFunction(() => !!window.__pluginApi);
+    assert.equal(await page.locator('body > dialog[aria-modal="true"]').count(), 0);
+  } finally {
+    await context.close();
+  }
+});
+
+test("an interrupted plugin startup enables safe mode without a prompt", async () => {
+  const { context, page } = await openFixture();
+  try {
+    await page.evaluate(() => localStorage.setItem("test-plugin-startup-failed", "1"));
+    await page.reload();
+    await waitForApp(page);
+    await page.waitForFunction(async () => (await import("/src/lib/plugins.ts")).plugins.listInstalled()
+      .then((records) => records[0]?.status === "safe-mode"));
+    assert.equal(await page.evaluate(() => !!window.__pluginApi), false);
+    await page.waitForFunction(async () => (await import("/src/lib/plugins.ts")).plugins.getSafeMode());
+    await page.waitForFunction(() => localStorage.getItem("test-plugin-startup-failed") === null);
+    assert.equal(await page.evaluate(() => localStorage.getItem("test-plugin-startup-failed")), null);
+    assert.equal(await page.locator('body > dialog[aria-modal="true"]').count(), 0);
+    await page.locator("#settings-open").click();
+    await page.locator('[data-category="plugins"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-plugin-action="safe-mode"]')?.getAttribute("aria-checked") === "true");
+  } finally {
+    await context.close();
+  }
+});
 
 test("a ZIP containing one plugin folder can be installed and enabled", async () => {
   const { context, page } = await openFixture(nestedPackageBytes);
@@ -382,13 +440,13 @@ test("plugin settings persist independently across profile switches", async () =
       await startPluginSystem();
       const initial = await plugins.getSettings(id);
       await plugins.setSetting(id, "greeting", "other profile");
-      return { initial, saved: await plugins.getSettings(id) };
+      await plugins.setSafeMode(true);
+      return { initial, saved: await plugins.getSettings(id), safeMode: await plugins.getSafeMode() };
     }, pluginId);
-    assert.deepEqual(other, { initial: { greeting: "hello" }, saved: { greeting: "other profile" } });
+    assert.deepEqual(other, { initial: { greeting: "hello" }, saved: { greeting: "other profile" }, safeMode: true });
     await switchTo("default");
-    const prompt = page.locator('body > dialog[aria-modal="true"]').filter({ hasText: "Start plugins?" });
-    await prompt.getByRole("button", { name: "Start plugins", exact: true }).click();
     await page.waitForFunction(() => window.__pluginApi);
+    assert.equal(await page.evaluate(async () => (await import("/src/lib/plugins.ts")).plugins.getSafeMode()), false);
     assert.equal(await page.evaluate(() => window.__pluginApi.settings.get("greeting")), "default profile");
     const starts = await page.evaluate(() => window.__pluginNative.calls.filter((call) => call.command === "plugin_start"));
     assert.deepEqual(starts.at(-1).args.settings, { greeting: "default profile" });

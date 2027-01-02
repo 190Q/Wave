@@ -6556,6 +6556,7 @@ test("Spotify account shows playlists and imports them through the link flow", a
         assert.match(await page.getByRole("alert").innerText(), /sign-in was interrupted/);
         for (const label of ["Try again", "Reconnect Spotify"]) {
           const button = page.getByRole("button", { name: label });
+          await button.locator("svg").waitFor({ state: "visible" });
           const sizes = await button.evaluate((element) => ({
             button: element.getBoundingClientRect().width,
             icon: element.querySelector("svg").getBoundingClientRect().width,
@@ -6571,11 +6572,13 @@ test("Spotify account shows playlists and imports them through the link flow", a
         await page.getByText("Fetching your Spotify account and playlists...").waitFor({ state: "visible" });
         await check(page, "#import-dialog");
         await page.evaluate(() => window.__finishSpotifyFetch());
-        await page.locator('[data-spotify-playlist="simulated1"]').waitFor({ state: "visible" });
+        const playlistRow = page.locator('.account-playlist-row:has([data-playlist-action="spotify"][data-playlist-id="simulated1"])');
+        const likedSongs = page.locator('.account-playlist-row:has([data-playlist-action="spotify"][data-playlist-id="liked-songs"])');
+        await playlistRow.waitFor({ state: "visible" });
         assert.match(await page.locator("#spotify-account-content").innerText(), /Simulated listener/);
-        assert.match(await page.locator('[data-spotify-playlist="simulated1"]').innerText(), /12 songs · 49 min/);
-        assert.match(await page.locator("[data-spotify-liked]").innerText(), /25 songs · 1 hr 30 min/);
-        const likedSongsGap = await page.locator("[data-spotify-liked]").evaluate((row) =>
+        assert.match(await playlistRow.innerText(), /12 songs · 49 min/);
+        assert.match(await likedSongs.innerText(), /25 songs · 1 hr 30 min/);
+        const likedSongsGap = await likedSongs.evaluate((row) =>
           row.getBoundingClientRect().top - document.querySelector("#spotify-account-content .spotify-account-heading").getBoundingClientRect().bottom);
         assert.ok(likedSongsGap >= 8, `Liked songs should be separated from the account heading (gap: ${likedSongsGap}px)`);
         await page.waitForFunction(() => document.querySelector("[data-spotify-avatar]")?.naturalWidth > 0);
@@ -6583,33 +6586,35 @@ test("Spotify account shows playlists and imports them through the link flow", a
         assert.equal(await page.locator('[aria-label="Refresh playlists"] svg').count(), 1);
         await check(page, "#import-dialog");
         await page.evaluate(() => {
-          window.__savedSpotifyRow = document.querySelector('[data-spotify-playlist="simulated1"]');
           window.__holdSpotifyFetch = true;
         });
         await page.emulateMedia({ reducedMotion: "no-preference" });
         await page.getByRole("button", { name: "Refresh playlists" }).click();
         const indicator = page.locator("[data-spotify-account-refreshing]");
         await indicator.waitFor({ state: "visible" });
-        const spinner = indicator.locator(".spotify-account-spinner");
+        await page.waitForFunction(() =>
+          document.querySelector('[data-playlist-action="spotify"][data-playlist-id="simulated1"]')?.dataset.playlistActionState === "download");
+        await page.evaluate(() => {
+          window.__savedSpotifyRow = document.querySelector('[data-playlist-action="spotify"][data-playlist-id="simulated1"]').closest(".account-playlist-row");
+        });
+        const spinner = indicator.locator(".refresh-spinner");
         const centred = await indicator.evaluate((element) => {
           const area = element.getBoundingClientRect();
-          const spinner = element.querySelector(".spotify-account-spinner").getBoundingClientRect();
+          const spinner = element.querySelector(".refresh-spinner").getBoundingClientRect();
           return Math.abs((area.left + area.right - spinner.left - spinner.right) / 2) < 1;
         });
         assert.equal(centred, true);
-        assert.equal(await spinner.evaluate((element) => getComputedStyle(element).animationName), "spotify-account-spin");
+        assert.equal(await spinner.evaluate((element) => getComputedStyle(element).animationName), "refresh-spinner-spin");
         await page.emulateMedia({ reducedMotion: "reduce" });
         assert.equal(await spinner.evaluate((element) => getComputedStyle(element).animationName), "none");
         await page.emulateMedia({ reducedMotion: "no-preference" });
-        assert.equal(await page.evaluate(() =>
-          window.__savedSpotifyRow === document.querySelector('[data-spotify-playlist="simulated1"]')), true);
+        assert.equal(await playlistRow.evaluate((row) => row === window.__savedSpotifyRow), true);
         assert.equal(await page.getByRole("button", { name: "Refresh playlists" }).isDisabled(), true);
         await check(page, "#import-dialog");
         await page.evaluate(() => window.__failSpotifyFetch());
         await page.getByRole("alert").waitFor({ state: "visible" });
         assert.match(await page.getByRole("alert").innerText(), /Spotify is offline/);
-        assert.equal(await page.evaluate(() =>
-          window.__savedSpotifyRow === document.querySelector('[data-spotify-playlist="simulated1"]')), true);
+        assert.equal(await playlistRow.evaluate((row) => row === window.__savedSpotifyRow), true);
         await page.evaluate(() => { window.__holdSpotifyFetch = true; });
         await page.getByRole("button", { name: "Refresh playlists" }).click();
         await page.locator("#import-close").click();
@@ -6619,9 +6624,10 @@ test("Spotify account shows playlists and imports them through the link flow", a
         const reopened = await openPanel(page, "#import-open", "#import-dialog", "#import-toggle");
         if (reopened !== "#import-dialog") await page.locator('[data-import="all-imports"]').click();
         await selectImportSection(page, "spotify-account");
-        await page.locator('[data-spotify-playlist="simulated1"]').waitFor({ state: "visible" });
+        await playlistRow.waitFor({ state: "visible" });
         assert.equal(await page.evaluate(() => window.__spotifyFetchCalls), 3);
-        await page.locator('[data-spotify-playlist="simulated1"]').click();
+        await playlistRow.hover();
+        await playlistRow.locator('[data-playlist-action="spotify"][data-playlist-id="simulated1"]').click();
         await page.waitForFunction(() => window.__spotifyImportCalls.length === 2);
         assert.deepEqual(await page.evaluate(() => window.__spotifyImportCalls), [
           ["spotify_plan", "https://open.spotify.com/playlist/simulated1"],

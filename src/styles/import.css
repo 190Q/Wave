@@ -250,37 +250,6 @@
   margin-top: 0.5rem;
 }
 
-.spotify-account-refreshing {
-  display: flex;
-  justify-content: center;
-  margin-top: 0.75rem;
-}
-
-.spotify-account-refreshing[hidden] {
-  display: none;
-}
-
-.spotify-account-spinner {
-  width: 1.5rem;
-  height: 1.5rem;
-  border: 0.15rem solid var(--raise-strong);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: spotify-account-spin 0.8s linear infinite;
-}
-
-@keyframes spotify-account-spin {
-  to { transform: rotate(360deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spotify-account-spinner { animation: none; }
-}
-
-:root.is-reduced-motion .spotify-account-spinner {
-  animation: none;
-}
-
 .spotify-account-action:focus-visible {
   outline: 0.125rem solid var(--accent);
 }

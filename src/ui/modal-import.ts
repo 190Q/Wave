@@ -370,7 +370,7 @@ export function mountImportDialog(): void {
           ${accountAction("spotify-account-cancel", "close", "Cancel sign-in")}
           ${accountAction("spotify-account-sign-out", "close", "Sign out of Spotify")}</div></div>
           <p class="import-hint spotify-account-status" data-spotify-account-status></p>
-          <div class="spotify-account-refreshing" data-spotify-account-refreshing role="status" aria-label="Refreshing playlists" hidden><span class="spotify-account-spinner" aria-hidden="true"></span></div>
+          <div class="refresh-indicator" data-spotify-account-refreshing role="status" aria-label="Refreshing playlists" hidden><span class="refresh-spinner" aria-hidden="true"></span></div>
           <div class="import-group spotify-liked-songs">${accountPlaylistRow("spotify", {
             id: LIKED_SONGS_ID, name: "Liked Songs", owner: "",
             tracks: account.likedSongs?.tracks ?? null, durationMs: account.likedSongs?.durationMs,

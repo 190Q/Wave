@@ -75,6 +75,7 @@ async function openPlugins(page, device) {
       catalogue: async (refresh, cacheOnly) => {
         fixture.catalogueCalls.push(refresh);
         fixture.catalogueOptions.push([refresh, cacheOnly]);
+        await fixture.catalogueWait;
         return structuredClone(fixture.catalogue);
       },
       inspectCatalogue: async (entry) => ({ manifest: structuredClone(entry.manifest), verification: "unverified" }),
@@ -137,6 +138,68 @@ test("plugin inventory loads at startup and refreshes only on request", async ()
     assert.deepEqual(await page.evaluate(() => window.__pluginSettingsFixture.catalogueCalls), [true, true]);
   } finally {
     await context.close();
+  }
+});
+
+test("plugin refresh shows a centred spinner above the existing results", async (t) => {
+  for (const device of ["desktop", "android"]) {
+    await t.test(device, async () => {
+      const mobile = device !== "desktop";
+      const context = await browser.newContext({
+        viewport: mobile ? { width: 320, height: 800 } : { width: 1000, height: 800 },
+        hasTouch: mobile,
+        reducedMotion: "no-preference",
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      try {
+        await openPlugins(page, device);
+        const panel = page.locator("[data-plugin-settings]");
+        await panel.locator("[data-plugin-search]").fill("notes");
+        await page.evaluate(() => {
+          const fixture = window.__pluginSettingsFixture;
+          fixture.catalogueWait = new Promise((resolve, reject) => {
+            fixture.finishCatalogue = resolve;
+            fixture.failCatalogue = reject;
+          });
+        });
+        await panel.getByRole("button", { name: "Check for updates" }).click();
+        const indicator = panel.getByRole("status", { name: "Refreshing plugins" });
+        await indicator.waitFor({ state: "visible" });
+        assert.equal(await panel.locator(".plugin-card").count(), 2);
+        assert.equal(await panel.getByText("Working...").count(), 0);
+        assert.equal(await panel.getByRole("button", { name: "Check for updates" }).isDisabled(), true);
+        assert.equal(await indicator.evaluate((element) => {
+          const area = element.getBoundingClientRect();
+          const spinner = element.querySelector(".refresh-spinner").getBoundingClientRect();
+          const results = element.parentElement.querySelector("[data-plugin-results]").getBoundingClientRect();
+          return Math.abs((area.left + area.right - spinner.left - spinner.right) / 2) < 1
+            && area.bottom <= results.top;
+        }), true);
+        const spinner = indicator.locator(".refresh-spinner");
+        assert.equal(await spinner.evaluate((element) => getComputedStyle(element).animationName), "refresh-spinner-spin");
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        assert.equal(await spinner.evaluate((element) => getComputedStyle(element).animationName), "none");
+        await page.evaluate(() => window.__pluginSettingsFixture.finishCatalogue());
+        await indicator.waitFor({ state: "detached" });
+        assert.equal(await panel.locator(".plugin-card").count(), 2);
+        assert.equal(await panel.locator("[data-plugin-search]").inputValue(), "notes");
+        assert.equal(await panel.getByRole("button", { name: "Check for updates" }).isEnabled(), true);
+
+        await page.evaluate(() => {
+          const fixture = window.__pluginSettingsFixture;
+          fixture.catalogueWait = new Promise((_resolve, reject) => { fixture.failCatalogue = reject; });
+        });
+        await panel.getByRole("button", { name: "Check for updates" }).click();
+        await indicator.waitFor({ state: "visible" });
+        await page.evaluate(() => window.__pluginSettingsFixture.failCatalogue(new Error("Catalogue is offline.")));
+        await indicator.waitFor({ state: "detached" });
+        assert.match(await panel.locator(".plugin-catalogue-hint").innerText(), /Catalogue is offline/);
+        assert.equal(await panel.locator(".plugin-card").count(), 2);
+      } finally {
+        await context.close();
+      }
+    });
   }
 });
 

@@ -151,6 +151,7 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
   let filter: Filter = "all";
   let trustOpen = false;
   let busy = false;
+  let refreshingList = false;
   let started = false;
   let message = "";
   let error = "";
@@ -251,7 +252,9 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
       ${iconAction("import", "Import plugin", "import", "", busy || !started)}${iconAction("refresh", "Check for updates", "refresh", "", busy || !started)}
     </div>
     ${segmentedHtml("Show plugins", "plugin-filter", filter, filters, "plugin-filters")}
-    ${trustNotice("list")}<div data-plugin-results aria-live="polite">${resultsHtml()}</div>`;
+    ${trustNotice("list")}
+    ${refreshingList ? '<div class="refresh-indicator" role="status" aria-label="Refreshing plugins"><span class="refresh-spinner" aria-hidden="true"></span></div>' : ""}
+    <div data-plugin-results aria-live="polite">${resultsHtml()}</div>`;
   };
 
   const open = (): void => placeSegmentThumb(panel()?.querySelector<HTMLElement>(".plugin-filters") ?? null, false);
@@ -405,7 +408,7 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
     const root = panel();
     if (!root) return;
     const showingDetail = !!selection || !!review;
-    const status = `${error ? `<p class="plugin-error" role="alert">${escapeHtml(error)}</p>` : ""}${message ? `<p class="settings-hint plugin-message" role="status">${escapeHtml(message)}</p>` : ""}${!started ? '<p class="settings-hint" role="status">Preparing plugins...</p>' : busy ? '<p class="settings-hint" role="status">Working...</p>' : ""}`;
+    const status = `${error ? `<p class="plugin-error" role="alert">${escapeHtml(error)}</p>` : ""}${message ? `<p class="settings-hint plugin-message" role="status">${escapeHtml(message)}</p>` : ""}${!started ? '<p class="settings-hint" role="status">Preparing plugins...</p>' : busy && !refreshingList ? '<p class="settings-hint" role="status">Working...</p>' : ""}`;
     renderRoot(root, `${showingDetail ? "" : status}${listHtml()}`);
     placeSegmentThumb(root.querySelector<HTMLElement>(".plugin-filters"), false);
     if (showingDetail) {
@@ -476,12 +479,13 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
     }
   };
 
-  const perform = async (work: () => Promise<void>): Promise<void> => {
+  const perform = async (work: () => Promise<void>, listRefresh = false): Promise<void> => {
     if (busy) return;
     const focusRoot = detailBody.contains(document.activeElement) ? detailBody : panel();
     const focused = document.activeElement instanceof HTMLButtonElement && focusRoot?.contains(document.activeElement)
       ? { action: document.activeElement.dataset.pluginAction, id: document.activeElement.dataset.pluginId } : null;
     busy = true;
+    refreshingList = listRefresh;
     error = "";
     message = "";
     render();
@@ -491,6 +495,7 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
       error = reason instanceof Error ? reason.message : String(reason);
     } finally {
       busy = false;
+      refreshingList = false;
       if (profileRefreshPending) {
         profileRefreshPending = false;
         selection = null;
@@ -658,8 +663,7 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
       void perform(async () => {
         await loadCatalogue(true);
         await loadInstalled();
-        message = catalogue?.error ? "" : "Catalogue checked for updates.";
-      });
+      }, true);
     } else if (name === "prepare") {
       const entry = findEntry(id);
       if (entry) void perform(() => inspect({ kind: "catalogue", entry }));

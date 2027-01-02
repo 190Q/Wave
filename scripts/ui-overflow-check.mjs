@@ -24,6 +24,33 @@ const legacyAndroid = {
   legacyCopy: true,
 };
 
+test("Wave Swell listening and artist charts have matching widths", async (t) => {
+  for (const viewport of [viewports[0], viewports[3], viewports[5]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        await page.clock.setFixedTime(new Date(2026, 5, 15));
+        await invoke(page, "library", "openSwell");
+        await page.locator('[data-swell-period="month"]').click();
+        await page.locator(".swell-sprint-bars").first().waitFor({ state: "attached" });
+        const charts = await page.evaluate(() => {
+          const time = document.querySelector(".swell-time-bars").getBoundingClientRect();
+          return [...document.querySelectorAll(".swell-sprint-bars")].map((bars) => {
+            const artist = bars.getBoundingClientRect();
+            return { left: artist.left - time.left, right: artist.right - time.right, width: time.width };
+          });
+        });
+        assert.ok(charts.length > 0);
+        for (const chart of charts) {
+          assert.ok(chart.width > 0 && Math.abs(chart.left) < 1 && Math.abs(chart.right) < 1, JSON.stringify(chart));
+        }
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("Wave Swell animates navigation and reveals a changed date after loading", async (t) => {
   for (const viewport of [viewports[0], viewports[3]]) {
     await t.test(viewport.name, async () => {

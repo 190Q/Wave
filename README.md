@@ -305,7 +305,7 @@ key as the installed app.
 ## Development
 
 Wave uses TypeScript and the DOM for its interface, with a Rust and Tauri 2
-backend. You need Node.js 20.19+ or 22.12+, npm and Rust stable 1.90 or newer.
+backend. You need Node.js 20.19+ or 22.12+, npm and Rust stable 1.98 or newer.
 Windows also needs Microsoft C++ Build Tools and WebView2. Linux needs
 WebKitGTK 4.1, GTK 3, OpenSSL and the other [Tauri prerequisites](https://tauri.app/start/prerequisites/).
 Android builds also need the Android SDK and NDK.

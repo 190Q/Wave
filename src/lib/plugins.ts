@@ -436,8 +436,10 @@ async function activate(pkg: PluginPackage): Promise<void> {
   running.set(id, active);
   try {
     if (pkg.manifest.backend) {
+      const extension = pkg.manifest.backend.split(".").pop()?.toLowerCase();
+      const language = extension === "lua" ? "lua" : extension === "py" ? "python" : "javascript";
       await invoke("plugin_start", {
-        id, source: decodePluginText(pkg.files[pkg.manifest.backend]), settings: await plugins.getSettings(id),
+        id, source: decodePluginText(pkg.files[pkg.manifest.backend]), settings: await plugins.getSettings(id), language,
       });
     }
     for (const path of pkg.manifest.styles ?? []) {

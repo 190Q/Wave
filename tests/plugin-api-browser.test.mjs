@@ -22,6 +22,8 @@ let cacheDir;
 let packageBytes;
 let nestedPackageBytes;
 let mixedPackageBytes;
+let luaPackageBytes;
+let pythonPackageBytes;
 let requestOpened;
 let requestClosed;
 const pendingResponses = new Set();
@@ -57,12 +59,12 @@ before(async () => {
   const sourceMap = JSON.stringify({
     version: 3, sources: ["src/frontend.ts"], sourcesContent: ["export const fixture = true;"], names: [], mappings: "",
   });
-  const makePackage = async (prefix = "", mixed = false) => {
+  const makePackage = async (prefix = "", mixed = false, backend = "backend.js") => {
     const zip = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false });
     if (prefix) await zip.add(prefix, undefined, { directory: true });
-    await zip.add(`${prefix}manifest.json`, new TextReader(JSON.stringify(manifest)));
+    await zip.add(`${prefix}manifest.json`, new TextReader(JSON.stringify({ ...manifest, backend })));
     await zip.add(`${prefix}frontend.js`, new TextReader(frontend));
-    await zip.add(`${prefix}backend.js`, new TextReader("export function activate() {}"));
+    await zip.add(`${prefix}${backend}`, new TextReader("backend fixture"));
     await zip.add(`${prefix}frontend.js.map`, new TextReader(sourceMap));
     if (mixed) await zip.add("extra.txt", new TextReader("Outside the plugin folder"));
     return Array.from(await zip.close());
@@ -70,6 +72,8 @@ before(async () => {
   packageBytes = await makePackage();
   nestedPackageBytes = await makePackage("plugin/");
   mixedPackageBytes = await makePackage("plugin/", true);
+  luaPackageBytes = await makePackage("", false, "backend.LUA");
+  pythonPackageBytes = await makePackage("", false, "backend.py");
 
   cacheDir = await mkdtemp(path.join(os.tmpdir(), "wave-plugin-api-test-"));
   server = await createTestServer({
@@ -245,6 +249,19 @@ test("a ZIP containing one plugin folder can be installed and enabled", async ()
     assert.match(result.mixedError, /metadata is missing/);
   } finally {
     await context.close();
+  }
+});
+
+test("plugin backend language follows the entry filename", async () => {
+  for (const [bytes, language] of [[packageBytes, "javascript"], [luaPackageBytes, "lua"], [pythonPackageBytes, "python"]]) {
+    const { context, page } = await openFixture(bytes);
+    try {
+      const start = await page.evaluate(() => window.__pluginNative.calls.find((call) => call.command === "plugin_start"));
+      assert.equal(start.args.language, language);
+      assert.equal(start.args.source, "backend fixture");
+    } finally {
+      await context.close();
+    }
   }
 });
 

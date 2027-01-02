@@ -14,6 +14,8 @@ use tauri::{AppHandle, Manager, State};
 
 #[path = "plugin_host_lock.rs"]
 mod plugin_host_lock;
+#[path = "plugin_languages.rs"]
+mod plugin_languages;
 
 const TIMEOUT: Duration = Duration::from_secs(2);
 const STORAGE_LIMIT: usize = 1024 * 1024;
@@ -360,6 +362,15 @@ fn save_changes(context: &mut Context, path: &Path, storage: &Mutex<()>, active:
         .map_err(|error| error.to_string())?
         .to_string(context).map_err(|error| error.to_string())?.to_std_string_escaped();
     let changes: Vec<Vec<Value>> = serde_json::from_str(&changes).map_err(|error| error.to_string())?;
+    apply_changes(changes, path, storage, active)
+}
+
+fn storage_snapshot(path: &Path, storage: &Mutex<()>) -> Result<Map<String, Value>, String> {
+    let _lock = storage.lock().map_err(|error| error.to_string())?;
+    read_storage(path)
+}
+
+fn apply_changes(changes: Vec<Vec<Value>>, path: &Path, storage: &Mutex<()>, active: &AtomicBool) -> Result<(), String> {
     let _lock = storage.lock().map_err(|error| error.to_string())?;
     if !active.load(Ordering::Acquire) { return Err("The plugin backend was stopped.".into()); }
     if changes.is_empty() { return Ok(()); }
@@ -419,15 +430,42 @@ fn dispatch(context: &mut Context, path: &Path, storage: &Mutex<()>, active: &At
     Ok(result)
 }
 
-fn worker(source: String, settings: Map<String, Value>, path: PathBuf, storage: Arc<Mutex<()>>, active: Arc<AtomicBool>, receiver: mpsc::Receiver<Request>, ready: Reply) {
-    let mut context = match start_engine(&source, settings, &path, &storage, &active) {
+enum Backend {
+    JavaScript(Context),
+    Script(plugin_languages::Engine),
+}
+
+fn worker(language: String, source: String, settings: Map<String, Value>, path: PathBuf, storage: Arc<Mutex<()>>, active: Arc<AtomicBool>, receiver: mpsc::Receiver<Request>, ready: Reply) {
+    let start = if language == "javascript" {
+        start_engine(&source, settings, &path, &storage, &active).map(Backend::JavaScript)
+    } else {
+        storage_snapshot(&path, &storage).and_then(|values| {
+            let (engine, changes) = plugin_languages::Engine::start(&language, &source, settings, values, active.clone())?;
+            apply_changes(changes, &path, &storage, &active)?;
+            Ok(Backend::Script(engine))
+        })
+    };
+    let mut backend = match start {
         Ok(context) => { let _ = ready.send(Ok(Value::Null)); context }
         Err(error) => { let _ = ready.send(Err(error)); return; }
     };
     while let Ok(request) = receiver.recv() {
         match request {
             Request::Dispatch { kind, name, payload, reply } => {
-                let result = dispatch(&mut context, &path, &storage, &active, kind, &name, payload);
+                let result = match &mut backend {
+                    Backend::JavaScript(context) => dispatch(context, &path, &storage, &active, kind, &name, payload),
+                    Backend::Script(engine) => {
+                        if !active.load(Ordering::Acquire) {
+                            Err("The plugin backend was stopped.".into())
+                        } else {
+                            storage_snapshot(&path, &storage).and_then(|values| {
+                                let (result, changes) = engine.dispatch(kind, &name, payload, values)?;
+                                apply_changes(changes, &path, &storage, &active)?;
+                                Ok(result)
+                            })
+                        }
+                    }
+                };
                 if let Some(reply) = reply { let _ = reply.send(result); }
             }
             Request::Stop(reply) => {
@@ -435,13 +473,20 @@ fn worker(source: String, settings: Map<String, Value>, path: PathBuf, storage: 
                     let _ = reply.send(Ok(Value::Null));
                     break;
                 }
-                let result = load_storage(&mut context, &path, &storage).and_then(|()| {
-                    let value = context.eval(Source::from_bytes("typeof __waveCleanup === 'function' ? __waveCleanup() : null"))
-                        .map_err(|error| error.to_string())?;
-                    settle(value, &mut context)?;
-                    save_changes(&mut context, &path, &storage, &active)?;
-                    Ok(Value::Null)
-                });
+                let result = match &mut backend {
+                    Backend::JavaScript(context) => load_storage(context, &path, &storage).and_then(|()| {
+                        let value = context.eval(Source::from_bytes("typeof __waveCleanup === 'function' ? __waveCleanup() : null"))
+                            .map_err(|error| error.to_string())?;
+                        settle(value, context)?;
+                        save_changes(context, &path, &storage, &active)?;
+                        Ok(Value::Null)
+                    }),
+                    Backend::Script(engine) => storage_snapshot(&path, &storage).and_then(|values| {
+                        let changes = engine.stop(values)?;
+                        apply_changes(changes, &path, &storage, &active)?;
+                        Ok(Value::Null)
+                    }),
+                };
                 let _ = reply.send(result);
                 break;
             }
@@ -450,10 +495,14 @@ fn worker(source: String, settings: Map<String, Value>, path: PathBuf, storage: 
 }
 
 #[tauri::command(async)]
-pub(crate) fn plugin_start(app: AppHandle, runtime: State<'_, PluginRuntime>, id: String, source: String, settings: Map<String, Value>) -> Result<(), String> {
+pub(crate) fn plugin_start(app: AppHandle, runtime: State<'_, PluginRuntime>, id: String, source: String, settings: Map<String, Value>, language: Option<String>) -> Result<(), String> {
     let held = runtime.host_lock.lock().map_err(|error| error.to_string())?;
     if held.is_none() { return Err("The plugin host is not active.".into()); }
     if source.len() > SOURCE_LIMIT { return Err("The backend entry is too large.".into()); }
+    let language = language.unwrap_or_else(|| "javascript".into());
+    if !["javascript", "lua", "python"].contains(&language.as_str()) {
+        return Err("The plugin backend language is not supported.".into());
+    }
     let path = storage_path(&app, &id)?;
     let (sender, receiver) = mpsc::sync_channel(16);
     let (ready, result) = mpsc::channel();
@@ -464,7 +513,7 @@ pub(crate) fn plugin_start(app: AppHandle, runtime: State<'_, PluginRuntime>, id
     let mut workers = runtime.workers.lock().map_err(|error| error.to_string())?;
     if workers.contains_key(&id) { return Err("The plugin backend is already running.".into()); }
     std::thread::Builder::new().name(format!("plugin-{id}"))
-        .spawn(move || worker(source, settings, path, thread_storage, thread_active, receiver, ready)).map_err(|error| error.to_string())?;
+        .spawn(move || worker(language, source, settings, path, thread_storage, thread_active, receiver, ready)).map_err(|error| error.to_string())?;
     let entry = Worker { sender, active, storage };
     match result.recv_timeout(TIMEOUT) {
         Ok(Ok(_)) => {}
@@ -599,6 +648,77 @@ mod tests {
         assert_eq!(dispatch(&mut first, &path, &storage, &active, "command", "read", Value::Null).unwrap(), json!("hi"));
         assert_eq!(dispatch(&mut second, &path, &storage, &active, "command", "read", Value::Null).unwrap(), json!("hello"));
         assert_eq!(read_storage(&path).unwrap().get("greeting"), Some(&json!("hi")));
+    }
+
+    #[test]
+    fn lua_and_python_backends_share_the_plugin_lifecycle() {
+        let fixtures = [
+            ("lua", r#"
+                return { activate = function(api)
+                    api.storage.set("initial", api.settings.get("greeting"))
+                    api.registerCommand("save", function(payload)
+                        api.storage.set(payload.key, payload.value)
+                        return api.storage.get(payload.key)
+                    end)
+                    api.on("settings", function(payload) api.storage.set("changed", payload.value) end)
+                    api.on("player", function(payload) api.storage.set("playing", payload.playing) end)
+                    api.registerHook("lyrics", function(payload) return api.storage.get(payload.trackId) end)
+                    return function() api.storage.set("cleaned", true) end
+                end }
+            "#),
+            ("python", r#"
+def activate(api):
+    api.storage.set("initial", api.settings.get("greeting"))
+    def save(payload):
+        api.storage.set(payload["key"], payload["value"])
+        return api.storage.get(payload["key"])
+    def setting(payload):
+        api.storage.set("changed", payload["value"])
+    def player(payload):
+        api.storage.set("playing", payload["playing"])
+    def lyrics(payload):
+        return api.storage.get(payload["trackId"])
+    def cleanup():
+        api.storage.set("cleaned", True)
+    api.registerCommand("save", save)
+    api.on("settings", setting)
+    api.on("player", player)
+    api.registerHook("lyrics", lyrics)
+    return cleanup
+            "#),
+        ];
+        for (language, source) in fixtures {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("storage.json");
+            let storage = Arc::new(Mutex::new(()));
+            let active = Arc::new(AtomicBool::new(true));
+            let (sender, receiver) = mpsc::sync_channel(16);
+            let (ready, started) = mpsc::channel();
+            let thread_path = path.clone();
+            let thread_storage = storage.clone();
+            let thread_active = active.clone();
+            let handle = std::thread::spawn(move || worker(
+                language.into(), source.into(), json!({"greeting": "hello"}).as_object().unwrap().clone(),
+                thread_path, thread_storage, thread_active, receiver, ready,
+            ));
+            started.recv_timeout(Duration::from_secs(10)).unwrap().unwrap_or_else(|error| panic!("{language}: {error}"));
+            let worker = Worker { sender, active, storage };
+            assert_eq!(read_storage(&path).unwrap().get("initial"), Some(&json!("hello")), "{language}");
+            let saved = json!({"text": "words", "list": [1, null, false], "empty": {}});
+            assert_eq!(request(&worker, "command", "save", json!({"key": "song", "value": saved}), TIMEOUT).unwrap(), saved, "{language}");
+            assert_eq!(request(&worker, "hook", "lyrics", json!({"trackId": "missing"}), TIMEOUT).unwrap(), Value::Null, "{language}");
+            request(&worker, "setting", "settings", json!({"key": "greeting", "value": "hi"}), TIMEOUT).unwrap();
+            request(&worker, "event", "player", json!({"playing": true}), TIMEOUT).unwrap();
+            let values = read_storage(&path).unwrap();
+            assert_eq!(values.get("song"), Some(&saved), "{language}");
+            assert_eq!(values.get("changed"), Some(&json!("hi")), "{language}");
+            assert_eq!(values.get("playing"), Some(&json!(true)), "{language}");
+            let (reply, stopped) = mpsc::channel();
+            worker.sender.send(Request::Stop(reply)).unwrap();
+            stopped.recv_timeout(TIMEOUT).unwrap().unwrap();
+            handle.join().unwrap();
+            assert_eq!(read_storage(&path).unwrap().get("cleaned"), Some(&json!(true)), "{language}");
+        }
     }
 
     #[test]

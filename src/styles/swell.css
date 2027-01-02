@@ -99,6 +99,7 @@
 .swell-picker-now {
   padding: 0.2rem 0.7rem;
   border: 0;
+  border-radius: 0.5rem;
   background: none;
   color: inherit;
   font: inherit;
@@ -106,8 +107,17 @@
 }
 
 .swell-picker-arrow {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
   font-size: 1.4rem;
   line-height: 1;
+}
+
+.swell-picker-now {
+  justify-self: start;
 }
 
 .swell-picker-now,
@@ -119,11 +129,13 @@
 .swell-picker-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
   gap: 0.3rem;
 }
 
 .swell-picker-cell {
   display: grid;
+  align-content: center;
   gap: 0.1rem;
   min-width: 0;
   padding: 0.45rem 0.2rem;
@@ -144,7 +156,16 @@
 }
 
 .swell-picker-cell.is-on {
-  border-color: var(--text);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.swell-picker-cell.is-on small {
+  color: inherit;
+}
+
+.swell-picker-selection {
+  font-weight: 700;
 }
 
 .swell-picker-panel button:disabled {
@@ -152,14 +173,23 @@
   cursor: default;
 }
 
-:where(:root:not([data-touch="true"])) .swell-picker-panel button:not([data-swell-now]):hover:not(:disabled),
-.swell-picker-panel button:focus-visible {
-  outline: 0.0625rem solid var(--text);
+.swell-picker-panel .swell-picker-cell.is-on:disabled {
+  opacity: 1;
 }
 
-:where(:root:not([data-touch="true"])) .swell-picker-now[data-swell-now]:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
+:where(:root:not([data-touch="true"])) .swell-picker-arrow:hover:not(:disabled),
+:where(:root:not([data-touch="true"])) .swell-picker-now:hover:not(:disabled) {
+  background: var(--raise-strong);
+  color: var(--text);
+}
+
+:where(:root:not([data-touch="true"])) .swell-picker-cell:hover:not(:disabled) {
+  background-image: linear-gradient(var(--raise-strong), var(--raise-strong));
+}
+
+.swell-picker-panel button:focus-visible {
+  outline: 0.125rem solid var(--text);
+  outline-offset: 0.0625rem;
 }
 
 :root.is-reduced-motion .swell-picker,

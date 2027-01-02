@@ -18,6 +18,85 @@ const viewports = [
   { name: "Linux phone small", device: "linuxPhone", width: 320, height: 640 },
 ];
 
+test("Wave Swell picker separates hover from the selected period", async (t) => {
+  for (const viewport of [viewports[0], viewports[3], viewports[5]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: viewport.device !== "desktop" });
+      try {
+        const year = await page.evaluate(() => {
+          const previous = new Date().getFullYear() - 1;
+          const internals = window.__TAURI_INTERNALS__;
+          const invoke = internals.invoke;
+          internals.invoke = (command, args, ...rest) => {
+            const result = invoke(command, args, ...rest);
+            if (command !== "analytics_swell" || args.from !== 0 || args.timeBucket !== "month") return result;
+            return result.then((summary) => ({
+              ...summary,
+              listeningTime: [
+                { key: `${previous}-01`, ms: 3_600_000 },
+                { key: `${previous}-02`, ms: 7_200_000 },
+              ],
+            }));
+          };
+          return previous;
+        });
+
+        await invoke(page, "library", "openSwell");
+        await page.locator('[data-swell-period="month"]').click();
+        await page.locator("[data-swell-picker]").click();
+        const selected = page.locator('.swell-picker-cell[aria-pressed="true"]');
+        await selected.waitFor();
+        assert.equal(await selected.isDisabled(), true);
+        assert.equal(await selected.evaluate((cell) => getComputedStyle(cell).opacity), "1");
+        assert.equal(await selected.locator(".swell-picker-selection").textContent(), "Selected");
+
+        const previous = page.locator('[data-swell-step="-1"]');
+        if (viewport.device === "desktop") {
+          const colour = await previous.evaluate((button) => getComputedStyle(button).backgroundColor);
+          await previous.hover();
+          assert.notEqual(await previous.evaluate((button) => getComputedStyle(button).backgroundColor), colour);
+          assert.equal(await previous.evaluate((button) => getComputedStyle(button).outlineStyle), "none");
+        }
+        await previous.click();
+        const january = page.locator(`[data-swell-year="${year}"][data-swell-month="0"]`);
+        assert.equal(await january.locator("small").textContent(), "1 h");
+        await january.click();
+        await page.locator("[data-swell-picker]").click();
+        await selected.waitFor();
+        assert.equal(await selected.getAttribute("data-swell-month"), "0");
+        assert.deepEqual(await selected.locator("small").allTextContents(), ["Selected"]);
+        assert.equal(await selected.locator(".swell-picker-selection").evaluate((label) => label.scrollWidth <= label.clientWidth), true);
+        await check(page, ".swell-picker-panel");
+
+        if (viewport.device === "desktop") {
+          const february = page.locator(`[data-swell-year="${year}"][data-swell-month="1"]`);
+          await page.mouse.move(0, 0);
+          const background = await february.evaluate((cell) => getComputedStyle(cell).backgroundColor);
+          await february.hover();
+          assert.match(await february.evaluate((cell) => getComputedStyle(cell).backgroundImage), /linear-gradient/);
+          assert.notEqual(await selected.evaluate((cell) => getComputedStyle(cell).backgroundColor), background);
+          assert.equal(await selected.evaluate((cell) => getComputedStyle(cell).backgroundImage), "none");
+          await selected.hover();
+          assert.match(await selected.evaluate((cell) => getComputedStyle(cell).backgroundImage), /linear-gradient/);
+          assert.equal(await selected.locator(".swell-picker-selection").textContent(), "Selected");
+
+          await selected.focus();
+          await page.keyboard.press("Tab");
+          assert.equal(await february.evaluate((button) =>
+            button.matches(":focus-visible") && getComputedStyle(button).outlineStyle === "solid"), true);
+        }
+
+        await page.locator('[data-swell-period="year"]').click();
+        await page.locator("[data-swell-picker]").click();
+        assert.equal(await selected.getAttribute("data-swell-year"), String(year));
+        assert.deepEqual(await selected.locator("small").allTextContents(), ["Selected"]);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("Wave Swell sharing fits on desktop and phones", async (t) => {
   for (const viewport of [viewports[0], viewports[3], viewports[5]]) {
     await t.test(viewport.name, async () => {

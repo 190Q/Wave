@@ -1894,7 +1894,7 @@ function swellPickerHtml(picker: SwellPicker, period: SwellPeriod, at: Date | nu
       const shortDuration = ms >= 3_600_000 ? `${Math.round(ms / 3_600_000)} h` : duration;
       return `<button class="swell-picker-cell${on ? " is-on" : ""}" type="button" data-swell-year="${year}" data-swell-month="${month}"
         aria-label="${escapeHtml(`${fullLabel}, ${duration}`)}" aria-pressed="${on}" style="--heat: ${Math.round(ms / max * 55)}%"${ms > 0 ? "" : " disabled"}>
-        <b>${escapeHtml(label)}</b><small>${escapeHtml(shortDuration)}</small></button>`;
+        <b>${escapeHtml(label)}</b>${on ? '<small class="swell-picker-selection" aria-hidden="true">Selected</small>' : `<small>${escapeHtml(shortDuration)}</small>`}</button>`;
     };
 
     if (period === "year") {

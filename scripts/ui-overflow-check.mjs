@@ -262,6 +262,34 @@ test("Wave Swell picker separates hover from the selected period", async (t) => 
 
         await invoke(page, "library", "openSwell");
         await page.locator('[data-swell-period="month"]').click();
+        if (viewport.device === "desktop") {
+          await page.locator("[data-swell-period]").evaluateAll((buttons) => {
+            for (const button of buttons) button.style.transition = "none";
+          });
+          await page.mouse.move(0, 0);
+          const month = page.locator('[data-swell-period="month"]');
+          const selectedColour = await month.evaluate((button) => getComputedStyle(button).backgroundColor);
+          await month.hover();
+          assert.equal(await month.evaluate((button) => getComputedStyle(button).backgroundColor), selectedColour);
+
+          const grey = await page.evaluate(() => {
+            const sample = document.createElement("span");
+            sample.style.background = "var(--raise-strong)";
+            document.querySelector(".swell-periods").append(sample);
+            const colour = getComputedStyle(sample).backgroundColor;
+            sample.remove();
+            return colour;
+          });
+          for (const period of ["year", "all"]) {
+            const button = page.locator(`[data-swell-period="${period}"]`);
+            await page.mouse.move(0, 0);
+            const colour = await button.evaluate((element) => getComputedStyle(element).backgroundColor);
+            await button.hover();
+            const hovered = await button.evaluate((element) => getComputedStyle(element).backgroundColor);
+            assert.notEqual(hovered, colour);
+            assert.notEqual(hovered, grey);
+          }
+        }
         await page.locator("[data-swell-picker]").click();
         const selected = page.locator('.swell-picker-cell[aria-pressed="true"]');
         await selected.waitFor();
@@ -285,9 +313,19 @@ test("Wave Swell picker separates hover from the selected period", async (t) => 
         assert.equal(await selected.getAttribute("data-swell-month"), "0");
         assert.deepEqual(await selected.locator("small").allTextContents(), ["Selected"]);
         assert.equal(await selected.locator(".swell-picker-selection").evaluate((label) => label.scrollWidth <= label.clientWidth), true);
+        const back = page.locator("[data-swell-now]");
+        assert.equal(await back.evaluate((button) => {
+          const buttonBounds = button.getBoundingClientRect();
+          const panelBounds = button.parentElement.getBoundingClientRect();
+          return Math.abs(buttonBounds.left + buttonBounds.width / 2 - panelBounds.left - panelBounds.width / 2) < 1;
+        }), true);
         await check(page, ".swell-picker-panel");
 
         if (viewport.device === "desktop") {
+          await back.hover();
+          assert.equal(await back.evaluate((button) => getComputedStyle(button).textDecorationLine), "underline");
+          assert.equal(await back.evaluate((button) => getComputedStyle(button).backgroundColor), "rgba(0, 0, 0, 0)");
+
           const february = page.locator(`[data-swell-year="${year}"][data-swell-month="1"]`);
           await page.mouse.move(0, 0);
           const background = await february.evaluate((cell) => getComputedStyle(cell).backgroundColor);

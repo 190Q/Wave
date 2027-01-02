@@ -74,6 +74,14 @@
   gap: 0.35rem;
 }
 
+:where(:root:not([data-touch="true"])) .swell-periods [data-swell-period]:hover:not(:disabled):not(.is-on) {
+  background: color-mix(in srgb, var(--accent) 40%, var(--raise-strong));
+}
+
+:where(:root:not([data-touch="true"])) .swell-periods [data-swell-period].is-on:hover:not(:disabled) {
+  background: var(--accent);
+}
+
 .swell-picker-trigger {
   display: inline-flex;
   align-items: center;
@@ -172,6 +180,10 @@
   justify-self: start;
 }
 
+.swell-picker-now[data-swell-now] {
+  justify-self: center;
+}
+
 .swell-picker-now,
 .swell-picker-message {
   color: var(--muted);
@@ -231,9 +243,14 @@
 }
 
 :where(:root:not([data-touch="true"])) .swell-picker-arrow:hover:not(:disabled),
-:where(:root:not([data-touch="true"])) .swell-picker-now:hover:not(:disabled) {
+:where(:root:not([data-touch="true"])) .swell-picker-now:not([data-swell-now]):hover:not(:disabled) {
   background: var(--raise-strong);
   color: var(--text);
+}
+
+:where(:root:not([data-touch="true"])) .swell-picker-now[data-swell-now]:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
 }
 
 :where(:root:not([data-touch="true"])) .swell-picker-cell:hover:not(:disabled) {

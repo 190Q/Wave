@@ -522,6 +522,109 @@ test("Wave Swell sharing fits on desktop and phones", async (t) => {
   }
 });
 
+test("context sharing opens beside its menu on hover and click", async (t) => {
+  await t.test("desktop", async () => {
+    const { context, page } = await openApp(viewports[0]);
+    try {
+      const openSong = async (x) => page.evaluate(async (x) => {
+        const { getState } = await import("/src/lib/state.ts");
+        const { openTrackMenu } = await import("/src/ui/library.ts");
+        openTrackMenu(document.querySelector("#like"), null, [getState().tracks[0].id], { x, y: 150 });
+      }, x);
+      await openSong(150);
+      let main = page.locator(".menu:not(.menu-submenu):visible");
+      let share = main.getByRole("menuitem", { name: "Share" });
+      await share.hover();
+      let submenu = page.locator(".menu-submenu:visible");
+      await submenu.waitFor();
+      assert.equal(await share.getAttribute("aria-expanded"), "true");
+      assert.ok((await submenu.boundingBox()).x >= (await main.boundingBox()).x + (await main.boundingBox()).width - 2);
+      assert.equal(await submenu.getByRole("menuitem", { name: /^Song details/ }).count(), 1);
+      await page.evaluate(() => { window.__shareSubmenu = document.querySelector(".menu-submenu"); });
+      await share.click();
+      assert.equal(await page.evaluate(() => window.__shareSubmenu === document.querySelector(".menu-submenu")), true);
+      await submenu.getByRole("menuitem", { name: /^Song details/ }).click();
+      assert.equal(await page.locator(".menu:visible").count(), 0);
+
+      await page.mouse.move(0, 0);
+      await openSong(1100);
+      main = page.locator(".menu:not(.menu-submenu):visible");
+      share = main.getByRole("menuitem", { name: "Share" });
+      await share.evaluate((button) => button.click());
+      submenu = page.locator(".menu-submenu:visible");
+      await submenu.waitFor();
+      const parentBounds = await main.boundingBox();
+      const childBounds = await submenu.boundingBox();
+      assert.ok(childBounds.x >= 0 && childBounds.x + childBounds.width <= viewports[0].width);
+      assert.ok(childBounds.x + childBounds.width <= parentBounds.x + 2);
+      await page.keyboard.press("Escape");
+      assert.equal(await submenu.count(), 0);
+      assert.equal(await main.count(), 1);
+      await page.keyboard.press("Escape");
+      assert.equal(await main.count(), 0);
+
+      await openSong(150);
+      main = page.locator(".menu:not(.menu-submenu):visible");
+      const labels = await main.getByRole("menuitem").allTextContents();
+      const index = labels.findIndex((label) => label.trim() === "Share");
+      for (let step = 0; step <= index; step += 1) await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("ArrowRight");
+      assert.equal(await page.locator(".menu-submenu .menu-item:focus").count(), 1);
+      await page.keyboard.press("Enter");
+      assert.equal(await page.locator(".menu:visible").count(), 0);
+
+      await page.setViewportSize({ width: 720, height: 360 });
+      await page.mouse.move(0, 0);
+      await openSong(260);
+      main = page.locator(".menu:not(.menu-submenu):visible");
+      await main.getByRole("menuitem", { name: "Share" }).hover();
+      submenu = page.locator(".menu-submenu:visible");
+      const compactParent = await main.boundingBox();
+      const compactChild = await submenu.boundingBox();
+      assert.ok(compactChild.x >= 0 && compactChild.x + compactChild.width <= 720);
+      assert.ok(compactChild.y >= 0 && compactChild.y + compactChild.height <= 360);
+      assert.ok(compactChild.x + compactChild.width <= compactParent.x + 2 ||
+        compactChild.x >= compactParent.x + compactParent.width - 2);
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      await page.setViewportSize({ width: viewports[0].width, height: viewports[0].height });
+
+      await page.locator("#library-open").click();
+      await page.locator('#library-rows [data-collection="all"]').click({ button: "right" });
+      main = page.locator(".menu:not(.menu-submenu):visible");
+      await main.getByRole("menuitem", { name: "Share" }).hover();
+      submenu = page.locator(".menu-submenu:visible");
+      assert.equal(await submenu.getByRole("menuitem", { name: /^Plain text/ }).count(), 1);
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      await page.locator('#library-rows [data-collection="swell"]').click({ button: "right" });
+      main = page.locator(".menu:not(.menu-submenu):visible");
+      await main.getByRole("menuitem", { name: "Share" }).hover();
+      submenu = page.locator(".menu-submenu:visible");
+      assert.deepEqual(await submenu.getByRole("menuitem").allTextContents(), ["This month", "This year", "All time"]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  await t.test("phone", async () => {
+    const { context, page } = await openApp({ ...viewports[3], hasTouch: true });
+    try {
+      await page.evaluate(async () => {
+        const { getState } = await import("/src/lib/state.ts");
+        const { openTrackMenu } = await import("/src/ui/library.ts");
+        openTrackMenu(document.querySelector("#like"), null, [getState().tracks[0].id], { x: 20, y: 20 });
+      });
+      await page.locator(".menu.is-phone-sheet:visible").getByRole("menuitem", { name: "Share" }).click();
+      const menu = page.locator(".menu.is-phone-sheet:visible");
+      assert.equal(await menu.getByRole("menuitem", { name: /^Song details/ }).count(), 1);
+      assert.equal(await page.locator(".menu-submenu").count(), 0);
+    } finally {
+      await context.close();
+    }
+  });
+});
+
 test("collection sharing fits and confirms copying on desktop and phones", async (t) => {
   for (const viewport of [viewports[0], viewports[3], legacyAndroid, viewports[5]]) {
     await t.test(viewport.name, async () => {

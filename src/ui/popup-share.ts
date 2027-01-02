@@ -10,7 +10,12 @@ let preparing = false;
 export function openShare(anchor: HTMLElement, id: string): void {
   const collection = collectionById(id);
   if (!collection || collection.entries.length === 0) return;
+  openMenu(anchor, collectionShareItems(id), undefined, { fitViewport: true, phoneSheet: true, title: `Share "${collection.name}"` });
+}
 
+export function collectionShareItems(id: string): MenuItem[] {
+  const collection = collectionById(id);
+  if (!collection || collection.entries.length === 0) return [];
   const tooMany = collection.entries.length > 10_000;
   const items: MenuItem[] = [
     {
@@ -34,7 +39,7 @@ export function openShare(anchor: HTMLElement, id: string): void {
       action: () => void shareText(id, false),
     });
   }
-  openMenu(anchor, items, undefined, { fitViewport: true, phoneSheet: true, title: `Share "${collection.name}"` });
+  return items;
 }
 
 async function shareText(id: string, share: boolean): Promise<void> {

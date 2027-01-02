@@ -17,11 +17,48 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class ShareTest {
+  @Test
+  fun opusAudioIsRenderedWithTheSelectedCut() {
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val context = instrumentation.targetContext
+    val directory = File(context.cacheDir, "wave-shares/cut-test").apply { mkdirs() }
+    val source = File(directory, "source.ogg")
+    val original = File(directory, "original.wav")
+    val edited = File(directory, "edited.wav")
+    try {
+      instrumentation.context.assets.open("import-opus.ogg").use { input ->
+        source.outputStream().use { output -> input.copyTo(output) }
+      }
+      val cut = ShareAudioCut().apply { startMs = 20; endMs = 60 }
+      renderSharedAudio(context, source.path, original, emptyList())
+      renderSharedAudio(context, source.path, edited, listOf(cut))
+      val originalBytes = original.readBytes()
+      val editedBytes = edited.readBytes()
+      val header = ByteBuffer.wrap(originalBytes).order(ByteOrder.LITTLE_ENDIAN)
+      val channels = header.getShort(22).toInt()
+      val rate = header.getInt(24)
+      val bytesPerFrame = header.getShort(32).toInt()
+      assertTrue(channels > 0 && rate > 0)
+      val start = 44 + rate * 20 / 1000 * bytesPerFrame
+      val end = 44 + rate * 60 / 1000 * bytesPerFrame
+      assertEquals(originalBytes.size - (end - start), editedBytes.size)
+      assertTrue(originalBytes.copyOfRange(44, start).contentEquals(editedBytes.copyOfRange(44, start)))
+      assertTrue(originalBytes.copyOfRange(end, originalBytes.size).contentEquals(editedBytes.copyOfRange(start, editedBytes.size)))
+    } finally {
+      source.delete()
+      original.delete()
+      edited.delete()
+      directory.delete()
+    }
+  }
+
   @Test
   fun textUsesAnAndroidSendIntent() {
     val intent = shareTextIntent("Playlist\n1 song\n\n1. Artist - Song")
@@ -43,6 +80,11 @@ class ShareTest {
     assertEquals("application/octet-stream", analytics.type)
     assertEquals(uri, analytics.clipData?.getItemAt(0)?.uri)
     assertTrue(analytics.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+
+    val audio = shareFileIntent(uri, "m4a")
+    assertEquals("audio/mp4", audio.type)
+    assertEquals(uri, audio.clipData?.getItemAt(0)?.uri)
+    assertTrue(audio.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
   }
 
   @Test

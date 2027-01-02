@@ -58,6 +58,7 @@ mod search;
 #[cfg(target_os = "android")]
 mod share;
 mod song_editor;
+mod song_share;
 mod source;
 mod spotify;
 mod spotify_import;
@@ -592,6 +593,7 @@ pub fn run() {
             song_editor::save_song_edit,
             song_editor::load_editor_cuts,
             song_editor::cleanup_edited_audio,
+            song_share::export_song_audio,
             #[cfg(desktop)]
             song_editor::editor_waveform,
             library::library_info,
@@ -619,6 +621,8 @@ pub fn run() {
             share::share_text,
             #[cfg(target_os = "android")]
             share::share_wavelist,
+            #[cfg(target_os = "android")]
+            share::share_song_audio,
             #[cfg(target_os = "android")]
             share::share_analytics_window,
             #[cfg(target_os = "android")]

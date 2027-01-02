@@ -21,6 +21,13 @@ struct File<'a> {
     path: &'a str,
 }
 
+#[derive(Serialize)]
+struct RenderAudio<'a> {
+    source: &'a str,
+    target: &'a str,
+    cuts: &'a [crate::catalog::AudioCut],
+}
+
 pub fn init() -> TauriPlugin<Wry> {
     Builder::new("wave-share")
         .setup(|app, api| {
@@ -67,6 +74,39 @@ pub async fn share_wavelist(
         let _ = dir.keep();
         Ok(())
     }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn share_song_audio(app: AppHandle, track_id: String) -> Result<(), String> {
+    let work = crate::profiles::Work::try_start()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _work = work;
+        let root = app.path().app_cache_dir().map_err(|error| error.to_string())?.join("wave-shares");
+        fs::create_dir_all(&root).map_err(|error| format!("Could not prepare the share: {error}"))?;
+        clean_old_shares(&root);
+        let dir = tempfile::Builder::new().prefix("song-").tempdir_in(&root)
+            .map_err(|error| format!("Could not prepare the share: {error}"))?;
+        let path = crate::song_share::export_to_directory(
+            &app, &app.state::<crate::catalog::Catalog>(), &track_id, dir.path(),
+        )?;
+        let path = path.to_string_lossy();
+        app.state::<AndroidShare>().0.run_mobile_plugin::<serde_json::Value>("shareFile", File { path: &path })
+            .map_err(|error| error.to_string())?;
+        let _ = dir.keep();
+        Ok(())
+    }).await.map_err(|error| error.to_string())?
+}
+
+pub(crate) fn render_song_audio(
+    app: &AppHandle,
+    source: &str,
+    target: &Path,
+    cuts: &[crate::catalog::AudioCut],
+) -> Result<(), String> {
+    let target = target.to_string_lossy();
+    app.state::<AndroidShare>().0.run_mobile_plugin::<serde_json::Value>(
+        "renderAudio", RenderAudio { source, target: &target, cuts },
+    ).map(|_| ()).map_err(|error| error.to_string())
 }
 
 #[tauri::command]

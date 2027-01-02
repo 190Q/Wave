@@ -148,6 +148,27 @@
   background: var(--raise-strong);
 }
 
+.menu-item.has-submenu {
+  position: relative;
+  padding-right: 2rem;
+}
+
+.menu-item.has-submenu::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0.9rem;
+  width: 0.4rem;
+  height: 0.4rem;
+  border-top: 0.1rem solid currentColor;
+  border-right: 0.1rem solid currentColor;
+  transform: translateY(-50%) rotate(45deg);
+}
+
+.menu-item.has-submenu[aria-expanded="true"] {
+  background: var(--raise);
+}
+
 .menu-item.is-danger {
   margin-top: 0.3rem;
   border-top: 0.0625rem solid rgb(255 255 255 / 0.1);

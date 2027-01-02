@@ -545,7 +545,7 @@ fn current_lyrics(root: &Path, row: &TrackRow) -> Option<String> {
     fs::read_to_string(path).ok().filter(|text| !text.trim().is_empty())
 }
 
-fn preserve_tags(original: &Path, target: &Path, row: &TrackRow) -> Result<(), String> {
+pub(crate) fn preserve_tags(original: &Path, target: &Path, row: &TrackRow) -> Result<(), String> {
     let old = editor_audio_tags(original).map_err(|e| format!("Could not read the song tags: {e}"))?;
     let file = editor_audio_tags(target).map_err(|e| format!("Could not read the new audio: {e}"))?;
     let tag_type = file.file_type().primary_tag_type();

@@ -1,7 +1,31 @@
 import type { Collection, PendingTrack, Track } from "../types";
-import { plural, songCount } from "./format";
+import { formatDuration, plural, songCount } from "./format";
 
 export const ANDROID_SHARE_TEXT_LIMIT = 200_000;
+
+export function trackYoutubeLink(track: Track): string | null {
+  const id = track.youtubeId;
+  return id && /^[a-zA-Z0-9_-]{11}$/.test(id) ? `https://www.youtube.com/watch?v=${id}` : null;
+}
+
+export function trackText(track: Track): string {
+  const fields: [string, string | number | null | undefined][] = [
+    ["Title", track.title],
+    ["Artist", track.artist],
+    ["Album", track.album],
+    ["Album artist", track.albumArtist],
+    ["Year", track.year],
+    ["Genre", track.genre],
+    ["Track", track.trackNo],
+    ["Disc", track.discNo],
+    ["Duration", track.durationMs > 0 ? formatDuration(track.durationMs) : null],
+    ["YouTube", trackYoutubeLink(track)],
+  ];
+  return fields
+    .filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== "")
+    .map(([label, value]) => `${label}: ${clean(String(value))}`)
+    .join("\n");
+}
 
 export function collectionText(
   collection: Collection,

@@ -78,6 +78,7 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    sourceSets.getByName("androidTest").assets.srcDir("../../../../tests/fixtures")
 }
 
 kotlin {

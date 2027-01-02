@@ -4,6 +4,7 @@ import { mediaTypeOf } from "../lib/audiobook-identification";
 import { COLLECTION_FILTERS, filterCollections, isCollectionVisible, isPinned, isUnknownCollection, playlistGenres, visibleCollections } from "../lib/collections";
 import { device, isTouch } from "../lib/device";
 import { escapeHtml, formatDuration, formatTotalDuration, plural, songCount } from "../lib/format";
+import { withProfileWork } from "../lib/ipc";
 import { SKELETON_PREVIEW } from "../lib/loading-preview";
 import { bounce } from "../lib/motion";
 import { trackPluginActions } from "../lib/plugins";
@@ -27,6 +28,7 @@ import {
   renamePlaylist,
   reorderPlaylist,
   setFilter,
+  setNotice,
   setQuery,
   setSort,
   setTracksLiked,
@@ -77,8 +79,9 @@ import { fillIcons } from "./icons";
 import { highlightHtml } from "./highlight";
 import { openImport } from "./modal-import";
 import { openMenu, type MenuItem, type MenuPoint } from "./popup-menu";
-import { openShare } from "./popup-share";
+import { collectionShareItems, openShare } from "./popup-share";
 import { openSwellShare } from "./popup-swell-share";
+import { openTrackShare, trackShareItems } from "./popup-track-share";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { paintMovingHighlight } from "./moving-highlight";
 import { animateSwellSwap, animateSwellWash, clearSwellSwap, dropSwellPicker, snapshotSwell, type SwellTransition } from "./swell-motion";
@@ -514,6 +517,30 @@ export function mountLibrary(): void {
   };
 
   const showCollectionMenu = (anchor: HTMLElement, id: string, at?: MenuPoint): void => {
+    if (id === SWELL_ID) {
+      const periods = (): MenuItem[] => SWELL_PERIODS.map((period) => ({
+        label: swellPeriodLabel(period),
+        action: () => {
+          void withProfileWork(async () => {
+            if (!getState().settings.analyticsEnabled) return;
+            const summary = await loadSwellPeriod(period);
+            if (anchor.isConnected && getState().settings.analyticsEnabled) openSwellShare(anchor, period, summary);
+          }).catch((error: unknown) => {
+            setNotice(`Could not share Wave Swell: ${error instanceof Error ? error.message : String(error)}`, true);
+          });
+        },
+      }));
+      openMenu(anchor, [
+        { label: "Open Wave Swell", action: () => openEntry(SWELL_ID) },
+        {
+          label: "Share",
+          disabled: !getState().settings.analyticsEnabled,
+          action: () => openMenu(anchor, periods(), undefined, { fitViewport: true, phoneSheet: true, title: "Choose a period" }),
+          submenu: periods,
+        },
+      ], at, { fitViewport: true, phoneSheet: true, title: SWELL_NAME });
+      return;
+    }
     openCollectionMenu(anchor, id, () => {
       renaming = id;
       creating = false;
@@ -854,7 +881,7 @@ export function mountLibrary(): void {
     if (!row || !trackId || !openCollectionId) {
       const entry = !openCollectionId ? target.closest<HTMLElement>("[data-collection]") : null;
       const id = entry?.dataset.collection;
-      if (entry && id && collectionById(id)) {
+      if (entry && id && (id === SWELL_ID || collectionById(id))) {
         event.preventDefault();
         showCollectionMenu(entry, id, { x: event.clientX, y: event.clientY });
       }
@@ -1534,7 +1561,6 @@ function syncLikes(root: ParentNode, state: AppState): void {
 
 /** One collection's row, which is what a windowed list draws. */
 function entryRowHtml(state: AppState, collection: Collection, activeId: string | null): string {
-  const editable = isEditable(collection);
   const active = state.query.trim() !== "" && collection.id === activeId;
   const snapshot = player.snapshot();
   const playing = snapshot.playing && snapshot.sourceId === collection.id;
@@ -1549,7 +1575,7 @@ function entryRowHtml(state: AppState, collection: Collection, activeId: string 
           <span class="crate-name">${highlightHtml(collection.name, state.query, state.settings.searchAlgorithm)}</span>
           <span class="crate-sub">${escapeHtml(collection.subtitle)}</span>
         </span>
-        ${editable ? `<button class="row-more" type="button" data-menu="${escapeHtml(collection.id)}" aria-label="Playlist actions for ${escapeHtml(collection.name)}">...</button>` : ""}
+        <button class="row-more" type="button" data-menu="${escapeHtml(collection.id)}" aria-label="Actions for ${escapeHtml(collection.name)}">...</button>
       </div>`;
 }
 
@@ -1727,9 +1753,7 @@ function pendingRowHtml(pending: PendingTrack, index: number): string {
 /** The detail header's buttons: Play and Shuffle, or Download while songs are pending. */
 function detailActions(collection: Collection, pendingCount: number): string {
   const id = escapeHtml(collection.id);
-  const menu = isEditable(collection)
-    ? `<button class="pill icon-only" type="button" data-menu="${id}" aria-label="Playlist actions">...</button>`
-    : "";
+  const menu = `<button class="pill icon-only" type="button" data-menu="${id}" aria-label="Collection actions">...</button>`;
   const share = `<button class="pill icon-only" type="button" data-share="${id}" aria-label="Share ${escapeHtml(collection.name)}" title="${collection.entries.length ? "Share" : "Nothing to share"}"${collection.entries.length ? "" : " disabled"}>
               <span class="btn-icon" data-icon="share"></span>
             </button>`;
@@ -1819,6 +1843,7 @@ function swellEntryHtml(): string {
         <span class="crate-name">${escapeHtml(SWELL_NAME)}</span>
         <span class="crate-sub">Your listening, in numbers</span>
       </span>
+      <button class="row-more" type="button" data-menu="${SWELL_ID}" aria-label="Actions for Wave Swell">...</button>
     </div>`;
 }
 
@@ -2398,19 +2423,26 @@ export function openTrackMenu(
     items.push(...trackPluginActions(trackIds));
   }
 
-  if (everyHeld) {
-    items.push({
-      label: many ? `Delete ${count} from the library` : "Delete song",
-      danger: true,
-      action: () => void removeTracks(trackIds),
-    });
-  }
-
   if (touch?.selectAll) {
     items.push({ label: "Select all", action: touch.selectAll });
     if (touch.clear) {
       items.push({ label: "Clear selection", action: touch.clear });
     }
+  }
+
+  if (everyHeld) {
+    if (!many) {
+      items.push({
+        label: "Share",
+        action: () => openTrackShare(row, trackIds[0]),
+        submenu: () => trackShareItems(trackIds[0]),
+      });
+    }
+    items.push({
+      label: many ? `Delete ${count} from the library` : "Delete song",
+      danger: true,
+      action: () => void removeTracks(trackIds),
+    });
   }
 
   openMenu(row, items, at, { fitViewport: true, phoneSheet: true });
@@ -2550,10 +2582,16 @@ function openCollectionMenu(anchor: HTMLElement, id: string, onRename: () => voi
     items.push({ label: "Shuffle", disabled: collection.trackIds.length === 0, action: () => shuffleCollection(id) });
   }
   if (isEditable(collection)) {
-    items.push(
-      { label: "Rename", action: onRename },
-      { label: "Delete playlist", danger: true, action: () => void removePlaylist(id) },
-    );
+    items.push({ label: "Rename", action: onRename });
+  }
+  items.push({
+    label: "Share",
+    disabled: collection.entries.length === 0,
+    action: () => openShare(anchor, id),
+    submenu: () => collectionShareItems(id),
+  });
+  if (isEditable(collection)) {
+    items.push({ label: "Delete playlist", danger: true, action: () => void removePlaylist(id) });
   }
   openMenu(anchor, items, at, { fitViewport: true, phoneSheet: true });
 }

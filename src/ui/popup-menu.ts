@@ -9,6 +9,7 @@ export interface MenuItem {
   action: () => void;
   icon?: IconName;
   hint?: string;
+  submenu?: () => MenuItem[];
   /** Rendered in the warning colour, for destructive entries. */
   danger?: boolean;
   disabled?: boolean;
@@ -44,33 +45,8 @@ export function openMenu(
   menu.className = items.some((item) => !!item.hint) ? "menu has-hints" : "menu";
   menu.setAttribute("role", "menu");
   const phoneSheet = device() !== "desktop" && (options?.phoneSheet === true || !anchor.closest("#sheet"));
-  menu.innerHTML = (options?.title ? `<p class="menu-title">${escapeHtml(options.title)}</p>` : "") + items
-    .map((item, index) => {
-      const classes = ["menu-item"];
-      if (item.danger) {
-        classes.push("is-danger");
-      }
-      if (item.active) {
-        classes.push("is-active");
-      }
-      const picker = phoneSheet && options?.picker;
-      const icon = phoneSheet && item.icon ? `<span class="menu-item-icon" aria-hidden="true">${iconMarkup(item.icon)}</span>` : "";
-      const text = item.hint
-        ? `<span class="menu-item-text"><span>${escapeHtml(item.label)}</span><span class="menu-item-hint">${escapeHtml(item.hint)}</span></span>`
-        : escapeHtml(item.label);
-      return `<button type="button" role="${picker ? "menuitemradio" : "menuitem"}" class="${classes.join(" ")}" data-index="${index}"${picker ? ` aria-checked="${item.active === true}"` : ""}${item.disabled ? " disabled" : ""}>${icon}${text}</button>`;
-    })
-    .join("");
-
-  menu.addEventListener("click", (event) => {
-    const button = (event.target as HTMLElement).closest<HTMLElement>(".menu-item");
-    if (!button || button.hasAttribute("disabled")) {
-      return;
-    }
-    const item = items[Number(button.dataset.index)];
-    closeMenu();
-    item?.action();
-  });
+  menu.innerHTML = (options?.title ? `<p class="menu-title">${escapeHtml(options.title)}</p>` : "")
+    + menuItemsHtml(items, phoneSheet, options?.picker === true);
 
   const host = anchor.closest<HTMLDialogElement>("dialog[open]") ?? document.body;
   host.appendChild(menu);
@@ -80,9 +56,91 @@ export function openMenu(
     scrim = openMenuSheet(menu, host, options?.picker === true, closeMenu);
   }
 
+  let submenu: HTMLElement | null = null;
+  let submenuParent: HTMLElement | null = null;
+  let inSubmenu = false;
+  let submenuActive = -1;
+
+  const closeSubmenu = (): void => {
+    submenuParent?.setAttribute("aria-expanded", "false");
+    submenuParent?.removeAttribute("aria-controls");
+    submenu?.remove();
+    submenu = null;
+    submenuParent = null;
+    inSubmenu = false;
+    submenuActive = -1;
+  };
+
+  const showSubmenu = (button: HTMLElement, item: MenuItem): void => {
+    if (!item.submenu || button.hasAttribute("disabled")) return;
+    if (submenuParent === button && submenu) return;
+    closeSubmenu();
+    const children = item.submenu();
+    if (children.length === 0) return;
+    const child = document.createElement("div");
+    child.className = children.some((entry) => !!entry.hint) ? "menu menu-submenu has-hints" : "menu menu-submenu";
+    child.id = "wave-context-submenu";
+    child.setAttribute("role", "menu");
+    child.setAttribute("aria-label", item.label);
+    child.innerHTML = menuItemsHtml(children, false, false);
+    child.addEventListener("focusin", (event) => {
+      const selected = (event.target as HTMLElement).closest<HTMLButtonElement>(".menu-item:not([disabled])");
+      const buttons = Array.from(child.querySelectorAll<HTMLButtonElement>(".menu-item:not([disabled])"));
+      const index = selected ? buttons.indexOf(selected) : -1;
+      if (index < 0) return;
+      inSubmenu = true;
+      submenuActive = index;
+      buttons.forEach((button, position) => button.classList.toggle("is-highlighted", position === index));
+    });
+    child.addEventListener("click", (event) => {
+      const selected = (event.target as HTMLElement).closest<HTMLElement>(".menu-item");
+      if (!selected || selected.hasAttribute("disabled")) return;
+      const action = children[Number(selected.dataset.index)]?.action;
+      closeMenu();
+      action?.();
+    });
+    host.appendChild(child);
+    submenu = child;
+    submenuParent = button;
+    button.setAttribute("aria-expanded", "true");
+    button.setAttribute("aria-controls", child.id);
+    positionSubmenu(child, menu, button, anchor);
+  };
+
+  const focusSubmenu = (): void => {
+    const first = submenu?.querySelector<HTMLButtonElement>(".menu-item:not([disabled])");
+    if (!first) return;
+    inSubmenu = true;
+    submenuActive = 0;
+    first.classList.add("is-highlighted");
+    first.focus();
+  };
+
+  menu.addEventListener("click", (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLElement>(".menu-item");
+    if (!button || button.hasAttribute("disabled")) return;
+    const item = items[Number(button.dataset.index)];
+    if (!phoneSheet && item?.submenu) {
+      showSubmenu(button, item);
+      if ((event as MouseEvent).detail === 0) focusSubmenu();
+      return;
+    }
+    closeMenu();
+    item?.action();
+  });
+
+  menu.addEventListener("pointerover", (event) => {
+    if (phoneSheet || (event as PointerEvent).pointerType === "touch") return;
+    const button = (event.target as HTMLElement).closest<HTMLElement>(".menu-item");
+    if (!button) return;
+    const item = items[Number(button.dataset.index)];
+    if (item?.submenu && !item.disabled) showSubmenu(button, item);
+    else closeSubmenu();
+  });
+
   const onOutsidePress = (event: Event) => {
     if (document.documentElement.classList.contains("is-mini-player")) return;
-    if (!event.defaultPrevented && !menu.contains(event.target as Node)) {
+    if (!event.defaultPrevented && !menu.contains(event.target as Node) && !submenu?.contains(event.target as Node)) {
       closeMenu();
     }
   };
@@ -98,11 +156,52 @@ export function openMenu(
     });
   };
 
+  menu.addEventListener("focusin", (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>(".menu-item:not([disabled])");
+    const index = button ? buttons.indexOf(button) : -1;
+    if (index >= 0) highlight(index);
+  });
+
   const onKeyDown = (event: KeyboardEvent) => {
     if (document.documentElement.classList.contains("is-mini-player")) return;
     if (event.key === "Escape") {
       event.stopPropagation();
+      if (submenu) {
+        const parent = submenuParent;
+        closeSubmenu();
+        parent?.focus();
+        return;
+      }
       closeMenu();
+      return;
+    }
+
+    if (event.key === "ArrowLeft" && inSubmenu) {
+      event.preventDefault();
+      event.stopPropagation();
+      const parent = submenuParent;
+      closeSubmenu();
+      parent?.focus();
+      return;
+    }
+
+    if ((event.key === "ArrowRight" || event.key === "Enter") && !phoneSheet && !inSubmenu && active >= 0) {
+      const button = buttons[active];
+      const item = items[Number(button.dataset.index)];
+      if (item?.submenu) {
+        event.preventDefault();
+        event.stopPropagation();
+        showSubmenu(button, item);
+        focusSubmenu();
+        return;
+      }
+    }
+
+    if (event.key === "Enter" && inSubmenu && submenu && submenuActive >= 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      const children = Array.from(submenu.querySelectorAll<HTMLButtonElement>(".menu-item:not([disabled])"));
+      children[submenuActive]?.click();
       return;
     }
 
@@ -112,6 +211,18 @@ export function openMenu(
 
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       const down = event.key === "ArrowDown";
+      if (inSubmenu && submenu) {
+        const children = Array.from(submenu.querySelectorAll<HTMLButtonElement>(".menu-item:not([disabled])"));
+        if (children.length === 0) return;
+        submenuActive = Math.max(0, Math.min(children.length - 1, submenuActive === -1
+          ? down ? 0 : children.length - 1
+          : submenuActive + (down ? 1 : -1)));
+        children.forEach((button, index) => button.classList.toggle("is-highlighted", index === submenuActive));
+        children[submenuActive].focus();
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       // The first press picks an end, so nothing has to be highlighted first.
       const next = active === -1 ? (down ? 0 : buttons.length - 1) : active + (down ? 1 : -1);
       // Kept from the window handler, which would step the volume instead.
@@ -133,10 +244,13 @@ export function openMenu(
   const onRestore = () => {
     if (!phoneSheet && menu.isConnected && anchor.isConnected) {
       position(menu, anchor, at, options?.fitViewport === true);
+      if (submenu && submenuParent) positionSubmenu(submenu, menu, submenuParent, anchor);
     }
   };
 
   const onScroll = (event: Event) => {
+    if (submenu?.contains(event.target as Node)) return;
+    if (submenu && menu.contains(event.target as Node)) closeSubmenu();
     if (!document.documentElement.classList.contains("is-mini-player") &&
         !phoneSheet && !menu.contains(event.target as Node)) {
       closeMenu();
@@ -154,6 +268,7 @@ export function openMenu(
   window.addEventListener("wave-mini-player-restored", onRestore);
 
   dismiss = () => {
+    closeSubmenu();
     if (pointerTimer !== null) window.clearTimeout(pointerTimer);
     removeOutsidePress();
     document.removeEventListener("keydown", onKeyDown, true);
@@ -182,6 +297,21 @@ export function closeMenu(animate = true): void {
   const closed = onClose;
   onClose = null;
   closed?.();
+}
+
+function menuItemsHtml(items: MenuItem[], phoneSheet: boolean, picker: boolean): string {
+  return items.map((item, index) => {
+    const classes = ["menu-item"];
+    if (item.danger) classes.push("is-danger");
+    if (item.active) classes.push("is-active");
+    if (item.submenu) classes.push("has-submenu");
+    const choice = phoneSheet && picker;
+    const icon = phoneSheet && item.icon ? `<span class="menu-item-icon" aria-hidden="true">${iconMarkup(item.icon)}</span>` : "";
+    const text = item.hint
+      ? `<span class="menu-item-text"><span>${escapeHtml(item.label)}</span><span class="menu-item-hint">${escapeHtml(item.hint)}</span></span>`
+      : escapeHtml(item.label);
+    return `<button type="button" role="${choice ? "menuitemradio" : "menuitem"}" class="${classes.join(" ")}" data-index="${index}"${choice ? ` aria-checked="${item.active === true}"` : ""}${item.submenu ? ' aria-haspopup="menu" aria-expanded="false"' : ""}${item.disabled ? " disabled" : ""}>${icon}${text}</button>`;
+  }).join("");
 }
 
 function position(menu: HTMLElement, anchor: HTMLElement, at: MenuPoint | undefined, fitViewport: boolean): void {
@@ -216,4 +346,31 @@ function position(menu: HTMLElement, anchor: HTMLElement, at: MenuPoint | undefi
 
   menu.style.left = `${Math.round(left)}px`;
   menu.style.top = `${Math.round(top)}px`;
+}
+
+function positionSubmenu(menu: HTMLElement, parent: HTMLElement, button: HTMLElement, anchor: HTMLElement): void {
+  const touchFit = isTouch();
+  const margin = touchFit ? 4 : 8;
+  const safe = touchFit ? insets() : ZERO_INSETS;
+  const frame = anchor.closest<HTMLDialogElement>("dialog[open]")?.getBoundingClientRect();
+  const leftEdge = Math.max(margin + safe.left, (frame?.left ?? 0) + margin);
+  const rightEdge = Math.min(window.innerWidth - margin - safe.right, (frame?.right ?? window.innerWidth) - margin);
+  const topEdge = Math.max(margin + safe.top, (frame?.top ?? 0) + margin);
+  const bottomEdge = Math.min(window.innerHeight - margin - safe.bottom, (frame?.bottom ?? window.innerHeight) - margin);
+  menu.style.maxWidth = `${Math.max(0, rightEdge - leftEdge)}px`;
+  menu.style.maxHeight = `min(20rem, ${Math.max(0, bottomEdge - topEdge)}px)`;
+  const rect = parent.getBoundingClientRect();
+  let width = menu.offsetWidth;
+  const available = Math.max(rightEdge - rect.right + 1, rect.left - leftEdge + 1);
+  if (width > available && available >= parseFloat(getComputedStyle(menu).minWidth)) {
+    menu.style.maxWidth = `${available}px`;
+    width = menu.offsetWidth;
+  }
+  const height = menu.offsetHeight;
+  const buttonRect = button.getBoundingClientRect();
+  const right = rect.right - 1;
+  const left = rect.left - width + 1;
+  const preferred = right + width <= rightEdge ? right : left >= leftEdge ? left : right;
+  menu.style.left = `${Math.round(Math.max(leftEdge, Math.min(preferred, rightEdge - width)))}px`;
+  menu.style.top = `${Math.round(Math.max(topEdge, Math.min(buttonRect.top - 6, bottomEdge - height)))}px`;
 }

@@ -642,6 +642,8 @@ const handlers: Record<string, Handler> = {
   export_analytics: () => undefined,
   export_analytics_window: () => undefined,
   share_analytics_window: () => undefined,
+  share_song_audio: () => undefined,
+  export_song_audio: () => undefined,
   copy_swell_image: () => undefined,
   share_text: () => undefined,
 

@@ -22,6 +22,7 @@ const mocks = {
     export const device = () => globalThis.__librarySelectionTest.touch ? "android" : "desktop";
     export const isTouch = () => globalThis.__librarySelectionTest.touch;
   `,
+  "../lib/ipc": "export const withProfileWork = async (work) => work();",
   "../lib/motion": "export const bounce = () => {}; export const reduceMotionActive = () => true; export const subscribeMotion = () => {};",
   "../lib/plugins": "export const trackPluginActions = () => [];",
   "../lib/state": `
@@ -47,7 +48,7 @@ const mocks = {
       playTrackInContext = () => {}, refreshRecommendStatus = () => {}, replaceTrackCover = () => {},
       removeTracksFromPlaylist = (id, ids) => context.removed.push({ id, ids }),
       renamePlaylist = (id, name) => context.renamed.push({ id, name }), reorderPlaylist = () => {},
-      setFilter = () => {}, setQuery = (query) => { context.state.query = query; context.render(); },
+      setFilter = () => {}, setNotice = (notice) => { context.notice = notice; }, setQuery = (query) => { context.state.query = query; context.render(); },
       setSort = () => {}, shuffleCollection = (id) => context.shuffledCollections.push(id),
       toggleLibrary = () => {}, toggleLikeTrack = () => {};
   `,
@@ -76,8 +77,9 @@ const mocks = {
   "./modal-duplicates": "export const openDuplicateReview = () => { globalThis.__librarySelectionTest.duplicateChecks += 1; };",
   "./path-links": 'export const pathLinkHtml = () => "";',
   "./popup-seek-time": "export const openSeekTime = () => {};",
-  "./popup-share": "export const openShare = (anchor, id) => { globalThis.__librarySelectionTest.share = { anchor, id }; };",
+  "./popup-share": "export const openShare = (anchor, id) => { globalThis.__librarySelectionTest.share = { anchor, id }; }; export const collectionShareItems = () => [{ label: 'Plain text' }, { label: 'Wave playlist' }];",
   "./popup-swell-share": "export const openSwellShare = (anchor, period, summary) => { globalThis.__librarySelectionTest.swellShare = { anchor, period, summary }; };",
+  "./popup-track-share": "export const openTrackShare = (anchor, id) => { globalThis.__librarySelectionTest.trackShare = { anchor, id }; }; export const trackShareItems = () => [{ label: 'Song details' }, { label: 'Audio file' }];",
   "./page-song-editor": "export const openSongEditor = (id) => globalThis.__librarySelectionTest.edited.push(id);",
 };
 
@@ -128,6 +130,7 @@ class FakeElement {
     this.children = [];
     this.scrollTop = 0;
     this.clientHeight = 500;
+    this.isConnected = true;
   }
 
   addEventListener(type, listener) { this.listeners[type] = listener; }
@@ -191,6 +194,7 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
   context.menu = null;
   context.share = null;
   context.swellShare = null;
+  context.trackShare = null;
   context.liked = [];
   context.played = [];
   context.playedCollections = [];
@@ -260,6 +264,37 @@ test("the library footer opens duplicate review", () => {
   assert.match(folders.innerHTML, /data-check-duplicates/);
   folders.dispatch("click", new FakeElement({ checkDuplicates: "" }));
   assert.equal(context.duplicateChecks, 1);
+});
+
+test("Wave Swell's context menu shares a chosen period", async () => {
+  const { list } = setup({ open: false });
+  context.state.settings.analyticsEnabled = true;
+  context.swellSummary = { from: 0, to: 1, listens: 1 };
+  const row = new FakeElement({ collection: "swell" });
+  assert.equal(rightClick(list, row).defaultPrevented, true);
+  assert.deepEqual(context.menu.items.map(({ label }) => label), ["Open Wave Swell", "Share"]);
+  assert.equal(context.menu.items[1].icon, undefined);
+  assert.deepEqual(context.menu.items[1].submenu().map(({ label }) => label), ["This month", "This year", "All time"]);
+  context.menu.items[1].action();
+  assert.deepEqual(context.menu.items.map(({ label }) => label), ["This month", "This year", "All time"]);
+  context.menu.items[2].action();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(context.swellShare, { anchor: row, period: "all", summary: context.swellSummary });
+});
+
+test("Wave Swell does not open sharing after listening history is disabled", async () => {
+  const { list } = setup({ open: false });
+  context.state.settings.analyticsEnabled = true;
+  let finish;
+  context.swellHandler = () => new Promise((resolve) => { finish = resolve; });
+  const row = new FakeElement({ collection: "swell" });
+  rightClick(list, row);
+  context.menu.items[1].action();
+  context.menu.items[0].action();
+  context.state.settings.analyticsEnabled = false;
+  finish({ from: 0, to: 1, listens: 1 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(context.swellShare, null);
 });
 
 test("the library shows loading rows sized to the available panel height", () => {
@@ -654,11 +689,15 @@ test("collection context menus provide playback and editable playlist actions", 
     assert.equal(context.menu.anchor, row);
     assert.deepEqual(context.menu.at, { x: 30, y: 40 });
     assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true });
-    assert.deepEqual(context.menu.items.map(({ label }) => label), ["Play", "Shuffle", "Rename", "Delete playlist"]);
+    assert.deepEqual(context.menu.items.map(({ label }) => label), ["Play", "Shuffle", "Rename", "Share", "Delete playlist"]);
+    assert.equal(context.menu.items[3].icon, undefined);
+    assert.deepEqual(context.menu.items[3].submenu().map(({ label }) => label), ["Plain text", "Wave playlist"]);
     context.menu.items[0].action();
     context.menu.items[1].action();
     assert.deepEqual(context.playedCollections, ["playlist"]);
     assert.deepEqual(context.shuffledCollections, ["playlist"]);
+    context.menu.items[3].action();
+    assert.deepEqual(context.share, { anchor: row, id: "playlist" });
     context.menu.items[2].action();
     assert.match(context.elements["library-rows"].innerHTML, /aria-label="Rename playlist"/);
 
@@ -668,7 +707,7 @@ test("collection context menus provide playback and editable playlist actions", 
     assert.deepEqual(context.renamed, [{ id: "playlist", name: "Renamed" }]);
 
     rightClick(list, row);
-    context.menu.items[3].action();
+    context.menu.items[4].action();
     await Promise.resolve();
     assert.deepEqual(context.deletedPlaylists, ["playlist"]);
   }
@@ -679,15 +718,12 @@ test("automatic collections have playback actions without playlist editing", () 
   const collection = context.state.collections[0];
   const row = new FakeElement({ collection: collection.id });
   rightClick(list, row);
-  assert.deepEqual(context.menu.items.map(({ label }) => label), ["Play", "Shuffle"]);
+  assert.deepEqual(context.menu.items.map(({ label }) => label), ["Play", "Shuffle", "Share"]);
 
   collection.trackIds = [];
+  collection.entries = [];
   rightClick(list, row);
   assert.ok(context.menu.items.every(({ disabled }) => disabled));
-
-  context.menu = null;
-  assert.notEqual(rightClick(list, new FakeElement({ collection: "swell" })).defaultPrevented, true);
-  assert.equal(context.menu, null);
 });
 
 test("reopening the library refreshes cached collection rows", () => {
@@ -839,9 +875,14 @@ test("desktop song selection never adds a toolbar and keeps the context menu", a
   assert.deepEqual(context.menu.at, { x: 30, y: 40 });
   assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true });
   const labels = context.menu.items.map(({ label }) => label);
-  for (const label of ["Like", "Add to playlist", "Edit metadata", "Edit audio & lyrics", "Remove from this playlist", "Delete song"]) {
+  for (const label of ["Like", "Add to playlist", "Share", "Edit metadata", "Edit audio & lyrics", "Remove from this playlist", "Delete song"]) {
     assert.ok(labels.includes(label));
   }
+  assert.deepEqual(labels.slice(-2), ["Share", "Delete song"]);
+  assert.equal(context.menu.items.find(({ label }) => label === "Share").icon, undefined);
+  assert.deepEqual(context.menu.items.find(({ label }) => label === "Share").submenu().map(({ label }) => label), ["Song details", "Audio file"]);
+  context.menu.items.find(({ label }) => label === "Share").action();
+  assert.deepEqual(context.trackShare, { anchor: rows[0], id: "one" });
   await context.menu.items.find(({ label }) => label === "Edit audio & lyrics").action();
   assert.deepEqual(context.edited, ["one"]);
   assert.doesNotMatch(pane.innerHTML, /selection-bar|data-select=/);
@@ -907,6 +948,8 @@ test("touch selection retains Select all and Clear selection in the menu", () =>
   const { list, pane, rows } = setup({ touch: true, kind: "generated" });
   rightClick(list, rows[0]);
   assert.ok(context.menu.items.some(({ label }) => label === "Edit audio & lyrics"));
+  assert.deepEqual(context.menu.items.slice(-2).map(({ label }) => label), ["Share", "Delete song"]);
+  assert.equal(context.menu.items.find(({ label }) => label === "Share").icon, undefined);
   assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true });
   context.menu.items.find(({ label }) => label === "Select all").action();
   assert.ok(rows.every((row) => row.classes.has("is-selected")));
@@ -929,7 +972,7 @@ test("long pressing an unselected song never acts on a previous selection", asyn
 
   assert.equal(rows[0].classes.has("is-selected"), false);
   assert.equal(rows[1].classes.has("is-selected"), true);
-  assert.equal(context.menu.items.length, 10);
+  assert.equal(context.menu.items.length, 11);
   assert.ok(!context.menu.items.some(({ label }) => label === "Automix override"));
   assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true });
 

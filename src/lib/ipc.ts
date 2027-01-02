@@ -58,7 +58,7 @@ const profileWorkCommands = new Set([
   "scan_library", "reread_tags", "update_library", "analyse_loudness", "import_folder",
   "import_picked_files", "import_phone_folder", "scan_phone_music", "spotify_plan", "deezer_plan",
   "tidal_plan", "youtube_plan", "spotify_import", "deezer_import", "tidal_import", "youtube_import",
-  "import_wavelist", "export_wavelist", "share_wavelist", "generate_playlist", "download_playlist", "fetch_lyrics",
+  "import_wavelist", "export_wavelist", "share_wavelist", "export_song_audio", "share_song_audio", "generate_playlist", "download_playlist", "fetch_lyrics",
   "playlist_import_actions", "plan_playlist_refresh", "apply_playlist_refresh",
   "fetch_covers", "fetch_genres", "edit_track", "save_song_edit", "render_editor_cuts", "trailing_silence_end",
   "replace_cover", "delete_tracks", "import_analytics", "export_analytics", "export_analytics_window",
@@ -659,6 +659,23 @@ export function shareText(text: string): Promise<void> {
 
 export function shareWaveList(name: string, trackIds: string[], playlistId: string | null): Promise<void> {
   return invoke("share_wavelist", { name, trackIds, playlistId });
+}
+
+export function pickSongAudio(name: string, extension: string): Promise<string | null> {
+  const safeName = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "") || "Song";
+  return save({
+    title: "Export the audio file",
+    defaultPath: `${safeName}.${extension}`,
+    filters: [{ name: "Audio", extensions: [extension] }],
+  });
+}
+
+export function exportSongAudio(trackId: string, path: string, rendered: boolean): Promise<void> {
+  return invoke("export_song_audio", { trackId, path, rendered });
+}
+
+export function shareSongAudio(trackId: string): Promise<void> {
+  return invoke("share_song_audio", { trackId });
 }
 
 export function shareAnalyticsWindow(name: string, from: number, to: number): Promise<void> {

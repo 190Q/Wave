@@ -18,6 +18,133 @@ const viewports = [
   { name: "Linux phone small", device: "linuxPhone", width: 320, height: 640 },
 ];
 
+test("Wave Swell animates navigation and reveals a changed date after loading", async (t) => {
+  for (const viewport of [viewports[0], viewports[3]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, hasTouch: viewport.device !== "desktop", reducedMotion: "no-preference" });
+      try {
+        const previous = await page.evaluate(() => {
+          const now = new Date();
+          const year = now.getFullYear() - 1;
+          const january = new Date(year, 0, 1).getTime();
+          const month = String(now.getMonth() + 1).padStart(2, "0");
+          const internals = window.__TAURI_INTERNALS__;
+          const invoke = internals.invoke;
+          internals.invoke = (command, args, ...rest) => {
+            const result = invoke(command, args, ...rest);
+            if (command !== "analytics_swell") return result;
+            if (args.from === 0 && args.timeBucket === "month") {
+              return result.then((summary) => ({
+                ...summary,
+                listeningTime: [
+                  { key: `${year}-01`, ms: 3_600_000 },
+                  { key: `${now.getFullYear()}-${month}`, ms: 3_600_000 },
+                ],
+              }));
+            }
+            if ((args.from === 0 && args.timeBucket === "year") || (args.from === january && args.bucket === "day")) {
+              return new Promise((resolve) => {
+                window.__releaseSwellMotion = () => result.then((summary) => resolve({
+                  ...summary, msListened: 23 * 60_000, listens: 30, plays: 30, uniqueArtists: 1,
+                }));
+              });
+            }
+            return result;
+          };
+          return year;
+        });
+        await invoke(page, "library", "openSwell");
+        await page.waitForFunction(() => {
+          const share = document.querySelector("[data-swell-share]");
+          return share && !share.disabled;
+        });
+        await page.evaluate(() => document.querySelector('[data-swell-period="month"]').click());
+        await page.evaluate(() => {
+          window.__swellMotion = [];
+          const animate = Element.prototype.animate;
+          Element.prototype.animate = function (frames, options) {
+            if (this.matches(".swell .detail-head, .swell-content, .swell-picker-grid, .swell-snapshot, .swell-picker-falling")) {
+              window.__swellMotion.push({ classes: this.className, frames, options, bounds: this.getBoundingClientRect().toJSON() });
+            }
+            return animate.call(this, frames, options);
+          };
+        });
+
+        await page.evaluate(() => {
+          document.querySelector('[data-swell-period="year"]').click();
+          document.querySelector('[data-swell-period="month"]').click();
+        });
+        let animations = await page.evaluate(() => window.__swellMotion.filter(({ classes }) => classes === "swell-content"));
+        assert.deepEqual(animations.map(({ frames }) => frames[0].transform), ["translateX(100%)", "translateX(-100%)"]);
+
+        await page.evaluate(() => document.querySelector('[data-swell-period="all"]').click());
+        await page.waitForFunction(() => typeof window.__releaseSwellMotion === "function");
+        assert.equal(await page.evaluate(() => window.__swellMotion.filter(({ classes }) => classes === "swell-content").length), 2);
+        await page.evaluate(() => { const release = window.__releaseSwellMotion; delete window.__releaseSwellMotion; release(); });
+        await page.waitForFunction(() => document.querySelector(".swell .detail-head .detail-name")?.textContent === "All time");
+        animations = await page.evaluate(() => window.__swellMotion.filter(({ classes }) => classes === "swell-content"));
+        assert.equal(animations.at(-1).frames[0].transform, "translateX(100%)");
+        assert.equal(await page.evaluate(() => window.__swellMotion.filter(({ classes }) =>
+          classes === "detail-head" || classes.includes("swell-snapshot-head")).length), 0);
+
+        await page.evaluate(() => document.querySelector('[data-swell-period="month"]').click());
+        await page.evaluate(() => document.querySelector("[data-swell-picker]").click());
+        await page.waitForFunction(() => document.querySelector(".swell-picker-cell[aria-pressed=true]"));
+        await page.evaluate(() => document.querySelector(".swell-picker-cell[aria-pressed=true]").click());
+        assert.equal(await page.locator(".swell-picker-falling").count(), 0);
+
+        await page.evaluate(() => document.querySelector("[data-swell-picker]").click());
+        await page.evaluate(() => {
+          document.querySelector('[data-swell-step="-1"]').click();
+          document.querySelector('[data-swell-step="1"]').click();
+          document.querySelector('[data-swell-step="-1"]').click();
+        });
+        animations = await page.evaluate(() => window.__swellMotion.filter(({ classes }) => classes === "swell-picker-grid"));
+        assert.deepEqual(animations.map(({ frames }) => frames[0].transform), [
+          "translateX(-100%)", "translateX(100%)", "translateX(-100%)",
+        ]);
+        await page.evaluate((year) => document.querySelector(`[data-swell-year="${year}"][data-swell-month="0"]`).click(), previous);
+        await page.waitForFunction(() => typeof window.__releaseSwellMotion === "function");
+        const falling = await page.evaluate(() => {
+          const element = document.querySelector(".swell-picker-falling");
+          const animation = window.__swellMotion.findLast(({ classes }) => classes === "swell-picker-falling");
+          return {
+            fixed: getComputedStyle(element).position,
+            inert: element.hasAttribute("inert") && element.getAttribute("aria-hidden") === "true",
+            distance: Number.parseFloat(animation.frames[1].transform.match(/[-\d.]+/)[0]),
+            top: animation.bounds.top,
+            viewport: window.innerHeight,
+            wipes: window.__swellMotion.filter(({ classes, frames }) => classes === "swell-content" && frames[0].clipPath).length,
+          };
+        });
+        assert.equal(falling.fixed, "fixed");
+        assert.equal(falling.inert, true);
+        assert.ok(falling.distance > falling.viewport - falling.top);
+        assert.equal(await page.locator(".swell-picker-falling .swell-snapshot").count(), 0);
+        assert.equal(falling.wipes, 0);
+
+        await page.evaluate(() => { const release = window.__releaseSwellMotion; delete window.__releaseSwellMotion; release(); });
+        await page.waitForFunction((year) => document.querySelector(".swell .detail-head .detail-name")?.textContent.includes(`January ${year}`), previous);
+        animations = await page.evaluate(() => window.__swellMotion.filter(({ classes, frames }) => classes === "swell-content" && frames[0].clipPath));
+        assert.equal(animations.at(-1).frames[0].clipPath, "inset(0 100% 0 0)");
+        assert.equal(await page.evaluate(() => window.__swellMotion.findLast(({ classes }) => classes === "detail-head").frames[0].clipPath),
+          "inset(0 100% 0 0)");
+        await page.evaluate(() => document.querySelector('[data-swell-period="all"]').click());
+        assert.equal(await page.locator(".swell-head-stage.is-swapping, .swell-snapshot-head").count(), 0);
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({ reduceMotion: "on" }));
+        await page.waitForFunction(() => document.documentElement.classList.contains("is-reduced-motion"));
+        assert.equal(await page.locator(".swell-picker-falling, .swell-snapshot").count(), 0);
+        const count = await page.evaluate(() => window.__swellMotion.length);
+        await page.evaluate(() => document.querySelector('[data-swell-period="year"]').click());
+        await page.waitForFunction(() => document.querySelector('[data-swell-period="year"]').getAttribute("aria-pressed") === "true");
+        assert.equal(await page.evaluate(() => window.__swellMotion.length), count);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("Wave Swell keeps its rendered statistics while another period loads", async (t) => {
   for (const viewport of [viewports[0], viewports[3]]) {
     await t.test(viewport.name, async () => {
@@ -4985,7 +5112,7 @@ test("library swipes back from collection and Wave Swell details", async (t) => 
         for (const id of ["all", "pl-focus", "swell"]) {
           if (id === "pl-focus") await page.locator('[data-filter="playlists"]').click();
           if (id === "swell") await page.locator('[data-filter="all"]').click();
-          await page.locator(`[data-collection="${id}"]`).click();
+          await page.locator(`#library-rows [data-collection="${id}"]`).click();
           assert.equal(await page.locator("#sheet-back").isVisible(), true);
 
           if (id === "all") {

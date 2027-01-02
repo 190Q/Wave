@@ -22,7 +22,7 @@ const mocks = {
     export const device = () => globalThis.__librarySelectionTest.touch ? "android" : "desktop";
     export const isTouch = () => globalThis.__librarySelectionTest.touch;
   `,
-  "../lib/motion": "export const bounce = () => {}; export const reduceMotionActive = () => true;",
+  "../lib/motion": "export const bounce = () => {}; export const reduceMotionActive = () => true; export const subscribeMotion = () => {};",
   "../lib/plugins": "export const trackPluginActions = () => [];",
   "../lib/state": `
     const context = globalThis.__librarySelectionTest;
@@ -95,7 +95,7 @@ const vite = await createServer({
       if (importer && /[\\/]src[\\/]lib[\\/]swell\.ts$/.test(importer) && source === "./ipc") {
         return "\0library-selection-test:swell-ipc";
       }
-      if (importer && /[\\/]src[\\/]ui[\\/]library\.ts$/.test(importer) && source in mocks) {
+      if (importer && /[\\/]src[\\/]ui[\\/](library|swell-motion)\.ts$/.test(importer) && source in mocks) {
         return `\0library-selection-test:${source}`;
       }
     },

@@ -1,0 +1,97 @@
+import { reduceMotionActive, subscribeMotion } from "../lib/motion";
+
+export type SwellTransition = { kind: "slide"; direction: 1 | -1 } | { kind: "wipe" };
+
+const activeSwaps = new Map<HTMLElement, { animations: Animation[]; snapshot: HTMLElement }>();
+const activeDrops = new Map<Animation, HTMLElement>();
+const SWAP_MS = 350;
+const SWAP_EASE = "cubic-bezier(0.22, 0.8, 0.28, 1)";
+
+function hideSnapshot(snapshot: HTMLElement): void {
+  snapshot.setAttribute("aria-hidden", "true");
+  snapshot.setAttribute("inert", "");
+  for (const child of [snapshot, ...snapshot.querySelectorAll<HTMLElement>("*")]) {
+    for (const attribute of [...child.attributes]) {
+      if (attribute.name === "id" || attribute.name === "aria-pressed" || attribute.name.startsWith("data-")) {
+        child.removeAttribute(attribute.name);
+      }
+    }
+  }
+}
+
+export function snapshotSwell(element: HTMLElement | null, kind: "head" | "content" | "grid"): HTMLElement | null {
+  if (!element || reduceMotionActive()) return null;
+  const snapshot = element.cloneNode(true) as HTMLElement;
+  snapshot.classList.remove(kind === "head" ? "detail-head" : kind === "content" ? "swell-content" : "swell-picker-grid");
+  snapshot.classList.add("swell-snapshot", `swell-snapshot-${kind}`);
+  hideSnapshot(snapshot);
+  return snapshot;
+}
+
+export function clearSwellSwap(stage: HTMLElement | null): void {
+  if (!stage) return;
+  const active = activeSwaps.get(stage);
+  if (!active) return;
+  activeSwaps.delete(stage);
+  for (const animation of active.animations) animation.cancel();
+  active.snapshot.remove();
+  stage.classList.remove("is-swapping");
+}
+
+export function animateSwellSwap(element: HTMLElement | null, snapshot: HTMLElement | null, transition: SwellTransition): void {
+  const stage = element?.parentElement;
+  if (!element || !snapshot || !stage) return;
+  clearSwellSwap(stage);
+  if (reduceMotionActive()) return;
+
+  stage.classList.add("is-swapping");
+  stage.append(snapshot);
+  const options = { duration: SWAP_MS, easing: SWAP_EASE };
+  const oldFrames = transition.kind === "slide"
+    ? [{ transform: "translateX(0)" }, { transform: `translateX(${-transition.direction * 100}%)` }]
+    : [{ clipPath: "inset(0 0 0 0)" }, { clipPath: "inset(0 0 0 100%)" }];
+  const newFrames = transition.kind === "slide"
+    ? [{ transform: `translateX(${transition.direction * 100}%)` }, { transform: "translateX(0)" }]
+    : [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }];
+  const animations = [snapshot.animate(oldFrames, options), element.animate(newFrames, options)];
+  const active = { animations, snapshot };
+  activeSwaps.set(stage, active);
+  void Promise.all(animations.map((animation) => animation.finished.catch(() => undefined))).then(() => {
+    if (activeSwaps.get(stage) === active) clearSwellSwap(stage);
+  });
+}
+
+export function dropSwellPicker(picker: HTMLElement | null): void {
+  const panel = picker?.querySelector<HTMLElement>(".swell-picker-panel");
+  if (!picker || !panel || reduceMotionActive()) return;
+  const bounds = panel.getBoundingClientRect();
+  const falling = panel.cloneNode(true) as HTMLElement;
+  falling.classList.replace("swell-picker-panel", "swell-picker-falling");
+  for (const snapshot of falling.querySelectorAll(".swell-snapshot")) snapshot.remove();
+  hideSnapshot(falling);
+  falling.style.left = `${bounds.left}px`;
+  falling.style.top = `${bounds.top}px`;
+  falling.style.width = `${bounds.width}px`;
+  document.body.append(falling);
+  picker.classList.add("is-dropping");
+
+  const animation = falling.animate(
+    [{ transform: "translateY(0)" }, { transform: `translateY(${Math.max(0, window.innerHeight - bounds.top) + bounds.height}px)` }],
+    { duration: 700, easing: "cubic-bezier(0.55, 0, 1, 1)", fill: "forwards" },
+  );
+  activeDrops.set(animation, falling);
+  void animation.finished.catch(() => undefined).then(() => {
+    activeDrops.delete(animation);
+    falling.remove();
+  });
+}
+
+subscribeMotion(() => {
+  if (!reduceMotionActive()) return;
+  for (const stage of activeSwaps.keys()) clearSwellSwap(stage);
+  for (const [animation, falling] of activeDrops) {
+    animation.cancel();
+    falling.remove();
+  }
+  activeDrops.clear();
+});

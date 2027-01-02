@@ -81,6 +81,7 @@ import { openShare } from "./popup-share";
 import { openSwellShare } from "./popup-swell-share";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { paintMovingHighlight } from "./moving-highlight";
+import { animateSwellSwap, clearSwellSwap, dropSwellPicker, snapshotSwell, type SwellTransition } from "./swell-motion";
 import { openSeekTime } from "./popup-seek-time";
 import { openTrackEditor } from "./modal-track-editor";
 import { openTrackAutomixEditor } from "./modal-track-automix";
@@ -167,6 +168,7 @@ export function mountLibrary(): void {
   let swellHistoryVersion = 0;
   let swellChoosePeriod = false;
   let swellPeriodTouched = false;
+  let swellTransition: SwellTransition | null = null;
   const swellPicker: SwellPicker = {
     open: false,
     year: new Date().getFullYear(),
@@ -500,6 +502,7 @@ export function mountLibrary(): void {
       swellChoosePeriod = true;
       swellPeriodTouched = false;
       swellPicker.open = false;
+      swellTransition = null;
     }
     render();
     if (id === SWELL_ID) {
@@ -518,6 +521,7 @@ export function mountLibrary(): void {
   element("sheet-close")?.addEventListener("click", () => toggleLibrary(false));
   const backToLibrary = (): void => {
     swellPicker.open = false;
+    swellTransition = null;
     openCollectionId = null;
     directlyOpenedCollectionId = null;
     bookDetails = null;
@@ -618,6 +622,7 @@ export function mountLibrary(): void {
     if (pickerTrigger) {
       swellPicker.open = !swellPicker.open;
       if (swellPicker.open) {
+        listPane.querySelector<HTMLElement>(".swell-picker")?.classList.remove("is-dropping");
         swellPicker.year = (swellAt ?? new Date()).getFullYear();
         syncSwellPicker(true);
         void readSwellHistory();
@@ -629,8 +634,14 @@ export function mountLibrary(): void {
 
     const pickerStep = target.closest<HTMLElement>("[data-swell-step]");
     if (pickerStep?.dataset.swellStep) {
-      swellPicker.year += Number(pickerStep.dataset.swellStep);
+      const step = Number(pickerStep.dataset.swellStep);
+      const previous = snapshotSwell(listPane.querySelector<HTMLElement>(".swell-picker-grid"), "grid");
+      swellPicker.year += step;
       syncSwellPicker(true);
+      const direction = step > 0 ? 1 : -1;
+      animateSwellSwap(listPane.querySelector<HTMLElement>(".swell-picker-grid"), previous, { kind: "slide", direction });
+      const year = listPane.querySelector<HTMLElement>(".swell-picker-year span");
+      if (year) animateNavigation(year, direction);
       listPane.querySelector<HTMLElement>(`[data-swell-step="${pickerStep.dataset.swellStep}"]:not(:disabled)`)?.focus();
       return;
     }
@@ -656,8 +667,22 @@ export function mountLibrary(): void {
           at = new Date(year, month, 1);
         }
       }
+      const currentWindow = swellWindow(swellPeriod, swellAt ?? now);
+      const nextWindow = swellWindow(swellPeriod, at ?? now);
+      const changed = currentWindow.from !== nextWindow.from;
+      if (changed) dropSwellPicker(listPane.querySelector<HTMLElement>(".swell-picker"));
       swellPicker.open = false;
       syncSwellPicker();
+      if (!changed) {
+        listPane.querySelector<HTMLElement>("[data-swell-picker]")?.focus();
+        if (swellError) {
+          swellError = null;
+          render();
+          void readSwellPeriod(swellPeriod);
+        }
+        return;
+      }
+      swellTransition = { kind: "wipe" };
       swellAt = at;
       swellVersion += 1;
       swellError = null;
@@ -674,8 +699,21 @@ export function mountLibrary(): void {
     if (period?.dataset.swellPeriod) {
       swellPicker.open = false;
       syncSwellPicker();
+      const next = period.dataset.swellPeriod as SwellPeriod;
       swellPeriodTouched = true;
-      swellPeriod = period.dataset.swellPeriod as SwellPeriod;
+      if (next === swellPeriod) {
+        if (swellError) {
+          swellError = null;
+          render();
+          void readSwellPeriod(swellPeriod);
+        }
+        return;
+      }
+      clearSwellSwap(listPane.querySelector<HTMLElement>(".swell-head-stage"));
+      const displayed = swellView?.period ?? swellPeriod;
+      const difference = SWELL_PERIODS.indexOf(next) - SWELL_PERIODS.indexOf(displayed);
+      swellTransition = difference === 0 ? null : { kind: "slide", direction: difference > 0 ? 1 : -1 };
+      swellPeriod = next;
       swellError = null;
       render();
       void readSwellPeriod(swellPeriod);
@@ -1203,10 +1241,22 @@ export function mountLibrary(): void {
         detailWindow?.destroy();
         detailWindow = null;
         shownIds = [];
+        const transition = swellTransition && (!state.settings.analyticsEnabled || swellError || swellLoad?.summaries[swellPeriod])
+          ? swellTransition
+          : null;
+        const oldHead = transition?.kind === "wipe"
+          ? snapshotSwell(listPane.querySelector<HTMLElement>(".swell .detail-head"), "head")
+          : null;
+        const oldContent = transition ? snapshotSwell(listPane.querySelector<HTMLElement>(".swell-content"), "content") : null;
         if (swellLoad?.summaries[swellPeriod] && !swellError) {
           swellView = { load: swellLoad, period: swellPeriod, at: swellAt };
         }
         paintSwell(listPane, state, swellLoad, swellPeriod, swellReading, swellError, swellAt, swellPicker, swellView);
+        if (transition) {
+          swellTransition = null;
+          if (oldHead) animateSwellSwap(listPane.querySelector<HTMLElement>(".swell .detail-head"), oldHead, transition);
+          animateSwellSwap(listPane.querySelector<HTMLElement>(".swell-content"), oldContent, transition);
+        }
       } else {
         paintDetail(collectionById(openCollectionId));
         syncChapterHighlight(player.positionMs, wasOpen, !wasOpen);
@@ -1820,12 +1870,12 @@ function paintSwell(
     }
     if (painted?.content !== content) oldContent.innerHTML = content;
   } else {
-    list.innerHTML = `<div class="detail swell">${head}<div class="swell-controls">
+    list.innerHTML = `<div class="detail swell"><div class="swell-head-stage">${head}</div><div class="swell-controls">
       <div class="swell-periods">${periods}</div>
       <div class="swell-picker${picker.open ? " is-open" : ""}" id="swell-picker" aria-hidden="${!picker.open}"${picker.open ? "" : " inert"}>
         <div class="swell-picker-inner">${swellPickerHtml(picker, period, at)}</div>
       </div>
-    </div><div class="swell-content">${content}</div></div>`;
+    </div><div class="swell-content-stage"><div class="swell-content">${content}</div></div></div>`;
     fillIcons(list);
   }
   const trigger = list.querySelector<HTMLButtonElement>("[data-swell-picker]");
@@ -1961,7 +2011,7 @@ function swellPickerHtml(picker: SwellPicker, period: SwellPeriod, at: Date | nu
         );
       }).join("");
       content = `<div class="swell-picker-year">${arrow(-1, "Previous year", picker.year <= firstYear)}<span>${picker.year}</span>${arrow(1, "Next year", picker.year >= now.getFullYear())}</div>
-        <div class="swell-picker-grid">${cells}</div>`;
+        <div class="swell-picker-pages"><div class="swell-picker-grid">${cells}</div></div>`;
     }
   }
 

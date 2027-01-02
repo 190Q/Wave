@@ -2335,6 +2335,16 @@ export function openTrackMenu(
 
   const items: MenuItem[] = [];
 
+  if (everyHeld) {
+    items.push({
+      label: `${allLiked ? "Unlike" : "Like"}${many ? ` ${count}` : ""}`,
+      action: () => {
+        bounceHearts(row, trackIds);
+        void setTracksLiked(trackIds, !allLiked);
+      },
+    });
+  }
+
   const book = !many ? state.tracksById.get(trackIds[0]) : undefined;
   if (book && mediaTypeOf(book, state.settings) === "audiobook") {
     items.push({ label: "Manage bookmarks", action: () => openBookmarks(book.id) });
@@ -2366,13 +2376,6 @@ export function openTrackMenu(
   }
 
   if (everyHeld) {
-    items.push({
-      label: `${allLiked ? "Unlike" : "Like"}${many ? ` ${count}` : ""}`,
-      action: () => {
-        bounceHearts(row, trackIds);
-        void setTracksLiked(trackIds, !allLiked);
-      },
-    });
     if (playlistTrackIds.length > 0) {
       items.push({ label: "Add to playlist", action: () => openAddToPlaylist(addAnchor(row), playlistTrackIds) });
     }
@@ -2390,15 +2393,22 @@ export function openTrackMenu(
       items.push({ label: "Remove from queue", action: () => player.removeFromQueue(trackIds[0]) });
     }
     if (!many) {
-      items.push({ label: "Edit metadata", action: () => openTrackEditor(trackIds[0]) });
+      const editItems: MenuItem[] = [
+        { label: "Edit metadata", action: () => openTrackEditor(trackIds[0]) },
+      ];
       if (state.settings.automix?.enabled) {
-        items.push({ label: "Automix override", action: () => openTrackAutomixEditor(trackIds[0]) });
+        editItems.push({ label: "Automix override", action: () => openTrackAutomixEditor(trackIds[0]) });
       }
-      items.push({
+      editItems.push({
         label: "Edit audio & lyrics",
         action: () => import("./page-song-editor").then(({ openSongEditor }) => openSongEditor(trackIds[0])),
       });
-      items.push({ label: "Replace cover", action: () => void replaceTrackCover(trackIds[0]) });
+      editItems.push({ label: "Replace cover", action: () => void replaceTrackCover(trackIds[0]) });
+      items.push({
+        label: "Edit",
+        action: () => openMenu(row, editItems, undefined, { fitViewport: true, phoneSheet: true, title: "Edit song" }),
+        submenu: () => editItems,
+      });
     }
   }
 

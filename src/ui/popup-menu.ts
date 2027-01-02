@@ -61,8 +61,15 @@ export function openMenu(
   let submenuParent: HTMLElement | null = null;
   let inSubmenu = false;
   let submenuActive = -1;
+  let submenuCloseTimer: number | null = null;
+
+  const cancelSubmenuClose = (): void => {
+    if (submenuCloseTimer !== null) window.clearTimeout(submenuCloseTimer);
+    submenuCloseTimer = null;
+  };
 
   const closeSubmenu = (): void => {
+    cancelSubmenuClose();
     submenuParent?.setAttribute("aria-expanded", "false");
     submenuParent?.removeAttribute("aria-controls");
     submenu?.remove();
@@ -74,6 +81,7 @@ export function openMenu(
 
   const showSubmenu = (button: HTMLElement, item: MenuItem): void => {
     if (!item.submenu || button.hasAttribute("disabled")) return;
+    cancelSubmenuClose();
     if (submenuParent === button && submenu) return;
     closeSubmenu();
     const children = item.submenu();
@@ -84,6 +92,7 @@ export function openMenu(
     child.setAttribute("role", "menu");
     child.setAttribute("aria-label", item.label);
     child.innerHTML = menuItemsHtml(children, false, false);
+    child.addEventListener("pointerenter", cancelSubmenuClose);
     child.addEventListener("focusin", (event) => {
       const selected = (event.target as HTMLElement).closest<HTMLButtonElement>(".menu-item:not([disabled])");
       const buttons = Array.from(child.querySelectorAll<HTMLButtonElement>(".menu-item:not([disabled])"));
@@ -136,7 +145,9 @@ export function openMenu(
     if (!button) return;
     const item = items[Number(button.dataset.index)];
     if (item?.submenu && !item.disabled) showSubmenu(button, item);
-    else closeSubmenu();
+    else if (submenu && submenuCloseTimer === null) {
+      submenuCloseTimer = window.setTimeout(closeSubmenu, 300);
+    }
   });
 
   const onOutsidePress = (event: Event) => {

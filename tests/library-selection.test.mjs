@@ -581,6 +581,15 @@ test("generates by an entered artist on desktop and phone, and respects cancella
   }
 });
 
+test("Unlike stays first for liked songs", () => {
+  const { list, rows } = setup();
+  context.state.likes.add("one");
+  rightClick(list, rows[0]);
+  assert.equal(context.menu.items[0].label, "Unlike");
+  context.menu.items[0].action();
+  assert.deepEqual(context.liked, [{ ids: ["one"], liked: false }]);
+});
+
 test("audiobook collections display chapters and play the chosen entry", async () => {
   const book = { id: "audiobook:one", kind: "audiobook", name: "The Book", subtitle: "Audiobook", entries: ["one"], trackIds: ["one"] };
   const { list, pane } = setup({ open: false, extraCollections: [book] });
@@ -875,16 +884,22 @@ test("desktop song selection never adds a toolbar and keeps the context menu", a
   assert.deepEqual(context.menu.at, { x: 30, y: 40 });
   assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true, wrap: true });
   const labels = context.menu.items.map(({ label }) => label);
-  for (const label of ["Like", "Add to playlist", "Share", "Edit metadata", "Edit audio & lyrics", "Remove from this playlist", "Delete song"]) {
+  for (const label of ["Like", "Add to playlist", "Share", "Edit", "Remove from this playlist", "Delete song"]) {
     assert.ok(labels.includes(label));
   }
+  assert.equal(labels[0], "Like");
   assert.deepEqual(labels.slice(-2), ["Share", "Delete song"]);
   assert.equal(context.menu.items.find(({ label }) => label === "Share").icon, undefined);
   assert.deepEqual(context.menu.items.find(({ label }) => label === "Share").submenu().map(({ label }) => label), ["Song details", "Audio file"]);
   context.menu.items.find(({ label }) => label === "Share").action();
   assert.deepEqual(context.trackShare, { anchor: rows[0], id: "one" });
-  await context.menu.items.find(({ label }) => label === "Edit audio & lyrics").action();
+  const edit = context.menu.items.find(({ label }) => label === "Edit");
+  assert.deepEqual(edit.submenu().map(({ label }) => label), ["Edit metadata", "Edit audio & lyrics", "Replace cover"]);
+  await edit.submenu().find(({ label }) => label === "Edit audio & lyrics").action();
   assert.deepEqual(context.edited, ["one"]);
+  edit.action();
+  assert.deepEqual(context.menu.items.map(({ label }) => label), ["Edit metadata", "Edit audio & lyrics", "Replace cover"]);
+  assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true, title: "Edit song" });
   assert.doesNotMatch(pane.innerHTML, /selection-bar|data-select=/);
 
   list.dispatch("click", rows[1], { ctrlKey: true });
@@ -900,7 +915,8 @@ test("desktop song selection never adds a toolbar and keeps the context menu", a
   rightClick(list, rows[2]);
   assert.equal(rows[0].classes.has("is-selected"), false);
   assert.equal(rows[2].classes.has("is-selected"), true);
-  assert.equal(context.menu.items[0].label, "Play");
+  assert.equal(context.menu.items[0].label, "Like");
+  assert.ok(context.menu.items.some(({ label }) => label === "Play"));
 
   list.dispatch("click", rows[0], { shiftKey: true });
   assert.ok(rows.every((row) => row.classes.has("is-selected")));
@@ -949,7 +965,8 @@ for (const touch of [false, true]) {
   test(`${touch ? "touch" : "desktop"} selection offers Select all and Clear selection`, () => {
     const { list, pane, rows } = setup({ touch, kind: "generated" });
     rightClick(list, rows[0]);
-    assert.ok(context.menu.items.some(({ label }) => label === "Edit audio & lyrics"));
+    assert.ok(context.menu.items.find(({ label }) => label === "Edit").submenu()
+      .some(({ label }) => label === "Edit audio & lyrics"));
     assert.deepEqual(context.menu.items.slice(-2).map(({ label }) => label), ["Share", "Delete song"]);
     assert.equal(context.menu.items.find(({ label }) => label === "Share").icon, undefined);
     assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true, wrap: true });
@@ -987,11 +1004,12 @@ test("desktop and touch song menus share the desktop order", () => {
   };
 
   assert.deepEqual(labels(false, "single"), [
-    "Play", "Like", "Add to playlist", "Edit metadata", "Edit audio & lyrics", "Replace cover",
+    "Like", "Play", "Add to playlist", "Edit",
     "Remove from this playlist", "Select all", "Clear selection", "Share", "Delete song",
   ]);
   for (const scenario of ["single", "current", "multiple", "pending", "audiobook"]) {
     assert.deepEqual(labels(true, scenario), labels(false, scenario), scenario);
+    if (scenario !== "pending") assert.match(labels(false, scenario)[0], /^Like/);
   }
 });
 
@@ -1024,13 +1042,15 @@ test("long pressing an unselected song never acts on a previous selection", asyn
 
   assert.equal(rows[0].classes.has("is-selected"), false);
   assert.equal(rows[1].classes.has("is-selected"), true);
-  assert.equal(context.menu.items.length, 11);
-  assert.ok(!context.menu.items.some(({ label }) => label === "Automix override"));
+  assert.equal(context.menu.items.length, 9);
+  assert.ok(!context.menu.items.find(({ label }) => label === "Edit").submenu()
+    .some(({ label }) => label === "Automix override"));
   assert.deepEqual(context.menu.options, { fitViewport: true, phoneSheet: true, wrap: true });
 
   context.state.settings.automix = { enabled: true };
   rightClick(list, rows[1]);
-  assert.ok(context.menu.items.some(({ label }) => label === "Automix override"));
+  assert.ok(context.menu.items.find(({ label }) => label === "Edit").submenu()
+    .some(({ label }) => label === "Automix override"));
 
   context.menu.items.find(({ label }) => label === "Like").action();
   context.menu.items.find(({ label }) => label === "Remove from this playlist").action();
@@ -1066,7 +1086,8 @@ test("off-screen selections persist until the collection changes", () => {
   context.state.collectionsRevision += 1;
   context.render();
   rightClick(list, rows[0]);
-  assert.equal(context.menu.items[0].label, "Play");
+  assert.equal(context.menu.items[0].label, "Like");
+  assert.ok(context.menu.items.some(({ label }) => label === "Play"));
 });
 
 test("playlist detail rename focuses its visible editor and saves or cancels", () => {

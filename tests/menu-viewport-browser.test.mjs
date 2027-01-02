@@ -7,9 +7,8 @@ import { createTestServer } from "./helpers/vite.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const labels = [
-  "Play", "Like", "Add to playlist", "Add to queue", "Edit metadata", "Automix override",
-  "Edit audio & lyrics", "Replace cover", "Remove from this playlist", "Select all",
-  "Clear selection", "Share", "Delete song",
+  "Like", "Play", "Add to playlist", "Add to queue", "Edit", "Remove from this playlist",
+  "Plugin action 1", "Plugin action 2", "Plugin action 3", "Select all", "Clear selection", "Share", "Delete song",
 ];
 let server;
 let browser;
@@ -54,6 +53,10 @@ async function openMenu(viewport) {
       action: () => window.picked.push(label),
       ...(label === "Share" ? {
         submenu: () => [{ label: "Song details", action: () => window.picked.push("Song details") }],
+      } : {}),
+      ...(label === "Edit" ? {
+        submenu: () => ["Edit metadata", "Automix override", "Edit audio & lyrics", "Replace cover"]
+          .map((child) => ({ label: child, action: () => window.picked.push(child) })),
       } : {}),
     }));
     openMenu(document.getElementById("anchor"), items, { x: innerWidth - 10, y: innerHeight - 10 }, {
@@ -100,17 +103,30 @@ for (const viewport of [{ width: 1200, height: 800 }, { width: 720, height: 360 
   });
 }
 
-test("the Share submenu remains reachable from a wrapped menu", async () => {
-  const { context, page } = await openMenu({ width: 720, height: 360 });
+for (const [parent, child] of [["Share", "Song details"], ["Edit", "Replace cover"]]) {
+  test(`the ${parent} submenu remains reachable from a wrapped menu`, async () => {
+    const { context, page } = await openMenu({ width: 720, height: 360 });
+    try {
+      await page.getByRole("menuitem", { name: parent, exact: true }).hover();
+      const item = page.getByRole("menuitem", { name: child });
+      await item.waitFor();
+      const bounds = await item.boundingBox();
+      await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { steps: 20 });
+      assert.equal(await item.isVisible(), true);
+      await item.click();
+      assert.deepEqual(await page.evaluate(() => window.picked), [child]);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+test("a submenu closes after hovering over another action", async () => {
+  const { context, page } = await openMenu({ width: 1200, height: 800 });
   try {
-    await page.getByRole("menuitem", { name: "Share", exact: true }).hover();
-    const details = page.getByRole("menuitem", { name: "Song details" });
-    await details.waitFor();
-    const bounds = await details.boundingBox();
-    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { steps: 20 });
-    assert.equal(await details.isVisible(), true);
-    await details.click();
-    assert.deepEqual(await page.evaluate(() => window.picked), ["Song details"]);
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).hover();
+    await page.getByRole("menuitem", { name: "Like", exact: true }).hover();
+    await page.getByRole("menuitem", { name: "Replace cover" }).waitFor({ state: "detached" });
   } finally {
     await context.close();
   }

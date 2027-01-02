@@ -142,7 +142,10 @@ export function mountTrackEditor(): void {
     cancel.disabled = true;
     error.hidden = true;
     void editTrack(currentId, metadata)
-      .then(() => close())
+      .then(() => {
+        saving = false;
+        close();
+      })
       .catch((reason: unknown) => {
         error.textContent = reason instanceof Error ? reason.message : String(reason);
         error.hidden = false;

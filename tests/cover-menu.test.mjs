@@ -19,13 +19,14 @@ globalThis.Audio = class {
 };
 globalThis.document = {
   documentElement: { dataset: {}, style: { setProperty() {} } },
-  body: { appendChild(element) { if (element.className === "menu") menu = element; } },
+  body: { appendChild(element) { if (element.className === "menu" || element.className.includes("menu-submenu")) menu = element; } },
   createElement() {
     return {
       style: {},
       classList: { add() {}, remove() {} },
       offsetWidth: 180,
       offsetHeight: 200,
+      getBoundingClientRect: () => ({ left: 40, right: 220, top: 50, bottom: 250 }),
       setAttribute() {},
       addEventListener(type, callback) { this[type] = callback; },
       querySelectorAll() { return []; },
@@ -86,14 +87,9 @@ for (const device of ["desktop", "android", "linuxPhone"]) {
     calls.length = 0;
     setDevice(device);
     openTrackMenu(row, null, ["song"], { x: 100, y: 100 });
-    const match = menu.innerHTML.match(/data-index="(\d+)"[^>]*>Replace cover<\/button>/);
-    assert.ok(match, "Replace cover is missing from the menu");
-    const button = {
-      dataset: { index: match[1] },
-      closest() { return this; },
-      hasAttribute() { return false; },
-    };
-    menu.click({ target: button });
+    assert.doesNotMatch(menu.innerHTML, />Replace cover<\/button>/);
+    chooseMenuItem("Edit");
+    chooseMenuItem("Replace cover");
     await Promise.resolve();
     assert.equal(calls[0].command, "plugin:dialog|open");
     assert.equal(calls.length, 1);
@@ -108,7 +104,7 @@ test("the action is not offered for missing or multiple songs", () => {
   assert.equal(menu, null);
   getState().tracksById.set("other", { id: "other", title: "Other", path: "other.flac" });
   openTrackMenu(row, null, ["song", "other"], { x: 100, y: 100 });
-  assert.doesNotMatch(menu.innerHTML, /Replace cover/);
+  assert.doesNotMatch(menu.innerHTML, />Edit<\/button>/);
   closeMenu();
 });
 
@@ -163,6 +159,9 @@ function chooseMenuItem(label) {
     dataset: { index: match[1] },
     closest() { return this; },
     hasAttribute() { return false; },
+    setAttribute() {},
+    removeAttribute() {},
+    getBoundingClientRect: () => ({ left: 40, right: 220, top: 50, bottom: 80 }),
   };
   menu.click({ target: button });
 }

@@ -3191,8 +3191,7 @@ test("library rows remain clickable after saving a song", async (t) => {
               const { getState } = await import("/src/lib/state.ts");
               return structuredClone(getState().tracksById.get(args[0].trackId));
             }
-            const result = await invoke(command, ...args);
-            return command === "edit_track" ? { track: result, previousPath: null, cleanupId: null } : result;
+            return invoke(command, ...args);
           };
         });
         const finishAnimation = (selector) => page.locator(selector).evaluate(
@@ -3200,7 +3199,7 @@ test("library rows remain clickable after saving a song", async (t) => {
         );
         await page.locator("#library-open").click();
         await finishAnimation("#sheet");
-        await page.locator('[data-collection="all"]').click();
+        await page.locator('#library-rows [data-collection="all"]').click();
         await finishAnimation("#library-pane");
         await page.locator("#library").evaluate((list) => { list.scrollTop = list.scrollHeight; });
         await page.waitForFunction(() => Number(
@@ -3216,6 +3215,7 @@ test("library rows remain clickable after saving a song", async (t) => {
         });
         assert.ok(selected.index);
         await page.locator(`[data-track-index="${selected.index}"] .track-title`).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
         await page.getByRole("menuitem", {
           name: editor === "metadata" ? "Edit metadata" : "Edit audio & lyrics",
         }).click();
@@ -3239,7 +3239,7 @@ test("library rows remain clickable after saving a song", async (t) => {
         assert.equal(await song.evaluate((row) => row.classList.contains("is-selected")), true);
         await page.locator("#sheet-back").click();
         await finishAnimation("#library-rows");
-        await page.locator('[data-collection="all"]').click();
+        await page.locator('#library-rows [data-collection="all"]').click();
         await finishAnimation("#library-pane");
         const reopenedSong = page.locator('#library-pane [data-track-index="0"]');
         await reopenedSong.locator(".track-title").click();

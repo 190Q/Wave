@@ -155,7 +155,6 @@ class FakeElement {
     if (selector === "[data-check-duplicates]" && this.dataset.checkDuplicates !== undefined) return this;
     if (selector === "[data-menu]" && this.dataset.menu) return this;
     if (selector === "[data-download]" && this.dataset.download) return this;
-    if (selector === "[data-share]" && this.dataset.share) return this;
     if (selector === "[data-book-chapter]" && this.dataset.bookChapter !== undefined) return this;
     return null;
   }
@@ -605,26 +604,35 @@ test("audiobook collections display chapters and play the chosen entry", async (
   assert.match(pane.innerHTML, /2 chapters/);
   assert.match(pane.innerHTML, /A &lt;new&gt; chapter/);
   assert.doesNotMatch(pane.innerHTML, /data-shuffle/);
-  assert.match(pane.innerHTML, /data-share="audiobook:one"/);
+  assert.doesNotMatch(pane.innerHTML, /data-share=/);
   list.dispatch("click", new FakeElement({ bookChapter: "1" }));
   assert.deepEqual(context.playedChapters, [{ id: book.id, index: 1 }]);
 });
 
-test("collection headers show and open the share action", () => {
-  const { list, pane } = setup();
-  assert.match(pane.innerHTML, /data-shuffle="playlist"[\s\S]*data-share="playlist"/);
-  const button = new FakeElement({ share: "playlist" });
-  list.dispatch("click", button);
-  assert.deepEqual(context.share, { anchor: button, id: "playlist" });
+test("collection headers keep sharing in the actions menu", () => {
+  for (const touch of [false, true]) {
+    for (const kind of ["all", "playlist", "generated", "liked", "artist", "album", "audiobook", "genre"]) {
+      const { list, pane } = setup({ touch, kind, pending: kind === "generated" });
+      assert.doesNotMatch(pane.innerHTML, /data-share=/);
+      assert.match(pane.innerHTML, /data-menu="playlist"/);
+      if (kind === "generated") assert.match(pane.innerHTML, /data-download="playlist"/);
+      const button = new FakeElement({ menu: "playlist" });
+      list.dispatch("click", button);
+      const share = context.menu.items.find(({ label }) => label === "Share");
+      assert.ok(share);
+      share.action();
+      assert.deepEqual(context.share, { anchor: button, id: "playlist" });
+    }
 
-  const generated = setup({ kind: "generated", pending: true });
-  assert.match(generated.pane.innerHTML, /data-download="playlist"[\s\S]*data-share="playlist"/);
-  const empty = setup();
-  context.state.collections[0].entries = [];
-  context.state.collections[0].trackIds = [];
-  context.state.collectionsRevision += 1;
-  context.render();
-  assert.match(empty.pane.innerHTML, /data-share="playlist"[^>]* disabled/);
+    const { list, pane } = setup({ touch });
+    context.state.collections[0].entries = [];
+    context.state.collections[0].trackIds = [];
+    context.state.collectionsRevision += 1;
+    context.render();
+    assert.doesNotMatch(pane.innerHTML, /data-share=/);
+    list.dispatch("click", new FakeElement({ menu: "playlist" }));
+    assert.equal(context.menu.items.find(({ label }) => label === "Share").disabled, true);
+  }
 });
 
 test("audiobook chapter highlighting follows playback and only slides between visible rows", async () => {

@@ -85,6 +85,7 @@ test("desktop copies the linked video, song metadata and lyrics without local pa
   const track = reset(context);
   open({}, track.id);
   assert.deepEqual(context.menu.items.map(({ label }) => label), ["YouTube link", "Song details", "Audio file", "Lyrics"]);
+  assert.ok(context.menu.items.every(({ hint }) => hint === undefined));
   action(context, "YouTube link");
   action(context, "Song details");
   action(context, "Lyrics");

@@ -107,7 +107,7 @@ test("desktop options copy text and use the existing Wave playlist exporter", as
   openShare(anchor, "mix");
   assert.deepEqual(context.menu.items.map(({ label }) => label), ["Plain text", "Wave playlist"]);
   assert.equal(context.menu.anchor, anchor);
-  assert.match(context.menu.items[1].hint, /edited audio/);
+  assert.ok(context.menu.items.every(({ hint }) => hint === undefined));
   context.menu.items[0].action();
   await tick();
   assert.match(context.copied[0], /1\. Second Song/);
@@ -160,6 +160,7 @@ test("older Android offers direct copying and oversized text is still copied", a
   reset(context);
   openShare({}, "mix");
   assert.deepEqual(context.menu.items.map(({ label }) => label), ["Plain text", "Wave playlist", "Copy text"]);
+  assert.ok(context.menu.items.every(({ hint }) => hint === undefined));
   context.menu.items[2].action();
   await tick();
   assert.match(context.copied[0], /2\. Artist Two, Guest - Pending Song/);

@@ -792,12 +792,6 @@ export function mountLibrary(): void {
       return;
     }
 
-    const shareButton = target.closest<HTMLElement>("[data-share]");
-    if (shareButton?.dataset.share) {
-      openShare(shareButton, shareButton.dataset.share);
-      return;
-    }
-
     const downloadButton = target.closest<HTMLElement>("[data-track-download]");
     if (downloadButton?.dataset.trackDownload && openCollectionId) {
       const id = downloadButton.dataset.trackDownload;
@@ -1752,9 +1746,6 @@ function pendingRowHtml(pending: PendingTrack, index: number): string {
 function detailActions(collection: Collection, pendingCount: number): string {
   const id = escapeHtml(collection.id);
   const menu = `<button class="pill icon-only" type="button" data-menu="${id}" aria-label="Collection actions">...</button>`;
-  const share = `<button class="pill icon-only" type="button" data-share="${id}" aria-label="Share ${escapeHtml(collection.name)}" title="${collection.entries.length ? "Share" : "Nothing to share"}"${collection.entries.length ? "" : " disabled"}>
-              <span class="btn-icon" data-icon="share"></span>
-            </button>`;
 
   if (collection.kind === "generated" && pendingCount > 0 && device() !== "android") {
     return `
@@ -1762,7 +1753,6 @@ function detailActions(collection: Collection, pendingCount: number): string {
               <span class="btn-icon" data-icon="import"></span>
               <span>Download ${plural(pendingCount, "song")}</span>
             </button>
-            ${share}
             ${menu}`;
   }
 
@@ -1775,7 +1765,6 @@ function detailActions(collection: Collection, pendingCount: number): string {
               <span class="btn-icon" data-icon="shuffle"></span>
               <span>Shuffle</span>
             </button>` : ""}
-            ${share}
             ${pendingCount > 0 ? `
             <button class="pill" type="button" data-download="${id}">
               <span class="btn-icon" data-icon="import"></span>

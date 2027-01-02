@@ -21,21 +21,16 @@ export function trackShareItems(id: string): MenuItem[] {
   if (link) {
     items.push({
       label: "YouTube link",
-      hint: isAndroidPlatform ? "Share the linked YouTube video." : "Copy the linked YouTube video.",
       action: () => void shareText(link, "YouTube link"),
     });
   }
   items.push(
     {
       label: "Song details",
-      hint: isAndroidPlatform ? "Share the song's metadata." : "Copy the song's metadata.",
       action: () => void shareText(trackText(track), "Song details"),
     },
     {
       label: "Audio file",
-      hint: track.audioCutError ?? (track.audioCuts?.length
-        ? "Includes the saved audio cuts, exported as a WAV file."
-        : "Includes the current audio file."),
       disabled: !!track.audioCutError,
       action: () => void shareAudio(id),
     },
@@ -43,14 +38,12 @@ export function trackShareItems(id: string): MenuItem[] {
   if (track.lyricsPath) {
     items.push({
       label: "Lyrics",
-      hint: isAndroidPlatform ? "Share the saved lyrics." : "Copy the saved lyrics.",
       action: () => void shareLyrics(id),
     });
   }
   if (needsAndroidShareCopy()) {
     items.push({
       label: "Copy song details",
-      hint: "Copy the song's metadata to the clipboard.",
       action: () => void shareText(trackText(track), "Song details", false),
     });
   }

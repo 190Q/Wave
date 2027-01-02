@@ -20,14 +20,10 @@ export function collectionShareItems(id: string): MenuItem[] {
   const items: MenuItem[] = [
     {
       label: "Plain text",
-      hint: isAndroidPlatform ? "Share the title and song list." : "Copy the title and song list.",
       action: () => void shareText(id, isAndroidPlatform),
     },
     {
       label: "Wave playlist",
-      hint: tooMany
-        ? "Wave playlists can contain up to 10,000 songs."
-        : "Includes song details, lyrics and edited audio. Other audio is not included.",
       disabled: tooMany,
       action: () => void shareWaveList(id),
     },
@@ -35,7 +31,6 @@ export function collectionShareItems(id: string): MenuItem[] {
   if (needsAndroidShareCopy()) {
     items.push({
       label: "Copy text",
-      hint: "Copy the title and song list to the clipboard.",
       action: () => void shareText(id, false),
     });
   }

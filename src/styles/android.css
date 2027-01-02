@@ -651,6 +651,15 @@ html:is([data-device="android"], [data-device="linuxPhone"]) {
   height: 2.75rem;
 }
 
+[data-touch="true"] .swell-periods [data-swell-period] {
+  padding-inline: 0.65rem;
+}
+
+[data-touch="true"] .swell-periods .icon-only {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
 /* A full width row is the easiest thing to hit, so the rows get taller. */
 [data-touch="true"] .track-row {
   padding-top: 0.7rem;

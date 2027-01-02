@@ -317,7 +317,7 @@ test("Wave Swell picker separates hover from the selected period", async (t) => 
 });
 
 test("Wave Swell sharing fits on desktop and phones", async (t) => {
-  for (const viewport of [viewports[0], viewports[3], viewports[5]]) {
+  for (const viewport of [viewports[0], viewports[2], viewports[3], viewports[4], viewports[5]]) {
     await t.test(viewport.name, async () => {
       const { context, page } = await openApp({ ...viewport, hasTouch: viewport.device !== "desktop", timeout: 20000 });
       try {
@@ -329,7 +329,21 @@ test("Wave Swell sharing fits on desktop and phones", async (t) => {
         await page.waitForFunction(() => !document.querySelector("[data-swell-share]")?.disabled);
         assert.equal((await share.innerText()).trim(), "");
         assert.equal(await share.locator("svg").count(), 1);
+        assert.equal(await share.locator("svg").getAttribute("viewBox"), "0 0 1024 1024");
+        assert.equal(await share.locator("svg").getAttribute("fill"), "currentColor");
         assert.equal(await share.evaluate((button) => button.previousElementSibling?.dataset.swellPeriod), "all");
+        if (viewport.device !== "desktop") {
+          const buttons = await page.locator(".swell-periods button").evaluateAll((elements) =>
+            elements.map((element) => {
+              const { height, top } = element.getBoundingClientRect();
+              return { height, top };
+            }));
+          assert.equal(buttons.length, 4);
+          for (const button of buttons) {
+            assert.equal(button.height, 40);
+            assert.equal(button.top, buttons[0].top);
+          }
+        }
         await share.click();
         const menu = page.locator(".menu:visible");
         assert.equal(await menu.getByRole("menuitem").count(), viewport.device === "android" ? 4 : 3);
@@ -382,6 +396,8 @@ test("collection sharing fits and confirms copying on desktop and phones", async
         assert.equal((await share.innerText()).trim(), "");
         assert.match(await share.getAttribute("aria-label"), /^Share /);
         assert.equal(await share.locator("svg").count(), 1);
+        assert.equal(await share.locator("svg").getAttribute("viewBox"), "0 0 1024 1024");
+        assert.equal(await share.locator("svg").getAttribute("fill"), "currentColor");
         await share.click();
         const menu = page.locator(".menu:visible");
         assert.equal(await menu.getByRole("menuitem").count(), viewport.device === "android" ? 3 : 2);
@@ -397,6 +413,10 @@ test("collection sharing fits and confirms copying on desktop and phones", async
           const rect = element.getBoundingClientRect();
           return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
         }), true);
+        await invoke(page, "library", "openLibraryCollection", "pl-focus");
+        const playlistIcon = page.locator('[data-share="pl-focus"] svg');
+        assert.equal(await playlistIcon.getAttribute("viewBox"), "0 0 1024 1024");
+        assert.equal(await playlistIcon.getAttribute("fill"), "currentColor");
       } finally {
         await context.close();
       }

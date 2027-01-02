@@ -2340,7 +2340,9 @@ test("library opens from the left as a desktop sidebar or full-screen phone pane
         assert.equal(await page.locator("#chips").evaluate((chips) => getComputedStyle(chips).flexWrap),
           viewport.device === "desktop" ? "wrap" : "nowrap");
         assert.equal(await page.locator("#new-playlist .sheet-add-icon").isVisible(), viewport.device !== "desktop");
-        assert.equal(await page.locator("#sheet-add-folder").count(), viewport.device === "desktop" ? 1 : 0);
+        assert.equal(await page.locator("#sheet-add-folder, [data-check-duplicates]").count(), 0);
+        const trackCount = await page.evaluate(async () => (await import("/src/lib/state.ts")).getState().tracks.length);
+        assert.equal(await page.locator(".folders-head span").last().innerText(), `${trackCount} ${trackCount === 1 ? "track" : "tracks"}`);
 
         await page.locator("#new-playlist").scrollIntoViewIfNeeded();
         await page.waitForTimeout(150);
@@ -2355,7 +2357,7 @@ test("library opens from the left as a desktop sidebar or full-screen phone pane
         await page.keyboard.press("Escape");
         assert.equal(await page.locator(".menu").count(), 0);
 
-        await page.locator('[data-collection="all"]').click();
+        await page.locator('#library-rows [data-collection="all"]').click();
         assert.equal(await page.locator("#sheet-back .settings-back-arrow").isVisible(), true);
         assert.equal(await page.locator("#sheet-back").innerText(), "");
         assert.ok((await page.locator("#sheet-back").boundingBox()).x < (await page.locator("#sheet-title").boundingBox()).x);
@@ -3232,10 +3234,7 @@ test("popup backdrops ignore releases from inside", async (t) => {
     },
     {
       name: "duplicate review", popup: "#duplicate-dialog", inside: "#duplicate-title",
-      open: async () => {
-        await page.locator("#library-open").click();
-        await page.locator("[data-check-duplicates]").click();
-      },
+      open: () => invoke(page, "modal-duplicates", "openDuplicateReview"),
     },
     { name: "seek", popup: "#seek-dialog", inside: "#seek-title", open: () => invoke(page, "popup-seek-time", "openSeekTime") },
     {

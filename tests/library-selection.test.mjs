@@ -75,7 +75,6 @@ const mocks = {
   "./modal-navigation": "export const animateNavigation = () => {}, onHorizontalSwipe = () => {};",
   "./modal-track-editor": "export const openTrackEditor = () => {};",
   "./modal-track-automix": "export const openTrackAutomixEditor = () => {};",
-  "./modal-duplicates": "export const openDuplicateReview = () => { globalThis.__librarySelectionTest.duplicateChecks += 1; };",
   "./path-links": 'export const pathLinkHtml = () => "";',
   "./popup-seek-time": "export const openSeekTime = () => {};",
   "./popup-share": "export const openShare = (anchor, id) => { globalThis.__librarySelectionTest.share = { anchor, id }; }; export const collectionShareItems = () => [{ label: 'Plain text' }, { label: 'Wave playlist' }];",
@@ -153,7 +152,6 @@ class FakeElement {
     if (selector === "[data-swell-now]" && this.dataset.swellNow !== undefined) return this;
     if (selector === "[data-swell-period]" && this.dataset.swellPeriod) return this;
     if (selector === "[data-swell-share]" && this.dataset.swellShare !== undefined) return this;
-    if (selector === "[data-check-duplicates]" && this.dataset.checkDuplicates !== undefined) return this;
     if (selector === "[data-menu]" && this.dataset.menu) return this;
     if (selector === "[data-download]" && this.dataset.download) return this;
     if (selector === "[data-book-chapter]" && this.dataset.bookChapter !== undefined) return this;
@@ -190,7 +188,6 @@ function setup({ touch = false, kind = "playlist", pending = false, open = true,
   const entries = pending ? [...ids, "waiting"] : ids;
   const collection = { id: "playlist", kind, name: "Playlist", subtitle: "3 songs", entries, trackIds: ids };
   context.touch = touch;
-  context.duplicateChecks = 0;
   context.menu = null;
   context.share = null;
   context.swellShare = null;
@@ -258,12 +255,26 @@ function rightClick(list, row) {
   return list.dispatch("contextmenu", row, { clientX: 30, clientY: 40 });
 }
 
-test("the library footer opens duplicate review", () => {
-  setup({ open: false });
-  const folders = context.elements.folders;
-  assert.match(folders.innerHTML, /data-check-duplicates/);
-  folders.dispatch("click", new FakeElement({ checkDuplicates: "" }));
-  assert.equal(context.duplicateChecks, 1);
+test("the library footer shows the current track count on desktop and phones", () => {
+  for (const touch of [false, true]) {
+    setup({ open: false, touch });
+    const folders = context.elements.folders;
+    assert.match(folders.innerHTML, /<span>Library<\/span><span>3 tracks<\/span>/);
+    assert.doesNotMatch(folders.innerHTML, /data-check-duplicates|sheet-add-folder|3 tracks in the library/);
+
+    context.state.tracks = context.state.tracks.slice(0, 1);
+    context.state.scanning = true;
+    context.render();
+    assert.match(folders.innerHTML, /<span>Library<\/span><span>1 track<\/span>/);
+    assert.match(folders.innerHTML, /Scanning\.\.\./);
+
+    context.state.tracks = [];
+    context.state.scanning = false;
+    context.state.skipped = 2;
+    context.render();
+    assert.match(folders.innerHTML, /<span>Library<\/span><span>0 tracks<\/span>/);
+    assert.match(folders.innerHTML, /2 non-audio files skipped/);
+  }
 });
 
 test("Wave Swell's context menu shares a chosen period", async () => {

@@ -89,7 +89,6 @@ import { animateSwellSwap, animateSwellWash, clearSwellSwap, dropSwellPicker, sn
 import { openSeekTime } from "./popup-seek-time";
 import { openTrackEditor } from "./modal-track-editor";
 import { openTrackAutomixEditor } from "./modal-track-automix";
-import { openDuplicateReview } from "./modal-duplicates";
 import { pathLinkHtml } from "./path-links";
 import { WindowedList } from "./windowed";
 
@@ -1039,16 +1038,6 @@ export function mountLibrary(): void {
   });
 
   list.addEventListener("dragend", endDrag);
-
-  folders.addEventListener("click", (event) => {
-    const target = event.target as HTMLElement;
-    if (target.closest("[data-check-duplicates]")) {
-      openDuplicateReview();
-    } else if (target.closest("#sheet-add-folder")) {
-      const button = target.closest<HTMLElement>("#sheet-add-folder");
-      if (button) openImport(button);
-    }
-  });
 
   // Clicking outside the sheet dismisses it, the way a side panel should behave.
   document.addEventListener("pointerdown", (event) => {
@@ -2245,38 +2234,27 @@ function formatCount(value: number): string {
 }
 
 function renderLibrary(state: AppState): string {
-  const notes: string[] = [];
-  if (state.scanning) {
-    notes.push("Scanning...");
-  } else {
-    notes.push(`${plural(state.tracks.length, "track")} in the library`);
-    if (state.skipped > 0) {
-      notes.push(`${state.skipped} non-audio file${state.skipped === 1 ? "" : "s"} skipped`);
-    }
-  }
-
+  const status = state.scanning ? "Scanning..." : state.skipped > 0
+    ? `${state.skipped} non-audio file${state.skipped === 1 ? "" : "s"} skipped`
+    : "";
   const errors = state.scanErrors
     .map((error) => `<li class="folder-error">${escapeHtml(error)}</li>`)
     .join("");
+  const head = `<div class="folders-head"><span>Library</span><span>${plural(state.tracks.length, "track")}</span></div>`;
+  const note = status ? `<p class="folders-note">${escapeHtml(status)}</p>` : "";
 
   if (device() !== "desktop") {
-    return `<div class="folders-head"><span>Library</span><button class="pill" type="button" data-check-duplicates>Check duplicates</button></div>
-      <p class="folders-note">${escapeHtml(notes.join(". "))}</p>
+    return `${head}
+      ${note}
       ${state.root ? `<p class="folder-path">${pathLinkHtml(state.root, { kind: "directory", className: "folder-path" })}</p>` : ""}
       ${errors ? `<ul class="folder-list">${errors}</ul>` : ""}
       ${state.generateProgress ? progressHtml(state.generateProgress) : ""}`;
   }
 
   return `
-    <div class="folders-head">
-      <span>Library</span>
-      <span class="folders-actions">
-        <button class="pill" type="button" data-check-duplicates>Check duplicates</button>
-        <button class="pill" type="button" id="sheet-add-folder">Import</button>
-      </span>
-    </div>
+    ${head}
     ${state.root ? `<p class="folder-path">${pathLinkHtml(state.root, { kind: "directory", className: "folder-path" })}</p>` : ""}
-    <p class="folders-note">${escapeHtml(notes.join(". "))}</p>
+    ${note}
     ${errors ? `<ul class="folder-list">${errors}</ul>` : ""}
     ${state.generateProgress ? progressHtml(state.generateProgress) : ""}`;
 }

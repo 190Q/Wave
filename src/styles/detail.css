@@ -4,12 +4,6 @@
   gap: 1rem;
 }
 
-.folders-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-}
-
 .detail-rename {
   width: 100%;
 }

@@ -87,6 +87,7 @@ import { acknowledgeProfileSwitch, activeProfileId, currentProfiles, loadProfile
 import { newestSession, readSessionRecovery, SESSION_RECOVERY_KEY } from "./session-recovery";
 import { editedTime, sourceTime } from "./song-edit";
 import { startupMark } from "./startup-timing";
+import { isOverlayShowing } from "../ui/overlay-coordinator";
 import { PROFILE_TRANSITION_KEY, showProfileTransition, showProfileTransitionError, showProfileTransitionRetry } from "../ui/startup";
 
 /** Follows whatever the current artwork produced. */
@@ -728,6 +729,10 @@ export function miniPlayerTransitionPending(): boolean {
 
 export function miniPlayerExitInProgress(): boolean {
   return miniPlayerExitVersion !== null && miniPlayerExitVersion === settingVersions.miniPlayer;
+}
+
+export function miniPlayerEntryBlocked(): boolean {
+  return state.libraryOpen || state.queueOpen || isOverlayShowing();
 }
 
 function queueSettingsWrite(
@@ -4564,6 +4569,10 @@ export function cycleAccent(): void {
 
 export async function updateSettings(patch: Partial<Settings>): Promise<boolean> {
   const previousMini = state.settings.miniPlayer;
+  if (device() === "desktop" && patch.miniPlayer === true && !previousMini && miniPlayerEntryBlocked()) {
+    setNotice("Close the open panel before using the mini player.");
+    return false;
+  }
   const operation = queueSettingsWrite(patch);
   const miniVersion = settingVersions.miniPlayer;
   if (patch.miniPlayer !== undefined && patch.miniPlayer !== previousMini) {

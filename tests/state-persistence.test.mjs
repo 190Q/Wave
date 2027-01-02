@@ -326,6 +326,7 @@ test("paused autosave retries a failed session write without a geometry save", a
   assert.equal(geometrySaves, startGeometrySaves);
   sessions.at(-1).resolve(clone(backend));
   await tick();
+  app.getState().queueOpen = false;
 });
 
 test("Android update installation clears progress after handoff and remains retryable", async () => {

@@ -114,6 +114,10 @@ export function isOtherOverlayShowing(dismiss: Dismiss): boolean {
   return [...showing.values()].some((item) => item !== dismiss);
 }
 
+export function isOverlayShowing(): boolean {
+  return showing.size > 0;
+}
+
 export function isOtherOverlayOfKindShowing(dismiss: Dismiss, kind: OverlayKind): boolean {
   const current = showing.get(kind);
   return current !== undefined && current !== dismiss;

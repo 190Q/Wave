@@ -16,6 +16,7 @@ import { startupMark } from "./lib/startup-timing";
 import {
   getState,
   init,
+  miniPlayerEntryBlocked,
   player,
   profileInitialised,
   profileSwitchInProgress,
@@ -292,6 +293,7 @@ function mountShortcuts(): void {
         target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable) ||
         event.ctrlKey || event.altKey || event.metaKey) return;
     if (event.key === "m" || event.key === "M") {
+      if (!getState().settings.miniPlayer && miniPlayerEntryBlocked()) return;
       event.preventDefault();
       if (!event.repeat) {
         miniHeld = true;

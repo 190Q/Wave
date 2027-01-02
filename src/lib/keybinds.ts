@@ -13,7 +13,7 @@ export interface KeybindGroup {
 export const KEYBIND_GROUPS: KeybindGroup[] = [
   {
     title: "Global",
-    note: "Ignored while a text field has focus. Arrow steps are capped at a backlog of three. Hold m and tap 1-4 to put the mini player in a corner: 1 top left, 2 top right, 3 bottom left, 4 bottom right.",
+    note: "Ignored while a text field has focus. Arrow steps are capped at a backlog of three. Close open panels before entering the mini player. Hold m and tap 1-4 to put the mini player in a corner: 1 top left, 2 top right, 3 bottom left, 4 bottom right.",
     binds: [
       { keys: "Space", action: "Play or pause" },
       { keys: "ArrowRight", action: "Next track" },

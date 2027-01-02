@@ -166,6 +166,22 @@
   cursor: pointer;
 }
 
+.swell-picker-now,
+.swell-picker-cell {
+  position: relative;
+}
+
+.swell-picker-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.65rem;
+}
+
 .swell-picker-arrow {
   display: grid;
   place-items: center;

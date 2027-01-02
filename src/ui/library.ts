@@ -81,7 +81,7 @@ import { openShare } from "./popup-share";
 import { openSwellShare } from "./popup-swell-share";
 import { animateNavigation, onHorizontalSwipe } from "./modal-navigation";
 import { paintMovingHighlight } from "./moving-highlight";
-import { animateSwellSwap, clearSwellSwap, dropSwellPicker, snapshotSwell, type SwellTransition } from "./swell-motion";
+import { animateSwellSwap, animateSwellWash, clearSwellSwap, dropSwellPicker, snapshotSwell, type SwellTransition } from "./swell-motion";
 import { openSeekTime } from "./popup-seek-time";
 import { openTrackEditor } from "./modal-track-editor";
 import { openTrackAutomixEditor } from "./modal-track-automix";
@@ -373,6 +373,7 @@ export function mountLibrary(): void {
   const syncSwellPicker = (content = false): void => {
     const panel = listPane.querySelector<HTMLElement>(".swell-picker");
     const trigger = listPane.querySelector<HTMLButtonElement>("[data-swell-picker]");
+    const pending = swellPicker.open && swellTransition?.kind === "wipe";
     if (content) {
       const inner = panel?.querySelector<HTMLElement>(".swell-picker-inner");
       if (inner) inner.innerHTML = swellPickerHtml(swellPicker, swellPeriod, swellAt);
@@ -380,6 +381,8 @@ export function mountLibrary(): void {
     panel?.classList.toggle("is-open", swellPicker.open);
     panel?.toggleAttribute("inert", !swellPicker.open);
     panel?.setAttribute("aria-hidden", String(!swellPicker.open));
+    if (pending) panel?.setAttribute("aria-busy", "true");
+    else panel?.removeAttribute("aria-busy");
     trigger?.setAttribute("aria-expanded", String(swellPicker.open));
   };
 
@@ -627,6 +630,7 @@ export function mountLibrary(): void {
         syncSwellPicker(true);
         void readSwellHistory();
       } else {
+        if (swellTransition?.kind === "wipe") swellTransition = null;
         syncSwellPicker();
       }
       return;
@@ -670,10 +674,10 @@ export function mountLibrary(): void {
       const currentWindow = swellWindow(swellPeriod, swellAt ?? now);
       const nextWindow = swellWindow(swellPeriod, at ?? now);
       const changed = currentWindow.from !== nextWindow.from;
-      if (changed) dropSwellPicker(listPane.querySelector<HTMLElement>(".swell-picker"));
-      swellPicker.open = false;
-      syncSwellPicker();
       if (!changed) {
+        swellPicker.open = false;
+        if (swellTransition?.kind === "wipe") swellTransition = null;
+        syncSwellPicker();
         listPane.querySelector<HTMLElement>("[data-swell-picker]")?.focus();
         if (swellError) {
           swellError = null;
@@ -689,8 +693,18 @@ export function mountLibrary(): void {
       if (swellLoad) {
         swellLoad = { ...swellLoad, summaries: { all: swellLoad.summaries.all } };
       }
+      syncSwellPicker();
+      const choice = pickerChoice ?? backToNow;
+      listPane.querySelector(".swell-picker-loading")?.remove();
+      if (choice) {
+        const loading = document.createElement("span");
+        loading.className = "swell-picker-loading";
+        loading.setAttribute("role", "status");
+        loading.textContent = "Reading...";
+        choice.append(loading);
+        choice.focus();
+      }
       render();
-      listPane.querySelector<HTMLElement>("[data-swell-picker]")?.focus();
       void readSwellPeriod(swellPeriod);
       return;
     }
@@ -1027,6 +1041,7 @@ export function mountLibrary(): void {
     if (event.key === "Escape" && swellPicker.open && getState().libraryOpen && openCollectionId === SWELL_ID) {
       event.preventDefault();
       swellPicker.open = false;
+      if (swellTransition?.kind === "wipe") swellTransition = null;
       syncSwellPicker();
       listPane.querySelector<HTMLElement>("[data-swell-picker]")?.focus();
       return;
@@ -1244,18 +1259,26 @@ export function mountLibrary(): void {
         const transition = swellTransition && (!state.settings.analyticsEnabled || swellError || swellLoad?.summaries[swellPeriod])
           ? swellTransition
           : null;
-        const oldHead = transition?.kind === "wipe"
-          ? snapshotSwell(listPane.querySelector<HTMLElement>(".swell .detail-head"), "head")
-          : null;
         const oldContent = transition ? snapshotSwell(listPane.querySelector<HTMLElement>(".swell-content"), "content") : null;
+        const drop = transition?.kind === "wipe" && swellPicker.open
+          ? dropSwellPicker(listPane.querySelector<HTMLElement>(".swell-picker"))
+          : null;
+        if (transition?.kind === "wipe" && swellPicker.open) {
+          swellPicker.open = false;
+          syncSwellPicker();
+        }
         if (swellLoad?.summaries[swellPeriod] && !swellError) {
           swellView = { load: swellLoad, period: swellPeriod, at: swellAt };
         }
         paintSwell(listPane, state, swellLoad, swellPeriod, swellReading, swellError, swellAt, swellPicker, swellView);
         if (transition) {
           swellTransition = null;
-          if (oldHead) animateSwellSwap(listPane.querySelector<HTMLElement>(".swell .detail-head"), oldHead, transition);
-          animateSwellSwap(listPane.querySelector<HTMLElement>(".swell-content"), oldContent, transition);
+          const content = listPane.querySelector<HTMLElement>(".swell-content");
+          if (transition.kind === "slide") animateSwellSwap(content, oldContent, transition);
+          else {
+            animateSwellWash(content, oldContent, drop);
+            listPane.querySelector<HTMLElement>("[data-swell-picker]")?.focus();
+          }
         }
       } else {
         paintDetail(collectionById(openCollectionId));

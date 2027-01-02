@@ -66,7 +66,12 @@ test("Wave Swell animates navigation and reveals a changed date after loading", 
             if (this.matches(".swell .detail-head, .swell-content, .swell-picker-grid, .swell-snapshot, .swell-picker-falling")) {
               window.__swellMotion.push({ classes: this.className, frames, options, bounds: this.getBoundingClientRect().toJSON() });
             }
-            return animate.call(this, frames, options);
+            const animation = animate.call(this, frames, options);
+            if (this.matches(".swell-picker-falling")) {
+              animation.pause();
+              window.__swellDrop = animation;
+            }
+            return animation;
           };
         });
 
@@ -103,8 +108,16 @@ test("Wave Swell animates navigation and reveals a changed date after loading", 
         assert.deepEqual(animations.map(({ frames }) => frames[0].transform), [
           "translateX(-100%)", "translateX(100%)", "translateX(-100%)",
         ]);
+        const pickerHeight = await page.locator(".swell-picker-panel").evaluate((panel) => panel.getBoundingClientRect().height);
         await page.evaluate((year) => document.querySelector(`[data-swell-year="${year}"][data-swell-month="0"]`).click(), previous);
         await page.waitForFunction(() => typeof window.__releaseSwellMotion === "function");
+        assert.equal(await page.locator(".swell-picker-falling").count(), 0);
+        assert.equal(await page.locator(".swell-picker").getAttribute("aria-busy"), "true");
+        assert.equal(await page.locator(".swell-picker [role=status]").innerText(), "Reading...");
+        assert.equal(await page.locator(".swell-picker-panel").evaluate((panel) => panel.getBoundingClientRect().height), pickerHeight);
+
+        await page.evaluate(() => { const release = window.__releaseSwellMotion; delete window.__releaseSwellMotion; release(); });
+        await page.waitForFunction((year) => document.querySelector(".swell .detail-head .detail-name")?.textContent.includes(`January ${year}`), previous);
         const falling = await page.evaluate(() => {
           const element = document.querySelector(".swell-picker-falling");
           const animation = window.__swellMotion.findLast(({ classes }) => classes === "swell-picker-falling");
@@ -114,29 +127,73 @@ test("Wave Swell animates navigation and reveals a changed date after loading", 
             distance: Number.parseFloat(animation.frames[1].transform.match(/[-\d.]+/)[0]),
             top: animation.bounds.top,
             viewport: window.innerHeight,
-            wipes: window.__swellMotion.filter(({ classes, frames }) => classes === "swell-content" && frames[0].clipPath).length,
+            selected: element.querySelector(".swell-picker-cell.is-on b")?.textContent,
           };
         });
         assert.equal(falling.fixed, "fixed");
         assert.equal(falling.inert, true);
         assert.ok(falling.distance > falling.viewport - falling.top);
+        assert.equal(falling.selected, new Date(previous, 0, 1).toLocaleDateString(undefined, { month: "short" }));
         assert.equal(await page.locator(".swell-picker-falling .swell-snapshot").count(), 0);
-        assert.equal(falling.wipes, 0);
-
+        const wash = await page.evaluate(async () => {
+          document.querySelector(".swell-picker").getAnimations().forEach((animation) => animation.finish());
+          window.__swellDrop.currentTime = 350;
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const panel = document.querySelector(".swell-picker-falling");
+          const content = document.querySelector(".swell-content");
+          const snapshot = document.querySelector(".swell-snapshot-content");
+          const bounds = content.getBoundingClientRect();
+          const cut = panel.getBoundingClientRect().top - bounds.top;
+          return {
+            cut,
+            oldCut: Number.parseFloat(snapshot.style.clipPath.match(/inset\(([\d.]+)px/)[1]),
+            newCut: Number.parseFloat(content.style.clipPath.match(/inset\(0(?:px)? 0(?:px)? ([\d.]+)px/)[1]),
+            oldHeight: snapshot.offsetHeight,
+            newHeight: bounds.height,
+          };
+        });
+        assert.ok(wash.cut > 0 && wash.cut < wash.newHeight, JSON.stringify(wash));
+        assert.ok(Math.abs(wash.oldCut - Math.min(wash.oldHeight, wash.cut)) < 1, JSON.stringify(wash));
+        assert.ok(Math.abs(wash.newCut - (wash.newHeight - wash.cut)) < 1, JSON.stringify(wash));
+        assert.equal(await page.locator(".swell-snapshot-content[aria-hidden=true][inert]").count(), 1);
+        await page.evaluate(() => {
+          window.__firstSwellDrop = window.__swellDrop;
+          window.__swellDrop.finish();
+        });
+        await page.waitForFunction(() => !document.querySelector(".swell-picker-falling, .swell-snapshot-content"));
+        assert.equal(await page.locator(".swell-content").evaluate((content) => content.style.clipPath), "");
+        await page.evaluate(() => {
+          document.querySelector("[data-swell-picker]").click();
+          document.querySelector("[data-swell-now]").click();
+        });
+        await page.waitForFunction(() => window.__swellDrop !== window.__firstSwellDrop && document.querySelector(".swell-snapshot-content"));
+        await page.evaluate(() => {
+          window.__secondSwellDrop = window.__swellDrop;
+          document.querySelector('[data-swell-period="all"]').click();
+        });
+        assert.equal(await page.locator(".swell-content").evaluate((content) => content.style.clipPath), "");
+        await page.evaluate((year) => {
+          document.querySelector('[data-swell-period="month"]').click();
+          document.querySelector("[data-swell-picker]").click();
+          document.querySelector('[data-swell-step="-1"]').click();
+          document.querySelector(`[data-swell-year="${year}"][data-swell-month="0"]`).click();
+        }, previous);
+        await page.waitForFunction(() => typeof window.__releaseSwellMotion === "function");
         await page.evaluate(() => { const release = window.__releaseSwellMotion; delete window.__releaseSwellMotion; release(); });
-        await page.waitForFunction((year) => document.querySelector(".swell .detail-head .detail-name")?.textContent.includes(`January ${year}`), previous);
-        animations = await page.evaluate(() => window.__swellMotion.filter(({ classes, frames }) => classes === "swell-content" && frames[0].clipPath));
-        assert.equal(animations.at(-1).frames[0].clipPath, "inset(0 100% 0 0)");
-        assert.equal(await page.evaluate(() => window.__swellMotion.findLast(({ classes }) => classes === "detail-head").frames[0].clipPath),
-          "inset(0 100% 0 0)");
-        await page.evaluate(() => document.querySelector('[data-swell-period="all"]').click());
-        assert.equal(await page.locator(".swell-head-stage.is-swapping, .swell-snapshot-head").count(), 0);
+        await page.waitForFunction(() => window.__swellDrop !== window.__secondSwellDrop && document.querySelector(".swell-snapshot-content"));
         await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({ reduceMotion: "on" }));
         await page.waitForFunction(() => document.documentElement.classList.contains("is-reduced-motion"));
         assert.equal(await page.locator(".swell-picker-falling, .swell-snapshot").count(), 0);
+        assert.equal(await page.locator(".swell-content").evaluate((content) => content.style.clipPath), "");
+        assert.equal(await page.locator(".swell-content-stage").evaluate((stage) => stage.style.minHeight), "");
         const count = await page.evaluate(() => window.__swellMotion.length);
         await page.evaluate(() => document.querySelector('[data-swell-period="year"]').click());
         await page.waitForFunction(() => document.querySelector('[data-swell-period="year"]').getAttribute("aria-pressed") === "true");
+        await page.waitForFunction(() => !document.querySelector("[data-swell-picker]")?.disabled);
+        await page.evaluate(() => document.querySelector("[data-swell-picker]").click());
+        await page.evaluate((year) => document.querySelector(`[data-swell-year="${year}"]`).click(), previous + 1);
+        await page.waitForFunction((year) => document.querySelector(".swell .detail-name")?.textContent === String(year), previous + 1);
+        assert.equal(await page.locator(".swell-picker-falling, .swell-snapshot").count(), 0);
         assert.equal(await page.evaluate(() => window.__swellMotion.length), count);
       } finally {
         await context.close();

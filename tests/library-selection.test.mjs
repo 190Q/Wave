@@ -135,6 +135,8 @@ class FakeElement {
   getBoundingClientRect() { return { top: 0, right: 100, bottom: 100 }; }
   setAttribute(name, value) { this.attributes[name] = value; }
   removeAttribute(name) { delete this.attributes[name]; }
+  append(child) { this.children.push(child); }
+  focus() { this.focused = true; }
   querySelector() { return null; }
   querySelectorAll() { return []; }
   contains() { return false; }
@@ -169,6 +171,7 @@ globalThis.HTMLInputElement = class extends FakeElement {
 globalThis.document = {
   documentElement: new FakeElement(),
   addEventListener() {},
+  createElement: () => new FakeElement(),
   getElementById: (id) => context.elements[id] ?? null,
 };
 globalThis.getComputedStyle = () => ({ fontSize: "16px" });

@@ -2911,6 +2911,47 @@ test("popup backdrops ignore releases from inside", async (t) => {
   }
 });
 
+test("Android paths respond to taps in the song editor and library settings", async () => {
+  const { context, page } = await openApp({ ...viewports[2], hasTouch: true });
+  try {
+    const file = "content://com.android.externalstorage.documents/document/primary%3AMusic%2FSong%20%26%20More.mp3";
+    const { trackId, root } = await page.evaluate(async (path) => {
+      const { getState } = await import("/src/lib/state.ts");
+      const state = getState();
+      const track = state.tracks[0];
+      track.path = path;
+      const internals = window.__TAURI_INTERNALS__;
+      const invoke = internals.invoke;
+      window.__openedPaths = [];
+      internals.invoke = async (command, ...args) => {
+        if (command === "open_app_path") {
+          window.__openedPaths.push(args[0]);
+          return;
+        }
+        return invoke(command, ...args);
+      };
+      return { trackId: track.id, root: state.root };
+    }, file);
+
+    await invoke(page, "modal-track-editor", "openTrackEditor", trackId);
+    const songPath = page.locator("#track-editor-path button.path-link");
+    assert.equal(await songPath.getAttribute("data-reveal-path"), file);
+    assert.equal(await songPath.evaluate((button) => getComputedStyle(button).textDecorationLine), "underline");
+    await songPath.tap();
+    await page.locator("#track-editor-cancel").tap();
+    await page.locator("#track-editor-dialog").waitFor({ state: "hidden" });
+    await page.locator("#settings-open").tap();
+    await page.locator('[data-category="library"]').tap();
+    await page.locator('#settings-body button[data-reveal-kind="directory"]').tap();
+    assert.deepEqual(await page.evaluate(() => window.__openedPaths), [
+      { path: file, reveal: true },
+      { path: root, reveal: false },
+    ]);
+  } finally {
+    await context.close();
+  }
+});
+
 test("duplicate review opens from Library settings and lets a whole card select or open a copy", async () => {
   const { context, page } = await openApp(viewports[0]);
   try {

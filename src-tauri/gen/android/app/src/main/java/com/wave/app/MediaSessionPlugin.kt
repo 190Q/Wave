@@ -9,11 +9,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.util.Log
 import android.view.View
 import android.webkit.WebView
@@ -84,6 +88,12 @@ class LogArgs {
 }
 
 @InvokeArg
+class OpenPathArgs {
+  lateinit var path: String
+  var reveal: Boolean = false
+}
+
+@InvokeArg
 class ProfileSwitchArgs {
   lateinit var profileId: String
 }
@@ -96,6 +106,47 @@ private const val LOG_VIEW_BYTES = 1_048_576L
 
 private val playbackHandler = Handler(Looper.getMainLooper())
 private val pendingControls = WeakHashMap<RustWebView, Int>()
+
+internal fun mediaDocumentUri(context: Context, uri: Uri): Uri? {
+  val resolver = context.contentResolver
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    val columns = arrayOf(
+      MediaStore.MediaColumns.VOLUME_NAME,
+      MediaStore.MediaColumns.RELATIVE_PATH,
+      MediaStore.MediaColumns.DISPLAY_NAME,
+    )
+    return resolver.query(uri, columns, null, null, null)?.use { cursor ->
+      if (!cursor.moveToFirst()) return@use null
+      val volume = cursor.getString(0) ?: return@use null
+      val directory = cursor.getString(1)?.trim('/') ?: return@use null
+      val name = cursor.getString(2)?.takeIf { it.isNotEmpty() && !it.contains('/') } ?: return@use null
+      val volumeId = if (volume == MediaStore.VOLUME_EXTERNAL_PRIMARY) {
+        "primary"
+      } else {
+        val storage = context.getSystemService(Context.STORAGE_SERVICE) as StorageManager
+        storage.storageVolumes.firstOrNull { it.uuid.equals(volume, ignoreCase = true) }?.uuid ?: return@use null
+      }
+      val relative = if (directory.isEmpty()) name else "$directory/$name"
+      DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "$volumeId:$relative")
+    }
+  }
+  @Suppress("DEPRECATION")
+  val columns = arrayOf(MediaStore.MediaColumns.DATA)
+  return resolver.query(uri, columns, null, null, null)?.use { cursor ->
+    if (!cursor.moveToFirst()) return@use null
+    val path = cursor.getString(0) ?: return@use null
+    primaryStorageDocumentUri(File(path))
+  }
+}
+
+internal fun primaryStorageDocumentUri(path: File): Uri? {
+  @Suppress("DEPRECATION")
+  val storage = Environment.getExternalStorageDirectory().canonicalFile
+  val target = path.canonicalFile
+  if (!target.path.startsWith(storage.path + File.separator)) return null
+  val relative = target.relativeTo(storage).invariantSeparatorsPath
+  return DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:$relative")
+}
 
 internal fun resumePlaybackWebView(view: WebView, action: () -> Unit) {
   playbackHandler.post {
@@ -364,32 +415,120 @@ class MediaSessionPlugin(private val activity: Activity) : Plugin(activity) {
 
   @Command
   fun openMusicFolder(invoke: Invoke) {
-    val authority = "${activity.packageName}.documents"
     val profile = ownerProfile.takeIf { currentProfile() }
     if (profile == null) {
       invoke.reject("The active profile is unavailable")
       return
     }
     val rootId = ProfileStorage.rootId(MusicDocumentsProvider.ROOT_ID, profile)
+    openDocumentFolder(invoke, rootId, rootId, "Wave music")
+  }
+
+  @Command
+  fun openAppPath(invoke: Invoke) {
+    val profile = ownerProfile.takeIf { currentProfile() }
+    if (profile == null) {
+      invoke.reject("The active profile is unavailable")
+      return
+    }
+    val args = invoke.parseArgs(OpenPathArgs::class.java)
+    try {
+      if (args.path.startsWith("content://")) {
+        openExternalLocation(invoke, Uri.parse(args.path))
+        return
+      }
+      val path = File(args.path)
+      if (!path.isAbsolute) throw IllegalArgumentException("The path is unavailable")
+      val data = ProfileStorage.directory(activity, profile).canonicalFile
+      val library = File(data, "library").canonicalFile
+      val songs = File(library, "songs").canonicalFile
+      val target = path.canonicalFile
+      val songsId = ProfileStorage.rootId(MusicDocumentsProvider.ROOT_ID, profile)
+      when {
+        target == library && !args.reveal -> openDocumentFolder(invoke, songsId, songsId, "Wave music")
+        target == File(data, MusicDocumentsProvider.ANALYTICS_FILE).canonicalFile && args.reveal && target.isFile -> {
+          val id = ProfileStorage.rootId(MusicDocumentsProvider.ANALYTICS_ROOT_ID, profile)
+          openDocumentFolder(invoke, id, id, "Wave listening record")
+        }
+        target == songs || target.path.startsWith(songs.path + File.separator) -> {
+          val id = MusicDocumentPaths.folderId(songs, target, args.reveal, songsId)
+          openDocumentFolder(invoke, songsId, id, "Wave music")
+        }
+        else -> {
+          val uri = primaryStorageDocumentUri(target)
+            ?: throw IllegalArgumentException("This location is not available to the file manager")
+          openExternalLocation(invoke, uri)
+        }
+      }
+    } catch (error: Exception) {
+      invoke.reject(error.message ?: "Could not locate this path")
+    }
+  }
+
+  private fun openExternalLocation(invoke: Invoke, uri: Uri) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+      invoke.reject("Opening this location requires Android 8 or later")
+      return
+    }
+    val document = try {
+      when {
+        DocumentsContract.isDocumentUri(activity, uri) -> uri
+        uri.authority == MediaStore.AUTHORITY -> mediaDocumentUri(activity, uri)
+        else -> null
+      }
+    } catch (_: Exception) {
+      null
+    }
+    if (document == null) {
+      invoke.reject("The file provider cannot show this location")
+      return
+    }
+    activity.runOnUiThread {
+      try {
+        if (!currentProfile()) throw IllegalStateException("The active profile is unavailable")
+        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+          addCategory(Intent.CATEGORY_OPENABLE)
+          type = "*/*"
+          putExtra(DocumentsContract.EXTRA_INITIAL_URI, document)
+        }
+        activity.startActivity(picker)
+        invoke.resolve()
+      } catch (error: Exception) {
+        invoke.reject(error.message ?: "Could not open the file picker")
+      }
+    }
+  }
+
+  private fun openDocumentFolder(invoke: Invoke, rootId: String, documentId: String, label: String) {
+    val authority = "${activity.packageName}.documents"
     val tree = DocumentsContract.buildTreeDocumentUri(authority, rootId)
-    val directory = DocumentsContract.buildDocumentUriUsingTree(tree, rootId)
+    val directory = DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
     val root = DocumentsContract.buildRootUri(authority, rootId)
     val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
     val rootView = Intent(Intent.ACTION_VIEW).setDataAndType(root, "vnd.android.document/root")
     val directoryView = Intent(Intent.ACTION_VIEW).setDataAndType(directory, DocumentsContract.Document.MIME_TYPE_DIR)
     for (view in listOf(rootView, directoryView)) {
-      view.clipData = ClipData.newRawUri("Wave music", tree)
+      view.clipData = ClipData.newRawUri(label, tree)
       view.addFlags(flags)
     }
     activity.runOnUiThread {
       try {
+        if (!currentProfile()) throw IllegalStateException("The active profile is unavailable")
         val manager = activity.packageManager
-        val rootHandlers = manager.queryIntentActivities(rootView, PackageManager.MATCH_DEFAULT_ONLY)
+        val musicRoot = rootId == MusicDocumentsProvider.ROOT_ID ||
+          rootId.startsWith("${MusicDocumentsProvider.ROOT_ID}-")
+        val rootHandlers = if (documentId == rootId && musicRoot) {
+          manager.queryIntentActivities(rootView, PackageManager.MATCH_DEFAULT_ONLY)
+        } else {
+          emptyList()
+        }
         val directoryHandlers = manager.queryIntentActivities(directoryView, PackageManager.MATCH_DEFAULT_ONLY)
         if (rootHandlers.isEmpty() && directoryHandlers.isEmpty()) {
           val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
+            clipData = ClipData.newRawUri(label, tree)
+            addFlags(flags)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
               putExtra(DocumentsContract.EXTRA_INITIAL_URI, directory)
             }
@@ -403,7 +542,7 @@ class MediaSessionPlugin(private val activity: Activity) : Plugin(activity) {
             if (component in rootComponents || rootHandlers.isEmpty()) null
             else Intent(directoryView).setComponent(component)
           }
-          val chooser = Intent.createChooser(base, "Open Wave music")
+          val chooser = Intent.createChooser(base, "Open $label")
           if (alternatives.isNotEmpty()) {
             chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, alternatives.toTypedArray())
           }

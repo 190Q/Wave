@@ -3,6 +3,8 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use tauri::AppHandle;
+#[cfg(target_os = "android")]
+use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -70,6 +72,12 @@ pub fn open_app_path(app: AppHandle, path: String, reveal: bool) -> Result<(), S
         OpenOperation::OpenDirectory
     };
     open_path(&app, &PathBuf::from(path), operation)
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command(async)]
+pub fn open_app_path(app: AppHandle, path: String, reveal: bool) -> Result<(), String> {
+    app.state::<crate::media_session::Session>().open_path(&path, reveal)
 }
 
 #[cfg(test)]

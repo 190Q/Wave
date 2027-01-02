@@ -528,7 +528,6 @@ pub fn run() {
             plugin_runtime::plugin_storage_restore,
             plugin_runtime::plugin_storage_restore_profile,
             plugin_runtime::plugin_storage_remove,
-            #[cfg(not(target_os = "android"))]
             file_opening::open_app_path,
             profiles::get_profiles,
             profiles::create_profile,

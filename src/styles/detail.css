@@ -122,6 +122,10 @@
   width: 100%;
 }
 
+:root[data-touch="true"] .path-link {
+  text-decoration: underline;
+}
+
 :where(:root:not([data-touch="true"])) .path-link:hover:not(:disabled),
 .path-link:focus-visible {
   color: var(--accent);
@@ -129,8 +133,7 @@
   text-decoration-color: currentColor;
 }
 
-.path-link:disabled,
-.path-static {
+.path-link:disabled {
   cursor: default;
   text-decoration: none;
 }

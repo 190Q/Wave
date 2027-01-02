@@ -1,4 +1,3 @@
-import { device } from "../lib/device";
 import { escapeHtml } from "../lib/format";
 import { openAppPath } from "../lib/ipc";
 import { setNotice } from "../lib/state";
@@ -17,11 +16,6 @@ export function pathLinkHtml(path: string, options: PathLinkOptions = {}): strin
   const label = options.label ?? path;
   const className = [options.className, "path-link"].filter(Boolean).join(" ");
   const title = escapeHtml(path);
-
-  if (device() === "android") {
-    const staticClass = className.split(/\s+/).filter((name) => name !== "path-link").join(" ");
-    return `<span class="${escapeHtml(`${staticClass} path-static`.trim())}" title="${title}">${escapeHtml(label)}</span>`;
-  }
 
   const action = kind === "directory" ? "Open folder" : "Show in folder";
   return `<button class="${escapeHtml(className)}" type="button" data-reveal-path="${title}" data-reveal-kind="${kind}" aria-label="${escapeHtml(options.ariaLabel ?? `${action}: ${label}`)}" title="${title}">${escapeHtml(label)}</button>`;

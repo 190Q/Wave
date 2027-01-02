@@ -66,6 +66,12 @@ struct LogFile<'a> {
     name: &'a str,
 }
 
+#[derive(serde::Serialize)]
+struct PathRequest<'a> {
+    path: &'a str,
+    reveal: bool,
+}
+
 /// The Rust half of the Kotlin media session.
 #[derive(Clone)]
 pub struct Session(PluginHandle<Wry>);
@@ -102,6 +108,13 @@ impl Session {
             .run_mobile_plugin::<serde_json::Value>("openMusicFolder", ())
             .map(|_| ())
             .map_err(|error| format!("the music folder could not be opened: {error}"))
+    }
+
+    pub fn open_path(&self, path: &str, reveal: bool) -> Result<(), String> {
+        self.0
+            .run_mobile_plugin::<serde_json::Value>("openAppPath", PathRequest { path, reveal })
+            .map(|_| ())
+            .map_err(|error| error.to_string())
     }
 
     pub fn open_log(&self, name: &str) -> Result<(), String> {

@@ -2382,7 +2382,7 @@ function libraryHtml(state: AppState, settings: Settings, exportId: string): str
     <div class="settings-row is-stacked">
       <span class="settings-label">Library folder</span>
       ${
-        state.root && !android
+        state.root
           ? `<p class="folder-path">${pathLinkHtml(state.root, { kind: "directory", className: "folder-path" })}</p>`
           : ""
       }

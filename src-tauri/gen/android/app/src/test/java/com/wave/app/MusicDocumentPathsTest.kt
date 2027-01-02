@@ -26,6 +26,36 @@ class MusicDocumentPathsTest {
   }
 
   @Test
+  fun locatesSongFoldersWithoutLeavingTheMusicRoot() {
+    val songs = temp.newFolder("songs")
+    val track = File(songs, "track").apply { mkdir() }
+    val audio = File(track, "song.wav").apply { writeText("audio") }
+    val outside = temp.newFile("outside.wav")
+
+    assertEquals("songs", MusicDocumentPaths.folderId(songs, songs, false, "songs"))
+    assertEquals("songs/track", MusicDocumentPaths.folderId(songs, audio, true, "songs"))
+    assertEquals("songs-profile/track", MusicDocumentPaths.folderId(songs, track, false, "songs-profile"))
+    assertThrows(FileNotFoundException::class.java) { MusicDocumentPaths.folderId(songs, outside, true, "songs") }
+    assertThrows(FileNotFoundException::class.java) { MusicDocumentPaths.folderId(songs, track, true, "songs") }
+    assertThrows(FileNotFoundException::class.java) { MusicDocumentPaths.folderId(songs, audio, false, "songs") }
+  }
+
+  @Test
+  fun listeningRecordRootOnlyExposesTheDatabase() {
+    val data = temp.newFolder("profile")
+    val database = File(data, "analytics.db").apply { writeText("database") }
+    File(data, "private.txt").writeText("private")
+
+    assertEquals(data.canonicalFile, MusicDocumentPaths.resolveSingleFile(data, "record", "record", "analytics.db"))
+    assertEquals(database.canonicalFile, MusicDocumentPaths.resolveSingleFile(data, "record/analytics.db", "record", "analytics.db"))
+    for (id in listOf("record/private.txt", "record/../private.txt", "songs/analytics.db")) {
+      assertThrows(FileNotFoundException::class.java) {
+        MusicDocumentPaths.resolveSingleFile(data, id, "record", "analytics.db")
+      }
+    }
+  }
+
+  @Test
   fun rejectsTraversalAndOtherRoots() {
     val songs = temp.newFolder("songs")
     temp.newFile("private.txt")

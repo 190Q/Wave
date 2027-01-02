@@ -2,6 +2,7 @@ package com.wave.app
 
 import android.database.Cursor
 import android.database.MatrixCursor
+import android.os.Build
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
@@ -14,6 +15,8 @@ class MusicDocumentsProvider : DocumentsProvider() {
   companion object {
     const val ROOT_ID = "songs"
     const val BACKUP_ROOT_ID = "audio-backups"
+    const val ANALYTICS_ROOT_ID = "listening-record"
+    const val ANALYTICS_FILE = "analytics.db"
     private val ROOT_COLUMNS = arrayOf(
       DocumentsContract.Root.COLUMN_ROOT_ID,
       DocumentsContract.Root.COLUMN_DOCUMENT_ID,
@@ -49,6 +52,9 @@ class MusicDocumentsProvider : DocumentsProvider() {
     if (backupRoot(profile).isDirectory) {
       addRoot(result, ProfileStorage.rootId(BACKUP_ROOT_ID, profile), "${context!!.getString(R.string.app_name)} audio backups")
     }
+    if (File(ProfileStorage.directory(context!!, profile), ANALYTICS_FILE).isFile) {
+      addRoot(result, ProfileStorage.rootId(ANALYTICS_ROOT_ID, profile), "${context!!.getString(R.string.app_name)} listening record")
+    }
     return result
   }
 
@@ -77,7 +83,14 @@ class MusicDocumentsProvider : DocumentsProvider() {
     val parent = fileFor(parentDocumentId)
     if (!parent.isDirectory) throw FileNotFoundException("Not a directory")
     val result = MatrixCursor(projection ?: DOCUMENT_COLUMNS)
-    for (entry in parent.listFiles().orEmpty().sortedBy { it.name.lowercase() }) {
+    val profile = ProfileStorage.active(context!!) ?: return result
+    val analyticsId = ProfileStorage.rootId(ANALYTICS_ROOT_ID, profile)
+    val entries = if (parentDocumentId == analyticsId) {
+      listOf(File(parent, ANALYTICS_FILE)).filter { it.isFile }
+    } else {
+      parent.listFiles().orEmpty().toList()
+    }
+    for (entry in entries.sortedBy { it.name.lowercase() }) {
       val id = "$parentDocumentId/${entry.name}"
       try {
         addDocument(result, id, fileFor(id))
@@ -89,6 +102,7 @@ class MusicDocumentsProvider : DocumentsProvider() {
   }
 
   override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
+    if (!documentId.startsWith("$parentDocumentId/")) return false
     return try {
       val parent = fileFor(parentDocumentId)
       val child = fileFor(documentId)
@@ -96,6 +110,31 @@ class MusicDocumentsProvider : DocumentsProvider() {
     } catch (_: FileNotFoundException) {
       false
     }
+  }
+
+  @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
+  override fun findDocumentPath(parentDocumentId: String?, childDocumentId: String): DocumentsContract.Path {
+    val profile = ProfileStorage.active(context!!) ?: throw FileNotFoundException("Profile unavailable")
+    val rootId = listOf(ROOT_ID, BACKUP_ROOT_ID, ANALYTICS_ROOT_ID)
+      .map { ProfileStorage.rootId(it, profile) }
+      .firstOrNull { childDocumentId == it || childDocumentId.startsWith("$it/") }
+      ?: throw FileNotFoundException("Invalid document")
+    fileFor(childDocumentId)
+    val start = parentDocumentId ?: rootId
+    if (start != childDocumentId && !isChildDocument(start, childDocumentId)) {
+      throw FileNotFoundException("Document is not in this folder")
+    }
+    fileFor(start)
+    val path = mutableListOf(start)
+    var current = start
+    if (current != childDocumentId) {
+      for (part in childDocumentId.substring(start.length + 1).split('/')) {
+        current += "/$part"
+        fileFor(current)
+        path.add(current)
+      }
+    }
+    return DocumentsContract.Path(if (parentDocumentId == null) rootId else null, path)
   }
 
   override fun openDocument(
@@ -113,6 +152,12 @@ class MusicDocumentsProvider : DocumentsProvider() {
     val profile = ProfileStorage.active(context!!) ?: throw FileNotFoundException("Profile unavailable")
     val backupId = ProfileStorage.rootId(BACKUP_ROOT_ID, profile)
     val songsId = ProfileStorage.rootId(ROOT_ID, profile)
+    val analyticsId = ProfileStorage.rootId(ANALYTICS_ROOT_ID, profile)
+    if (documentId == analyticsId || documentId.startsWith("$analyticsId/")) {
+      return MusicDocumentPaths.resolveSingleFile(
+        ProfileStorage.directory(context!!, profile), documentId, analyticsId, ANALYTICS_FILE,
+      )
+    }
     val backup = documentId == backupId || documentId.startsWith("$backupId/")
     val root = if (backup) backupRoot(profile) else File(libraryRoot(profile), "songs")
     return MusicDocumentPaths.resolve(root, documentId, if (backup) backupId else songsId)
@@ -131,6 +176,7 @@ class MusicDocumentsProvider : DocumentsProvider() {
       val name = when {
         profile != null && id == ProfileStorage.rootId(ROOT_ID, profile) -> "${context!!.getString(R.string.app_name)} music"
         profile != null && id == ProfileStorage.rootId(BACKUP_ROOT_ID, profile) -> "${context!!.getString(R.string.app_name)} audio backups"
+        profile != null && id == ProfileStorage.rootId(ANALYTICS_ROOT_ID, profile) -> "${context!!.getString(R.string.app_name)} listening record"
         else -> file.name
       }
       add(DocumentsContract.Document.COLUMN_DISPLAY_NAME, name)

@@ -88,6 +88,52 @@ test("desktop dragging highlights the undimmed cover that will be selected", asy
   }
 });
 
+test("Android current song menu omits Play after a long press", async () => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    await page.route("**/queue-animation-test.html?*", (route) => route.fulfill({
+      contentType: "text/html",
+      body: html,
+    }));
+    await page.goto(`${baseUrl}/queue-animation-test.html?device=android`);
+    await waitForApp(page);
+    const snapshot = await page.evaluate(async () => {
+      const { player } = await import("/src/lib/state.ts");
+      player.pause();
+      return player.snapshot();
+    });
+    assert.ok(snapshot.currentId);
+    assert.equal(snapshot.playing, false);
+
+    const cdp = await context.newCDPSession(page);
+    const checkCurrentMenu = async () => {
+      const bounds = await page.locator('.carousel-live .card[data-slot="0"]').boundingBox();
+      assert.ok(bounds);
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }],
+      });
+      await page.waitForTimeout(700);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+
+      const menu = page.getByRole("menu");
+      await menu.getByRole("menuitem", { name: "Jump to time", exact: true }).waitFor();
+      assert.equal(await menu.getByRole("menuitem", { name: "Play", exact: true }).count(), 0);
+      await page.keyboard.press("Escape");
+      await menu.waitFor({ state: "hidden" });
+    };
+
+    await checkCurrentMenu();
+    await page.locator("#play").tap();
+    await page.waitForFunction(async () => (await import("/src/lib/state.ts")).player.snapshot().playing);
+    await checkCurrentMenu();
+    assert.equal(await page.evaluate(async () => (await import("/src/lib/state.ts")).player.snapshot().playing), true);
+  } finally {
+    await context.close();
+  }
+});
+
 test("Android queue settles with browser animations and remains draggable when interrupted", async () => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
   try {

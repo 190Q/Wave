@@ -2345,7 +2345,7 @@ export function openTrackMenu(
     }
   }
 
-  if (isTouch() && trackIds.length === 1 && everyHeld) {
+  if (isTouch() && trackIds.length === 1 && everyHeld && queue.currentId !== trackIds[0]) {
     items.push({
       label: "Play",
       action: touch?.play ?? (() => {

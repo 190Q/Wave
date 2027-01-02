@@ -965,6 +965,26 @@ test("touch selection retains Select all and Clear selection in the menu", () =>
   assert.deepEqual(context.played, [{ collectionId: "playlist", id: "one" }]);
 });
 
+test("touch song menus hide Play for the current song", () => {
+  const { list, rows } = setup({ touch: true });
+  context.player.currentId = "one";
+  context.player.order = ["one", "two"];
+  context.player.cursor = 0;
+  context.player.playing = true;
+
+  rightClick(list, rows[0]);
+  assert.equal(context.menu.items.some(({ label }) => label === "Play"), false);
+  assert.ok(context.menu.items.some(({ label }) => label === "Like"));
+
+  rightClick(list, rows[1]);
+  context.menu.items.find(({ label }) => label === "Play").action();
+  assert.deepEqual(context.played, [{ collectionId: "playlist", id: "two" }]);
+
+  context.player.playing = false;
+  rightClick(list, rows[0]);
+  assert.equal(context.menu.items.some(({ label }) => label === "Play"), false);
+});
+
 test("long pressing an unselected song never acts on a previous selection", async () => {
   const { list, rows } = setup({ touch: true });
   list.dispatch("click", rows[0]);

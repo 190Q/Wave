@@ -1,8 +1,10 @@
+import { device } from "../lib/device";
 import { escapeHtml } from "../lib/format";
 import { scoreItems } from "../lib/search";
 import type { SearchAlgorithm } from "../types";
 import { highlightHtml } from "./highlight";
 import { claimOverlay, listenForBackdropPress, releaseOverlay } from "./overlay-coordinator";
+import { mountSheetDrag } from "./sheet-drag";
 import { mountSuggestionPicker } from "./suggestion-picker";
 
 const DIALOG_MS = 220;
@@ -88,6 +90,7 @@ export function mountConfirm(): void {
   });
 
   const openDialog = (): void => {
+    resetDrag();
     const currentOpening = ++openingId;
     opening = !!prompt?.suggestions;
     if (closeTimer !== null) {
@@ -127,6 +130,7 @@ export function mountConfirm(): void {
   };
 
   const closeDialog = (answer: boolean | null, animate = true): boolean => {
+    resetDrag();
     openingId += 1;
     opening = false;
     picker.close();
@@ -164,6 +168,9 @@ export function mountConfirm(): void {
 
   /** Another modal took the screen, so the question goes unanswered. */
   const dismissed = (animate = true): boolean => closeDialog(dismissibleChoice ? null : false, animate);
+  const panel = dialog.querySelector<HTMLElement>(".confirm-panel");
+  const resetDrag = panel ? mountSheetDrag(panel, dismissed, () =>
+    device() !== "desktop" && dialog.open && !dialog.classList.contains("is-closed")) : () => {};
 
   cancel.addEventListener("click", () => closeDialog(false));
   accept.addEventListener("click", () => {

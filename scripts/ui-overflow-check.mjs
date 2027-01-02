@@ -1839,6 +1839,152 @@ test("phone bottom sheets slide in and out and respect reduced motion", async (t
   }
 });
 
+test("phone bottom sheets drag down without interfering with taps or scrolling", async (t) => {
+  for (const variant of [
+    { ...viewports[2], hasTouch: true, input: "touch", reducedMotion: "reduce" },
+    { ...viewports[4], hasTouch: true, input: "touch", reducedMotion: "no-preference" },
+    { ...viewports[4], input: "mouse", reducedMotion: "reduce" },
+  ]) {
+    await t.test(`${variant.name}, ${variant.input}`, async () => {
+      const { context, page } = await openApp(variant);
+      const session = variant.input === "touch" ? await context.newCDPSession(page) : null;
+      const start = async (point) => {
+        if (session) await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+        else {
+          await page.mouse.move(point.x, point.y);
+          await page.mouse.down();
+        }
+      };
+      const move = async (point) => {
+        if (session) await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point] });
+        else await page.mouse.move(point.x, point.y);
+      };
+      const end = async (cancel = false) => {
+        if (session) await session.send("Input.dispatchTouchEvent", {
+          type: cancel ? "touchCancel" : "touchEnd", touchPoints: [],
+        });
+        else await page.mouse.up();
+      };
+      const pointOn = async (selector) => {
+        const box = await page.locator(selector).first().boundingBox();
+        return { x: box.x + box.width / 2, y: box.y + Math.min(box.height / 2, 24) };
+      };
+      const finishMotion = async (selector) => page.locator(selector).evaluate((element) => {
+        element.getAnimations().forEach((animation) => animation.finish());
+      });
+      const openMenu = async (count = 3) => {
+        await page.evaluate(async (count) => {
+          const { openMenu } = await import("/src/ui/popup-menu.ts");
+          window.__sheetActions ??= 0;
+          window.__sheetCloses ??= 0;
+          openMenu(document.querySelector("#search-open"), Array.from({ length: count }, (_, index) => ({
+            label: `Item ${index + 1}`, action: () => { window.__sheetActions += 1; },
+          })), undefined, { title: "Test", onClose: () => { window.__sheetCloses += 1; } });
+        }, count);
+        await finishMotion(".menu.is-phone-sheet");
+      };
+      try {
+        await openMenu();
+        let origin = await pointOn(".menu-item");
+        if (!session) {
+          await start(origin);
+          await move({ x: 0, y: origin.y });
+          await end();
+          assert.equal(await page.evaluate(() => window.__sheetActions), 0);
+          assert.equal(await page.locator(".menu.is-phone-sheet:not(.is-closed)").count(), 1);
+        }
+        await start(origin);
+        await move({ x: origin.x, y: origin.y + 25 });
+        assert.equal(await page.locator(".menu.is-phone-sheet").evaluate((menu) => menu.style.transform), "translateY(25px)");
+        await page.waitForTimeout(150);
+        await end();
+        await finishMotion(".menu.is-phone-sheet");
+        assert.equal(await page.locator(".menu.is-phone-sheet:not(.is-closed)").count(), 1);
+        assert.equal(await page.evaluate(() => window.__sheetActions), 0);
+        if (session) await page.locator(".menu-item").first().tap();
+        else await page.locator(".menu-item").first().click();
+        assert.equal(await page.evaluate(() => window.__sheetActions), 1);
+        await page.locator(".menu.is-phone-sheet").waitFor({ state: "detached" });
+
+        await openMenu();
+        const top = (await page.locator(".menu.is-phone-sheet").boundingBox()).y;
+        origin = await pointOn(".menu-item");
+        await start(origin);
+        await move({ x: origin.x, y: origin.y + 140 });
+        await end();
+        if (variant.reducedMotion === "no-preference") {
+          const transition = await page.locator(".menu.is-phone-sheet").evaluate((menu) => {
+            const animation = menu.getAnimations().find((item) => item.transitionProperty === "transform");
+            if (!animation) return null;
+            animation.pause();
+            animation.currentTime = 0;
+            const from = menu.getBoundingClientRect().top;
+            animation.currentTime = animation.effect.getTiming().duration;
+            const to = menu.getBoundingClientRect().top;
+            animation.finish();
+            return { from, to };
+          });
+          assert.ok(transition);
+          assert.ok(Math.abs(transition.from - top - 140) < 1, JSON.stringify(transition));
+          assert.ok(Math.abs(transition.to - variant.height) < 1, JSON.stringify(transition));
+        }
+        await page.waitForFunction(() => !document.querySelector(".menu.is-phone-sheet:not(.is-closed)"));
+        assert.deepEqual(await page.evaluate(() => [window.__sheetActions, window.__sheetCloses]), [1, 2]);
+        await page.locator(".menu.is-phone-sheet").waitFor({ state: "detached" });
+
+        if (session) {
+          await openMenu(25);
+          const menu = page.locator(".menu.is-phone-sheet");
+          origin = await pointOn(".menu.is-phone-sheet");
+          origin.y += 300;
+          await start(origin);
+          await move({ x: origin.x, y: origin.y - 100 });
+          await end();
+          await page.waitForTimeout(100);
+          assert.ok(await menu.evaluate((element) => element.scrollTop) > 0);
+          await menu.evaluate((element) => { element.scrollTop = 300; });
+          origin = await pointOn(".menu.is-phone-sheet");
+          origin.y += 150;
+          await start(origin);
+          await move({ x: origin.x, y: origin.y + 50 });
+          await move({ x: origin.x, y: origin.y + 100 });
+          await end();
+          await page.waitForTimeout(100);
+          assert.ok(await menu.evaluate((element) => element.scrollTop) < 300);
+          assert.equal(await menu.evaluate((element) => element.style.transform), "");
+          await menu.evaluate((element) => { element.scrollTop = 0; });
+          origin = await pointOn(".menu-item");
+          await start(origin);
+          await move({ x: origin.x, y: origin.y + 90 });
+          await end(true);
+          await finishMotion(".menu.is-phone-sheet");
+          assert.equal(await menu.evaluate((element) => element.style.transform), "");
+          assert.equal(await menu.count(), 1);
+          await page.keyboard.press("Escape");
+        }
+
+        await page.evaluate(async () => {
+          const { choiceDialog } = await import("/src/ui/popup-confirm.ts");
+          window.__sheetAnswer = "pending";
+          void choiceDialog({ title: "Test", message: "Choose", confirmLabel: "Confirm" })
+            .then((answer) => { window.__sheetAnswer = answer; });
+        });
+        await finishMotion(".confirm-panel");
+        origin = await pointOn("#confirm-accept");
+        await start(origin);
+        await move({ x: origin.x, y: origin.y + 140 });
+        await end();
+        await page.waitForFunction(() => window.__sheetAnswer !== "pending");
+        assert.equal(await page.evaluate(() => window.__sheetAnswer), null);
+        assert.equal(await page.locator("#confirm-dialog").evaluate((dialog) => dialog.open), false);
+      } finally {
+        await session?.detach();
+        await context.close();
+      }
+    });
+  }
+});
+
 test("phone sheet backdrops consume presses over library controls", async (t) => {
   for (const variant of [
     { ...viewports[2], hasTouch: true, reducedMotion: "reduce", input: "touch" },

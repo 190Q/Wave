@@ -1,4 +1,7 @@
+import { mountSheetDrag } from "./sheet-drag";
+
 const MENU_SHEET_MS = 220;
+const dragResets = new WeakMap<HTMLElement, () => void>();
 
 export function openMenuSheet(
   menu: HTMLElement,
@@ -14,6 +17,7 @@ export function openMenuSheet(
   scrim.addEventListener("click", (event) => {
     if (!event.defaultPrevented) dismiss();
   });
+  dragResets.set(menu, mountSheetDrag(menu, dismiss));
   host.appendChild(scrim);
   void menu.offsetWidth;
   menu.classList.remove("is-closed");
@@ -22,6 +26,8 @@ export function openMenuSheet(
 }
 
 export function closeMenuSheet(menu: HTMLElement, scrim: HTMLElement, animate = true): void {
+  dragResets.get(menu)?.();
+  dragResets.delete(menu);
   const remove = (): void => {
     menu.remove();
     scrim.remove();

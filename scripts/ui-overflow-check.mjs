@@ -2046,6 +2046,104 @@ test("phone sheet backdrops consume presses over library controls", async (t) =>
   }
 });
 
+test("library sort menu closes when its trigger is activated again", async (t) => {
+  for (const viewport of [
+    viewports[0],
+    { ...viewports[0], name: "desktop touch", hasTouch: true },
+    { ...viewports[2], hasTouch: true },
+    { ...viewports[4], hasTouch: true },
+  ]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp(viewport);
+      try {
+        await page.locator("#library-open").click();
+        const sort = page.locator("#sheet-sort");
+        const activate = async () => {
+          if (viewport.hasTouch) {
+            const box = await sort.boundingBox();
+            await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+          } else {
+            await sort.click();
+          }
+        };
+
+        await activate();
+        assert.equal(await sort.getAttribute("aria-expanded"), "true");
+        assert.equal(await page.locator(".menu:not(.is-closed)").count(), 1);
+        await activate();
+        assert.equal(await sort.getAttribute("aria-expanded"), "false");
+        assert.equal(await page.locator(".menu:not(.is-closed)").count(), 0);
+
+        if (viewport.device === "desktop") {
+          await sort.focus();
+          await page.keyboard.press("Enter");
+          assert.equal(await sort.getAttribute("aria-expanded"), "true");
+          await page.keyboard.press("Enter");
+          assert.equal(await sort.getAttribute("aria-expanded"), "false");
+        }
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+test("library sort arrow follows the menu and reduced motion", async (t) => {
+  for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
+    await t.test(viewport.name, async () => {
+      const { context, page } = await openApp({ ...viewport, reducedMotion: "no-preference" });
+      try {
+        await page.locator("#library-open").click();
+        const sort = page.locator("#sheet-sort");
+        const arrow = sort.locator(".sort-chevron");
+        const turn = () => page.evaluate(() => {
+          const button = document.querySelector("#sheet-sort");
+          const chevron = button.querySelector(".sort-chevron");
+          const before = new DOMMatrixReadOnly(getComputedStyle(chevron).transform).a;
+          if (button.getAttribute("aria-expanded") === "false") button.click();
+          else document.querySelector(".menu-item").click();
+          const animation = chevron.getAnimations().find((item) => item.transitionProperty === "transform");
+          animation?.finish();
+          return {
+            before,
+            after: new DOMMatrixReadOnly(getComputedStyle(chevron).transform).a,
+            expanded: button.getAttribute("aria-expanded"),
+            animated: !!animation,
+          };
+        });
+
+        assert.equal(await sort.getAttribute("aria-expanded"), "false");
+        const opened = await turn();
+        assert.equal(opened.expanded, "true");
+        assert.equal(opened.animated, true);
+        assert.ok(opened.before > 0 && opened.after < 0);
+        const closed = await turn();
+        assert.equal(closed.expanded, "false");
+        assert.equal(closed.animated, true);
+        assert.ok(closed.before < 0 && closed.after > 0);
+
+        await page.waitForTimeout(250);
+        await sort.click();
+        assert.equal(await sort.getAttribute("aria-expanded"), "true");
+        await page.keyboard.press("Escape");
+        assert.equal(await sort.getAttribute("aria-expanded"), "false");
+
+        await page.evaluate(async () => (await import("/src/lib/state.ts")).updateSettings({ reduceMotion: "on" }));
+        await page.waitForFunction(() => document.documentElement.classList.contains("is-reduced-motion"));
+        assert.equal(await arrow.evaluate((element) => getComputedStyle(element).transitionProperty), "none");
+        await page.waitForTimeout(250);
+        await sort.click();
+        assert.equal(await sort.getAttribute("aria-expanded"), "true");
+        assert.ok(await arrow.evaluate((element) => new DOMMatrixReadOnly(getComputedStyle(element).transform).a) < 0);
+        await page.keyboard.press("Escape");
+        assert.equal(await sort.getAttribute("aria-expanded"), "false");
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
 test("menu options only show hover on non-touch devices", async (t) => {
   for (const viewport of [viewports[0], viewports[2], viewports[4]]) {
     await t.test(viewport.name, async () => {
@@ -2054,9 +2152,28 @@ test("menu options only show hover on non-touch devices", async (t) => {
       try {
         if (touch) {
           await page.locator("#library-open").tap();
-          await page.locator("#sheet-sort").tap();
         } else {
           await page.locator("#library-open").click();
+        }
+        const sort = page.locator("#sheet-sort");
+        const sortStyle = await sort.evaluate((button) => {
+          const sample = document.createElement("span");
+          sample.style.color = "color-mix(in srgb, var(--accent), white 45%)";
+          button.append(sample);
+          const expectedColour = getComputedStyle(sample).color;
+          sample.remove();
+          const style = getComputedStyle(button);
+          return { background: style.backgroundColor, color: style.color, expectedColour, padding: style.padding };
+        });
+        assert.equal(sortStyle.background, "rgba(0, 0, 0, 0)");
+        assert.equal(sortStyle.color, sortStyle.expectedColour);
+        assert.equal(sortStyle.padding, "8px 0px");
+        if (touch) {
+          await sort.tap();
+        } else {
+          await sort.hover();
+          await page.waitForTimeout(250);
+          assert.equal(await sort.evaluate((button) => getComputedStyle(button).backgroundColor), "rgba(0, 0, 0, 0)");
           await page.locator("#sheet-sort").click();
         }
         const first = page.locator(".menu-item").first();

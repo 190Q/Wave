@@ -84,7 +84,7 @@ class Element {
   clientHeight = 0;
   scrollHeight = 0;
   scrollTop = 0;
-  style = { setProperty() {} };
+  style = { setProperty() {}, removeProperty() {} };
   classList = {
     add: (...names) => names.forEach((name) => this.classes.add(name)),
     remove: (...names) => names.forEach((name) => this.classes.delete(name)),
@@ -177,6 +177,7 @@ function setup(device = "linuxPhone") {
 const { mountTopbar } = await vite.ssrLoadModule("/src/ui/topbar.ts");
 const { focusSearch } = await vite.ssrLoadModule("/src/ui/popup-search.ts");
 const { openMenu, closeMenu } = await vite.ssrLoadModule("/src/ui/popup-menu.ts");
+const { claimOverlay, releaseOverlay } = await vite.ssrLoadModule("/src/ui/overlay-coordinator.ts");
 const { createPanel } = await vite.ssrLoadModule("/src/ui/drop.ts");
 const { openAddToPlaylist } = await vite.ssrLoadModule("/src/ui/popup-add-to-playlist.ts");
 const { mountTouch } = await vite.ssrLoadModule("/src/ui/touch.ts");
@@ -405,6 +406,18 @@ for (const type of ["collection", "track"]) {
     });
   }
 }
+
+test("a menu reports whether it opened", () => {
+  const { document } = setup("desktop");
+  const anchor = new Element();
+  const block = () => false;
+  claimOverlay(block, "popup");
+  assert.equal(openMenu(anchor, [{ label: "Action", action() {} }]), false);
+  assert.equal(document.body.children.length, 0);
+  releaseOverlay(block, "popup");
+  assert.equal(openMenu(anchor, [{ label: "Action", action() {} }]), true);
+  closeMenu();
+});
 
 test("a suppressed long-press click does not dismiss its menu", () => {
   const { document, window } = setup("desktop");

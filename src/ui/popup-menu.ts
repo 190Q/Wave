@@ -32,14 +32,14 @@ export function openMenu(
   anchor: HTMLElement,
   items: MenuItem[],
   at?: MenuPoint,
-  options?: { fitViewport?: boolean; onClose?: () => void; phoneSheet?: boolean; title?: string; picker?: boolean; wrap?: boolean },
-): void {
+  options?: { fitViewport?: boolean; onClose?: () => void; phoneSheet?: boolean; title?: string; picker?: boolean; toggleAnchor?: boolean; wrap?: boolean },
+): boolean {
   if (items.length === 0) {
     closeMenu();
-    return;
+    return false;
   }
 
-  if (claimOverlay(closeMenu, "popup", open !== null) === "blocked") return;
+  if (claimOverlay(closeMenu, "popup", open !== null) === "blocked") return false;
 
   const menu = document.createElement("div");
   menu.className = items.some((item) => !!item.hint) ? "menu has-hints" : "menu";
@@ -152,6 +152,7 @@ export function openMenu(
 
   const onOutsidePress = (event: Event) => {
     if (document.documentElement.classList.contains("is-mini-player")) return;
+    if (options?.toggleAnchor && anchor.contains(event.target as Node)) return;
     if (!event.defaultPrevented && !menu.contains(event.target as Node) && !submenu?.contains(event.target as Node)) {
       closeMenu();
     }
@@ -290,6 +291,7 @@ export function openMenu(
   };
   open = menu;
   onClose = options?.onClose ?? null;
+  return true;
 }
 
 export function closeMenu(animate = true): void {

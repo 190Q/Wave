@@ -78,7 +78,7 @@ import { hydrateCovers } from "./covers";
 import { fillIcons } from "./icons";
 import { highlightHtml } from "./highlight";
 import { openImport } from "./modal-import";
-import { openMenu, type MenuItem, type MenuPoint } from "./popup-menu";
+import { closeMenu, openMenu, type MenuItem, type MenuPoint } from "./popup-menu";
 import { collectionShareItems, openShare } from "./popup-share";
 import { openSwellShare } from "./popup-swell-share";
 import { openTrackShare, trackShareItems } from "./popup-track-share";
@@ -616,8 +616,12 @@ export function mountLibrary(): void {
   });
 
   sortButton.addEventListener("click", () => {
+    if (sortButton.getAttribute("aria-expanded") === "true") {
+      closeMenu();
+      return;
+    }
     const current = getState().sort;
-    openMenu(sortButton, [
+    const opened = openMenu(sortButton, [
       { label: "A to Z", active: current === "name", action: () => setSort("name") },
       { label: "Most songs", active: current === "size", action: () => setSort("size") },
       { label: "Most played", active: current === "plays", action: () => setSort("plays") },
@@ -626,7 +630,14 @@ export function mountLibrary(): void {
         active: current === "recent",
         action: () => setSort("recent"),
       },
-    ], undefined, { phoneSheet: true, title: "Sort by", picker: true });
+    ], undefined, {
+      phoneSheet: true,
+      title: "Sort by",
+      picker: true,
+      toggleAnchor: true,
+      onClose: () => sortButton.setAttribute("aria-expanded", "false"),
+    });
+    if (opened) sortButton.setAttribute("aria-expanded", "true");
   });
 
   chips.addEventListener("click", (event) => {

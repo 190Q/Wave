@@ -33,12 +33,14 @@
   text-overflow: ellipsis;
 }
 
-.selector-trigger .sort-chevron {
+.selector-trigger .sort-chevron,
+#sheet-sort .sort-chevron {
   flex: none;
   transition: transform 0.2s var(--ease);
 }
 
-.selector-trigger[aria-expanded="true"] .sort-chevron {
+.selector-trigger[aria-expanded="true"] .sort-chevron,
+#sheet-sort[aria-expanded="true"] .sort-chevron {
   transform: translateY(0.1rem) rotate(-135deg);
 }
 

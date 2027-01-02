@@ -91,6 +91,14 @@
   color: var(--muted);
 }
 
+#sheet-sort {
+  min-height: 0;
+  padding: 0.5rem 0;
+  background: none;
+  color: var(--muted);
+  color: color-mix(in srgb, var(--accent), white 45%);
+}
+
 .confirm-input {
   width: 100%;
   margin: 0.5rem 0;

@@ -46,6 +46,7 @@
   .dock-edge,
   .icon-swap > svg,
   .import-secret-toggle .eye-slash,
+  #sheet-sort .sort-chevron,
   #settings-open .btn-icon,
   .theme-dialog {
     transition: none;
@@ -96,6 +97,7 @@
 :root.is-reduced-motion .switch,
 :root.is-reduced-motion .switch-knob,
 :root.is-reduced-motion .import-secret-toggle .eye-slash,
+:root.is-reduced-motion #sheet-sort .sort-chevron,
 :root.is-reduced-motion #settings-open .btn-icon,
 :root.is-reduced-motion .theme-dialog {
   transition: none;

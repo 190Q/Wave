@@ -24,6 +24,7 @@ const mocks = {
   `,
   "../lib/ipc": "export const withProfileWork = async (work) => work();",
   "../lib/motion": "export const bounce = () => {}; export const reduceMotionActive = () => true; export const subscribeMotion = () => {};",
+  "./library-sort-motion": "export const createLibrarySortMotion = () => ({ capture: () => null, play: () => {}, clear: () => {} });",
   "../lib/plugins": "export const trackPluginActions = () => [];",
   "../lib/state": `
     const context = globalThis.__librarySelectionTest;

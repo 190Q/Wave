@@ -115,6 +115,14 @@
   padding-right: 0.25rem;
 }
 
+.sheet-list.sort-ghost {
+  position: absolute;
+  z-index: 1;
+  overflow: hidden;
+  margin: 0;
+  pointer-events: none;
+}
+
 /* The rows and the pane share the scroll area; one of them is always hidden. */
 .library-rows,
 .library-pane {

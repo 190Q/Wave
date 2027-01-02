@@ -77,6 +77,7 @@ import { coverPlayHtml, syncCoverPlay } from "./cover-play";
 import { hydrateCovers } from "./covers";
 import { fillIcons } from "./icons";
 import { highlightHtml } from "./highlight";
+import { createLibrarySortMotion } from "./library-sort-motion";
 import { openImport } from "./modal-import";
 import { closeMenu, openMenu, type MenuItem, type MenuPoint } from "./popup-menu";
 import { collectionShareItems, openShare } from "./popup-share";
@@ -196,6 +197,8 @@ export function mountLibrary(): void {
   let listFrom: Collection[] | null = null;
   let listTracks: Map<string, Track> | null = null;
   let listPlays: Map<string, number> | null = null;
+  let listSort: CollectionSort | null = null;
+  const sortMotion = createLibrarySortMotion(list, listRows);
 
   /** The collections the list is showing, in the order they are drawn. */
   let shownCollections: Collection[] = [];
@@ -1267,10 +1270,12 @@ export function mountLibrary(): void {
     }
 
     if (!state.libraryOpen) {
+      sortMotion.clear();
       return;
     }
 
     if (openCollectionId) {
+      sortMotion.clear();
       listRows.hidden = true;
       listPane.hidden = false;
       count.textContent = "";
@@ -1280,6 +1285,7 @@ export function mountLibrary(): void {
         entryWindow.clear();
         shownCollections = [];
         listPainted = "";
+        listSort = null;
       }
 
       if (openCollectionId === SWELL_ID) {
@@ -1326,12 +1332,17 @@ export function mountLibrary(): void {
 
       // Coming back from a pane leaves the rows that are already drawn alone.
       const key = loading ? `loading\u0000${loadingEntryCount}` : listKey(state, creating, renaming);
+      let sortSnapshot: ReturnType<typeof sortMotion.capture> = null;
       if (
         key !== listPainted ||
         state.collections !== listFrom ||
         state.tracksById !== listTracks ||
         state.playCounts !== listPlays
       ) {
+        const sorting = wasOpen && wasList && !loading && !creating && !renaming && listSort !== null &&
+          (listSort !== state.sort || (state.sort === "plays" && key === listPainted && state.playCounts !== listPlays));
+        if (sorting) sortSnapshot = sortMotion.capture();
+        else sortMotion.clear();
         const collections = loading ? [] : filterCollections(
           visibleCollections(state.collections, state.settings.showAutomaticCollections),
           state.filter,
@@ -1345,6 +1356,7 @@ export function mountLibrary(): void {
         listFrom = state.collections;
         listTracks = state.tracksById;
         listPlays = state.playCounts;
+        listSort = loading ? null : state.sort;
         shownCollections = collections;
 
         if (loading) {
@@ -1383,6 +1395,7 @@ export function mountLibrary(): void {
         input?.focus();
         input?.select();
       }
+      sortMotion.play(sortSnapshot);
     }
 
     if (swipe !== 0) {

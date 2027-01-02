@@ -66,6 +66,8 @@ async function openPlugins(page, device) {
         cached: false,
       },
       settings: {},
+      logs: [],
+      listeners: new Set(),
       calls: [],
       listCalls: 0,
       catalogueCalls: [],
@@ -88,9 +90,12 @@ async function openPlugins(page, device) {
       },
       setEnabled: async (id, enabled, token) => {
         fixture.calls.push(["enable", id, enabled, token]);
+        fixture.enabledRequested = enabled;
+        await fixture.enabledWait;
         const record = fixture.records.find((item) => item.manifest.id === id);
         record.enabled = enabled;
         record.status = enabled ? "running" : "disabled";
+        for (const listener of fixture.listeners) listener();
       },
       getSafeMode: async () => fixture.safeMode === true,
       setSafeMode: async (enabled) => {
@@ -100,14 +105,23 @@ async function openPlugins(page, device) {
         fixture.safeMode = enabled;
       },
       getSettings: async () => structuredClone(fixture.settings),
-      setSetting: async (_id, key, value) => { fixture.settings[key] = value; },
-      logs: async () => [],
+      setSetting: async (_id, key, value) => {
+        fixture.settingRequested = value;
+        fixture.settingSaveCalls = (fixture.settingSaveCalls ?? 0) + 1;
+        await fixture.settingWait;
+        fixture.settings[key] = value;
+        for (const listener of fixture.listeners) listener();
+      },
+      logs: async () => structuredClone(fixture.logs),
       reload: async () => {},
       remove: async (id, removeData) => {
         fixture.calls.push(["remove", id, removeData]);
         fixture.records = fixture.records.filter((record) => record.manifest.id !== id);
       },
-      subscribe: () => () => {},
+      subscribe: (listener) => {
+        fixture.listeners.add(listener);
+        return () => fixture.listeners.delete(listener);
+      },
     };
     window.__pluginSettingsFixture = fixture;
   });
@@ -144,6 +158,139 @@ test("plugin inventory loads at startup and refreshes only on request", async ()
     await page.getByRole("button", { name: "Check for updates" }).click();
     await page.waitForFunction(() => window.__pluginSettingsFixture.catalogueCalls.length === 2 && window.__pluginSettingsFixture.listCalls === 2);
     assert.deepEqual(await page.evaluate(() => window.__pluginSettingsFixture.catalogueCalls), [true, true]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("plugin switches keep the list and details still while saving", async () => {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 800 }, reducedMotion: "no-preference" });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  try {
+    await openPlugins(page, "desktop");
+    const panel = page.locator("[data-plugin-settings]");
+    const toggle = panel.getByRole("switch", { name: "Enable Song notes" });
+    await toggle.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(500);
+    const remember = async (root, control) => page.evaluate(({ root, control }) => {
+      const fixture = window.__pluginSettingsFixture;
+      fixture.root = document.querySelector(root);
+      fixture.button = fixture.root.querySelector(control);
+      return {
+        root: fixture.root.getBoundingClientRect().top,
+        button: fixture.button.getBoundingClientRect().top,
+        scroll: document.querySelector("#settings-body").scrollTop,
+      };
+    }, { root, control });
+    const measure = async (root, control) => page.evaluate(({ root, control }) => {
+      const element = document.querySelector(root);
+      const button = element.querySelector(control);
+      return {
+        root: element.getBoundingClientRect().top,
+        button: button.getBoundingClientRect().top,
+        scroll: document.querySelector("#settings-body").scrollTop,
+        sameRoot: element === window.__pluginSettingsFixture.root,
+        sameButton: button === window.__pluginSettingsFixture.button,
+      };
+    }, { root, control });
+    const list = '[data-plugin-settings]';
+    const pluginSwitch = '[data-plugin-action="toggle"][data-plugin-id="example.song-notes"]';
+    for (const enabled of [true, false]) {
+      const before = await remember(list, pluginSwitch);
+      await page.evaluate(() => {
+        const fixture = window.__pluginSettingsFixture;
+        fixture.enabledRequested = null;
+        fixture.enabledWait = new Promise((resolve) => { fixture.finishEnabled = resolve; });
+      });
+      await toggle.click();
+      if (enabled) {
+        await page.locator("#confirm-dialog").getByRole("button", { name: "Enable plugin" }).waitFor();
+        assert.deepEqual(await measure(list, pluginSwitch), { ...before, sameRoot: true, sameButton: true });
+        await page.locator("#confirm-dialog").getByRole("button", { name: "Enable plugin" }).click();
+      }
+      await page.waitForFunction((value) => window.__pluginSettingsFixture.enabledRequested === value, enabled);
+      assert.deepEqual(await measure(list, pluginSwitch), { ...before, sameRoot: true, sameButton: true });
+      await page.evaluate(() => window.__pluginSettingsFixture.finishEnabled());
+      await page.waitForFunction((value) => window.__pluginSettingsFixture.records[0].enabled === value, enabled);
+      await page.waitForFunction((value) => {
+        const button = document.querySelector('[data-plugin-settings] [data-plugin-action="toggle"]');
+        return button?.getAttribute("aria-checked") === String(value) && button.getAttribute("aria-busy") !== "true";
+      }, enabled);
+      assert.deepEqual(await measure(list, pluginSwitch), { ...before, sameRoot: true, sameButton: true });
+    }
+
+    await page.setViewportSize({ width: 1000, height: 1600 });
+    await page.locator("#plugin-dialog").evaluate((dialog) => { dialog.style.maxHeight = "none"; });
+    await panel.locator('[data-plugin-action="installed"]').click();
+    const detail = page.locator("#plugin-dialog");
+    const setting = detail.getByRole("switch", { name: "Show notes" });
+    await setting.waitFor();
+    await page.waitForTimeout(500);
+    const details = "[data-plugin-detail]";
+    const settingSwitch = '[data-plugin-action="setting-toggle"][data-plugin-id="showNotes"]';
+    const before = await remember(details, settingSwitch);
+    await page.evaluate(() => {
+      const fixture = window.__pluginSettingsFixture;
+      fixture.settingRequested = null;
+      fixture.settingWait = new Promise((resolve) => { fixture.finishSetting = resolve; });
+    });
+    await setting.click();
+    await page.waitForFunction(() => window.__pluginSettingsFixture.settingRequested === false);
+    assert.equal(await detail.getByLabel("Note limit").isDisabled(), true);
+    await setting.evaluate((button) => button.click());
+    assert.equal(await page.evaluate(() => window.__pluginSettingsFixture.settingSaveCalls), 1);
+    assert.deepEqual(await measure(details, settingSwitch), { ...before, sameRoot: true, sameButton: true });
+    await page.evaluate(() => window.__pluginSettingsFixture.finishSetting());
+    await page.waitForFunction(() => {
+      const button = document.querySelector('[data-plugin-action="setting-toggle"][data-plugin-id="showNotes"]');
+      return button?.getAttribute("aria-checked") === "false" && button.getAttribute("aria-busy") !== "true";
+    });
+    assert.deepEqual(await measure(details, settingSwitch), { ...before, sameRoot: true, sameButton: true });
+    assert.equal(await detail.getByLabel("Note limit").isEnabled(), true);
+
+    const detailToggle = detail.getByRole("switch", { name: "Enable Song notes" });
+    await detailToggle.scrollIntoViewIfNeeded();
+    const beforeToggle = await remember(details, pluginSwitch);
+    await detailToggle.click();
+    await page.locator("#confirm-dialog").getByRole("button", { name: "Cancel" }).click();
+    await page.waitForFunction(() => document.querySelector('#plugin-dialog [data-plugin-action="toggle"]').getAttribute("aria-busy") !== "true");
+    assert.deepEqual(await measure(details, pluginSwitch), { ...beforeToggle, sameRoot: true, sameButton: true });
+    assert.equal(await detailToggle.getAttribute("aria-checked"), "false");
+
+    await page.evaluate(() => {
+      const fixture = window.__pluginSettingsFixture;
+      fixture.enabledRequested = null;
+      fixture.enabledWait = new Promise((resolve) => { fixture.finishEnabled = resolve; });
+      fixture.logs = [{ time: Date.now(), level: "info", message: "Plugin started" }];
+    });
+    await detailToggle.click();
+    await page.locator("#confirm-dialog").getByRole("button", { name: "Enable plugin" }).click();
+    await page.waitForFunction(() => window.__pluginSettingsFixture.enabledRequested === true);
+    assert.deepEqual(await measure(details, pluginSwitch), { ...beforeToggle, sameRoot: true, sameButton: true });
+    await page.evaluate(() => window.__pluginSettingsFixture.finishEnabled());
+    await page.waitForFunction(() => {
+      const button = document.querySelector('#plugin-dialog [data-plugin-action="toggle"]');
+      return button.getAttribute("aria-checked") === "true" && button.getAttribute("aria-busy") !== "true";
+    });
+    assert.deepEqual(await measure(details, pluginSwitch), { ...beforeToggle, sameRoot: true, sameButton: true });
+    assert.equal(await detail.getByText("Plugin started").count(), 1);
+    assert.equal(await detail.getByRole("button", { name: "Reload plugin" }).isEnabled(), true);
+    assert.match(await panel.locator("[data-plugin-summary]").innerText(), /Running/);
+
+    await page.evaluate(() => {
+      const fixture = window.__pluginSettingsFixture;
+      fixture.enabledWait = new Promise((_resolve, reject) => { fixture.failEnabled = reject; });
+    });
+    await detailToggle.click();
+    await page.evaluate(() => window.__pluginSettingsFixture.failEnabled(new Error("Could not disable plugin.")));
+    await detail.getByRole("alert").getByText("Could not disable plugin.").waitFor();
+    assert.equal(await detailToggle.getAttribute("aria-checked"), "true");
+    await page.evaluate(() => { window.__pluginSettingsFixture.enabledWait = null; });
+    await detailToggle.click();
+    await page.waitForFunction(() => !window.__pluginSettingsFixture.records[0].enabled);
+    await page.waitForFunction(() => !document.querySelector("#plugin-dialog [role=alert]"));
+    assert.equal(await detailToggle.getAttribute("aria-checked"), "false");
   } finally {
     await context.close();
   }
@@ -706,9 +853,23 @@ for (const device of ["android", "linuxPhone"]) {
         const rect = button.getBoundingClientRect();
         return rect.top >= 24 && rect.right <= innerWidth - 12;
       }), true);
-      await overlay.getByRole("switch", { name: "Enable Song notes" }).click();
+      const toggle = overlay.getByRole("switch", { name: "Enable Song notes" });
+      await toggle.scrollIntoViewIfNeeded();
+      const before = await toggle.evaluate((button) => {
+        window.__pluginSettingsFixture.mobileButton = button;
+        return button.getBoundingClientRect().top;
+      });
+      await toggle.click();
       await page.getByRole("button", { name: "Enable plugin", exact: true }).click();
       await page.waitForFunction(() => window.__pluginSettingsFixture.records[0].enabled);
+      await page.waitForFunction(() => {
+        const button = document.querySelector('#plugin-dialog [data-plugin-action="toggle"]');
+        return button?.getAttribute("aria-checked") === "true" && button.getAttribute("aria-busy") !== "true";
+      });
+      assert.deepEqual(await toggle.evaluate((button) => ({
+        top: button.getBoundingClientRect().top,
+        sameButton: button === window.__pluginSettingsFixture.mobileButton,
+      })), { top: before, sameButton: true });
       assert.equal(await overlay.evaluate((dialog) => dialog.open), true);
       await overlay.locator("[data-plugin-close]").click();
       await page.waitForFunction(() => !document.querySelector("#plugin-dialog").open);

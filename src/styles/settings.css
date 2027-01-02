@@ -930,6 +930,12 @@
   -webkit-line-clamp: 2;
 }
 
+.plugin-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .plugin-update {
   display: inline-block;
   padding: 0.1rem 0.35rem;

@@ -137,6 +137,12 @@ function statusText(record: PluginRecord): string {
   return record.enabled ? "Enabled" : "Disabled";
 }
 
+function installedSummary(record: PluginRecord): string {
+  const { manifest, verification } = record;
+  const trust = verification === "official" ? "Official" : verification === "invalid" ? "Invalid signature" : "Unverified";
+  return `${manifest.author} · ${manifest.version} · ${statusText(record)} · ${trust}`;
+}
+
 export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement, options: PluginSettingsOptions): {
   render(): void;
   start(profileSwitch?: boolean): void;
@@ -210,9 +216,8 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
     };
     const row = (manifest: PluginManifest, kind: "installed" | "catalogue", record?: PluginRecord): string => {
       const newer = !!record && hasUpdate(record);
-      const state = kind === "installed" && record
-        ? `${statusText(record)} · ${record.verification === "official" ? "Official" : record.verification === "invalid" ? "Invalid signature" : "Unverified"}`
-        : record ? newer ? "Update available" : "Installed" : "Available";
+      const summary = kind === "installed" && record ? installedSummary(record)
+        : `${manifest.author} · ${manifest.version} · ${record ? newer ? "Update available" : "Installed" : "Available"}`;
       const quick = kind === "installed" && record ? pluginSwitch(record, busy)
         : newer || !record ? iconAction("download", `${newer ? "Review update for" : "Review installation of"} ${manifest.name}`, "prepare", manifest.id, busy)
         : '<span class="settings-hint plugin-installed">Installed</span>';
@@ -221,7 +226,7 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
           ${monogram(manifest)}<span class="plugin-card-text">
             <span class="settings-label">${escapeHtml(manifest.name)}${newer ? ' <span class="plugin-update">Update</span>' : ""}</span>
             <span class="settings-hint plugin-description">${escapeHtml(manifest.description)}</span>
-            <span class="settings-hint">${escapeHtml(manifest.author)} · ${escapeHtml(manifest.version)} · ${escapeHtml(state)}</span>
+            <span class="settings-hint${kind === "installed" ? " plugin-summary" : ""}"${kind === "installed" ? ` data-plugin-summary title="${escapeHtml(summary)}"` : ""}>${escapeHtml(summary)}</span>
           </span>
         </button>${quick}
       </div>`;
@@ -304,7 +309,7 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
       .filter((item): item is string[] => !!item && /^https?:\/\//i.test(item[1]));
     const linkActions = links.map(([label, url]) => `<button class="settings-action-button" type="button" data-plugin-action="link" data-plugin-url="${escapeHtml(url)}">${escapeHtml(label)}</button>`).join("");
     const controls = record
-      ? `${pluginSwitch(record, busy)}<span class="settings-label plugin-state">${escapeHtml(statusText(record))}</span>${comparison === 1 ? action("Review update", "prepare", manifest.id, busy) : ""}${iconAction("refresh", "Reload plugin", "reload", manifest.id, busy || !record.enabled)}${iconAction("editor-trash", "Remove plugin", "remove", manifest.id, busy, "is-danger")}`
+      ? `${pluginSwitch(record, busy)}<span class="settings-label plugin-state" data-plugin-status>${escapeHtml(statusText(record))}</span>${comparison === 1 ? action("Review update", "prepare", manifest.id, busy) : ""}${iconAction("refresh", "Reload plugin", "reload", manifest.id, busy || !record.enabled)}${iconAction("editor-trash", "Remove plugin", "remove", manifest.id, busy, "is-danger")}`
       : candidate ? action(installedRecord ? "Review update" : "Review installation", "prepare", manifest.id, busy) : '<span class="settings-hint">Already installed</span>';
     const origin = record ? `${record.source === "catalogue" ? "Official catalogue" : "Imported file"} · ${trustText(record.verification)}`
       : "Official catalogue · Package not yet verified";
@@ -317,12 +322,12 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
       ${section("Details", `<dl class="plugin-facts">
         <div><dt>Author</dt><dd>${escapeHtml(manifest.author)}</dd></div><div><dt>Plugin ID</dt><dd>${escapeHtml(manifest.id)}</dd></div>
         <div><dt>Version</dt><dd>${escapeHtml(manifest.version)}</dd></div><div><dt>Source and verification</dt><dd>${escapeHtml(origin)}</dd></div>
-        ${record ? `<div><dt>Status</dt><dd>${escapeHtml(statusText(record))}</dd></div>` : ""}
+        ${record ? `<div><dt>Status</dt><dd data-plugin-status>${escapeHtml(statusText(record))}</dd></div>` : ""}
         ${installedRecord && entry ? `<div><dt>Installed / catalogue</dt><dd>${escapeHtml(installedRecord.manifest.version)} / ${escapeHtml(entry.manifest.version)}${comparison === 1 ? " (update available)" : ""}</dd></div>` : ""}
         <div><dt>Compatibility</dt><dd>${escapeHtml(compatibility(manifest, options.appVersion()).text)}</dd></div></dl>
-        ${record?.error ? `<p class="plugin-error" role="alert">${escapeHtml(record.error)}</p>` : ""}
+        ${record ? `<div data-plugin-record-error>${record.error ? `<p class="plugin-error" role="alert">${escapeHtml(record.error)}</p>` : ""}</div>` : ""}
         ${linkActions ? `<div class="plugin-actions">${linkActions}</div>` : ""}`)}
-      ${record ? section("Logs", logsHtml(), iconAction("refresh", "Refresh logs", "logs", manifest.id, busy)) : ""}`;
+      ${record ? section("Logs", `<div data-plugin-logs>${logsHtml()}</div>`, iconAction("refresh", "Refresh logs", "logs", manifest.id, busy)) : ""}`;
   };
 
   const reviewHtml = (pending: Review): string => {
@@ -357,6 +362,7 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
     const finish = (): void => {
       closeTimer = null;
       if (pluginDialog.open) pluginDialog.close();
+      pluginDialog.style.height = "";
       releaseOverlay(dismiss, "popup");
       if (dialog.open && !dialog.classList.contains("is-closed") && returnFocus) {
         const target = returnFocus;
@@ -419,6 +425,7 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
     renderRoot(root, `${showingDetail ? "" : status}${listHtml()}`);
     placeSegmentThumb(root.querySelector<HTMLElement>(".plugin-filters"), false);
     if (showingDetail) {
+      pluginDialog.style.height = "";
       dialogTitle.textContent = review ? "Review plugin" : "Plugin details";
       renderRoot(detailBody, `${status}${review ? reviewHtml(review) : detailHtml()}`);
       if (closeTimer !== null) {
@@ -486,6 +493,70 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
     } catch (reason) {
       if (sequence === detailSequence) detailReady = false;
       throw reason;
+    }
+  };
+
+  const syncInstalled = (id: string): void => {
+    const record = findInstalled(id);
+    if (!record) return;
+    for (const root of [panel(), detailBody]) {
+      if (!root) continue;
+      const button = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-plugin-action="toggle"]'))
+        .find((item) => item.dataset.pluginId === id);
+      if (!button) continue;
+      paintSwitch(button, record.enabled);
+      const summary = button.closest(".plugin-card")?.querySelector<HTMLElement>("[data-plugin-summary]");
+      if (summary) {
+        summary.textContent = installedSummary(record);
+        summary.title = summary.textContent;
+      }
+    }
+    if (selection?.kind !== "installed" || selection.id !== id) return;
+    for (const status of detailBody.querySelectorAll<HTMLElement>("[data-plugin-status]")) status.textContent = statusText(record);
+    const reload = detailBody.querySelector<HTMLButtonElement>('[data-plugin-action="reload"]');
+    if (reload) reload.disabled = !record.enabled;
+    const logList = detailBody.querySelector<HTMLElement>("[data-plugin-logs]");
+    const recordError = detailBody.querySelector<HTMLElement>("[data-plugin-record-error]");
+    const nextLogs = logsHtml();
+    const nextError = record.error ? `<p class="plugin-error" role="alert">${escapeHtml(record.error)}</p>` : "";
+    if ((logList && logList.innerHTML !== nextLogs) || (recordError && recordError.innerHTML !== nextError)) {
+      if (device() === "desktop" && !pluginDialog.style.height) {
+        pluginDialog.style.height = `${pluginDialog.getBoundingClientRect().height}px`;
+      }
+      if (logList) logList.innerHTML = nextLogs;
+      if (recordError) recordError.innerHTML = nextError;
+    }
+  };
+
+  const performSwitch = async (button: HTMLButtonElement, work: () => Promise<void>): Promise<void> => {
+    if (busy) return;
+    const previousError = error;
+    const inputs = Array.from(detailBody.querySelectorAll<HTMLInputElement>("[data-plugin-setting]:not(:disabled)"));
+    let failed = false;
+    busy = true;
+    for (const input of inputs) input.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.setAttribute("aria-disabled", "true");
+    try {
+      await work();
+      if (previousError && error === previousError) error = "";
+    } catch (reason) {
+      error = reason instanceof Error ? reason.message : String(reason);
+      message = "";
+      failed = true;
+    } finally {
+      busy = false;
+      for (const input of inputs) input.disabled = false;
+      button.removeAttribute("aria-busy");
+      button.removeAttribute("aria-disabled");
+      if (profileRefreshPending) {
+        profileRefreshPending = false;
+        selection = null;
+        review = null;
+        void perform(loadInstalled);
+      } else if (failed || previousError || !button.isConnected) {
+        render();
+      }
     }
   };
 
@@ -683,10 +754,12 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
       if (!declaration) return;
       const stored = settings[id];
       const value = typeof stored === "boolean" ? stored : declaration.default === true;
-      void perform(async () => {
+      void performSwitch(button, async () => {
         await plugins.setSetting(pluginId, id, !value);
         settings = await plugins.getSettings(pluginId);
-        message = "Plugin setting saved.";
+        if (selection?.kind === "installed" && selection.id === pluginId) {
+          paintSwitch(button, settings[id] === true);
+        }
       });
     } else if (name === "import") {
       fileInput.click();
@@ -732,7 +805,7 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
       if (!record) return;
       const wasEnabled = record.enabled;
       const reviewedRecord = JSON.stringify(record);
-      void perform(async () => {
+      void performSwitch(button, async () => {
         if (!wasEnabled && !(await ask(() => options.confirm({
           title: `Enable ${record.manifest.name}?`,
           message: `${TRUST_WARNING} Source: ${record.source === "catalogue" ? "Official catalogue" : "Imported file"}. ${trustText(record.verification)}. ${record.verification === "official" ? "A verified signature does not guarantee safety." : "Only enable it if you trust its source."} Declared capabilities: ${(record.manifest.capabilities ?? []).join(", ") || "none"}.`,
@@ -747,7 +820,7 @@ export function mountPluginSettings(body: HTMLElement, dialog: HTMLDialogElement
         await plugins.setEnabled(id, !wasEnabled, wasEnabled ? undefined : record.approvalToken);
         await loadInstalled();
         await loadDetail();
-        message = wasEnabled ? "Plugin disabled. Some interface changes may require restarting Wave." : "Plugin enabled.";
+        syncInstalled(id);
       });
     } else if (name === "remove") {
       const record = findInstalled(id);

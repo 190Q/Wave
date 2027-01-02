@@ -69,7 +69,9 @@ to cut audio and lyrics. `Ctrl+S` saves, `U` or `Ctrl+Z` undoes an edit, and
 Open a playlist or collection and select its share button. **Plain text**
 shares the collection name and its ordered song list, including songs waiting
 to be downloaded. On desktop and Linux phones this copies the text; on Android
-it opens the system share sheet. Android also offers **Copy text** directly.
+it opens the system share sheet. Android 10 and later can copy from the share
+sheet; Android 9 and earlier also offer **Copy text** directly. If the text is
+too long to share, Wave copies it instead.
 
 Choose **Wave playlist** to share an importable `.wavelist`: Android opens the
 system share sheet, while desktop and Linux phones offer a save dialogue. You
@@ -160,8 +162,9 @@ Open **Wave Swell**, select a month, year or **All time**, and choose the share
 button next to the period controls. **Plain text** shares a recap with rankings
 and percentages; the percentages are the share of all streams in that period.
 **Image** copies a portrait image of the recap to the clipboard. Android opens
-the system share sheet for text and also offers **Copy text**; desktop and
-Linux phones copy the text directly.
+the system share sheet for text; Android 9 and earlier also offer **Copy text**
+directly. Desktop and Linux phones copy the text directly. If the text is too
+long to share, Wave copies it instead.
 
 **Analytics database** shares a standalone SQLite `.db` file in the same
 format as Wave's analytics database. It contains the selected period's detailed

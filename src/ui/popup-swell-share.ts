@@ -1,7 +1,8 @@
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { prepareAnalyticsTransfer } from "../lib/analytics";
-import { isAndroidPlatform } from "../lib/device";
+import { isAndroidPlatform, needsAndroidShareCopy } from "../lib/device";
 import * as ipc from "../lib/ipc";
+import { ANDROID_SHARE_TEXT_LIMIT } from "../lib/share";
 import { getState, setNotice } from "../lib/state";
 import { drawSwellShareCard } from "../lib/swell-card";
 import { swellText } from "../lib/swell-share";
@@ -45,7 +46,7 @@ export function openSwellShare(anchor: HTMLElement, period: SwellPeriod, summary
       action: () => action("analytics"),
     },
   ];
-  if (isAndroidPlatform) {
+  if (needsAndroidShareCopy()) {
     items.push({
       label: "Copy text",
       hint: "Copy your listening recap to the clipboard.",
@@ -96,11 +97,14 @@ async function shareSwell(kind: ShareKind, selection: Selection): Promise<void> 
           setNotice("Wave Swell image copied to the clipboard.", true);
         } else {
           const text = swellText(summary, selection.title);
-          if (kind === "text" && isAndroidPlatform) {
+          const share = kind === "text" && isAndroidPlatform;
+          if (share && text.length <= ANDROID_SHARE_TEXT_LIMIT) {
             await ipc.shareText(text);
           } else {
             await writeText(text);
-            setNotice("Wave Swell copied to the clipboard.", true);
+            setNotice(share
+              ? "Wave Swell was too long to share, so it was copied to the clipboard instead."
+              : "Wave Swell copied to the clipboard.", true);
           }
         }
       }

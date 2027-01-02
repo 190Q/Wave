@@ -1,7 +1,7 @@
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { isAndroidPlatform } from "../lib/device";
+import { isAndroidPlatform, needsAndroidShareCopy } from "../lib/device";
 import * as ipc from "../lib/ipc";
-import { collectionText } from "../lib/share";
+import { ANDROID_SHARE_TEXT_LIMIT, collectionText } from "../lib/share";
 import { collectionById, exportCollection, getState, setNotice } from "../lib/state";
 import { openMenu, type MenuItem } from "./popup-menu";
 
@@ -27,7 +27,7 @@ export function openShare(anchor: HTMLElement, id: string): void {
       action: () => void shareWaveList(id),
     },
   ];
-  if (isAndroidPlatform) {
+  if (needsAndroidShareCopy()) {
     items.push({
       label: "Copy text",
       hint: "Copy the title and song list to the clipboard.",
@@ -43,11 +43,13 @@ async function shareText(id: string, share: boolean): Promise<void> {
   try {
     const state = getState();
     const text = collectionText(collection, state.tracksById, state.pendingById);
-    if (share) {
+    if (share && text.length <= ANDROID_SHARE_TEXT_LIMIT) {
       await ipc.shareText(text);
     } else {
       await writeText(text);
-      setNotice("Song list copied to the clipboard.", true);
+      setNotice(share
+        ? "The song list was too long to share, so it was copied to the clipboard instead."
+        : "Song list copied to the clipboard.", true);
     }
   } catch (error) {
     setNotice(`Could not ${share ? "share" : "copy"} the song list: ${message(error)}`, true);

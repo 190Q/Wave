@@ -3,7 +3,7 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 
-async function setupPlatform(name, android) {
+async function setupPlatform(name, android, legacyCopy = false) {
   const context = { android };
   globalThis[name] = context;
   const mocks = {
@@ -14,7 +14,7 @@ async function setupPlatform(name, android) {
       if (context.checkpointError) throw new Error(context.checkpointError);
       if (context.checkpointWait) await context.checkpointWait;
     };`,
-    "../lib/device": `export const isAndroidPlatform = ${android};`,
+    "../lib/device": `export const isAndroidPlatform = ${android}; export const needsAndroidShareCopy = () => ${legacyCopy};`,
     "../lib/ipc": `
       const context = globalThis.${name};
       export const withProfileWork = async (work) => { context.calls.push(["guard"]); return work(); };
@@ -74,6 +74,7 @@ async function setupPlatform(name, android) {
 
 const desktop = await setupPlatform("__swellShareDesktop", false);
 const android = await setupPlatform("__swellShareAndroid", true);
+const legacyAndroid = await setupPlatform("__swellShareLegacyAndroid", true, true);
 const { swellText } = await desktop.vite.ssrLoadModule("/src/lib/swell-share.ts");
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -156,11 +157,11 @@ test("desktop copies text and exports the captured historical window", async () 
   assert.deepEqual(context.calls, [["guard"], ["pickAnalytics"]]);
 });
 
-test("Android copies the image, shares analytics and offers direct text copying", async () => {
+test("Android shares text and analytics and copies the image", async () => {
   const { context, openShare } = android;
   reset(context);
   openShare({}, "year", context.summary);
-  assert.deepEqual(context.menu.items.map(({ label }) => label), ["Plain text", "Image", "Analytics database", "Copy text"]);
+  assert.deepEqual(context.menu.items.map(({ label }) => label), ["Plain text", "Image", "Analytics database"]);
   context.menu.items[0].action();
   await tick();
   assert.match(context.calls.find(([kind]) => kind === "text")[1], /2026/);
@@ -174,11 +175,28 @@ test("Android copies the image, shares analytics and offers direct text copying"
   context.menu.items[2].action();
   await tick();
   assert.deepEqual(context.calls.find(([kind]) => kind === "shareAnalytics").slice(2), [context.summary.from, context.summary.to]);
+  openShare({}, "month", { ...context.summary, listens: 0 });
+  assert.equal(context.menu.items[1].disabled, true);
+});
+
+test("older Android offers direct copying and oversized recaps are still copied", async () => {
+  const { context, openShare } = legacyAndroid;
+  reset(context);
+  openShare({}, "year", context.summary);
+  assert.deepEqual(context.menu.items.map(({ label }) => label), ["Plain text", "Image", "Analytics database", "Copy text"]);
   context.menu.items[3].action();
   await tick();
   assert.match(context.copied[0], /Top songs/);
-  openShare({}, "month", { ...context.summary, listens: 0 });
-  assert.equal(context.menu.items[1].disabled, true);
+
+  const modern = android.context;
+  reset(modern);
+  modern.summary.topSongs[0].title = "x".repeat(200_001);
+  android.openShare({}, "year", modern.summary);
+  modern.menu.items[0].action();
+  await tick();
+  assert.equal(modern.calls.some(([kind]) => kind === "text"), false);
+  assert.ok(modern.copied[0].length > 200_000);
+  assert.match(modern.state.notice, /too long to share.*copied/);
 });
 
 test("an in-flight share retains its bounds and reports checkpoint errors", async () => {

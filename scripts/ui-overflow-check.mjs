@@ -17,6 +17,12 @@ const viewports = [
   { name: "Linux phone", device: "linuxPhone", width: 360, height: 720 },
   { name: "Linux phone small", device: "linuxPhone", width: 320, height: 640 },
 ];
+const legacyAndroid = {
+  ...viewports[3],
+  name: "Android 9",
+  userAgent: "Mozilla/5.0 (Linux; Android 9; Pixel 2; wv) AppleWebKit/537.36 Chrome/132.0.0.0 Mobile Safari/537.36",
+  legacyCopy: true,
+};
 
 test("Wave Swell animates navigation and reveals a changed date after loading", async (t) => {
   for (const viewport of [viewports[0], viewports[3]]) {
@@ -411,8 +417,32 @@ test("Wave Swell picker separates hover from the selected period", async (t) => 
   }
 });
 
+async function selectShareText(page, menu, viewport) {
+  const nativeShare = viewport.device === "android" && !viewport.legacyCopy;
+  if (nativeShare) {
+    await page.evaluate(() => {
+      const internals = window.__TAURI_INTERNALS__;
+      const invoke = internals.invoke;
+      internals.invoke = (command, args, ...rest) => {
+        if (command === "share_text") {
+          window.__sharedText = args.text;
+          return Promise.resolve();
+        }
+        return invoke(command, args, ...rest);
+      };
+    });
+  }
+  await menu.getByRole("menuitem", { name: viewport.legacyCopy ? /^Copy text/ : /^Plain text/ }).click();
+  if (nativeShare) {
+    await page.waitForFunction(() => window.__sharedText?.length > 0);
+  } else {
+    await page.locator("#status").waitFor({ state: "visible" });
+    assert.match(await page.locator("#status").innerText(), /copied to the clipboard/);
+  }
+}
+
 test("Wave Swell sharing fits on desktop and phones", async (t) => {
-  for (const viewport of [viewports[0], viewports[2], viewports[3], viewports[4], viewports[5]]) {
+  for (const viewport of [viewports[0], viewports[2], viewports[3], legacyAndroid, viewports[4], viewports[5]]) {
     await t.test(viewport.name, async () => {
       const { context, page } = await openApp({ ...viewport, hasTouch: viewport.device !== "desktop", timeout: 20000 });
       try {
@@ -455,14 +485,12 @@ test("Wave Swell sharing fits on desktop and phones", async (t) => {
         }
         await share.click();
         const menu = page.locator(".menu:visible");
-        assert.equal(await menu.getByRole("menuitem").count(), viewport.device === "android" ? 4 : 3);
+        assert.equal(await menu.getByRole("menuitem").count(), viewport.legacyCopy ? 4 : 3);
         assert.match(await menu.innerText(), /Listening history for the selected period, without audio/);
         const bounds = await menu.boundingBox();
         assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= viewport.width + 1);
         assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= viewport.height + 1);
-        await menu.getByRole("menuitem", { name: viewport.device === "android" ? /^Copy text/ : /^Plain text/ }).click();
-        await page.locator("#status").waitFor({ state: "visible" });
-        assert.match(await page.locator("#status").innerText(), /copied to the clipboard/);
+        await selectShareText(page, menu, viewport);
 
         if (viewport.device === "android") {
           await page.evaluate(() => {
@@ -495,7 +523,7 @@ test("Wave Swell sharing fits on desktop and phones", async (t) => {
 });
 
 test("collection sharing fits and confirms copying on desktop and phones", async (t) => {
-  for (const viewport of [viewports[0], viewports[3], viewports[5]]) {
+  for (const viewport of [viewports[0], viewports[3], legacyAndroid, viewports[5]]) {
     await t.test(viewport.name, async () => {
       const { context, page } = await openApp({ ...viewport, hasTouch: viewport.device !== "desktop", timeout: 20000 });
       try {
@@ -509,19 +537,18 @@ test("collection sharing fits and confirms copying on desktop and phones", async
         assert.equal(await share.locator("svg").getAttribute("fill"), "currentColor");
         await share.click();
         const menu = page.locator(".menu:visible");
-        assert.equal(await menu.getByRole("menuitem").count(), viewport.device === "android" ? 3 : 2);
+        assert.equal(await menu.getByRole("menuitem").count(), viewport.legacyCopy ? 3 : 2);
         assert.match(await menu.innerText(), /edited audio/);
         const bounds = await menu.boundingBox();
         assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= viewport.width + 1);
         assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= viewport.height + 1);
-        await menu.getByRole("menuitem", { name: viewport.device === "android" ? /^Copy text/ : /^Plain text/ }).click();
-        const status = page.locator("#status");
-        await status.waitFor({ state: "visible" });
-        assert.match(await status.innerText(), /copied to the clipboard/);
-        assert.equal(await status.evaluate((element) => {
-          const rect = element.getBoundingClientRect();
-          return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-        }), true);
+        await selectShareText(page, menu, viewport);
+        if (viewport.device !== "android" || viewport.legacyCopy) {
+          assert.equal(await page.locator("#status").evaluate((element) => {
+            const rect = element.getBoundingClientRect();
+            return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+          }), true);
+        }
         await invoke(page, "library", "openLibraryCollection", "pl-focus");
         const playlistIcon = page.locator('[data-share="pl-focus"] svg');
         assert.equal(await playlistIcon.getAttribute("viewBox"), "0 0 1024 1024");

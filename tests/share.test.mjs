@@ -3,12 +3,12 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 
-async function setupPlatform(name, android) {
+async function setupPlatform(name, android, legacyCopy = false) {
   const context = { android };
   globalThis[name] = context;
   const mocks = {
     "@tauri-apps/plugin-clipboard-manager": `export const writeText = async (text) => { globalThis.${name}.copied.push(text); };`,
-    "../lib/device": `export const isAndroidPlatform = ${android};`,
+    "../lib/device": `export const isAndroidPlatform = ${android}; export const needsAndroidShareCopy = () => ${legacyCopy};`,
     "../lib/ipc": `
       const context = globalThis.${name};
       export const shareText = async (text) => {
@@ -62,6 +62,7 @@ async function setupPlatform(name, android) {
 
 const desktop = await setupPlatform("__shareDesktop", false);
 const android = await setupPlatform("__shareAndroid", true);
+const legacyAndroid = await setupPlatform("__shareLegacyAndroid", true, true);
 const { collectionText } = await desktop.vite.ssrLoadModule("/src/lib/share.ts");
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -125,19 +126,15 @@ test("desktop options copy text and use the existing Wave playlist exporter", as
   assert.equal(context.menu, null);
 });
 
-test("Android opens native sharing, provides direct copy and reports failures", async () => {
+test("Android opens native sharing and reports failures", async () => {
   const { context, openShare } = android;
   reset(context);
   openShare({}, "mix");
-  assert.deepEqual(context.menu.items.map(({ label }) => label), ["Plain text", "Wave playlist", "Copy text"]);
+  assert.deepEqual(context.menu.items.map(({ label }) => label), ["Plain text", "Wave playlist"]);
   context.menu.items[0].action();
   await tick();
   assert.match(context.sharedText[0], /2\. Artist Two, Guest - Pending Song/);
   assert.equal(context.state.notice, null);
-  context.menu.items[2].action();
-  await tick();
-  assert.equal(context.copied[0], context.sharedText[0]);
-  assert.match(context.state.notice, /copied/);
   context.menu.items[1].action();
   await tick();
   assert.deepEqual(context.sharedFiles[0], ["Evening Mix", ["second", "waiting", "first"], "mix"]);
@@ -156,4 +153,25 @@ test("Android opens native sharing, provides direct copy and reports failures", 
   context.menu.items[0].action();
   await tick();
   assert.match(context.state.notice, /Could not share.*too long/);
+});
+
+test("older Android offers direct copying and oversized text is still copied", async () => {
+  const { context, openShare } = legacyAndroid;
+  reset(context);
+  openShare({}, "mix");
+  assert.deepEqual(context.menu.items.map(({ label }) => label), ["Plain text", "Wave playlist", "Copy text"]);
+  context.menu.items[2].action();
+  await tick();
+  assert.match(context.copied[0], /2\. Artist Two, Guest - Pending Song/);
+  assert.match(context.state.notice, /copied/);
+
+  const modern = android.context;
+  reset(modern);
+  modern.state.tracksById.get("first").title = "x".repeat(200_001);
+  android.openShare({}, "mix");
+  modern.menu.items[0].action();
+  await tick();
+  assert.equal(modern.sharedText.length, 0);
+  assert.ok(modern.copied[0].length > 200_000);
+  assert.match(modern.state.notice, /too long to share.*copied/);
 });

@@ -45,6 +45,11 @@ export const isWebKitGtk =
 
 export const isAndroidPlatform = /Android/i.test(navigator.userAgent);
 
+export function needsAndroidShareCopy(userAgent = navigator.userAgent): boolean {
+  const version = /\bAndroid\s+(\d+)/i.exec(userAgent);
+  return version !== null && Number(version[1]) < 10;
+}
+
 let kind: DeviceKind = "desktop";
 
 function asked(): DeviceKind | null {

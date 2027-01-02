@@ -1,6 +1,8 @@
 import type { Collection, PendingTrack, Track } from "../types";
 import { plural, songCount } from "./format";
 
+export const ANDROID_SHARE_TEXT_LIMIT = 200_000;
+
 export function collectionText(
   collection: Collection,
   tracks: ReadonlyMap<string, Track>,

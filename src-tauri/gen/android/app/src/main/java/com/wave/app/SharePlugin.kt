@@ -52,7 +52,7 @@ class SharePlugin(private val activity: Activity) : Plugin(activity) {
   fun shareText(invoke: Invoke) {
     val text = invoke.parseArgs(ShareTextArgs::class.java).text
     if (text.length > 200_000) {
-      invoke.reject("This text is too long to share. Use Copy text instead.")
+      invoke.reject("This text is too long to share.")
       return
     }
     openChooser(invoke, shareTextIntent(text))

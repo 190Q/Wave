@@ -38,7 +38,16 @@ const vite = await createServer({
 });
 after(() => vite.close());
 
-const { device, initDevice, setDevice, titlebarVisible } = await vite.ssrLoadModule("/src/lib/device.ts");
+const { device, initDevice, needsAndroidShareCopy, setDevice, titlebarVisible } = await vite.ssrLoadModule("/src/lib/device.ts");
+
+test("only Android versions before 10 need a separate share copy action", () => {
+  assert.equal(needsAndroidShareCopy("Mozilla/5.0 (Linux; Android 7.1.1; wv)"), true);
+  assert.equal(needsAndroidShareCopy("Mozilla/5.0 (Linux; Android 9; wv)"), true);
+  assert.equal(needsAndroidShareCopy("Mozilla/5.0 (Linux; Android 10; wv)"), false);
+  assert.equal(needsAndroidShareCopy("Mozilla/5.0 (Linux; Android 14; wv)"), false);
+  assert.equal(needsAndroidShareCopy("Mozilla/5.0 (Linux; Android 10; K; wv)"), false);
+  assert.equal(needsAndroidShareCopy("Mozilla/5.0 (X11; Linux x86_64)"), false);
+});
 
 function detect(width, height, primary, any = primary) {
   storage.clear();
